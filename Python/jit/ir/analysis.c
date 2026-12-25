@@ -323,6 +323,9 @@ _PyJitIR_InsMayReadFrame(const _PyJitIR *ir, const _PyJitIns *ins)
     if (op == _PyJIT_OP_own_Close) {
         return _PyJitClose_MayInvokeDealloc(ins);
     }
+    if (op == _PyJIT_OP_own_DrainFence) {
+        return 0;
+    }
     if ((_PyJit_OpEffectAspects[op] & _PyJIT_EFF_READS_FRAME_SLOTS) == 0) {
         return 0;
     }
@@ -379,6 +382,9 @@ _PyJitIR_InsMayWriteFrame(const _PyJitIR *ir, const _PyJitIns *ins)
     }
     if (op == _PyJIT_OP_own_Close) {
         return _PyJitClose_MayInvokeDealloc(ins);
+    }
+    if (op == _PyJIT_OP_own_DrainFence) {
+        return 0;
     }
     if (_PyJitOp_MayRunPython(info) ||
         (info->effects & (_PyJIT_EFFECT_runs_python |
@@ -517,6 +523,11 @@ _PyJitIR_InsEffects(const _PyJitIR *ir, const _PyJitIns *ins)
     uint16_t op = ins->op;
     const _PyJitOpInfo *info = &_PyJit_Ops[op];
     uint8_t may_exit = (uint8_t)(ins->snap != _PyJIT_NO_SNAP);
+    if (op == _PyJIT_OP_own_DrainFence) {
+        /* Hot fallthrough is a read-only eval_breaker check; draining occurs
+         * only on the cold guard exit via ins->snap. */
+        return (_PyJitInsnEffects){0, 0, 0, may_exit, may_exit};
+    }
     if (info->pure || (info->effects == 0 && !info->frame_args &&
                        !info->binds_args && !info->dead_frame &&
                        op != _PyJIT_OP_frame_DrainFinalizers))

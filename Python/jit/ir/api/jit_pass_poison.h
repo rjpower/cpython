@@ -29,8 +29,11 @@
 #  ifdef _PyJIT_CLOSE_SAFE_DEALLOC
 #    undef _PyJIT_CLOSE_SAFE_DEALLOC
 #  endif
+#  ifdef _Py_SET_ASCII_STATE_SHIFT
+#    undef _Py_SET_ASCII_STATE_SHIFT
+#  endif
 #  if defined(__GNUC__) || defined(__clang__)
-#    pragma GCC poison Py_OWNED_MASK _Py_IMMORTAL_FLAGS _PyJIT_CLOSE_NODRAIN _PyJIT_CLOSE_SAFE_DEALLOC
+#    pragma GCC poison Py_OWNED_MASK _Py_IMMORTAL_FLAGS _PyJIT_CLOSE_NODRAIN _PyJIT_CLOSE_SAFE_DEALLOC _Py_SET_ASCII_STATE_SHIFT
 #  endif
 #endif
 

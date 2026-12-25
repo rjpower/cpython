@@ -1572,8 +1572,43 @@ extern _PyJitRef _PyMethodJit_BeEmitUnary(MJBlockEmit *be, uint16_t op, uint8_t 
 extern _PyJitRef _PyMethodJit_BeConst(MJBlockEmit *be, uint8_t rep, int64_t val);
 extern _PyJitRef _PyMethodJit_BeThread(MJBlockEmit *be);
 extern _PyJitRef _PyMethodJit_BeFrame(MJBlockEmit *be);
-extern _PyJitRef _PyMethodJit_BeLoadTpl(MJBlockEmit *be, uint16_t slot, uint8_t rep);
-extern void _PyMethodJit_BeStoreTpl(MJBlockEmit *be, uint16_t slot, _PyJitRef val);
+/* ---- Strongly typed template-slot handle (JitTplSlot) ---- */
+
+/* Zero-cost uint16_t newtype separating template slot indices from SSA
+ * _PyJitRef values and raw ints so crossing the template-slot boundary
+ * with a raw int is a C11 compile error. */
+typedef struct {
+    uint16_t idx;
+} JitTplSlot;
+
+static_assert(sizeof(JitTplSlot) == sizeof(uint16_t),
+              "JitTplSlot must stay a zero-overhead uint16_t newtype");
+
+#define JIT_TPL_SLOT(i) ((JitTplSlot){ .idx = (uint16_t)(i) })
+#define JIT_TPL_SLOT_NONE ((JitTplSlot){ .idx = UINT16_MAX })
+
+static inline JitTplSlot
+jit_tpl_slot(uint16_t idx)
+{
+    assert(idx < MJ_EBB_MAX_TPL);
+    return (JitTplSlot){ .idx = idx };
+}
+
+static inline int
+jit_tpl_slot_valid(JitTplSlot slot)
+{
+    return slot.idx < MJ_EBB_MAX_TPL;
+}
+
+static inline JitTplSlot
+jit_tpl_slot_add(JitTplSlot base, uint16_t offset)
+{
+    assert((uint32_t)base.idx + (uint32_t)offset < (uint32_t)MJ_EBB_MAX_TPL);
+    return JIT_TPL_SLOT(base.idx + offset);
+}
+
+extern _PyJitRef _PyMethodJit_BeLoadTpl(MJBlockEmit *be, JitTplSlot slot, uint8_t rep);
+extern void _PyMethodJit_BeStoreTpl(MJBlockEmit *be, JitTplSlot slot, _PyJitRef val);
 extern _PyJitRef _PyMethodJit_BeLoadHome(MJBlockEmit *be, int slot);
 extern void _PyMethodJit_BeStoreHome(MJBlockEmit *be, int slot, _PyJitRef val);
 extern _PyJitRef _PyMethodJit_BeDup(MJBlockEmit *be, _PyJitRef v);
@@ -1589,20 +1624,25 @@ extern _PyJitRef _PyMethodJit_BeEmitBinop(MJBlockEmit *be, uint16_t op, uint8_t 
                                             _PyJitRef a, _PyJitRef b);
 extern _PyJitRef _PyMethodJit_BeMixHash(MJBlockEmit *be, _PyJitRef hash);
 extern int _PyMethodJit_BeEmitGuard(MJBlockEmit *be, _PyJitRef cond, int32_t target_bid);
+extern int _PyMethodJit_BeEmitDrainFence(MJBlockEmit *be, int32_t target_bid,
+                                         int check_switch);
 extern int _PyMethodJit_BeEmitFrameSpaceGuard(MJBlockEmit *be, _PyJitRef tstate,
                                               int64_t need_bytes, int32_t fallback_bid);
 extern int _PyMethodJit_BeEmitSlotNoObjectCloseGuard(MJBlockEmit *be, int slot,
                                                      int32_t bail_bid);
 extern _PyJitRef _PyMethodJit_BeLoadFieldCached(MJBlockEmit *be, _PyJitRef obj,
-                                                  uint16_t field, uint8_t rep, int64_t imm);
+                                                  _PyJitFieldId field, uint8_t rep, int64_t imm);
 extern _PyJitRef _PyMethodJit_BeLoadFieldIndexed(MJBlockEmit *be, _PyJitRef obj,
-                                                   _PyJitRef idx, uint16_t field, uint8_t rep);
+                                                   _PyJitRef idx, _PyJitFieldId field, uint8_t rep);
+extern void _PyMethodJit_BeStoreField(MJBlockEmit *be, _PyJitRef obj,
+                                      _PyJitFieldId field, int64_t imm,
+                                      _PyJitRef val);
 extern void _PyMethodJit_BeLoadCFunctionTarget(MJBlockEmit *be, _PyJitRef cf,
                                                _PyJitRef *meth_out, _PyJitRef *self_out);
-extern void _PyMethodJit_BeInitField(MJBlockEmit *be, _PyJitRef obj, uint16_t field,
+extern void _PyMethodJit_BeInitField(MJBlockEmit *be, _PyJitRef obj, _PyJitFieldId field,
                                      int64_t imm, _PyJitRef val);
 extern void _PyMethodJit_BeInitFieldIndexed(MJBlockEmit *be, _PyJitRef obj, _PyJitRef idx,
-                                            uint16_t field, _PyJitRef val);
+                                            _PyJitFieldId field, _PyJitRef val);
 extern void _PyMethodJit_BeInitChildFrameHeader(MJBlockEmit *be, _PyJitRef child,
                                                 _PyJitRef parent, _PyJitRef code_ref,
                                                 _PyJitRef words_ref, _PyJitRef func_val,
@@ -2007,6 +2047,10 @@ extern int _PyMethodCfg_TransitionBegin(const MJMethod *m, JitBlockId from_bid,
 extern int _PyMethodCfg_TransitionFinish(MJBlockEmit *be, MJTransition *tr);
 extern int _PyMethodCfg_EmitDrainGuardIR(_PyJitIR *ir, uint16_t snap,
                                          int check_switch);
+extern int _PyMethodCfg_EmitCloseGroup(MJMethod *m, JitBlockId bid,
+                                       JitRewriter *rw,
+                                       const JitCloseGroup *g,
+                                       uint16_t *guard_idx);
 extern int _PyMethodCfg_EmitInlineDrainIR(MJMethod *m, _PyJitIR *ir,
                                           uint32_t origin_cw,
                                           uint32_t resume_cw);

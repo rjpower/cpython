@@ -39,7 +39,7 @@ _PyMethodSpecial_GuardObjFlagBits(MJBlockEmit *be, _PyJitRef obj_ptr,
                                   uint16_t cmp_op, int32_t fail_bid)
 {
     _PyJitRef bits = _PyMethodJit_BeLoadFieldCached(
-        be, obj_ptr, field, _PyJIT_REP_I64, -1);
+        be, obj_ptr, jit_field_from_raw((uint16_t)(field)), _PyJIT_REP_I64, -1);
     _PyJitRef masked = be_arith_i64(
         be, _PyJIT_OP_arith_And, bits,
         _PyMethodJit_BeConst(be, _PyJIT_REP_I64, mask));
@@ -52,7 +52,7 @@ _PyJitRef
 _PyMethodSpecial_EmitObjHasGcFlag(MJBlockEmit *be, _PyJitRef obj_ptr)
 {
     _PyJitRef obj_rc = _PyMethodJit_BeLoadFieldCached(
-        be, obj_ptr, _PyJIT_FIELD_Object_refcnt_full, _PyJIT_REP_I64, -1);
+        be, obj_ptr, JIT_FIELD(Object_refcnt_full), _PyJIT_REP_I64, -1);
     _PyJitRef gc_flag = be_arith_i64(
         be, _PyJIT_OP_arith_And, obj_rc,
         _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
@@ -66,7 +66,7 @@ _PyMethodSpecial_GuardDictExactUnwatched(MJBlockEmit *be, _PyJitRef dict_ptr,
                                          int32_t fail_bid)
 {
     _PyJitRef dtp = _PyMethodJit_BeLoadFieldCached(
-        be, dict_ptr, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        be, dict_ptr, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, dtp,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
                                           (int64_t)(uintptr_t)&PyDict_Type),
@@ -682,10 +682,10 @@ be_emit_dict_probe0_core(MJBlockEmit *be, const MJDictProbeSpec *spec,
     int32_t fb = spec->fallback_bid;
     _PyJitRef do_ = mj_emit_node(be, _PyJitB_val_AsObject(dict_ref), _PyJIT_REP_PTR);
     _PyJitRef dtp = _PyMethodJit_BeLoadFieldCached(
-        be, do_, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        be, do_, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
     if (spec->allow_dict_subclass) {
         _PyJitRef tflags = _PyMethodJit_BeLoadFieldCached(
-            be, dtp, _PyJIT_FIELD_Type_flags, _PyJIT_REP_I64, -1);
+            be, dtp, JIT_FIELD(Type_flags), _PyJIT_REP_I64, -1);
         _PyJitRef is_dsub = be_arith_i64(
             be, _PyJIT_OP_arith_And, tflags,
             _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
@@ -704,15 +704,15 @@ be_emit_dict_probe0_core(MJBlockEmit *be, const MJDictProbeSpec *spec,
         }
     }
     _PyJitRef ma_values = _PyMethodJit_BeLoadFieldCached(
-        be, do_, _PyJIT_FIELD_Dict_values, _PyJIT_REP_PTR, -1);
+        be, do_, JIT_FIELD(Dict_values), _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, ma_values,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0), fb) < 0) {
         return -1;
     }
     _PyJitRef keys = _PyMethodJit_BeLoadFieldCached(
-        be, do_, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
+        be, do_, JIT_FIELD(Dict_keys), _PyJIT_REP_PTR, -1);
     _PyJitRef dk_kind = _PyMethodJit_BeLoadFieldCached(
-        be, keys, _PyJIT_FIELD_DictKeys_kind, _PyJIT_REP_I64, -1);
+        be, keys, JIT_FIELD(DictKeys_kind), _PyJIT_REP_I64, -1);
     int want_kind = is_general ? DICT_KEYS_GENERAL : DICT_KEYS_UNICODE;
     if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, dk_kind,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)want_kind),
@@ -749,7 +749,7 @@ be_emit_dict_probe0_core(MJBlockEmit *be, const MJDictProbeSpec *spec,
     int64_t lo_span = (primary_w == 0) ? 5 : ((primary_w == 1) ? 8 : 16);
     int32_t primary_fail = emit_u16_sib ? u16_bid : log2_fail_bid;
     _PyJitRef log2 = _PyMethodJit_BeLoadFieldCached(
-        be, keys, _PyJIT_FIELD_DictKeys_log2_size, _PyJIT_REP_I64, -1);
+        be, keys, JIT_FIELD(DictKeys_log2_size), _PyJIT_REP_I64, -1);
     _PyJitRef log2_rel = be_arith_i64(
         be, _PyJIT_OP_arith_Sub, log2,
         _PyMethodJit_BeConst(be, _PyJIT_REP_I64, lo_base));
@@ -786,9 +786,9 @@ be_emit_dict_probe0_core(MJBlockEmit *be, const MJDictProbeSpec *spec,
     _PyJitRef uk = dict_spec_load(&u16, spec, spec->key_slot);
     _PyJitRef udo = mj_emit_node(&u16, _PyJitB_val_AsObject(ud), _PyJIT_REP_PTR);
     _PyJitRef ukeys = _PyMethodJit_BeLoadFieldCached(
-        &u16, udo, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
+        &u16, udo, JIT_FIELD(Dict_keys), _PyJIT_REP_PTR, -1);
     _PyJitRef ulog2 = _PyMethodJit_BeLoadFieldCached(
-        &u16, ukeys, _PyJIT_FIELD_DictKeys_log2_size, _PyJIT_REP_I64, -1);
+        &u16, ukeys, JIT_FIELD(DictKeys_log2_size), _PyJIT_REP_I64, -1);
     _PyJitRef log2_u16 = be_arith_i64(
         &u16, _PyJIT_OP_arith_Sub, ulog2,
         _PyMethodJit_BeConst(&u16, _PyJIT_REP_I64, 8));
@@ -805,7 +805,7 @@ be_emit_dict_probe0_core(MJBlockEmit *be, const MJDictProbeSpec *spec,
         uhash = (const_hash != -1)
             ? _PyMethodJit_BeConst(&u16, _PyJIT_REP_I64, (int64_t)const_hash)
             : _PyMethodJit_BeLoadFieldCached(&u16, ukey_cmp,
-                                             _PyJIT_FIELD_Unicode_hash,
+                                             JIT_FIELD(Unicode_hash),
                                              _PyJIT_REP_I64, -1);
     }
     else if (key_mode == MJ_DICT_KMODE_INT) {
@@ -846,7 +846,7 @@ be_emit_dict_str_hash(MJBlockEmit *be, _PyJitRef ko, Py_hash_t const_hash,
         return 0;
     }
     _PyJitRef hash = _PyMethodJit_BeLoadFieldCached(
-        be, ko, _PyJIT_FIELD_Unicode_hash, _PyJIT_REP_I64, -1);
+        be, ko, JIT_FIELD(Unicode_hash), _PyJIT_REP_I64, -1);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, hash,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_I64, -1),
                      fallback_bid) < 0) {
@@ -880,9 +880,9 @@ emit_dict_int_probe1_block(const MJDictProbeSpec *spec, Py_hash_t const_hash,
     _PyJitRef k = dict_spec_load(&p1, spec, spec->key_slot);
     _PyJitRef do_ = mj_emit_node(&p1, _PyJitB_val_AsObject(d), _PyJIT_REP_PTR);
     _PyJitRef keys = _PyMethodJit_BeLoadFieldCached(
-        &p1, do_, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
+        &p1, do_, JIT_FIELD(Dict_keys), _PyJIT_REP_PTR, -1);
     _PyJitRef log2 = _PyMethodJit_BeLoadFieldCached(
-        &p1, keys, _PyJIT_FIELD_DictKeys_log2_size, _PyJIT_REP_I64, -1);
+        &p1, keys, JIT_FIELD(DictKeys_log2_size), _PyJIT_REP_I64, -1);
     _PyJitRef hash = (const_hash != -1)
         ? _PyMethodJit_BeConst(&p1, _PyJIT_REP_I64, (int64_t)const_hash)
         : mj_emit_node(&p1, _PyJitB_val_IntIndex(k), _PyJIT_REP_I64);
@@ -972,12 +972,12 @@ emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
     }
     _PyJitRef do_ = mj_emit_node(&p1, _PyJitB_val_AsObject(d), _PyJIT_REP_PTR);
     _PyJitRef keys = _PyMethodJit_BeLoadFieldCached(
-        &p1, do_, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
+        &p1, do_, JIT_FIELD(Dict_keys), _PyJIT_REP_PTR, -1);
     _PyJitRef log2 = _PyMethodJit_BeLoadFieldCached(
-        &p1, keys, _PyJIT_FIELD_DictKeys_log2_size, _PyJIT_REP_I64, -1);
+        &p1, keys, JIT_FIELD(DictKeys_log2_size), _PyJIT_REP_I64, -1);
     _PyJitRef hash = (const_hash != -1)
         ? _PyMethodJit_BeConst(&p1, _PyJIT_REP_I64, (int64_t)const_hash)
-        : _PyMethodJit_BeLoadFieldCached(&p1, ko, _PyJIT_FIELD_Unicode_hash,
+        : _PyMethodJit_BeLoadFieldCached(&p1, ko, JIT_FIELD(Unicode_hash),
                                          _PyJIT_REP_I64, -1);
     _PyJitRef size = _PyJIT_NO_REF;
     _PyJitRef slot0 = be_pow2_mask_slot(&p1, log2, hash, &size);
@@ -992,7 +992,7 @@ emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
         &p1sink, keys, idx_bytes, ix0, 0, &key_disp, &val_disp);
     _PyJitRef me_key0 = _PyMethodJit_BeLoadAtOff(&p1, ep0, key_disp, _PyJIT_REP_PTR);
     _PyJitRef me_hash0 = _PyMethodJit_BeLoadFieldCached(
-        &p1, me_key0, _PyJIT_FIELD_Unicode_hash, _PyJIT_REP_I64, -1);
+        &p1, me_key0, JIT_FIELD(Unicode_hash), _PyJIT_REP_I64, -1);
     int32_t same_hash_bid = fb;
 #ifdef _Py_COMPACT_ASCII_OBJECT
     JitTplSlot eq_tpl_slot = JIT_TPL_SLOT_NONE;
@@ -1071,11 +1071,11 @@ emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
         _PyJitRef p1_k = dict_spec_load(&p1eq, spec, spec->key_slot);
         _PyJitRef p1_ko = mj_emit_node(&p1eq, _PyJitB_val_AsObject(p1_k), _PyJIT_REP_PTR);
         _PyJitRef p1_mh = _PyMethodJit_BeLoadFieldCached(
-            &p1eq, p1_mk, _PyJIT_FIELD_Unicode_hash, _PyJIT_REP_I64, -1);
+            &p1eq, p1_mk, JIT_FIELD(Unicode_hash), _PyJIT_REP_I64, -1);
         _PyJitRef p1_kh = (const_hash != -1)
             ? _PyMethodJit_BeConst(&p1eq, _PyJIT_REP_I64, (int64_t)const_hash)
             : _PyMethodJit_BeLoadFieldCached(&p1eq, p1_ko,
-                                             _PyJIT_FIELD_Unicode_hash,
+                                             JIT_FIELD(Unicode_hash),
                                              _PyJIT_REP_I64, -1);
         if (be_guard_cmp(&p1eq, _PyJIT_OP_arith_Eq, p1_mh, p1_kh, fb) < 0) {
             return -1;
@@ -1093,9 +1093,9 @@ emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
         _PyJitRef ek = dict_spec_load(&eq, spec, spec->key_slot);
         _PyJitRef eko = mj_emit_node(&eq, _PyJitB_val_AsObject(ek), _PyJIT_REP_PTR);
         _PyJitRef f0 = _PyMethodJit_BeLoadFieldCached(
-            &eq, e_mk, _PyJIT_FIELD_Unicode_flags, _PyJIT_REP_I64, -1);
+            &eq, e_mk, JIT_FIELD(Unicode_flags), _PyJIT_REP_I64, -1);
         _PyJitRef f1 = _PyMethodJit_BeLoadFieldCached(
-            &eq, eko, _PyJIT_FIELD_Unicode_flags, _PyJIT_REP_I64, -1);
+            &eq, eko, JIT_FIELD(Unicode_flags), _PyJIT_REP_I64, -1);
         _PyJitRef fboth = be_arith_i64(&eq, _PyJIT_OP_arith_And, f0, f1);
         _PyJitRef mask = _PyMethodJit_BeConst(
             &eq, _PyJIT_REP_I64, (int64_t)_PyUnicode_STATE_COMPACT_ASCII_MASK);
@@ -1104,9 +1104,9 @@ emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
             return -1;
         }
         _PyJitRef len0 = _PyMethodJit_BeLoadFieldCached(
-            &eq, e_mk, _PyJIT_FIELD_Unicode_length, _PyJIT_REP_I64, -1);
+            &eq, e_mk, JIT_FIELD(Unicode_length), _PyJIT_REP_I64, -1);
         _PyJitRef len1 = _PyMethodJit_BeLoadFieldCached(
-            &eq, eko, _PyJIT_FIELD_Unicode_length, _PyJIT_REP_I64, -1);
+            &eq, eko, JIT_FIELD(Unicode_length), _PyJIT_REP_I64, -1);
         if (be_guard_cmp(&eq, _PyJIT_OP_arith_Eq, len0, len1, fb) < 0) {
             return -1;
         }
@@ -1152,7 +1152,7 @@ emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
         _PyJitRef e4_k = dict_spec_load(&eq4, spec, spec->key_slot);
         _PyJitRef e4_ko = mj_emit_node(&eq4, _PyJitB_val_AsObject(e4_k), _PyJIT_REP_PTR);
         _PyJitRef e4_len = _PyMethodJit_BeLoadFieldCached(
-            &eq4, e4_mk, _PyJIT_FIELD_Unicode_length, _PyJIT_REP_I64, -1);
+            &eq4, e4_mk, JIT_FIELD(Unicode_length), _PyJIT_REP_I64, -1);
         _PyJitRef tail4 = be_arith_i64(
             &eq4, _PyJIT_OP_arith_Sub, e4_len,
             _PyMethodJit_BeConst(&eq4, _PyJIT_REP_I64, 4));
@@ -1209,16 +1209,16 @@ emit_dict_str_const_eq_block(const MJDictProbeSpec *spec, PyObject *const_ko,
     _PyJitRef d = dict_spec_load(&eq, spec, spec->dict_slot);
     _PyJitRef do_ = mj_emit_node(&eq, _PyJitB_val_AsObject(d), _PyJIT_REP_PTR);
     _PyJitRef keys = _PyMethodJit_BeLoadFieldCached(
-        &eq, do_, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
+        &eq, do_, JIT_FIELD(Dict_keys), _PyJIT_REP_PTR, -1);
     _PyJitRef log2 = _PyMethodJit_BeLoadFieldCached(
-        &eq, keys, _PyJIT_FIELD_DictKeys_log2_size, _PyJIT_REP_I64, -1);
+        &eq, keys, JIT_FIELD(DictKeys_log2_size), _PyJIT_REP_I64, -1);
     _PyJitRef hash = (const_hash != -1)
         ? _PyMethodJit_BeConst(&eq, _PyJIT_REP_I64, (int64_t)const_hash)
         : _PyMethodJit_BeLoadFieldCached(
               &eq,
               _PyMethodJit_BeConst(&eq, _PyJIT_REP_PTR,
                                    (int64_t)(uintptr_t)const_ko),
-              _PyJIT_FIELD_Unicode_hash, _PyJIT_REP_I64, -1);
+              JIT_FIELD(Unicode_hash), _PyJIT_REP_I64, -1);
     _PyJitRef size = _PyJIT_NO_REF;
     _PyJitRef slot0 = be_pow2_mask_slot(&eq, log2, hash, &size);
     MJIntrinsicSinkCtx sctx = { .be = &eq, .fallback_bid = fb };
@@ -1232,7 +1232,7 @@ emit_dict_str_const_eq_block(const MJDictProbeSpec *spec, PyObject *const_ko,
         &sink, keys, idx_bytes, ix0, 0, &key_disp, &val_disp);
     _PyJitRef me_key0 = _PyMethodJit_BeLoadAtOff(&eq, ep0, key_disp, _PyJIT_REP_PTR);
     _PyJitRef f0 = _PyMethodJit_BeLoadFieldCached(
-        &eq, me_key0, _PyJIT_FIELD_Unicode_flags, _PyJIT_REP_I64, -1);
+        &eq, me_key0, JIT_FIELD(Unicode_flags), _PyJIT_REP_I64, -1);
     _PyJitRef mask = _PyMethodJit_BeConst(
         &eq, _PyJIT_REP_I64, (int64_t)_PyUnicode_STATE_COMPACT_ASCII_MASK);
     _PyJitRef masked = be_arith_i64(&eq, _PyJIT_OP_arith_And, f0, mask);
@@ -1241,7 +1241,7 @@ emit_dict_str_const_eq_block(const MJDictProbeSpec *spec, PyObject *const_ko,
     }
     Py_ssize_t clen = PyUnicode_GET_LENGTH(const_ko);
     _PyJitRef len0 = _PyMethodJit_BeLoadFieldCached(
-        &eq, me_key0, _PyJIT_FIELD_Unicode_length, _PyJIT_REP_I64, -1);
+        &eq, me_key0, JIT_FIELD(Unicode_length), _PyJIT_REP_I64, -1);
     if (be_guard_cmp(&eq, _PyJIT_OP_arith_Eq, len0,
                      _PyMethodJit_BeConst(&eq, _PyJIT_REP_I64, (int64_t)clen),
                      fb) < 0) {
@@ -1297,9 +1297,9 @@ emit_dict_str_wide_blocks(const MJDictProbeSpec *spec,
     }
     _PyJitRef do_ = mj_emit_node(&wbe, _PyJitB_val_AsObject(d), _PyJIT_REP_PTR);
     _PyJitRef keys = _PyMethodJit_BeLoadFieldCached(
-        &wbe, do_, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
+        &wbe, do_, JIT_FIELD(Dict_keys), _PyJIT_REP_PTR, -1);
     _PyJitRef log2 = _PyMethodJit_BeLoadFieldCached(
-        &wbe, keys, _PyJIT_FIELD_DictKeys_log2_size, _PyJIT_REP_I64, -1);
+        &wbe, keys, JIT_FIELD(DictKeys_log2_size), _PyJIT_REP_I64, -1);
     _PyJitRef log2_u32 = be_arith_i64(
         &wbe, _PyJIT_OP_arith_Sub, log2,
         _PyMethodJit_BeConst(&wbe, _PyJIT_REP_I64, 16));
@@ -1309,7 +1309,7 @@ emit_dict_str_wide_blocks(const MJDictProbeSpec *spec,
     }
     _PyJitRef hash = (const_hash != -1)
         ? _PyMethodJit_BeConst(&wbe, _PyJIT_REP_I64, (int64_t)const_hash)
-        : _PyMethodJit_BeLoadFieldCached(&wbe, ko, _PyJIT_FIELD_Unicode_hash,
+        : _PyMethodJit_BeLoadFieldCached(&wbe, ko, JIT_FIELD(Unicode_hash),
                                          _PyJIT_REP_I64, -1);
     _PyJitRef size = _PyJIT_NO_REF;
     _PyJitRef slot = be_pow2_mask_slot(&wbe, log2, hash, &size);
@@ -1391,9 +1391,9 @@ emit_dict_int_wide_blocks(const MJDictProbeSpec *spec, Py_hash_t const_hash,
     _PyJitRef k = dict_spec_load(&wbe, spec, spec->key_slot);
     _PyJitRef do_ = mj_emit_node(&wbe, _PyJitB_val_AsObject(d), _PyJIT_REP_PTR);
     _PyJitRef keys = _PyMethodJit_BeLoadFieldCached(
-        &wbe, do_, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
+        &wbe, do_, JIT_FIELD(Dict_keys), _PyJIT_REP_PTR, -1);
     _PyJitRef log2 = _PyMethodJit_BeLoadFieldCached(
-        &wbe, keys, _PyJIT_FIELD_DictKeys_log2_size, _PyJIT_REP_I64, -1);
+        &wbe, keys, JIT_FIELD(DictKeys_log2_size), _PyJIT_REP_I64, -1);
     _PyJitRef log2_u32 = be_arith_i64(
         &wbe, _PyJIT_OP_arith_Sub, log2,
         _PyMethodJit_BeConst(&wbe, _PyJIT_REP_I64, 16));
@@ -1533,9 +1533,9 @@ _PyMethodSpecial_EmitDictProbe0(MJBlockEmit *be, const MJDictProbeSpec *spec,
         }
         _PyJitRef pko = mj_emit_node(be, _PyJitB_val_AsObject(key_ref), _PyJIT_REP_PTR);
         _PyJitRef pktp = _PyMethodJit_BeLoadFieldCached(
-            be, pko, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+            be, pko, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
         _PyJitRef phfn = _PyMethodJit_BeLoadFieldCached(
-            be, pktp, _PyJIT_FIELD_Type_hash, _PyJIT_REP_PTR, -1);
+            be, pktp, JIT_FIELD(Type_hash), _PyJIT_REP_PTR, -1);
         if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, phfn,
                          _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
                                               (int64_t)(uintptr_t)PyObject_GenericHash),
@@ -1583,7 +1583,7 @@ _PyMethodSpecial_EmitDictProbe0(MJBlockEmit *be, const MJDictProbeSpec *spec,
     }
     _PyJitRef ko = mj_emit_node(be, _PyJitB_val_AsObject(key_ref), _PyJIT_REP_PTR);
     _PyJitRef ktp = _PyMethodJit_BeLoadFieldCached(
-        be, ko, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        be, ko, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, ktp,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
                                           (int64_t)(uintptr_t)&PyUnicode_Type),
@@ -1648,9 +1648,9 @@ _PyMethodSpecial_EmitDictProbe0(MJBlockEmit *be, const MJDictProbeSpec *spec,
     _PyJitRef pk = dict_spec_load(&pbe, spec, spec->key_slot);
     _PyJitRef pko = mj_emit_node(&pbe, _PyJitB_val_AsObject(pk), _PyJIT_REP_PTR);
     _PyJitRef pktp = _PyMethodJit_BeLoadFieldCached(
-        &pbe, pko, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        &pbe, pko, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
     _PyJitRef phfn = _PyMethodJit_BeLoadFieldCached(
-        &pbe, pktp, _PyJIT_FIELD_Type_hash, _PyJIT_REP_PTR, -1);
+        &pbe, pktp, JIT_FIELD(Type_hash), _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&pbe, _PyJIT_OP_arith_Eq, phfn,
                      _PyMethodJit_BeConst(&pbe, _PyJIT_REP_PTR,
                                           (int64_t)(uintptr_t)PyObject_GenericHash),
@@ -1841,7 +1841,7 @@ _PyMethodLower_TryInlineDictSubscriptTry(const MJInlineSite *site, MJBlockEmit *
     }
     _PyJitRef dobj = mj_emit_node(be, _PyJitB_val_AsObject(args[0]), _PyJIT_REP_PTR);
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
-        be, dobj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        be, dobj, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, tp,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
                                           (int64_t)(uintptr_t)&PyDict_Type),

@@ -462,7 +462,7 @@ struct_arg(compiler *c, const _PyJitTplArg *a, uint16_t size)
             v = konst(c, _PyJIT_REP_WORD,
                       *(const int64_t *)(uintptr_t)const_value(c, v));
         }
-        emit_node(c, _PyJitB_FieldStore(slot, _PyJIT_NO_REF, v, rec->field[i], -1),
+        emit_node(c, _PyJitB_FieldStore(slot, _PyJIT_NO_REF, v, jit_field_from_raw((uint16_t)(rec->field[i])), -1),
                   _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     }
     return failed(c) ? _PyJIT_NO_REF : slot;
@@ -1641,26 +1641,8 @@ emit_virtual_return_finalizer_guard(compiler *c, uint32_t word)
     if (failed(c)) {
         return -1;
     }
-    _PyJitRef breaker = emit_node(
-        c, _PyJitB_thread_Load(c->thread, _PyJIT_NO_REF,
-                               _PyJIT_FIELD_Thread_eval_breaker, -1),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (failed(c)) {
-        return -1;
-    }
-    uint8_t rep = _PyJitIR_Span(c->ir).ins[breaker].rep;
-    _PyJitRef mask = konst(c, rep, _PY_FINALIZERS_PENDING_BIT);
-    _PyJitRef queued = emit_node(
-        c, _PyJitB_arith_And(breaker, mask),
-        rep, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef zero = konst(c, rep, 0);
-    _PyJitRef quiet = emit_node(
-        c, _PyJitB_arith_Eq(queued, zero),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (failed(c)) {
-        return -1;
-    }
-    emit_guard(c, quiet, snap);
+    emit_node(c, _PyJitB_own_DrainFence(_PyJIT_DRAIN_FENCE_FINALIZERS),
+              _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, snap);
     return failed(c) ? -1 : 0;
 }
 

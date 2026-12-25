@@ -66,6 +66,7 @@ machine obj.ListPlaceItem (gpr, gpr, gpr) reads reg;
 machine obj.AsciiCharAt (gpr, gpr) -> gpr reads reg reuse;
 machine own.Dup (gpr) -> gpr reads reg calls(Py_REF_DEBUG);
 machine own.Close (gpr) reads reg calls(Py_REF_DEBUG);
+machine own.DrainFence () reads none;
 
 // Integer arithmetic
 machine arith.Add (any, any) -> any reads reg reuse;

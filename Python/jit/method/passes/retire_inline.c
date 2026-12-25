@@ -142,7 +142,7 @@ mj_emit_inline_retire_blocks(MJMethod *m, const MJDomFacts *rf_facts,
     static_assert(_Py_IMMORTAL_MINIMUM_REFCNT == (1ULL << 31),
                   "immortal refcnt check assumes bit 31 in ob_refcnt");
     _PyJitRef fbyte = _PyMethodJit_BeLoadFieldCached(
-        &hbe, dying_ref, _PyJIT_FIELD_Frame_flags, _PyJIT_REP_I64, -1);
+        &hbe, dying_ref, JIT_FIELD(Frame_flags), _PyJIT_REP_I64, -1);
     _PyJitRef bbit = _PyMethodJit_BeEmitBinop(
         &hbe, _PyJIT_OP_arith_And, _PyJIT_REP_I64, fbyte,
         _PyMethodJit_BeConst(&hbe, _PyJIT_REP_I64, (int64_t)_PyFRAME_F_BORROWED_FUNC));
@@ -178,7 +178,7 @@ mj_emit_inline_retire_blocks(MJMethod *m, const MJDomFacts *rf_facts,
     MJBlockEmit pbe;
     _PyMethodJit_BeInit(&pbe, m, pop_bid, py_w, MJ_FRAME_RETIRED, NULL);
     _PyMethodJit_BeInitField(&pbe, _PyMethodJit_BeThread(&pbe),
-                             _PyJIT_FIELD_Thread_datastack_top, -1,
+                             JIT_FIELD(Thread_datastack_top), -1,
                              _PyMethodJit_BeFrame(&pbe));
     _PyMethodCfg_SetJump(m, jit_block_id(pop_bid), jit_block_id(orig_succ));
     return m->failed ? -1 : 1;

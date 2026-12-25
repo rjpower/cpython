@@ -488,19 +488,19 @@ mj_elide_redundant_and_block(MJMethod *m, const MJDomTree *dt,
                 continue;
             }
             const _PyJitIns *ins = &asp.ins[k];
-            const _PyJitRef *oa = _PyJitSpan_Operands(asp, ins);
-            assert(ins->nargs <= _PyJIT_MAX_ARGS);
-            _PyJitRef na[_PyJIT_MAX_ARGS];
-            for (int i = 0; i < ins->nargs && i < _PyJIT_MAX_ARGS; i++) {
-                na[i] = (oa[i] < an && amap[oa[i]] != _PyJIT_NO_REF)
-                    ? amap[oa[i]] : oa[i];
+            JitArgBuf na;
+            _PyJitSpan_CopyArgs(asp, ins, &na);
+            for (int i = 0; i < ins->nargs; i++) {
+                if (na.v[i] < an && amap[na.v[i]] != _PyJIT_NO_REF) {
+                    na.v[i] = amap[na.v[i]];
+                }
             }
             _PyJitIns copy = *ins;
             copy.snap = _PyJIT_NO_SNAP;
             if (copy.keeper < an && amap[copy.keeper] != _PyJIT_NO_REF) {
                 copy.keeper = amap[copy.keeper];
             }
-            amap[k] = _PyJitIR_EmitLike(bir, air, k, &copy, na);
+            amap[k] = _PyJitIR_EmitLike(bir, air, k, &copy, na.v);
             if (amap[k] == _PyJIT_NO_REF || _PyJitIR_Error(bir)) {
                 return -1;
             }

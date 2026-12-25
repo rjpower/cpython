@@ -836,7 +836,7 @@ _PyTraceExpand_FbLoad(compiler *c, const _PyJitTplOp *op)
         const _PyJitFieldInfo *f = &_PyJit_Fields[op->aux];
         uint8_t rep = guarded ? _PyJIT_REP_WORD : op->rep;
         c->w.val[op->dst] = emit_node(
-            c, _PyJitB_FieldLoad(slot, _PyJIT_NO_REF, op->aux,
+            c, _PyJitB_FieldLoad(slot, _PyJIT_NO_REF, jit_field_from_raw((uint16_t)(op->aux)),
                                  f->shape == _PyJIT_SHAPE_SCALAR ? 0 : -1),
             rep, rep == _PyJIT_REP_WORD ? _PyJIT_OWN_BORROWED : _PyJIT_OWN_NONE,
             rep == _PyJIT_REP_WORD ? slot : _PyJIT_NO_REF, _PyJIT_NO_SNAP);

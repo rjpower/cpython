@@ -1366,6 +1366,14 @@ mj_verify_block_ir(const MJMethod *m, MJVerifyLeafCache *lc,
                                     bi, k, (long long)cimm);
                 }
             }
+            else if (ins->op == _PyJIT_OP_own_DrainFence) {
+                MJ_VERIFY_CHECK(ins->rep == _PyJIT_REP_NONE,
+                                "B%u %%%u: own.DrainFence has non-NONE rep %u",
+                                bi, k, (unsigned)ins->rep);
+                MJ_VERIFY_CHECK((ins->imm & ~(int64_t)_PyJIT_DRAIN_FENCE_SWITCH) == 0,
+                                "B%u %%%u: own.DrainFence has invalid flags %lld",
+                                bi, k, (long long)ins->imm);
+            }
         }
     }
 
@@ -1766,6 +1774,9 @@ mj_verify_buffer_lease(const MJMethod *m, const uint8_t *is_ext_entry,
                     MJ_VERIFY_CHECK(mj_ins_close_is_nodrain(ins),
                                     "B%u %%%u: draining own.Close while buffer lease active",
                                     bi, k);
+                }
+                else if (ins->op == _PyJIT_OP_own_DrainFence) {
+                    /* Guard-exit drain fence: cold target seals lease via guard edge. */
                 }
                 else {
                     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
@@ -2985,9 +2996,10 @@ mj_verify_close_guarded_not_dying(const _PyJitIR *ir, uint32_t k,
             }
             guarded = 0;
         }
-        else if ((_PyJit_Ops[ji->op].effects &
-                  (_PyJIT_EFFECT_runs_python | _PyJIT_EFFECT_releases)) != 0 ||
-                 _PyJitOp_MayRunPython(&_PyJit_Ops[ji->op]))
+        else if (ji->op != _PyJIT_OP_own_DrainFence &&
+                 ((_PyJit_Ops[ji->op].effects &
+                   (_PyJIT_EFFECT_runs_python | _PyJIT_EFFECT_releases)) != 0 ||
+                  _PyJitOp_MayRunPython(&_PyJit_Ops[ji->op])))
         {
             guarded = 0;
         }
@@ -3152,6 +3164,15 @@ mj_verify_drain_sim_block(MJVerifyDrainCtx *ctx, uint32_t bi)
         const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
 
         if (ins->snap != _PyJIT_NO_SNAP) {
+            if (ins->op == _PyJIT_OP_own_DrainFence) {
+                /* Guard-taken (cold) edge keeps st (cold target must drain!);
+                 * hot fallthrough proves finalizers empty and clears st. */
+                mj_verify_drain_edge(ctx, bi, "guard",
+                                     b->guard_targets[ins->snap], st,
+                                     src_bi, src_k);
+                st = 0;
+                continue;
+            }
             int true_means_clean = 0;
             int is_drain_guard = (ins->op == _PyJIT_OP_core_Guard &&
                                   ins->nargs >= 1 &&

@@ -56,6 +56,7 @@ struct JitRewriter {
     _PyJitRef *subst;
     uint8_t *erased;
     uint16_t *snap_of;
+    uint8_t *close_mode_of;     /* lazily allocated: 0=unchanged, mode+1=override */
     _PyJitRef *members;
     _PyJitRef *members_next;
     _PyJitRef *members_tail;
@@ -570,9 +571,141 @@ _PyJitRw_ReplaceIns(JitRewriter *rw, uint32_t k,
 void
 _PyJitRw_SetCloseMode(JitRewriter *rw, uint32_t k, JitCloseMode mode)
 {
-    assert(rw != NULL && rw->mode == JIT_RW_EDIT && rw->host.inplace);
-    _PyJitIR_SetCloseMode(rw->in, k, mode);
+    assert(rw != NULL && rw->mode == JIT_RW_EDIT);
+    if (rw->host.inplace) {
+        _PyJitIR_SetCloseMode(rw->in, k, mode);
+        rw_mark_dirty(rw, JIT_CHANGE_OWNERSHIP);
+        return;
+    }
+    assert(k < rw->n && rw->in->ins[k].op == _PyJIT_OP_own_Close);
+    if (rw->close_mode_of == NULL) {
+        rw->close_mode_of = _PyJitZone_Alloc(rw->zone, (size_t)rw->n + 1);
+        if (rw->close_mode_of == NULL) {
+            rw->error = 1;
+            return;
+        }
+        memset(rw->close_mode_of, 0, (size_t)rw->n + 1);
+    }
+    rw->close_mode_of[k] = (uint8_t)((unsigned)mode + 1u);
     rw_mark_dirty(rw, JIT_CHANGE_OWNERSHIP);
+}
+
+static JitLocId
+rw_resolve_fence_loc(const _PyJitIR *ir, uint32_t end_k)
+{
+    if (ir->locs != NULL && ir->nins > 0) {
+        uint32_t src_k = (end_k > 0 && end_k <= ir->nins) ? (end_k - 1) : (ir->nins - 1);
+        if (ir->locs[src_k] != JIT_LOC_NONE) {
+            return ir->locs[src_k];
+        }
+    }
+    if (ir->loctab != NULL) {
+        JitLocEntry syn = {
+            .parent = JIT_LOC_NONE,
+            .cw = JIT_LOC_NO_CW,
+            .aux = JIT_LOC_NO_AUX,
+            .code = 0,
+            .tpl = JIT_LOC_NO_TPL,
+            .macro = 0,
+            .kind = (uint8_t)JIT_LOC_SYNTHETIC,
+            .flags = 0,
+        };
+        return _PyJitLocTable_Append(ir->loctab, &syn);
+    }
+    return JIT_LOC_NONE;
+}
+
+int
+_PyJitRw_EmitCloseGroup(JitRewriter *rw, const JitCloseGroup *group,
+                        uint16_t fence_snap)
+{
+    if (rw == NULL || rw->error || group == NULL) {
+        return -1;
+    }
+    _PyJitIR *ir = rw->in;
+    if (group->first > group->end || group->end > ir->nins) {
+        rw->error = 1;
+        return -1;
+    }
+    int want_fence = (group->mode == JIT_CLOSE_NODRAIN &&
+                      fence_snap != _PyJIT_NO_SNAP);
+    _PyJitIns fence = {
+        .op = _PyJIT_OP_own_DrainFence,
+        .rep = _PyJIT_REP_NONE,
+        .nargs = 0,
+        .own = _PyJIT_OWN_NONE,
+        .keeper = _PyJIT_NO_REF,
+        .snap = fence_snap,
+        .field = _PyJIT_FIELD_COUNT,
+        .imm = group->check_switch ? _PyJIT_DRAIN_FENCE_SWITCH
+                                   : _PyJIT_DRAIN_FENCE_FINALIZERS,
+    };
+
+    if (rw->mode == JIT_RW_REBUILD) {
+        for (uint32_t k = group->first; k < group->end; k++) {
+            _PyJitRef nr = _PyJitRw_Clone(rw, k);
+            if (nr == _PyJIT_NO_REF) {
+                return -1;
+            }
+            const _PyJitIns *orig = &ir->ins[k];
+            if (orig->op == _PyJIT_OP_own_Close &&
+                _PyJitClose_MayInvokeDealloc(orig))
+            {
+                JitCloseMode cur = _PyJitClose_Mode(orig);
+                if (group->mode == JIT_CLOSE_SAFE_DEALLOC ||
+                    (group->mode == JIT_CLOSE_NODRAIN && cur == JIT_CLOSE_DRAINING))
+                {
+                    _PyJitIR_SetCloseMode(rw->out, nr, group->mode);
+                    rw_mark_dirty(rw, JIT_CHANGE_OWNERSHIP);
+                }
+            }
+        }
+        if (want_fence) {
+            JitLocId loc = rw_resolve_fence_loc(ir, group->end);
+            if (_PyJitRw_Emit(rw, loc, &fence, NULL) == _PyJIT_NO_REF) {
+                return -1;
+            }
+        }
+        return rw->error ? -1 : 0;
+    }
+
+    /* JIT_RW_EDIT (in-place Method or deferred Trace) */
+    for (uint32_t k = group->first; k < group->end; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        if (ins->op == _PyJIT_OP_own_Close && _PyJitClose_MayInvokeDealloc(ins)) {
+            JitCloseMode cur = _PyJitClose_Mode(ins);
+            if (group->mode == JIT_CLOSE_SAFE_DEALLOC ||
+                (group->mode == JIT_CLOSE_NODRAIN && cur == JIT_CLOSE_DRAINING))
+            {
+                _PyJitRw_SetCloseMode(rw, k, group->mode);
+                if (rw->error) {
+                    return -1;
+                }
+            }
+        }
+    }
+    if (want_fence) {
+        if (rw->host.inplace) {
+            assert(group->end == ir->nins);
+            JitLocId saved = _PyJitIR_CurLoc(ir);
+            if (saved == JIT_LOC_NONE) {
+                _PyJitIR_SetCurLoc(ir, rw_resolve_fence_loc(ir, group->end));
+            }
+            _PyJitRef fr = _PyJitIR_Emit(ir, &fence, NULL);
+            _PyJitIR_SetCurLoc(ir, saved);
+            if (fr == _PyJIT_NO_REF) {
+                rw->error = 1;
+                return -1;
+            }
+            rw_mark_dirty(rw, JIT_CHANGE_INSNS | JIT_CHANGE_OWNERSHIP);
+        }
+        else {
+            if (_PyJitRw_InsertBefore(rw, group->end, &fence, NULL) == _PyJIT_NO_REF) {
+                return -1;
+            }
+        }
+    }
+    return rw->error ? -1 : 0;
 }
 
 void
@@ -863,9 +996,15 @@ commit_deferred(JitRewriter *rw)
             }
             continue;
         }
-        const _PyJitIns *src = &ir->ins[k];
+        _PyJitIns proto = ir->ins[k];
+        if (rw->close_mode_of != NULL && rw->close_mode_of[k] != 0 &&
+            proto.op == _PyJIT_OP_own_Close)
+        {
+            JitCloseMode nm = (JitCloseMode)(rw->close_mode_of[k] - 1u);
+            proto.imm = _PyJitClose_EncodeImm(nm, _PyJitClose_TypeHint(proto.imm));
+        }
         JitLocId loc = ir->locs != NULL ? ir->locs[k] : JIT_LOC_NONE;
-        _PyJitRef nr = commit_deferred_ins(&c, *src, &ir->operands[src->args],
+        _PyJitRef nr = commit_deferred_ins(&c, proto, &ir->operands[proto.args],
                                            rw->snap_of[k], loc);
         if (nr == _PyJIT_NO_REF) {
             return NULL;

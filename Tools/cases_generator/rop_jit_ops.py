@@ -265,6 +265,7 @@ class ImmediateKind(enum.IntEnum):
     STACK_SLOT_SIZE = 9  # core.Slot (`size` in bytes)
     FRAME_SKIP = 10      # frame.Allocate (`skip` leading zero-init count)
     KERNEL_INDEX = 11    # trace.{Arg,Result} (`index`)
+    DRAIN_FLAGS = 12     # own.DrainFence (`flags`: 0=finalizers, 1=+switch)
 
 
 class OpNamespace(enum.IntEnum):
@@ -329,6 +330,7 @@ OPTIONAL_ZERO_IMM_KINDS = frozenset((
     ImmediateKind.CLOSE_FLAGS,
     ImmediateKind.PHI_FLAGS,
     ImmediateKind.FLUSH_WINDOW,
+    ImmediateKind.DRAIN_FLAGS,
 ))
 
 # Single source of truth for non-CASE_INDEX immediate ops.
@@ -359,6 +361,7 @@ OP_IMM_KINDS: dict[str, ImmediateKind] = {
     "tpl.Load": ImmediateKind.TEMPLATE_SLOT,
     "tpl.Store": ImmediateKind.TEMPLATE_SLOT,
     "own.Close": ImmediateKind.CLOSE_FLAGS,
+    "own.DrainFence": ImmediateKind.DRAIN_FLAGS,
     "core.Phi": ImmediateKind.PHI_FLAGS,
     "trace.Flush": ImmediateKind.FLUSH_WINDOW,
     "core.Slot": ImmediateKind.STACK_SLOT_SIZE,
@@ -480,14 +483,14 @@ MEM_OPS: dict[str, tuple[MemRole, MemKind, int]] = {
 }
 
 RC_OPS = frozenset(("own.Dup", "own.Close"))
-SNAP_OPS = frozenset(("core.Guard", "trace.PollGuard", "trace.Flush",
-                      "trace.Exit", "trace.Link"))
+SNAP_OPS = frozenset(("core.Guard", "own.DrainFence", "trace.PollGuard",
+                      "trace.Flush", "trace.Exit", "trace.Link"))
 ALWAYS_IMM_OPS = frozenset(
     name for name, kind in OP_IMM_KINDS.items()
     if kind not in OPTIONAL_ZERO_IMM_KINDS
 )
 CONCRETE_REP_OPS = frozenset(("tpl.Load", "mem.Load64"))
-DCE_ROOT_OPS = frozenset(("core.Guard", "trace.Loop", "core.Phi",
+DCE_ROOT_OPS = frozenset(("core.Guard", "own.DrainFence", "trace.Loop", "core.Phi",
                           "core.Thread", "core.Frame", "own.Dup",
                           "trace.Exit", "trace.Link", "mem.Prefetch"))
 PINNED_OPS = frozenset(("core.Thread", "core.Frame"))
@@ -495,7 +498,8 @@ METHOD_ONLY_OPS = frozenset(("tpl.Load", "tpl.Store"))
 METHOD_FORBIDDEN_OPS = frozenset(("trace.Loop", "core.Phi", "trace.Link",
                                   "trace.Flush", "trace.Exit", "trace.PollGuard",
                                   "trace.Arg", "trace.Result", "trace.Return"))
-KERNEL_FORBIDDEN_OPS = frozenset(("core.Thread", "core.Frame", "trace.PollGuard"))
+KERNEL_FORBIDDEN_OPS = frozenset(("core.Thread", "core.Frame",
+                                  "own.DrainFence", "trace.PollGuard"))
 LINK_WRITER_OPS = frozenset(("obj.TupleTrack",))
 INLINE_CASES_OPS = frozenset(("frame.Unobserved", "fb.PolyShape",
                               "fb.PolyInstance", "fb.PolyMethod"))
@@ -524,7 +528,7 @@ def op_aspects(name: str, cases: tuple[Rep, ...], effects: frozenset[Effect],
     has_cases = len(cases) > 1
     if imm_kind is None:
         imm_kind = op_imm_kind(name, cases)
-    if name == "core.Guard" or has_cases:
+    if name in ("core.Guard", "own.DrainFence") or has_cases:
         bits |= Aspect.GUARD
     if name in RC_OPS:
         bits |= Aspect.RC
@@ -665,6 +669,7 @@ BUILTIN_OPS = (
     TraceOp("obj.AddressAt", (Rep.PTR, A), ("obj", "offset"), Rep.PTR),
     TraceOp("own.Dup", (Rep.WORD,), ("value",), Rep.WORD),
     TraceOp("own.Close", (Rep.WORD,), ("value",), Rep.NONE, frozenset({Effect.releases})),
+    TraceOp("own.DrainFence", (), (), Rep.NONE, frozenset({Effect.reads}), imm="flags"),
     # A frame of n slots on the thread's arena (rop_check.FRAME_ALLOCATE),
     # whose room a dominating frame.Space proved: no failure.  `skip` is the
     # optional leading slot-zeroing skip count hint for inline lowering.
@@ -1915,7 +1920,9 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
                              pure=op.name in PURE_BUILTINS,
                              commutative=op.name in rop_layouts.COMMUTATIVE,
                              new_frame=op.name == FRAME_ALLOCATE,
-                             maybe_args=BUILTIN_MAYBE_ARGS.get(op.name, 0)))
+                             maybe_args=BUILTIN_MAYBE_ARGS.get(op.name, 0),
+                             reentry=(Reentry.DRAINS
+                                      if op.name == "own.DrainFence" else None)))
 
     for op in (*BUILTIN_OPS, *CORE_OPS, *TPL_OPS, *TRACE_OPS):
         append_trace_op(op)
@@ -2133,7 +2140,8 @@ def check_coverage(entries: list[Entry], require_machine: bool = True) -> None:
             raise ContractError(f"{e.name}: KERNEL_FORBIDDEN op cannot allow KERNEL mode")
         if any(not isinstance(eff, Effect) for eff in e.effects):
             raise ContractError(f"{e.name}: non-Effect value in effects {e.effects!r}")
-        want_reentry = reentry_class(e.effects, e.frame_args, e.nodrain)
+        want_reentry = (Reentry.DRAINS if e.name == "own.DrainFence"
+                        else reentry_class(e.effects, e.frame_args, e.nodrain))
         if e.reentry is not want_reentry:
             raise ContractError(f"{e.name}: reentry {e.reentry} != {want_reentry}")
         if e.call_homes is not CallHomes.NONE and not e.frame_args:
@@ -2158,7 +2166,7 @@ def check_coverage(entries: list[Entry], require_machine: bool = True) -> None:
             e.writes is not ALL_FIELDS or e.reentry is not Reentry.PYTHON
         ):
             raise ContractError(f"{e.name}: runs_python op must write ALL_FIELDS with PYTHON reentry")
-        if e.reentry is Reentry.DRAINS and e.name != "own.Close" and e.writes is not ALL_FIELDS:
+        if e.reentry is Reentry.DRAINS and e.name not in ("own.Close", "own.DrainFence") and e.writes is not ALL_FIELDS:
             raise ContractError(
                 f"{e.name}: draining release op must write ALL_FIELDS (finalizers run arbitrary Python)"
             )
@@ -2638,10 +2646,30 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
               "typedef enum {\n")
     for e in entries:
         out.write(f"    {op_id(e.name)},\n")
-    out.write("    _PyJIT_OP_COUNT\n} _PyJitOpId;\n\ntypedef enum {\n")
+    out.write("    _PyJIT_OP_COUNT\n} _PyJitOpId;\n\nenum _PyJitFieldEnum {\n")
     for lay, f in fields(program):
         out.write(f"    {field_id(lay.name, f.name)},\n")
-    out.write("    _PyJIT_FIELD_COUNT\n} _PyJitFieldId;\n\n")
+    out.write(
+        "    _PyJIT_FIELD_COUNT\n};\n\n"
+        "/* Strongly typed declared-field handle (Tier B, zero-overhead uint16_t\n"
+        " * newtype). Passing a raw int or offsetof(...) where _PyJitFieldId is\n"
+        " * expected is a C11 compile error; construct via JIT_FIELD(Name) or\n"
+        " * jit_field_id(). */\n"
+        "typedef struct {\n"
+        "    uint16_t v;\n"
+        "} _PyJitFieldId;\n\n"
+        "static inline _PyJitFieldId\n"
+        "jit_field_id(enum _PyJitFieldEnum f)\n"
+        "{\n"
+        "    return (_PyJitFieldId){ .v = (uint16_t)f };\n"
+        "}\n\n"
+        "static inline _PyJitFieldId\n"
+        "jit_field_from_raw(uint16_t raw)\n"
+        "{\n"
+        "    return (_PyJitFieldId){ .v = raw };\n"
+        "}\n\n"
+        "#define JIT_FIELD(name) ((_PyJitFieldId){ .v = (uint16_t)_PyJIT_FIELD_##name })\n\n"
+    )
     out.write("/* Semantic immediate kinds (Tools/cases_generator/rop_jit_ops.py) */\n"
               "typedef enum {\n"
               + "".join(f"    _PyJIT_OP_IMM_{k.name} = {int(k)},\n" for k in ImmediateKind)

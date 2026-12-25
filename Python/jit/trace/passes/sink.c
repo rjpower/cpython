@@ -557,6 +557,7 @@ validate_reanchor_window(_PyTracePass *p, const _PyTraceVirtual *v,
         if (ins->op == _PyJIT_OP_trace_Flush ||
             ins->op == _PyJIT_OP_trace_Loop ||
             ins->op == _PyJIT_OP_trace_PollGuard ||
+            ins->op == _PyJIT_OP_own_DrainFence ||
             ins->op == _PyJIT_OP_frame_Materialize ||
             info->dead_frame || info->new_frame)
         {
@@ -1033,7 +1034,8 @@ build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty
                 last_any = x + 1;
             }
         }
-        else if (_PyJitOp_MayRunPython(info)) {
+        else if (ins->op != _PyJIT_OP_own_DrainFence &&
+                 _PyJitOp_MayRunPython(info)) {
             last_reentry = x + 1;
             last_any = x + 1;
         }

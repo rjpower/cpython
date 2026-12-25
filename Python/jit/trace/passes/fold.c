@@ -688,13 +688,14 @@ _PyTraceEmit(_PyTraceEmitter *em, const _PyJitIns *proto, const _PyJitRef *args)
         return _PyJIT_NO_REF;
     }
     _PyJitIns p = *proto;
-    _PyJitRef a[_PyJIT_MAX_ARGS + 2];
+    JitArgBuf a;
     if (p.nargs) {
-        memcpy(a, args, p.nargs * sizeof(_PyJitRef));
+        assert(p.nargs <= _PyJIT_MAX_ARGS + 2);
+        memcpy(a.v, args, p.nargs * sizeof(_PyJitRef));
     }
-    _PyJitRef r = run_rules(em, &p, a, 0);
+    _PyJitRef r = run_rules(em, &p, a.v, 0);
     if (r == _PyTRACE_RULE_NEXT && (em->passes & _PyTRACE_PASS_LOAD_CSE)) {
-        r = _PyTraceMem_RawLoadCse(em, &p, a);
+        r = _PyTraceMem_RawLoadCse(em, &p, a.v);
         if (r != _PyTRACE_RULE_NEXT && em->inv != NULL && r < em->loop) {
             int takes = loop_takes(em, r);
             if (takes < 0) {
@@ -715,7 +716,7 @@ _PyTraceEmit(_PyTraceEmitter *em, const _PyJitIns *proto, const _PyJitRef *args)
         }
         return r;
     }
-    return append(em, &p, a);
+    return append(em, &p, a.v);
 }
 
 _PyJitRef
@@ -725,11 +726,12 @@ _PyTraceEmit_Try(_PyTraceEmitter *em, const _PyJitIns *proto, const _PyJitRef *a
         return _PyJIT_NO_REF;
     }
     _PyJitIns p = *proto;
-    _PyJitRef a[_PyJIT_MAX_ARGS + 2];
+    JitArgBuf a;
     if (p.nargs) {
-        memcpy(a, args, p.nargs * sizeof(_PyJitRef));
+        assert(p.nargs <= _PyJIT_MAX_ARGS + 2);
+        memcpy(a.v, args, p.nargs * sizeof(_PyJitRef));
     }
-    _PyJitRef r = run_rules(em, &p, a, 1);
+    _PyJitRef r = run_rules(em, &p, a.v, 1);
     if (r == _PyTRACE_RULE_NEXT) {
         return _PyJIT_NO_REF;
     }

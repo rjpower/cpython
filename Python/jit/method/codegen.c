@@ -3394,7 +3394,7 @@ mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
         ret1_bid = dbid.v;
         MJBlockEmit dbe;
         _PyMethodJit_BeInit(&dbe, m, ret1_bid, ret_w, MJ_FRAME_LIVE, NULL);
-        _PyJitRef rv = _PyMethodJit_BeLoadTpl(&dbe, (uint16_t)(*fc_s0), _PyJIT_REP_WORD);
+        _PyJitRef rv = _PyMethodJit_BeLoadTpl(&dbe, jit_tpl_slot((uint16_t)(*fc_s0)), _PyJIT_REP_WORD);
         _PyMethodJit_BeClose(&dbe, rv);
         if (m->failed) {
             return -1;
@@ -3432,7 +3432,7 @@ mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
         ret1_bid = r1bid.v;
         MJBlockEmit rbe;
         _PyMethodJit_BeInit(&rbe, m, ret1_bid, call_w, MJ_FRAME_IP_PUBLISHED, NULL);
-        _PyJitRef rv = _PyMethodJit_BeLoadTpl(&rbe, (uint16_t)(*fc_s0), _PyJIT_REP_WORD);
+        _PyJitRef rv = _PyMethodJit_BeLoadTpl(&rbe, jit_tpl_slot((uint16_t)(*fc_s0)), _PyJIT_REP_WORD);
         _PyJitRef old = _PyMethodJit_BeLoadHome(&rbe, dst_slot);
         _PyMethodJit_BeStoreHome(&rbe, dst_slot, rv);
         _PyMethodJit_BeClose(&rbe, old);
@@ -3490,13 +3490,13 @@ mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
                     /* Publish slot 0 and close its displaced owner before reading
                      * slot 1 so a finalizer on old0 observes slot 1's prior value
                      * and any f_locals mutation to slot 1 stays coherent. */
-                    _PyJitRef rv0 = _PyMethodJit_BeLoadTpl(&ube, (uint16_t)(*fc_s0), _PyJIT_REP_WORD);
+                    _PyJitRef rv0 = _PyMethodJit_BeLoadTpl(&ube, jit_tpl_slot((uint16_t)(*fc_s0)), _PyJIT_REP_WORD);
                     _PyJitRef old0 = s0_temp ? _PyJIT_NO_REF : _PyMethodJit_BeLoadHome(&ube, u_s0);
                     _PyMethodJit_BeStoreHome(&ube, u_s0, rv0);
                     if (!s0_temp) {
                         _PyMethodJit_BeClose(&ube, old0);
                     }
-                    _PyJitRef rv1 = _PyMethodJit_BeLoadTpl(&ube, (uint16_t)(*fc_s1), _PyJIT_REP_WORD);
+                    _PyJitRef rv1 = _PyMethodJit_BeLoadTpl(&ube, jit_tpl_slot((uint16_t)(*fc_s1)), _PyJIT_REP_WORD);
                     _PyJitRef old1 = s1_temp ? _PyJIT_NO_REF : _PyMethodJit_BeLoadHome(&ube, u_s1);
                     _PyMethodJit_BeStoreHome(&ube, u_s1, rv1);
                     if (!s1_temp) {
@@ -4028,7 +4028,7 @@ mj_share_gen_return_tails(MJMethod *m)
                                ? MJ_CONST_PINNED : MJ_CONST_IMMEDIATE));
             }
             else {
-                sval = _PyMethodJit_BeLoadTpl(&sbe, ret_slot, _PyJIT_REP_WORD);
+                sval = _PyMethodJit_BeLoadTpl(&sbe, jit_tpl_slot((uint16_t)(ret_slot)), _PyJIT_REP_WORD);
             }
             if (m->failed) {
                 return -1;
@@ -4068,7 +4068,7 @@ mj_share_gen_return_tails(MJMethod *m)
                     _PyMethodJit_BeInit(&bbe, m, (int32_t)bi,
                                         gr.word,
                                         MJ_FRAME_IP_PUBLISHED, NULL);
-                    _PyMethodJit_BeStoreTpl(&bbe, ret_slot, v);
+                    _PyMethodJit_BeStoreTpl(&bbe, jit_tpl_slot((uint16_t)(ret_slot)), v);
                     if (m->failed) {
                         return -1;
                     }
@@ -4198,7 +4198,7 @@ mj_elide_dead_osr_sites(MJMethod *m)
         _PyMethodJit_BeInit(&be, m, (int32_t)bi, back_w, MJ_FRAME_LIVE, NULL);
         _PyJitRef tstate = _PyMethodJit_BeThread(&be);
         _PyJitRef eb = _PyMethodJit_BeLoadFieldCached(
-            &be, tstate, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
+            &be, tstate, JIT_FIELD(Thread_eval_breaker), _PyJIT_REP_I64, -1);
         _PyJitRef mask = _PyMethodJit_BeConst(
             &be, _PyJIT_REP_I64, (int64_t)_PY_EVAL_EVENTS_MASK);
         _PyJitRef ev = _PyMethodJit_BeEmitBinop(

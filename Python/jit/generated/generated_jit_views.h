@@ -862,6 +862,35 @@ _PyJitB_own_Close(_PyJitRef value)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_own_Close, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {value}};
 }
 
+typedef struct { int64_t flags; } _PyJitV_own_DrainFence;
+static inline _PyJitV_own_DrainFence
+_PyJitV_own_DrainFence_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_own_DrainFence, 0, 0);
+    return (_PyJitV_own_DrainFence){ins->imm};
+}
+static inline _PyJitV_own_DrainFence
+_PyJitV_own_DrainFence_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_own_DrainFence_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_own_DrainFence
+_PyJitV_own_DrainFence_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_own_DrainFence_from(ins, _PyJitIR_Operands(ir, ins));
+}
+static inline _PyJitV_own_DrainFence
+_PyJitV_own_DrainFence_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_own_DrainFence_sp(_PyJitIR_Span(ir), k);
+}
+static inline _PyJitNode
+_PyJitB_own_DrainFence(int64_t flags)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_own_DrainFence, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = flags, .nargs = 0}};
+}
+
 typedef struct { _PyJitRef thread; _PyJitRef nslots; int64_t skip; } _PyJitV_frame_Allocate;
 static inline _PyJitV_frame_Allocate
 _PyJitV_frame_Allocate_from(const _PyJitIns *ins, const _PyJitRef *x)

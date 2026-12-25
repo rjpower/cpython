@@ -526,11 +526,11 @@ _PyTracePass_Unroll(_PyTracePass *p)
             return -1;
         }
         _PyJitIns proto = sp.ins[k];
-        const _PyJitRef *src_args = _PyJitSpan_Operands(sp, &sp.ins[k]);
-        _PyJitRef nargs[_PyJIT_MAX_ARGS + 2];
+        JitArgBuf nargs;
+        _PyJitSpan_CopyArgs(sp, &sp.ins[k], &nargs);
         for (int i = 0; i < proto.nargs; i++) {
             int is_phi_back = (proto.op == _PyJIT_OP_core_Phi && i == 1);
-            nargs[i] = is_phi_back ? 0 : cur_map[src_args[i]];
+            nargs.v[i] = is_phi_back ? 0 : cur_map[nargs.v[i]];
         }
         if (proto.keeper != _PyJIT_NO_REF) {
             proto.keeper = cur_map[proto.keeper];
@@ -542,7 +542,7 @@ _PyTracePass_Unroll(_PyTracePass *p)
         if (sp.ins[k].snap != _PyJIT_NO_SNAP && proto.snap == _PyJIT_NO_SNAP) {
             return -1;
         }
-        _PyJitRef nr = _PyJitIR_EmitLike(out, ir, k, &proto, nargs);
+        _PyJitRef nr = _PyJitIR_EmitLike(out, ir, k, &proto, nargs.v);
         if (nr == _PyJIT_NO_REF) {
             return -1;
         }
@@ -600,10 +600,10 @@ _PyTracePass_Unroll(_PyTracePass *p)
                 cur_map[k] = _PyJIT_NO_REF;
                 continue;
             }
-            const _PyJitRef *src_args = _PyJitSpan_Operands(sp, src);
-            _PyJitRef nargs[_PyJIT_MAX_ARGS + 2];
+            JitArgBuf nargs;
+            _PyJitSpan_CopyArgs(sp, src, &nargs);
             for (int i = 0; i < src->nargs; i++) {
-                nargs[i] = cur_map[src_args[i]];
+                nargs.v[i] = cur_map[nargs.v[i]];
             }
 
             /* Forward non-owned scalar field loads (e.g. RangeIter.start/len)
@@ -613,7 +613,7 @@ _PyTracePass_Unroll(_PyTracePass *p)
                 src->field < _PyJIT_FIELD_COUNT &&
                 !_PyJit_Fields[src->field].owned)
             {
-                _PyJitRef fval = fwd_lookup(&ft, nargs[0], src->field,
+                _PyJitRef fval = fwd_lookup(&ft, nargs.v[0], src->field,
                                             src->imm, src->rep);
                 if (fval != _PyJIT_NO_REF) {
                     cur_map[k] = fval;
@@ -634,7 +634,7 @@ _PyTracePass_Unroll(_PyTracePass *p)
                 loc = _PyJitLoc_Derive(loctab, loc, JIT_LOC_F_CLONED);
             }
             _PyJitIR_SetCurLoc(out, loc);
-            _PyJitRef nr = _PyJitIR_Emit(out, &proto, nargs);
+            _PyJitRef nr = _PyJitIR_Emit(out, &proto, nargs.v);
             if (nr == _PyJIT_NO_REF) {
                 return -1;
             }
@@ -645,7 +645,7 @@ _PyTracePass_Unroll(_PyTracePass *p)
             }
 
             /* Update scalar forwarding table on stores. */
-            unroll_update_fwd(ir, k, src, nargs, &ft);
+            unroll_update_fwd(ir, k, src, nargs.v, &ft);
         }
         if (emit_elided_at(out, ir, n, _PyJitIR_NIns(out), cur_map, &cur_e) < 0) {
             return -1;

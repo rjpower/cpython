@@ -785,11 +785,11 @@ mj_dom_emit_save_epoch_be(MJBlockEmit *be, uint16_t epoch_slot)
 {
     _PyJitRef ts = _PyMethodJit_BeThread(be);
     _PyJitRef interp = _PyMethodJit_BeLoadFieldCached(
-        be, ts, _PyJIT_FIELD_Thread_interp, _PyJIT_REP_PTR, -1);
+        be, ts, JIT_FIELD(Thread_interp), _PyJIT_REP_PTR, -1);
     _PyJitRef cur_e = _PyMethodJit_BeLoadAtOff(
         be, interp, (int64_t)offsetof(PyInterpreterState, types.type_epoch),
         _PyJIT_REP_I64);
-    _PyMethodJit_BeStoreTpl(be, epoch_slot, cur_e);
+    _PyMethodJit_BeStoreTpl(be, jit_tpl_slot((uint16_t)(epoch_slot)), cur_e);
 }
 
 int

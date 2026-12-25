@@ -48,7 +48,7 @@ _PyMethodLower_EmitFbTick(MJBlockEmit *be, _PyFbHeader *fb, int32_t due_bid)
     _PyJitRef fb_ptr = _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
                                             (int64_t)(uintptr_t)fb);
     _PyJitRef cur = _PyMethodJit_BeLoadFieldCached(
-        be, fb_ptr, _PyJIT_FIELD_FbHeader_counter, _PyJIT_REP_I64, -1);
+        be, fb_ptr, JIT_FIELD(FbHeader_counter), _PyJIT_REP_I64, -1);
     _PyJitRef dec_ok = mj_emit_node(
                            be,
                            _PyJitB_arith_Le(_PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1 << BACKOFF_BITS), cur),
@@ -60,7 +60,7 @@ _PyMethodLower_EmitFbTick(MJBlockEmit *be, _PyFbHeader *fb, int32_t due_bid)
                          be,
                          _PyJitB_arith_Sub(cur, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1 << BACKOFF_BITS)),
                          _PyJIT_REP_I64);
-    be_store_field(be, fb_ptr, _PyJIT_FIELD_FbHeader_counter, -1, next);
+    be_store_field(be, fb_ptr, JIT_FIELD(FbHeader_counter), -1, next);
     _PyMethodCfg_SetJump(m, jit_block_id(be->bid), jit_block_id(cont_bid));
 
     MJBlockEmit lbe;
@@ -68,7 +68,7 @@ _PyMethodLower_EmitFbTick(MJBlockEmit *be, _PyFbHeader *fb, int32_t due_bid)
     _PyJitRef l_fb = _PyMethodJit_BeConst(&lbe, _PyJIT_REP_PTR,
                                           (int64_t)(uintptr_t)fb);
     _PyJitRef l_cur = _PyMethodJit_BeLoadFieldCached(
-        &lbe, l_fb, _PyJIT_FIELD_FbHeader_counter, _PyJIT_REP_I64, -1);
+        &lbe, l_fb, JIT_FIELD(FbHeader_counter), _PyJIT_REP_I64, -1);
     _PyJitRef is_unreach = mj_emit_node(
                                &lbe,
                                _PyJitB_arith_Eq(l_cur, _PyMethodJit_BeConst(&lbe, _PyJIT_REP_I64, UNREACHABLE_BACKOFF)),

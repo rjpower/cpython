@@ -55,7 +55,7 @@ _PyMethodOpt_InsHeapEffects(const _PyJitIns *ins)
     if (ins->op == _PyJIT_OP_own_Close) {
         return _PyJitClose_MayInvokeDealloc(ins) ? MJ_HEAP_ALL : MJ_HEAP_NONE;
     }
-    if (_PyJitOp_IsTplSlot(ins->op)) {
+    if (ins->op == _PyJIT_OP_own_DrainFence || _PyJitOp_IsTplSlot(ins->op)) {
         return MJ_HEAP_NONE;
     }
     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];

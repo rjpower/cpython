@@ -85,11 +85,16 @@ _PySet_Freeze(PyObject *set);
  *   MASK128: set or frozenset with table != smalltable and all elements
  *            1-char ASCII < 128; 128-bit bitmap stored in so->smalltable[0]
  */
-#define _Py_SET_ASCII_STATE_UNKNOWN   ((uint16_t)(0u << _Py_SET_ASCII_STATE_SHIFT))
-#define _Py_SET_ASCII_STATE_NONE      ((uint16_t)(1u << _Py_SET_ASCII_STATE_SHIFT))
-#define _Py_SET_ASCII_STATE_MASK64    ((uint16_t)(2u << _Py_SET_ASCII_STATE_SHIFT))
-#define _Py_SET_ASCII_STATE_MASK128   ((uint16_t)(3u << _Py_SET_ASCII_STATE_SHIFT))
-#define _Py_SET_ASCII_STATE_READY_BIT ((uint16_t)(2u << _Py_SET_ASCII_STATE_SHIFT))
+/* Bit positions match _Py_SET_ASCII_STATE_SHIFT (6) in Include/object.h;
+ * evaluated as enum constants so jit_pass_poison.h can poison raw
+ * _Py_SET_ASCII_STATE_SHIFT shifts in JIT code regardless of include order. */
+enum {
+    _Py_SET_ASCII_STATE_UNKNOWN   = (int)((uint16_t)(0u << 6)),
+    _Py_SET_ASCII_STATE_NONE      = (int)((uint16_t)(1u << 6)),
+    _Py_SET_ASCII_STATE_MASK64    = (int)((uint16_t)(2u << 6)),
+    _Py_SET_ASCII_STATE_MASK128   = (int)((uint16_t)(3u << 6)),
+    _Py_SET_ASCII_STATE_READY_BIT = (int)((uint16_t)(2u << 6)),
+};
 
 static_assert((_Py_SET_ASCII_STATE_UNKNOWN & _Py_SET_ASCII_STATE_READY_BIT) == 0 &&
               (_Py_SET_ASCII_STATE_NONE & _Py_SET_ASCII_STATE_READY_BIT) == 0 &&

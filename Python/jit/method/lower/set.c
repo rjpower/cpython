@@ -49,7 +49,7 @@ _PyMethodSpecial_EmitSetAsciiBitmapFastpath(MJMethod *m, uint32_t py_word,
     static_assert(sizeof(PyASCIIObject) == 32,
                   "Set ASCII fast path assumes 32B PyASCIIObject");
     _PyJitRef sflags = _PyMethodJit_BeLoadFieldCached(
-        be, so, _PyJIT_FIELD_Set_flags, _PyJIT_REP_I64, -1);
+        be, so, JIT_FIELD(Set_flags), _PyJIT_REP_I64, -1);
     _PyJitRef state = mj_emit_node(
                           be,
                           _PyJitB_arith_And(sflags, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)_Py_SET_ASCII_STATE_MASK)),
@@ -68,7 +68,7 @@ _PyMethodSpecial_EmitSetAsciiBitmapFastpath(MJMethod *m, uint32_t py_word,
 
     /* Any non-1-char or non-compact-ASCII str cannot match a MASK64/MASK128 set. */
     _PyJitRef klen = _PyMethodJit_BeLoadFieldCached(
-        be, ko, _PyJIT_FIELD_Unicode_length, _PyJIT_REP_I64, -1);
+        be, ko, JIT_FIELD(Unicode_length), _PyJIT_REP_I64, -1);
     _PyJitRef len1 = mj_emit_node(
                          be,
                          _PyJitB_arith_Eq(klen, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1)),
@@ -163,16 +163,16 @@ emit_set_add_linear_probe01(const MJInlineSite *site, uint16_t tpl_base,
     }
 
     _PyJitRef mask = _PyMethodJit_BeLoadFieldCached(
-        be, so, _PyJIT_FIELD_Set_mask, _PyJIT_REP_I64, -1);
+        be, so, JIT_FIELD(Set_mask), _PyJIT_REP_I64, -1);
     _PyJitRef table = _PyMethodJit_BeLoadFieldCached(
-        be, so, _PyJIT_FIELD_Set_table, _PyJIT_REP_PTR, -1);
+        be, so, JIT_FIELD(Set_table), _PyJIT_REP_PTR, -1);
     _PyJitRef hmix = _PyMethodJit_BeMixHash(be, hash);
     _PyJitRef idx = be_arith_i64(be, _PyJIT_OP_arith_And, hmix, mask);
     MJIntrinsicSinkCtx sctx = { .be = be, .fallback_bid = fallback_bid };
     _PyJitEmitSink sink = mj_make_intrinsic_sink(&sctx);
     _PyJitRef ep0 = _PyJitIntrinsic_EmitSetEntryPtr(&sink, table, idx);
     _PyJitRef ekey0 = _PyMethodJit_BeLoadFieldCached(
-        be, ep0, _PyJIT_FIELD_SetEntry_key, _PyJIT_REP_WORD, -1);
+        be, ep0, JIT_FIELD(SetEntry_key), _PyJIT_REP_WORD, -1);
 
     int16_t so_tpl = (int16_t)tpl_base;
     int16_t key_tpl = (int16_t)(tpl_base + 1u);
@@ -254,7 +254,7 @@ emit_set_add_linear_probe01(const MJInlineSite *site, uint16_t tpl_base,
     _PyJitRef p1_ep0 = mj_load_tpl(&p1, JIT_TPL_SLOT(ep_tpl), _PyJIT_REP_PTR);
     _PyJitRef p1_hash = mj_load_tpl(&p1, JIT_TPL_SLOT(hash_tpl), _PyJIT_REP_I64);
     _PyJitRef ehash0 = _PyMethodJit_BeLoadFieldCached(
-        &p1, p1_ep0, _PyJIT_FIELD_SetEntry_hash, _PyJIT_REP_I64, -1);
+        &p1, p1_ep0, JIT_FIELD(SetEntry_hash), _PyJIT_REP_I64, -1);
     if (be_guard_cmp(&p1, _PyJIT_OP_arith_Ne, ehash0,
                      _PyMethodJit_BeConst(&p1, _PyJIT_REP_I64, -1),
                      fallback_bid) < 0 ||
@@ -266,7 +266,7 @@ emit_set_add_linear_probe01(const MJInlineSite *site, uint16_t tpl_base,
                         _PyJitB_obj_AddressAt(p1_ep0, _PyMethodJit_BeConst(&p1, _PyJIT_REP_I64, (int64_t)sizeof(setentry))),
                         _PyJIT_REP_PTR);
     _PyJitRef ekey1 = _PyMethodJit_BeLoadFieldCached(
-        &p1, ep1, _PyJIT_FIELD_SetEntry_key, _PyJIT_REP_WORD, -1);
+        &p1, ep1, JIT_FIELD(SetEntry_key), _PyJIT_REP_WORD, -1);
     mj_store_tpl(&p1, JIT_TPL_SLOT(ep_tpl), ep1);
     mj_store_tpl(&p1, JIT_TPL_SLOT(ekey1_tpl), ekey1);
     _PyJitRef p1_key = mj_load_tpl(&p1, JIT_TPL_SLOT(key_tpl), _PyJIT_REP_WORD);
@@ -304,7 +304,7 @@ emit_inline_set_add_dispatch(const MJInlineSite *site, uint16_t *next_slot,
     }
     _PyJitRef so = mj_emit_node(be, _PyJitB_val_AsObject(set_v), _PyJIT_REP_PTR);
     _PyJitRef stp = _PyMethodJit_BeLoadFieldCached(
-        be, so, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        be, so, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, stp,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
                                           (int64_t)(uintptr_t)&PySet_Type),
@@ -350,7 +350,7 @@ emit_inline_set_add_dispatch(const MJInlineSite *site, uint16_t *next_slot,
     }
     _PyJitRef ko = mj_emit_node(be, _PyJitB_val_AsObject(key_v), _PyJIT_REP_PTR);
     _PyJitRef ktp = _PyMethodJit_BeLoadFieldCached(
-        be, ko, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        be, ko, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, ktp,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
                                           (int64_t)(uintptr_t)&PyUnicode_Type),
@@ -358,7 +358,7 @@ emit_inline_set_add_dispatch(const MJInlineSite *site, uint16_t *next_slot,
         return -1;
     }
     _PyJitRef shash = _PyMethodJit_BeLoadFieldCached(
-        be, ko, _PyJIT_FIELD_Unicode_hash, _PyJIT_REP_I64, -1);
+        be, ko, JIT_FIELD(Unicode_hash), _PyJIT_REP_I64, -1);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, shash,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_I64, -1),
                      fallback_bid) < 0) {
@@ -794,7 +794,7 @@ _PyMethodLower_TryInlineFrozensetContains(const MJInlineSite *site, uint16_t *ne
             }
             _PyJitRef obj = mj_emit_node(be, _PyJitB_val_AsObject(item), _PyJIT_REP_PTR);
             _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(be, obj,
-                                                          _PyJIT_FIELD_Object_type,
+                                                          JIT_FIELD(Object_type),
                                                           _PyJIT_REP_PTR, -1);
             _PyJitRef is_str = mj_emit_node(
                                    be,
@@ -804,7 +804,7 @@ _PyMethodLower_TryInlineFrozensetContains(const MJInlineSite *site, uint16_t *ne
                 return -1;
             }
             _PyJitRef len = _PyMethodJit_BeLoadFieldCached(
-                be, obj, _PyJIT_FIELD_Unicode_length, _PyJIT_REP_I64, -1);
+                be, obj, JIT_FIELD(Unicode_length), _PyJIT_REP_I64, -1);
             _PyJitRef len1 = mj_emit_node(
                                  be,
                                  _PyJitB_arith_Eq(len, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1)),

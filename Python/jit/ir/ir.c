@@ -1732,58 +1732,64 @@ _PyJitOp_FieldInitOp(uint16_t field)
 }
 
 _PyJitNode
-_PyJitB_FieldLoad(_PyJitRef obj, _PyJitRef index, uint16_t field, int64_t at)
+_PyJitB_FieldLoad(_PyJitRef obj, _PyJitRef index, _PyJitFieldId field, int64_t at)
 {
-    switch (_PyJit_Fields[field].domain) {
+    assert(field.v < _PyJIT_FIELD_COUNT);
+    uint16_t fid = field.v;
+    switch (_PyJit_Fields[fid].domain) {
         case _PyJIT_DOMAIN_FRAME_SLOT:
             if (index == _PyJIT_NO_REF && at < 0) {
                 return _PyJitB_frame_SlotAddr(obj);
             }
             return _PyJitB_frame_LoadSlot(obj, index, at);
         case _PyJIT_DOMAIN_FRAME_HDR:
-            return _PyJitB_frame_LoadHdr(obj, index, field, at);
+            return _PyJitB_frame_LoadHdr(obj, index, fid, at);
         case _PyJIT_DOMAIN_THREAD:
-            return _PyJitB_thread_Load(obj, index, field, at);
+            return _PyJitB_thread_Load(obj, index, fid, at);
         case _PyJIT_DOMAIN_CACHE:
-            return _PyJitB_cache_Load(obj, index, field, at);
+            return _PyJitB_cache_Load(obj, index, fid, at);
         default:
-            return _PyJitB_obj_LoadField(obj, index, field, at);
+            return _PyJitB_obj_LoadField(obj, index, fid, at);
     }
 }
 
 _PyJitNode
 _PyJitB_FieldStore(_PyJitRef obj, _PyJitRef index, _PyJitRef value,
-                   uint16_t field, int64_t at)
+                   _PyJitFieldId field, int64_t at)
 {
-    switch (_PyJit_Fields[field].domain) {
+    assert(field.v < _PyJIT_FIELD_COUNT);
+    uint16_t fid = field.v;
+    switch (_PyJit_Fields[fid].domain) {
         case _PyJIT_DOMAIN_FRAME_SLOT:
             return _PyJitB_frame_WriteSlot(obj, index, value, at);
         case _PyJIT_DOMAIN_FRAME_HDR:
-            return _PyJitB_frame_WriteHdr(obj, index, value, field, at);
+            return _PyJitB_frame_WriteHdr(obj, index, value, fid, at);
         case _PyJIT_DOMAIN_THREAD:
-            return _PyJitB_thread_Write(obj, index, value, field, at);
+            return _PyJitB_thread_Write(obj, index, value, fid, at);
         case _PyJIT_DOMAIN_CACHE:
-            return _PyJitB_cache_Store(obj, index, value, field, at);
+            return _PyJitB_cache_Store(obj, index, value, fid, at);
         default:
-            return _PyJitB_obj_StoreField(obj, index, value, field, at);
+            return _PyJitB_obj_StoreField(obj, index, value, fid, at);
     }
 }
 
 _PyJitNode
 _PyJitB_FieldInit(_PyJitRef obj, _PyJitRef index, _PyJitRef value,
-                  uint16_t field, int64_t at)
+                  _PyJitFieldId field, int64_t at)
 {
-    switch (_PyJit_Fields[field].domain) {
+    assert(field.v < _PyJIT_FIELD_COUNT);
+    uint16_t fid = field.v;
+    switch (_PyJit_Fields[fid].domain) {
         case _PyJIT_DOMAIN_FRAME_SLOT:
             return _PyJitB_frame_WriteSlot(obj, index, value, at);
         case _PyJIT_DOMAIN_FRAME_HDR:
-            return _PyJitB_frame_InitHdr(obj, index, value, field, at);
+            return _PyJitB_frame_InitHdr(obj, index, value, fid, at);
         case _PyJIT_DOMAIN_THREAD:
-            return _PyJitB_thread_Write(obj, index, value, field, at);
+            return _PyJitB_thread_Write(obj, index, value, fid, at);
         case _PyJIT_DOMAIN_CACHE:
-            return _PyJitB_cache_Store(obj, index, value, field, at);
+            return _PyJitB_cache_Store(obj, index, value, fid, at);
         default:
-            return _PyJitB_obj_InitField(obj, index, value, field, at);
+            return _PyJitB_obj_InitField(obj, index, value, fid, at);
     }
 }
 

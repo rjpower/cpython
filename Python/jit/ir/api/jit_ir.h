@@ -28,6 +28,8 @@ extern "C" {
 #include "pycore_structs.h"         // _PyIRWord
 #include "pycore_feedback.h"        // _PyFbCall
 #include "generated_jit_ops.h"      // _PyJitOpId, _PyJitFieldId
+static_assert(sizeof(_PyJitFieldId) == sizeof(uint16_t),
+              "_PyJitFieldId must stay a zero-overhead uint16_t newtype");
 #include "jit_zone.h"               // _PyJitZone
 #include "jit_loc.h"                // JitLocTable, JitLocId
 
@@ -618,6 +620,10 @@ typedef uint16_t _PyJitRef;
 #define _PyJIT_CLOSE_TYPE_MASK    0x3
 #define _PyJIT_CLOSE_TYPE_TUPLE   1
 #define _PyJIT_CLOSE_TYPE_UNICODE 2
+
+/* Immediate flags for own.DrainFence. */
+#define _PyJIT_DRAIN_FENCE_FINALIZERS 0
+#define _PyJIT_DRAIN_FENCE_SWITCH     1  /* also exit on _PY_EVAL_LOOP_SWITCH_BIT */
 
 /* Canonical own.Close mode covering every valid combination of drain and
  * dealloc-safety flags. Makes the invalid state (SAFE_DEALLOC without
@@ -1246,7 +1252,8 @@ _PyJitOp_HasImm(uint16_t op)
 {
     uint8_t k = _PyJit_Ops[op].imm_kind;
     return k != _PyJIT_OP_IMM_NONE && k != _PyJIT_OP_IMM_CLOSE_FLAGS &&
-           k != _PyJIT_OP_IMM_PHI_FLAGS && k != _PyJIT_OP_IMM_FLUSH_WINDOW;
+           k != _PyJIT_OP_IMM_PHI_FLAGS && k != _PyJIT_OP_IMM_FLUSH_WINDOW &&
+           k != _PyJIT_OP_IMM_DRAIN_FLAGS;
 }
 
 static inline int
@@ -1775,15 +1782,32 @@ extern const _PyJitNumericBinop *_PyJit_NumericBinopInfo(int nb_op);
 /* The views and builders of the ops (generated from the op table) */
 #include "generated_jit_views.h"
 
-/* Domain-routed field builders: dispatch to the canonical opcode for `field`. */
+/* Domain-routed field builders: dispatch to the canonical opcode for `field`.
+ * Taking strongly typed _PyJitFieldId prevents raw int / offsetof() bypasses. */
 PyAPI_FUNC(_PyJitNode) _PyJitB_FieldLoad(_PyJitRef obj, _PyJitRef index,
-                                         uint16_t field, int64_t at);
+                                         _PyJitFieldId field, int64_t at);
 PyAPI_FUNC(_PyJitNode) _PyJitB_FieldStore(_PyJitRef obj, _PyJitRef index,
-                                          _PyJitRef value, uint16_t field,
+                                          _PyJitRef value, _PyJitFieldId field,
                                           int64_t at);
 PyAPI_FUNC(_PyJitNode) _PyJitB_FieldInit(_PyJitRef obj, _PyJitRef index,
-                                         _PyJitRef value, uint16_t field,
+                                         _PyJitRef value, _PyJitFieldId field,
                                          int64_t at);
+
+/* Full-capacity SSA operand buffer guaranteed to hold any op's operands
+ * (up to _PyJIT_MAX_ARGS + 2, including dynamic field index / out slot). */
+typedef struct {
+    _PyJitRef v[_PyJIT_MAX_ARGS + 2];
+} JitArgBuf;
+
+static inline void
+_PyJitSpan_CopyArgs(JitInsSpan sp, const _PyJitIns *ins, JitArgBuf *out)
+{
+    assert(ins->nargs <= _PyJIT_MAX_ARGS + 2);
+    const _PyJitRef *src = _PyJitSpan_Operands(sp, ins);
+    for (int i = 0; i < ins->nargs; i++) {
+        out->v[i] = src[i];
+    }
+}
 
 /* Set the backedge value of phi k, which is known when the loop is done */
 PyAPI_FUNC(void) _PyJitIR_SetPhiBack(_PyJitIR *ir, uint32_t k, _PyJitRef back);

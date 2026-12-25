@@ -32,6 +32,7 @@ const _PyJitTargetRow _PyJitTarget_Rows[_PyJIT_OP_COUNT] = {
     [_PyJIT_OP_obj_AddressAt] = {.clobbers = {}, .lower = lower_memory},
     [_PyJIT_OP_own_Dup] = {.clobbers = {}, .lower = lower_count},
     [_PyJIT_OP_own_Close] = {.clobbers = {}, .lower = lower_count},
+    [_PyJIT_OP_own_DrainFence] = {.clobbers = {}, .lower = lower_trace},
     [_PyJIT_OP_arith_Add] = {.clobbers = {}, .lower = lower_alu},
     [_PyJIT_OP_arith_Sub] = {.clobbers = {}, .lower = lower_alu},
     [_PyJIT_OP_arith_Mul] = {.clobbers = {}, .lower = lower_alu},

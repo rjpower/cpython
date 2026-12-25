@@ -34,6 +34,7 @@ typedef enum {
     _PyJIT_OP_obj_AddressAt,
     _PyJIT_OP_own_Dup,
     _PyJIT_OP_own_Close,
+    _PyJIT_OP_own_DrainFence,
     _PyJIT_OP_frame_Allocate,
     _PyJIT_OP_arith_Add,
     _PyJIT_OP_arith_Sub,
@@ -475,7 +476,7 @@ typedef enum {
     _PyJIT_OP_COUNT
 } _PyJitOpId;
 
-typedef enum {
+enum _PyJitFieldEnum {
     _PyJIT_FIELD_Object_type,
     _PyJIT_FIELD_Object_refcnt_full,
     _PyJIT_FIELD_Object_ob_flags,
@@ -716,7 +717,29 @@ typedef enum {
     _PyJIT_FIELD_GlobalRecipe_builtins_version,
     _PyJIT_FIELD_GlobalRecipe_index,
     _PyJIT_FIELD_COUNT
+};
+
+/* Strongly typed declared-field handle (Tier B, zero-overhead uint16_t
+ * newtype). Passing a raw int or offsetof(...) where _PyJitFieldId is
+ * expected is a C11 compile error; construct via JIT_FIELD(Name) or
+ * jit_field_id(). */
+typedef struct {
+    uint16_t v;
 } _PyJitFieldId;
+
+static inline _PyJitFieldId
+jit_field_id(enum _PyJitFieldEnum f)
+{
+    return (_PyJitFieldId){ .v = (uint16_t)f };
+}
+
+static inline _PyJitFieldId
+jit_field_from_raw(uint16_t raw)
+{
+    return (_PyJitFieldId){ .v = raw };
+}
+
+#define JIT_FIELD(name) ((_PyJitFieldId){ .v = (uint16_t)_PyJIT_FIELD_##name })
 
 /* Semantic immediate kinds (Tools/cases_generator/rop_jit_ops.py) */
 typedef enum {
@@ -732,7 +755,8 @@ typedef enum {
     _PyJIT_OP_IMM_STACK_SLOT_SIZE = 9,
     _PyJIT_OP_IMM_FRAME_SKIP = 10,
     _PyJIT_OP_IMM_KERNEL_INDEX = 11,
-    _PyJIT_OP_IMM_COUNT = 12,
+    _PyJIT_OP_IMM_DRAIN_FLAGS = 12,
+    _PyJIT_OP_IMM_COUNT = 13,
 } _PyJitOpImmKind;
 
 /* Canonical op namespaces (Tools/cases_generator/rop_jit_ops.py) */

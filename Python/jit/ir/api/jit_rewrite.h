@@ -126,6 +126,22 @@ PyAPI_FUNC(void) _PyJitRw_SetCloseMode(JitRewriter *rw, uint32_t k,
                                        JitCloseMode mode);
 PyAPI_FUNC(void) _PyJitRw_SetCloseTypeHint(JitRewriter *rw, uint32_t k,
                                            uint8_t type_hint);
+
+/* Close-group descriptor: retags potentially-deallocating own.Close
+ * instructions in [first, end) to `mode` and, for JIT_CLOSE_NODRAIN with a
+ * valid fence snapshot/guard, appends a single own.DrainFence. */
+typedef struct {
+    uint32_t first;        /* first instruction index in [first, end) */
+    uint32_t end;          /* exclusive end index in [first, end) */
+    JitCloseMode mode;     /* NODRAIN: defer closes + emit one own.DrainFence */
+    uint32_t origin_word;  /* bytecode word owning the closes */
+    uint32_t resume_word;  /* where interpretation resumes after a drain */
+    uint8_t check_switch;  /* non-zero: fence also checks _PY_EVAL_LOOP_SWITCH_BIT */
+} JitCloseGroup;
+
+PyAPI_FUNC(int) _PyJitRw_EmitCloseGroup(JitRewriter *rw,
+                                        const JitCloseGroup *group,
+                                        uint16_t fence_snap);
 PyAPI_FUNC(void) _PyJitRw_ShareSnap(JitRewriter *rw, uint32_t k, uint16_t snap);
 PyAPI_FUNC(uint16_t) _PyJitRw_EditSnap(JitRewriter *rw, uint16_t base_snap,
                                        const JitReleaseEdit *edit);

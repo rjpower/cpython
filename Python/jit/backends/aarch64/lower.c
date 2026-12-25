@@ -2367,6 +2367,30 @@ lower_trace_poll_guard(_PyJitCodegen *c, const _PyJitIns *ins)
 }
 
 static void
+lower_own_drain_fence(_PyJitCodegen *c, const _PyJitIns *ins)
+{
+    int e = _PyJitCodegen_NewExit(c, ins->snap);
+    if (c->a.failed) {
+        return;
+    }
+    _PyJitTarget_StressCheck(c, e);
+    int ts = _PyJitCodegen_PinnedThread(c);
+    if (ts < 0) {
+        ts = A64_SCRATCH1;
+        a64_load(&c->a, A64_SCRATCH1, A64_SP,
+                 _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8, 0);
+    }
+    uint64_t mask = (uint64_t)_PY_FINALIZERS_PENDING_BIT;
+    if ((ins->imm & _PyJIT_DRAIN_FENCE_SWITCH) != 0) {
+        mask |= (uint64_t)_PY_EVAL_LOOP_SWITCH_BIT;
+    }
+    a64_load(&c->a, A64_SCRATCH0, ts,
+             (int32_t)offsetof(PyThreadState, eval_breaker), 8, 0);
+    a64_tst_imm(&c->a, A64_SCRATCH0, mask);
+    a64_b_cond(&c->a, A64_CC_NE, jit_label_from_raw(c->exits[e].label));
+}
+
+static void
 lower_trace_cstack_ok(_PyJitCodegen *c, _PyJitRef k)
 {
     int ts = _PyJitCodegen_PinnedThread(c);
@@ -2403,6 +2427,10 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     }
     if (op == _PyJIT_OP_trace_PollGuard) {
         lower_trace_poll_guard(c, ins);
+        return;
+    }
+    if (op == _PyJIT_OP_own_DrainFence) {
+        lower_own_drain_fence(c, ins);
         return;
     }
     if (op == _PyJIT_OP_tpl_Store) {

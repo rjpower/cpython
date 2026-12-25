@@ -37,6 +37,7 @@ const _PyJitMachineRow _PyJit_Machine[_PyJIT_OP_COUNT] = {
     [_PyJIT_OP_obj_AddressAt] = {_PyTRACE_IN_REG, 1, 0},
     [_PyJIT_OP_own_Dup] = {_PyTRACE_IN_REG, 0, CALLS_Py_REF_DEBUG},
     [_PyJIT_OP_own_Close] = {_PyTRACE_IN_REG, 0, CALLS_Py_REF_DEBUG},
+    [_PyJIT_OP_own_DrainFence] = {_PyTRACE_IN_NONE, 0, 0},
     [_PyJIT_OP_arith_Add] = {_PyTRACE_IN_REG, 1, 0},
     [_PyJIT_OP_arith_Sub] = {_PyTRACE_IN_REG, 1, 0},
     [_PyJIT_OP_arith_Mul] = {_PyTRACE_IN_REG, 1, 0},

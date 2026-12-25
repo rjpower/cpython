@@ -122,6 +122,10 @@ mj_frame_mark_retired(MJBlockEmit *be)
 static inline int16_t
 alloc_tpl_slot(WordCtx *wc)
 {
+    if (wc->next_slot >= MJ_EBB_MAX_TPL) {
+        wc->m->failed = 1;
+        return 0;
+    }
     int16_t s = (int16_t)wc->next_slot++;
     if (wc->next_slot > wc->m->max_tpl_slots) {
         wc->m->max_tpl_slots = wc->next_slot;

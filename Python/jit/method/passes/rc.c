@@ -426,9 +426,9 @@ mj_apply_guard_fixups(MJMethod *m, uint32_t bi, const MJGuardFixupList *fl)
             const MJGuardFixup *fx = &gfix[fi];
             if (fx->kind == MJ_FIXUP_INPLACE_TPL_DUP) {
                 _PyJitRef v = _PyMethodJit_BeLoadTpl(
-                    &fbe, (uint16_t)fx->temp_slot, _PyJIT_REP_WORD);
+                    &fbe, jit_tpl_slot((uint16_t)fx->temp_slot), _PyJIT_REP_WORD);
                 _PyJitRef d = _PyMethodJit_BeDup(&fbe, v);
-                _PyMethodJit_BeStoreTpl(&fbe, (uint16_t)fx->temp_slot, d);
+                _PyMethodJit_BeStoreTpl(&fbe, jit_tpl_slot((uint16_t)fx->temp_slot), d);
                 continue;
             }
             _PyJitRef v;
@@ -2368,13 +2368,10 @@ mj_reg_commit(MJDomRegCtx *rc, uint32_t dup_k, uint32_t st_k, _PyJitRef src_ref,
                     }
                     _PyJitIns repl = sp.ins[lk];
                     repl.imm = (int64_t)rc->rslot;
-                    _PyJitRef lk_args[_PyJIT_MAX_ARGS];
-                    const _PyJitRef *orig_a = _PyJitSpan_Operands(sp, &sp.ins[lk]);
-                    for (uint8_t ai = 0; ai < repl.nargs; ai++) {
-                        lk_args[ai] = orig_a[ai];
-                    }
+                    JitArgBuf lk_args;
+                    _PyJitSpan_CopyArgs(sp, &sp.ins[lk], &lk_args);
                     _PyJitRw_ReplaceIns(rw, (uint32_t)lk, &repl,
-                                        repl.nargs ? lk_args : NULL);
+                                        repl.nargs ? lk_args.v : NULL);
                 }
             }
         }

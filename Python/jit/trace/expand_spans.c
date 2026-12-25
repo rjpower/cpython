@@ -171,7 +171,7 @@ _PyTraceExpand_TakeRange(compiler *c, const _PyJitTplOp *op)
             }
             else {
                 pending_remove(c, r);
-                emit_node(c, _PyJitB_FieldInit(o, _PyJIT_NO_REF, r, op->aux, d + i),
+                emit_node(c, _PyJitB_FieldInit(o, _PyJIT_NO_REF, r, jit_field_from_raw((uint16_t)(op->aux)), d + i),
                           _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
             }
             if (failed(c)) {
@@ -189,7 +189,7 @@ _PyTraceExpand_TakeRange(compiler *c, const _PyJitTplOp *op)
         if (r == _PyJIT_NO_REF) {
             return -1;
         }
-        emit_node(c, _PyJitB_FieldInit(o, _PyJIT_NO_REF, r, op->aux, d + i),
+        emit_node(c, _PyJitB_FieldInit(o, _PyJIT_NO_REF, r, jit_field_from_raw((uint16_t)(op->aux)), d + i),
                   _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         if (_PyJit_Fields[op->aux].owned) {
             pending_remove(c, r);

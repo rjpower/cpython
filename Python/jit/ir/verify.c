@@ -431,7 +431,9 @@ verify_frames(flush_state *fs, const _PyJitIR *ir, const _PyJitSnap *s, uint32_t
             const _PyJitIns *ins = &ir->ins[at];
             const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
             if (ins->op == _PyJIT_OP_trace_Flush ||
-                (_PyJitOp_MayTouchFrame(info) && ins->op != _PyJIT_OP_own_Close)) {
+                (_PyJitOp_MayTouchFrame(info) &&
+                 ins->op != _PyJIT_OP_own_Close &&
+                 ins->op != _PyJIT_OP_own_DrainFence)) {
                 return fail(msg, size, "%%%u: %s escapes with a virtual frame", at,
                             info->name);
             }
@@ -1098,6 +1100,12 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
         {
             return -1;
         }
+        if (ins->op == _PyJIT_OP_own_DrainFence &&
+            (ins->imm & ~(int64_t)_PyJIT_DRAIN_FENCE_SWITCH) != 0)
+        {
+            return fail(msg, size, "%%%u: own.DrainFence has invalid flags %lld",
+                        k, (long long)ins->imm);
+        }
         /* Rule P1 (linear-IR Present-before-use ordering): a val.Present guard
          * at k cannot retroactively validate an earlier unguarded val.IsObject
          * / val.AsObject / val.IsUncounted on the same SSA ref.  Scoped to
@@ -1350,6 +1358,7 @@ verify_linear(const _PyJitIR *ir, flush_state *fs, char *msg, size_t size)
             }
         }
         int clears_drain = ins->op == _PyJIT_OP_frame_DrainFinalizers ||
+                           ins->op == _PyJIT_OP_own_DrainFence ||
                            (fs->drain_pending &&
                             guard_proves_finalizers_empty(ir, ins, k, fs->drain_set_at));
         if (fs->drain_pending && !clears_drain && !ins_is_nodrain_close(ins)) {

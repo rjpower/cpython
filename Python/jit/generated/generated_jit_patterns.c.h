@@ -5024,13 +5024,13 @@ _PyJitPattern_le_doubles_self_not_nan(const _PyJitIR *ir, const _PyJitIns *proto
 
 /* 1-bit fast-reject table: bit `op` is set iff op has a pattern rule. */
 const uint64_t _PyJit_OpHasPatternRule[(_PyJIT_OP_COUNT + 63) / 64] = {
-    0x000000fffc000000ULL,
-    0x000000000000000cULL,
+    0x000001fff8000000ULL,
+    0x0000000000000018ULL,
     0x0000000000000000ULL,
     0x0000000000000000ULL,
-    0x00001f7c20180000ULL,
-    0x0010f46df0000000ULL,
-    0x0380001000000000ULL,
+    0x00003ef840300000ULL,
+    0x0021e8dbe0000000ULL,
+    0x0700002000000000ULL,
     0x0000000000000000ULL,
 };
 

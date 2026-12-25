@@ -57,6 +57,7 @@ lower aarch64 obj.ListPlaceItem family memory;
 lower aarch64 obj.AsciiCharAt family memory;
 lower aarch64 own.Dup family count;
 lower aarch64 own.Close family count;
+lower aarch64 own.DrainFence family trace;
 
 // Integer arithmetic (zero fixed-register clobbers on AArch64)
 lower aarch64 arith.Add family alu;

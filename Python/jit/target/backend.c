@@ -1406,6 +1406,7 @@ compute_side_writes(const _PyJitIR *ir, _PyCompiledTrace *t)
             }
         }
         if (op != _PyJIT_OP_trace_PollGuard &&
+            op != _PyJIT_OP_own_DrainFence &&
             ((info->effects & _PyJIT_EFFECT_runs_python) ||
              _PyJitOp_MayRunPython(info))) {
             for (int w = 0; w < _PyJIT_FIELD_WORDS; w++) {
@@ -1502,7 +1503,8 @@ collect_reentry_peel_deps(const _PyJitIR *ir, uint32_t loop,
         }
         else if ((info->effects & (_PyJIT_EFFECT_writes | _PyJIT_EFFECT_allocates |
                                   _PyJIT_EFFECT_raises | _PyJIT_EFFECT_releases)) != 0 ||
-                 op == _PyJIT_OP_trace_Flush || op == _PyJIT_OP_trace_PollGuard) {
+                 op == _PyJIT_OP_trace_Flush || op == _PyJIT_OP_trace_PollGuard ||
+                 op == _PyJIT_OP_own_DrainFence) {
             is_var = 1;
         }
         if (!is_var) {
@@ -1694,6 +1696,7 @@ build_reentry_plan(_PyJitCodegen *c, uint32_t anchor, reentry_plan *plan)
             op == _PyJIT_OP_own_Dup || op == _PyJIT_OP_own_Close ||
             op == _PyJIT_OP_trace_Flush || op == _PyJIT_OP_core_Slot ||
             op == _PyJIT_OP_core_Guard || op == _PyJIT_OP_trace_PollGuard ||
+            op == _PyJIT_OP_own_DrainFence ||
             op == _PyJIT_OP_trace_Exit || op == _PyJIT_OP_trace_Link) {
             return;
         }

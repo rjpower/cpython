@@ -186,7 +186,7 @@ _PyTraceVFrame_Derived(int op, int arg)
 static _PyJitRef
 load(compiler *c, _PyJitRef obj, int field, uint8_t rep)
 {
-    return emit_node(c, _PyJitB_FieldLoad(obj, _PyJIT_NO_REF, field, -1), rep,
+    return emit_node(c, _PyJitB_FieldLoad(obj, _PyJIT_NO_REF, jit_field_from_raw((uint16_t)(field)), -1), rep,
                      _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
 }
 

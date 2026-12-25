@@ -686,7 +686,7 @@ switch_emit_tree(MJMethod *m, const MJSwitchCase *cases, int lo, int hi,
 
     MJBlockEmit be;
     _PyMethodJit_BeInit(&be, m, bid.v, 0, MJ_FRAME_LIVE, NULL);
-    _PyJitRef xi = _PyMethodJit_BeLoadTpl(&be, xi_tpl, _PyJIT_REP_SIZE);
+    _PyJitRef xi = _PyMethodJit_BeLoadTpl(&be, jit_tpl_slot((uint16_t)(xi_tpl)), _PyJIT_REP_SIZE);
     _PyJitRef cv = _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, cmp_val);
     _PyJitRef cargs[2] = {xi, cv};
     _PyJitRef cond = _PyMethodJit_BeEmitOp(&be, cmp_op, _PyJIT_REP_BOOL, 0, 0,
@@ -710,7 +710,7 @@ switch_emit_dict_guards(MJBlockEmit *be, int need_globals, int need_builtins,
         }
         _PyJitRef gdict;
         if (globals_tpl >= 0) {
-            gdict = _PyMethodJit_BeLoadTpl(be, (uint16_t)globals_tpl, _PyJIT_REP_PTR);
+            gdict = _PyMethodJit_BeLoadTpl(be, jit_tpl_slot((uint16_t)globals_tpl), _PyJIT_REP_PTR);
         }
         else {
             funcobj = _PyMethodJit_BeEmitOp(
@@ -750,7 +750,7 @@ switch_emit_dict_guards(MJBlockEmit *be, int need_globals, int need_builtins,
         }
         _PyJitRef bdict;
         if (builtins_tpl >= 0) {
-            bdict = _PyMethodJit_BeLoadTpl(be, (uint16_t)builtins_tpl, _PyJIT_REP_PTR);
+            bdict = _PyMethodJit_BeLoadTpl(be, jit_tpl_slot((uint16_t)builtins_tpl), _PyJIT_REP_PTR);
         }
         else {
             if (funcobj == _PyJIT_NO_REF) {
@@ -960,7 +960,7 @@ switch_transform_chain(MJMethod *m, const MJSwitchStep *steps, int nsteps,
     }
     _PyJitRef xi = _PyMethodJit_BeEmitUnary(
         &be, _PyJIT_OP_val_IntIndex, _PyJIT_REP_SIZE, x);
-    _PyMethodJit_BeStoreTpl(&be, xi_tpl, xi);
+    _PyMethodJit_BeStoreTpl(&be, jit_tpl_slot((uint16_t)(xi_tpl)), xi);
 
     _PyJitRef cond;
     if (is_dense) {

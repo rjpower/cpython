@@ -48,7 +48,7 @@ mj_retire_leaf_result(MJBlockEmit *be, const int *consumed, int ncons,
     for (int i = 0; i < ncons; i++) {
         _PyMethodJit_BeClose(be, old_cons[i]);
     }
-    _PyJitRef rv = _PyMethodJit_BeLoadTpl(be, result_tpl, _PyJIT_REP_WORD);
+    _PyJitRef rv = _PyMethodJit_BeLoadTpl(be, jit_tpl_slot((uint16_t)(result_tpl)), _PyJIT_REP_WORD);
     _PyJitRef old_dst = (!dst_is_temp && !dst_in_cons)
         ? _PyMethodJit_BeLoadHome(be, dst_slot)
         : _PyJIT_NO_REF;
@@ -73,10 +73,10 @@ mj_retire_zip2_first(MJBlockEmit *be, int it_slot, int cur_slot)
                                             _PyJIT_REP_PTR, pv);
     _PyJitRef s0 = _PyMethodJit_BeDup(be, _PyMethodJit_BeLoadFieldIndexed(
         be, po, _PyMethodJit_BeConst(be, _PyJIT_REP_SIZE, 0),
-        _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD));
+        JIT_FIELD(Tuple_items), _PyJIT_REP_WORD));
     _PyJitRef s1 = _PyMethodJit_BeDup(be, _PyMethodJit_BeLoadFieldIndexed(
         be, po, _PyMethodJit_BeConst(be, _PyJIT_REP_SIZE, 1),
-        _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD));
+        JIT_FIELD(Tuple_items), _PyJIT_REP_WORD));
     _PyMethodJit_BeStoreHome(be, it_slot, zero);
     _PyMethodJit_BeStoreHome(be, cur_slot, zero);
     _PyMethodJit_BeClose(be, pv);
@@ -98,17 +98,17 @@ mj_retire_zip2_second(MJBlockEmit *be, int it_slot, int cur_slot,
                                             _PyJIT_REP_PTR, pv);
     _PyJitRef s0 = _PyMethodJit_BeDup(be, _PyMethodJit_BeLoadFieldIndexed(
         be, po, _PyMethodJit_BeConst(be, _PyJIT_REP_SIZE, 0),
-        _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD));
+        JIT_FIELD(Tuple_items), _PyJIT_REP_WORD));
     _PyJitRef s1 = _PyMethodJit_BeDup(be, _PyMethodJit_BeLoadFieldIndexed(
         be, po, _PyMethodJit_BeConst(be, _PyJIT_REP_SIZE, 1),
-        _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD));
+        JIT_FIELD(Tuple_items), _PyJIT_REP_WORD));
     _PyMethodJit_BeStoreHome(be, it_slot, zero);
     _PyMethodJit_BeStoreHome(be, cur_slot, zero);
     _PyMethodJit_BeClose(be, pv);
     _PyMethodJit_BeClose(be, s1);
     _PyMethodJit_BeClose(be, s0);
     _PyMethodJit_BeClose(
-        be, _PyMethodJit_BeLoadTpl(be, e0_tpl, _PyJIT_REP_WORD));
+        be, _PyMethodJit_BeLoadTpl(be, jit_tpl_slot((uint16_t)(e0_tpl)), _PyJIT_REP_WORD));
     return be->m->failed ? -1 : 0;
 }
 

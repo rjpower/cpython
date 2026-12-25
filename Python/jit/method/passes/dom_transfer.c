@@ -372,11 +372,12 @@ mj_dom_step_effects(MJDomBlockState *st, uint32_t k, const _PyJitIns *ins,
         st->always_int &= ~cmask;
         st->always_flt &= ~cmask;
     }
-    if (_PyJitOp_MayRunPython(info) ||
-        (info->effects & (_PyJIT_EFFECT_releases |
-                          _PyJIT_EFFECT_runs_python |
-                          _PyJIT_EFFECT_polls |
-                          _PyJIT_EFFECT_switches_frame)) != 0)
+    if (ins->op != _PyJIT_OP_own_DrainFence &&
+        (_PyJitOp_MayRunPython(info) ||
+         (info->effects & (_PyJIT_EFFECT_releases |
+                           _PyJIT_EFFECT_runs_python |
+                           _PyJIT_EFFECT_polls |
+                           _PyJIT_EFFECT_switches_frame)) != 0))
     {
         mj_dom_clear_dup_live(st, k);
     }
@@ -1396,9 +1397,9 @@ _PyMethodOpt_DomEmitFactGuards(MJBlockEmit *be, const MJDomFacts *f, int32_t bai
 
     if (f->globals_checked && m->compile_globals != NULL) {
         _PyJitRef fn = _PyMethodJit_BeLoadFieldCached(
-            be, frame, _PyJIT_FIELD_Frame_funcobj, _PyJIT_REP_PTR, -1);
+            be, frame, JIT_FIELD(Frame_funcobj), _PyJIT_REP_PTR, -1);
         _PyJitRef g = _PyMethodJit_BeLoadFieldCached(
-            be, fn, _PyJIT_FIELD_Function_globals, _PyJIT_REP_PTR, -1);
+            be, fn, JIT_FIELD(Function_globals), _PyJIT_REP_PTR, -1);
         _PyJitRef want = _PyMethodJit_BeConst(
             be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)m->compile_globals);
         _PyJitRef ok = _PyMethodJit_BeEmitBinop(
@@ -1409,9 +1410,9 @@ _PyMethodOpt_DomEmitFactGuards(MJBlockEmit *be, const MJDomFacts *f, int32_t bai
     }
     if (f->builtins_checked && m->compile_builtins != NULL) {
         _PyJitRef fn = _PyMethodJit_BeLoadFieldCached(
-            be, frame, _PyJIT_FIELD_Frame_funcobj, _PyJIT_REP_PTR, -1);
+            be, frame, JIT_FIELD(Frame_funcobj), _PyJIT_REP_PTR, -1);
         _PyJitRef b = _PyMethodJit_BeLoadFieldCached(
-            be, fn, _PyJIT_FIELD_Function_builtins, _PyJIT_REP_PTR, -1);
+            be, fn, JIT_FIELD(Function_builtins), _PyJIT_REP_PTR, -1);
         _PyJitRef want = _PyMethodJit_BeConst(
             be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)m->compile_builtins);
         _PyJitRef ok = _PyMethodJit_BeEmitBinop(
@@ -1493,7 +1494,7 @@ _PyMethodOpt_DomEmitFactGuards(MJBlockEmit *be, const MJDomFacts *f, int32_t bai
                 _PyJitRef obj = _PyMethodJit_BeEmitUnary(
                     be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, v);
                 _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
-                    be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+                    be, obj, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
                 if (so->exact_tp != NULL) {
                     _PyJitRef want = _PyMethodJit_BeConst(
                         be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)so->exact_tp);
@@ -1505,7 +1506,7 @@ _PyMethodOpt_DomEmitFactGuards(MJBlockEmit *be, const MJDomFacts *f, int32_t bai
                 }
                 if (so->type_ver != 0) {
                     _PyJitRef tv = _PyMethodJit_BeLoadFieldCached(
-                        be, tp, _PyJIT_FIELD_Type_version, _PyJIT_REP_I64, -1);
+                        be, tp, JIT_FIELD(Type_version), _PyJIT_REP_I64, -1);
                     _PyJitRef want = _PyMethodJit_BeConst(
                         be, _PyJIT_REP_I64, (int64_t)so->type_ver);
                     _PyJitRef ok = _PyMethodJit_BeEmitBinop(
@@ -1516,11 +1517,11 @@ _PyMethodOpt_DomEmitFactGuards(MJBlockEmit *be, const MJDomFacts *f, int32_t bai
                 }
                 if (so->shape != 0) {
                     _PyJitRef bsize = _PyMethodJit_BeLoadFieldCached(
-                        be, tp, _PyJIT_FIELD_Type_basicsize, _PyJIT_REP_SIZE, -1);
+                        be, tp, JIT_FIELD(Type_basicsize), _PyJIT_REP_SIZE, -1);
                     _PyJitRef iv = _PyMethodJit_BeEmitBinop(
                         be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, obj, bsize);
                     _PyJitRef sh = _PyMethodJit_BeLoadFieldCached(
-                        be, iv, _PyJIT_FIELD_InlineValues_shape, _PyJIT_REP_I64, -1);
+                        be, iv, JIT_FIELD(InlineValues_shape), _PyJIT_REP_I64, -1);
                     _PyJitRef want = _PyMethodJit_BeConst(
                         be, _PyJIT_REP_I64, (int64_t)so->shape);
                     _PyJitRef ok = _PyMethodJit_BeEmitBinop(

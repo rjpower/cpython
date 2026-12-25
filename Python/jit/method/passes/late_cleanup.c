@@ -8,6 +8,7 @@
  */
 
 #include "Python.h"
+#include "pycore_ceval.h"           // _PY_FINALIZERS_PENDING_BIT, _PY_EVAL_LOOP_SWITCH_BIT
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_value.h"
 
@@ -129,6 +130,9 @@ mj_late_invalidate_fields(MJLateField *fields, uint32_t *nfields,
         *nfields = out;
         return;
     }
+    if (op == _PyJIT_OP_own_DrainFence) {
+        return;
+    }
     const _PyJitOpInfo *info = &_PyJit_Ops[op];
     if (info->pure) {
         return;
@@ -183,6 +187,18 @@ mj_late_match_eb_guard(const MJMethod *m, JitBlockId bid, const _PyJitIR *ir,
                        uint64_t *out_mask, int32_t *out_tgt)
 {
     const _PyJitIns *ins = &sp.ins[k];
+    if (ins->op == _PyJIT_OP_own_DrainFence &&
+        ins->snap != _PyJIT_NO_SNAP &&
+        ins->snap < _PyMethodCfg_NumGuards(m, bid))
+    {
+        uint64_t mask = (uint64_t)_PY_FINALIZERS_PENDING_BIT;
+        if ((ins->imm & _PyJIT_DRAIN_FENCE_SWITCH) != 0) {
+            mask |= (uint64_t)_PY_EVAL_LOOP_SWITCH_BIT;
+        }
+        *out_mask = mask;
+        *out_tgt = _PyMethodCfg_GuardTarget(m, bid, ins->snap).v;
+        return 1;
+    }
     if (ins->op != _PyJIT_OP_core_Guard || ins->nargs != 1 ||
         ins->snap == _PyJIT_NO_SNAP || ins->snap >= _PyMethodCfg_NumGuards(m, bid))
     {
@@ -232,7 +248,9 @@ mj_late_ins_kills_eb(const _PyJitIns *ins)
     if (op == _PyJIT_OP_own_Close) {
         return _PyJitClose_MayInvokeDealloc(ins);
     }
-    if (_PyJitOp_IsTplSlot(op) || _PyJitOp_IsBlockPrelude(op)) {
+    if (op == _PyJIT_OP_own_DrainFence ||
+        _PyJitOp_IsTplSlot(op) || _PyJitOp_IsBlockPrelude(op))
+    {
         return 0;
     }
     if (_PyJitOp_IsFieldOp(op)) {

@@ -3224,59 +3224,69 @@ _PyMethodCfg_EmitDrainGuardIR(_PyJitIR *ir, uint16_t snap, int check_switch)
             _PyJitIR_SetCurLoc(ir, _PyJitLocTable_Append(lt, &syn));
         }
     }
-    int64_t mask_val = (int64_t)_PY_FINALIZERS_PENDING_BIT;
-    if (check_switch) {
-        mask_val |= (int64_t)_PY_EVAL_LOOP_SWITCH_BIT;
-    }
-    _PyJitIns ti = {
-        .op = _PyJIT_OP_core_Thread, .rep = _PyJIT_REP_PTR,
-        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
-        .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
-    };
-    _PyJitRef ts = _PyJitIR_Emit(ir, &ti, NULL);
-    _PyJitIns ld = {
-        .op = _PyJIT_OP_thread_Load, .rep = _PyJIT_REP_I64, .nargs = 1,
-        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
-        .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_Thread_eval_breaker,
-        .imm = -1,
-    };
-    _PyJitRef brk = _PyJitIR_Emit(ir, &ld, &ts);
-    _PyJitIns mi = {
-        .op = _PyJIT_OP_core_Const, .rep = _PyJIT_REP_I64,
-        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
-        .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
-        .imm = mask_val,
-    };
-    _PyJitRef mask = _PyJitIR_Emit(ir, &mi, NULL);
-    _PyJitRef aa[2] = {brk, mask};
-    _PyJitIns ai = {
-        .op = _PyJIT_OP_arith_And, .rep = _PyJIT_REP_I64, .nargs = 2,
-        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
-        .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
-    };
-    _PyJitRef bits = _PyJitIR_Emit(ir, &ai, aa);
-    _PyJitIns zi = {
-        .op = _PyJIT_OP_core_Const, .rep = _PyJIT_REP_I64,
-        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
-        .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
-        .imm = 0,
-    };
-    _PyJitRef z = _PyJitIR_Emit(ir, &zi, NULL);
-    _PyJitRef ea[2] = {bits, z};
-    _PyJitIns ei = {
-        .op = _PyJIT_OP_arith_Eq, .rep = _PyJIT_REP_BOOL, .nargs = 2,
-        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
-        .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
-    };
-    _PyJitRef eq = _PyJitIR_Emit(ir, &ei, ea);
-    _PyJitIns gi = {
-        .op = _PyJIT_OP_core_Guard, .rep = _PyJIT_REP_NONE, .nargs = 1,
+    _PyJitIns fi = {
+        .op = _PyJIT_OP_own_DrainFence, .rep = _PyJIT_REP_NONE, .nargs = 0,
         .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
         .snap = snap, .field = _PyJIT_FIELD_COUNT,
+        .imm = check_switch ? _PyJIT_DRAIN_FENCE_SWITCH
+                            : _PyJIT_DRAIN_FENCE_FINALIZERS,
     };
-    _PyJitIR_Emit(ir, &gi, &eq);
+    _PyJitIR_Emit(ir, &fi, NULL);
     _PyJitIR_SetCurLoc(ir, saved_loc);
     return _PyJitIR_Error(ir) ? -1 : 0;
+}
+
+int
+_PyMethodCfg_EmitCloseGroup(MJMethod *m, JitBlockId bid, JitRewriter *rw,
+                            const JitCloseGroup *g, uint16_t *guard_idx)
+{
+    if (m == NULL || g == NULL || !jit_block_is_valid(bid)) {
+        return -1;
+    }
+    uint16_t ng = _PyJIT_NO_SNAP;
+    if (g->mode == JIT_CLOSE_NODRAIN && g->resume_word != UINT32_MAX) {
+        MJTransition tr;
+        if (_PyMethodCfg_TransitionBegin(m, bid, g->origin_word, g->resume_word,
+                                         MJ_EDGE_INTERPRET, &tr) < 0)
+        {
+            return -1;
+        }
+        tr.obligations = MJ_TR_OBL_NODRAIN_CLOSE;
+        if (g->check_switch) {
+            tr.obligations |= MJ_TR_OBL_CHECK_SWITCH;
+        }
+        MJBlockEmit dbe;
+        _PyMethodJit_BeInit(&dbe, m, bid.v, g->origin_word, MJ_FRAME_LIVE, NULL);
+        if (_PyMethodCfg_TransitionFinish(&dbe, &tr) < 0) {
+            return -1;
+        }
+        int gidx = _PyMethodCfg_AddGuard(m, bid, jit_block_id(tr.cold_bid));
+        if (gidx < 0) {
+            return -1;
+        }
+        ng = (uint16_t)gidx;
+        if (guard_idx != NULL) {
+            *guard_idx = ng;
+        }
+    }
+    if (rw != NULL) {
+        return _PyJitRw_EmitCloseGroup(rw, g, ng);
+    }
+    JitRewriter *local_rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
+    if (local_rw == NULL) {
+        m->failed = 1;
+        return -1;
+    }
+    if (_PyJitRw_EmitCloseGroup(local_rw, g, ng) < 0) {
+        _PyJitRw_Abort(local_rw);
+        m->failed = 1;
+        return -1;
+    }
+    if (_PyJitRw_Commit(local_rw) & JIT_CHANGE_ERROR) {
+        m->failed = 1;
+        return -1;
+    }
+    return m->failed ? -1 : 0;
 }
 
 int
@@ -3382,20 +3392,10 @@ _PyMethodCfg_TransitionFinish(MJBlockEmit *be, MJTransition *tr)
             if (tr->cold_bid < 0) {
                 return -1;
             }
-            int64_t mask_val = (int64_t)_PY_FINALIZERS_PENDING_BIT;
-            if ((tr->obligations & MJ_TR_OBL_CHECK_SWITCH) != 0) {
-                mask_val |= (int64_t)_PY_EVAL_LOOP_SWITCH_BIT;
-            }
-            _PyJitRef tstate = _PyMethodJit_BeThread(be);
-            _PyJitRef brk = _PyMethodJit_BeLoadFieldCached(
-                be, tstate, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
-            _PyJitRef bits = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, brk,
-                _PyMethodJit_BeConst(be, _PyJIT_REP_I64, mask_val));
-            _PyJitRef eq0 = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, bits,
-                _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
-            if (_PyMethodJit_BeEmitGuard(be, eq0, tr->cold_bid) < 0) {
+            if (_PyMethodJit_BeEmitDrainFence(
+                    be, tr->cold_bid,
+                    (tr->obligations & MJ_TR_OBL_CHECK_SWITCH) != 0) < 0)
+            {
                 return -1;
             }
         }

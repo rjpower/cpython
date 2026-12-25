@@ -15,42 +15,18 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-/* ---- Strongly typed template-slot handle (JitTplSlot) ---- */
-
-/* Zero-cost uint16_t newtype separating template slot indices from SSA
- * _PyJitRef values so reversing (slot, val) arguments is a C11 compile error. */
-typedef struct {
-    uint16_t idx;
-} JitTplSlot;
-
-static_assert(sizeof(JitTplSlot) == sizeof(uint16_t),
-              "JitTplSlot must stay a zero-overhead uint16_t newtype");
-
-#define JIT_TPL_SLOT(i) ((JitTplSlot){ .idx = (uint16_t)(i) })
-#define JIT_TPL_SLOT_NONE ((JitTplSlot){ .idx = UINT16_MAX })
-
-static inline int
-jit_tpl_slot_valid(JitTplSlot slot)
-{
-    return slot.idx < MJ_EBB_MAX_TPL;
-}
-
-static inline JitTplSlot
-jit_tpl_slot_add(JitTplSlot base, uint16_t offset)
-{
-    return JIT_TPL_SLOT(base.idx + offset);
-}
+/* ---- Strongly typed template-slot helpers (JitTplSlot in internal.h) ---- */
 
 static inline _PyJitRef
 mj_load_tpl(MJBlockEmit *be, JitTplSlot slot, uint8_t rep)
 {
-    return _PyMethodJit_BeLoadTpl(be, slot.idx, rep);
+    return _PyMethodJit_BeLoadTpl(be, slot, rep);
 }
 
 static inline void
 mj_store_tpl(MJBlockEmit *be, JitTplSlot slot, _PyJitRef val)
 {
-    _PyMethodJit_BeStoreTpl(be, slot.idx, val);
+    _PyMethodJit_BeStoreTpl(be, slot, val);
 }
 
 /* Bounds-checked tpl_slot range allocator: allocates `count` contiguous
@@ -354,25 +330,13 @@ site_find_src_slot(const MJInlineSite *site, int src_idx)
     return -1;
 }
 
-static inline JitTplSlot
-special_alloc_tpl(MJMethod *m, uint16_t *next_slot)
-{
-    uint16_t s = (*next_slot)++;
-    if (*next_slot > m->max_tpl_slots) {
-        m->max_tpl_slots = *next_slot;
-    }
-    return JIT_TPL_SLOT(s);
-}
-
 /* ---- Low-level IR field, indexing, bitmask, and inline-int builders ---- */
 
 static inline void
-be_store_field(MJBlockEmit *be, _PyJitRef obj, uint16_t field,
+be_store_field(MJBlockEmit *be, _PyJitRef obj, _PyJitFieldId field,
                int64_t imm, _PyJitRef val)
 {
-    (void)mj_emit_node(
-        be, _PyJitB_FieldStore(obj, _PyJIT_NO_REF, val, field, imm),
-        _PyJIT_REP_NONE);
+    _PyMethodJit_BeStoreField(be, obj, field, imm, val);
 }
 
 static inline _PyJitRef
@@ -502,7 +466,7 @@ be_emit_obj_inline_values_ptr(MJBlockEmit *be, _PyJitRef obj, int known_bsize16)
             _PyJIT_REP_PTR);
     }
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
-        be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        be, obj, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
     _PyJitRef bsize = _PyMethodJit_BeLoadAtOff(
         be, tp, (int64_t)offsetof(PyTypeObject, tp_basicsize), _PyJIT_REP_I64);
     return mj_emit_node(be, _PyJitB_obj_AddressAt(obj, bsize), _PyJIT_REP_PTR);

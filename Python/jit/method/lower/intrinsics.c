@@ -211,7 +211,7 @@ emit_isinstance_dynamic_in_block(const MJInlineSite *site, MJBlockEmit *be,
     if (x_kind == _PyJIT_ISINSTANCE_X_KNOWN_OBJ) {
         _PyJitRef xo = mj_emit_node(be, _PyJitB_val_AsObject(x_ref), _PyJIT_REP_PTR);
         _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
-            be, xo, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+            be, xo, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
         _PyJitRef exact = be_cmp_bool(be, _PyJIT_OP_arith_Eq, tp, co);
         int32_t true_bid = _PyMethodCfg_AddBlock(m, -1, _PyMethodCfg_IsCold(be->m, jit_block_id(be->bid))).v;
         int32_t non_exact_bid = _PyMethodCfg_AddBlock(m, -1, _PyMethodCfg_IsCold(be->m, jit_block_id(be->bid))).v;
@@ -249,7 +249,7 @@ emit_isinstance_dynamic_in_block(const MJInlineSite *site, MJBlockEmit *be,
     }
 
     _PyJitRef ctp = _PyMethodJit_BeLoadFieldCached(
-        cur_be, cur_co, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        cur_be, cur_co, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
     _PyJitRef is_type = be_cmp_bool(
         cur_be, _PyJIT_OP_arith_Eq, ctp,
         _PyMethodJit_BeConst(cur_be, _PyJIT_REP_PTR,
@@ -628,7 +628,7 @@ emit_intrinsic_len(const MJIntrinsicCtx *ctx)
     _PyJitRef sx = site_load_slot(site, &sbe, a0_slot);
     _PyJitRef so = mj_emit_node(&sbe, _PyJitB_val_AsObject(sx), _PyJIT_REP_PTR);
     _PyJitRef stp = _PyMethodJit_BeLoadFieldCached(
-        &sbe, so, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        &sbe, so, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
     _PyJitRef is_set = be_cmp_bool(
         &sbe, _PyJIT_OP_arith_Eq, stp,
         _PyMethodJit_BeConst(&sbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PySet_Type));
@@ -640,7 +640,7 @@ emit_intrinsic_len(const MJIntrinsicCtx *ctx)
         return -1;
     }
     _PyJitRef sn = _PyMethodJit_BeLoadFieldCached(
-        &sbe, so, _PyJIT_FIELD_Set_used, _PyJIT_REP_I64, -1);
+        &sbe, so, JIT_FIELD(Set_used), _PyJIT_REP_I64, -1);
     _PyJitRef sres = mj_emit_node(&sbe, _PyJitB_val_FromInlineInt(sn), _PyJIT_REP_WORD);
     mj_store_tpl(&sbe, JIT_TPL_SLOT(ok_pslot), sres);
     _PyMethodCfg_SetJump(sbe.m, jit_block_id(sbe.bid), jit_block_id(ok_bid));
@@ -653,7 +653,7 @@ emit_intrinsic_len(const MJIntrinsicCtx *ctx)
     }
     _PyJitRef obj = mj_emit_node(be, _PyJitB_val_AsObject(x), _PyJIT_REP_PTR);
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
-        be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        be, obj, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
     _PyJitRef m_list = be_cmp_bool(
         be, _PyJIT_OP_arith_Eq, tp,
         _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PyList_Type));
@@ -673,7 +673,7 @@ emit_intrinsic_len(const MJIntrinsicCtx *ctx)
         return -1;
     }
     _PyJitRef n = _PyMethodJit_BeLoadFieldCached(
-        be, obj, _PyJIT_FIELD_VarObject_size, _PyJIT_REP_I64, -1);
+        be, obj, JIT_FIELD(VarObject_size), _PyJIT_REP_I64, -1);
     _PyJitRef res = mj_emit_node(be, _PyJitB_val_FromInlineInt(n), _PyJIT_REP_WORD);
     mj_store_tpl(be, JIT_TPL_SLOT(ok_pslot), res);
     _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid), jit_block_id(ok_bid));
@@ -701,9 +701,9 @@ emit_cvalue_fallback(const MJIntrinsicCtx *ctx)
     _PyJitRef fn_v = site_load_slot(site, &fbe, ctx->fn_slot);
     _PyJitRef md = mj_emit_node(&fbe, _PyJitB_val_AsObject(fn_v), _PyJIT_REP_PTR);
     _PyJitRef ml = _PyMethodJit_BeLoadFieldCached(
-        &fbe, md, _PyJIT_FIELD_MethodDescr_method, _PyJIT_REP_PTR, -1);
+        &fbe, md, JIT_FIELD(MethodDescr_method), _PyJIT_REP_PTR, -1);
     _PyJitRef meth = _PyMethodJit_BeLoadFieldCached(
-        &fbe, ml, _PyJIT_FIELD_MethodDef_meth, _PyJIT_REP_PTR, -1);
+        &fbe, ml, JIT_FIELD(MethodDef_meth), _PyJIT_REP_PTR, -1);
     const _PyIRWord *wp = &site->words[site->word_idx];
     _PyJitRef fb_args[_PyJIT_MAX_ARGS + 1];
     fb_args[0] = meth;
@@ -1122,7 +1122,7 @@ emit_intrinsic_issubclass(const MJIntrinsicCtx *ctx)
     _PyJitRef cls_o = mj_emit_node(be, _PyJitB_val_AsObject(cls_v), _PyJIT_REP_PTR);
     _PyJitRef cot_o = mj_emit_node(be, _PyJitB_val_AsObject(cot_v), _PyJIT_REP_PTR);
     _PyJitRef cot_tp = _PyMethodJit_BeLoadFieldCached(
-        be, cot_o, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        be, cot_o, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, cot_tp,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
                                           (int64_t)(uintptr_t)&PyType_Type),
@@ -1151,7 +1151,7 @@ emit_intrinsic_issubclass(const MJIntrinsicCtx *ctx)
     _PyJitRef s_cot = mj_emit_node(&sbe, _PyJitB_val_AsObject(site_load_slot(site, &sbe, cot_slot)),
                           _PyJIT_REP_PTR);
     _PyJitRef s_clstp = _PyMethodJit_BeLoadFieldCached(
-        &sbe, s_cls, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        &sbe, s_cls, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&sbe, _PyJIT_OP_arith_Eq, s_clstp,
                      _PyMethodJit_BeConst(&sbe, _PyJIT_REP_PTR,
                                           (int64_t)(uintptr_t)&PyType_Type),
@@ -1159,7 +1159,7 @@ emit_intrinsic_issubclass(const MJIntrinsicCtx *ctx)
         return -1;
     }
     _PyJitRef d = _PyMethodJit_BeLoadFieldCached(
-        &sbe, s_cot, _PyJIT_FIELD_Type_primary_depth, _PyJIT_REP_I64, -1);
+        &sbe, s_cot, JIT_FIELD(Type_primary_depth), _PyJIT_REP_I64, -1);
     _PyJitRef dm1 = mj_emit_node(
                         &sbe,
                         _PyJitB_arith_Sub(d, _PyMethodJit_BeConst(&sbe, _PyJIT_REP_I64, 1)),
@@ -1185,7 +1185,7 @@ emit_intrinsic_issubclass(const MJIntrinsicCtx *ctx)
                           _PyJitB_val_AsObject(site_load_slot(site, &flbe, cls_slot)),
                           _PyJIT_REP_PTR);
     _PyJitRef in_prim = _PyMethodJit_BeLoadFieldCached(
-        &flbe, f_cls, _PyJIT_FIELD_Type_mro_in_primary, _PyJIT_REP_I64, -1);
+        &flbe, f_cls, JIT_FIELD(Type_mro_in_primary), _PyJIT_REP_I64, -1);
     if (be_guard_cmp(&flbe, _PyJIT_OP_arith_Ne, in_prim,
                      _PyMethodJit_BeConst(&flbe, _PyJIT_REP_I64, 0),
                      fallback_bid) < 0) {
@@ -1229,7 +1229,7 @@ be_guard_dyn_exact_str_name(MJBlockEmit *be, _PyJitRef name_ref,
     }
     _PyJitRef name_obj = mj_emit_node(be, _PyJitB_val_AsObject(name_ref), _PyJIT_REP_PTR);
     _PyJitRef ntp = _PyMethodJit_BeLoadFieldCached(
-        be, name_obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        be, name_obj, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, ntp,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
                                           (int64_t)(uintptr_t)&PyUnicode_Type),
@@ -1237,7 +1237,7 @@ be_guard_dyn_exact_str_name(MJBlockEmit *be, _PyJitRef name_ref,
         return -1;
     }
     _PyJitRef nhash = _PyMethodJit_BeLoadFieldCached(
-        be, name_obj, _PyJIT_FIELD_Unicode_hash, _PyJIT_REP_I64, -1);
+        be, name_obj, JIT_FIELD(Unicode_hash), _PyJIT_REP_I64, -1);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, nhash,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_I64, -1),
                      fallback_bid) < 0) {
@@ -1327,7 +1327,7 @@ emit_intrinsic_getattr(const MJIntrinsicCtx *ctx)
     }
     _PyJitRef obj = mj_emit_node(be, _PyJitB_val_AsObject(obj_v), _PyJIT_REP_PTR);
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
-        be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        be, obj, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
 
     int32_t non_generic_bid = fallback_bid;
     if (has_const_name && _PyMethodSpecial_MetatypeNameHasNoDataDescr(&PyType_Type, name)) {
@@ -1405,7 +1405,7 @@ emit_type_hasattr_l1_block(const MJInlineSite *site, MJFramePhase phase,
     _PyJitRef tv = site_load_slot(site, &tbe, obj_slot);
     _PyJitRef to = mj_emit_node(&tbe, _PyJitB_val_AsObject(tv), _PyJIT_REP_PTR);
     _PyJitRef ttp = _PyMethodJit_BeLoadFieldCached(
-        &tbe, to, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        &tbe, to, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&tbe, _PyJIT_OP_arith_Eq, ttp,
                      _PyMethodJit_BeConst(&tbe, _PyJIT_REP_PTR,
                                           (int64_t)(uintptr_t)&PyType_Type),
@@ -1455,7 +1455,7 @@ emit_type_hasattr_l1_block(const MJInlineSite *site, MJFramePhase phase,
     }
     _PyJitRef wo = mj_emit_node(&wbe, _PyJitB_val_AsObject(wval), _PyJIT_REP_PTR);
     _PyJitRef wtp = _PyMethodJit_BeLoadFieldCached(
-        &wbe, wo, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        &wbe, wo, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
     _PyJitRef is_wrap = be_cmp_bool(
         &wbe, _PyJIT_OP_arith_Eq, wtp,
         _PyMethodJit_BeConst(&wbe, _PyJIT_REP_PTR,
@@ -1557,7 +1557,7 @@ emit_intrinsic_hasattr(const MJIntrinsicCtx *ctx)
     }
     _PyJitRef obj = mj_emit_node(be, _PyJitB_val_AsObject(obj_v), _PyJIT_REP_PTR);
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
-        be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        be, obj, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
     int32_t non_generic_bid = fallback_bid;
     if (has_const_name && pytype_has_no_attr(name)) {
         non_generic_bid = emit_type_hasattr_l1_block(
@@ -1598,14 +1598,14 @@ emit_intrinsic_hasattr(const MJIntrinsicCtx *ctx)
                           _PyJIT_REP_PTR);
     _PyJitRef values = be_emit_obj_inline_values_ptr(&hbe, h_obj, 1);
     _PyJitRef valid = _PyMethodJit_BeLoadFieldCached(
-        &hbe, values, _PyJIT_FIELD_InlineValues_valid, _PyJIT_REP_I64, -1);
+        &hbe, values, JIT_FIELD(InlineValues_valid), _PyJIT_REP_I64, -1);
     if (be_guard_cmp(&hbe, _PyJIT_OP_arith_Ne, valid,
                      _PyMethodJit_BeConst(&hbe, _PyJIT_REP_I64, 0),
                      fallback_bid) < 0) {
         return -1;
     }
     _PyJitRef cap = _PyMethodJit_BeLoadFieldCached(
-        &hbe, values, _PyJIT_FIELD_InlineValues_capacity, _PyJIT_REP_I64, -1);
+        &hbe, values, JIT_FIELD(InlineValues_capacity), _PyJIT_REP_I64, -1);
     if (be_guard_cmp(&hbe, _PyJIT_OP_arith_LtU, meta, cap, check_cval_bid) < 0) {
         return -1;
     }
@@ -1635,7 +1635,7 @@ emit_intrinsic_hasattr(const MJIntrinsicCtx *ctx)
                           _PyJIT_REP_PTR);
     _PyJitRef n_vals = be_emit_obj_inline_values_ptr(&nbe, n_obj, 0);
     _PyJitRef n_valid = _PyMethodJit_BeLoadFieldCached(
-        &nbe, n_vals, _PyJIT_FIELD_InlineValues_valid, _PyJIT_REP_I64, -1);
+        &nbe, n_vals, JIT_FIELD(InlineValues_valid), _PyJIT_REP_I64, -1);
     if (be_guard_cmp(&nbe, _PyJIT_OP_arith_Ne, n_valid,
                      _PyMethodJit_BeConst(&nbe, _PyJIT_REP_I64, 0),
                      fallback_bid) < 0) {

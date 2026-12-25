@@ -2425,6 +2425,28 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             x64_jcc(&c->a, CC_NE, jit_label_from_raw(c->exits[e].label));
             return;
         }
+        case _PyJIT_OP_own_DrainFence: {
+            int e = _PyJitCodegen_NewExit(c, ins->snap);
+            if (c->a.failed) {
+                return;
+            }
+            _PyJitTarget_StressCheck(c, e);
+            int ts = _PyJitCodegen_PinnedThread(c);
+            if (ts < 0) {
+                ts = R11;
+                x64_load(&c->a, R11, RSP, NO_INDEX, 1,
+                         _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8, 0);
+            }
+            int32_t mask = (int32_t)_PY_FINALIZERS_PENDING_BIT;
+            if ((ins->imm & _PyJIT_DRAIN_FENCE_SWITCH) != 0) {
+                mask |= (int32_t)_PY_EVAL_LOOP_SWITCH_BIT;
+            }
+            /* test qword [ts + eval_breaker], finalizers (| switch) mask */
+            x64_test_mem64_imm32(&c->a, ts, (int32_t)offsetof(PyThreadState, eval_breaker),
+                                 mask);
+            x64_jcc(&c->a, CC_NE, jit_label_from_raw(c->exits[e].label));
+            return;
+        }
         case _PyJIT_OP_trace_Exit:
         case _PyJIT_OP_trace_Link: {
             /* A link leaves as an exit does; the manager sets the exit's

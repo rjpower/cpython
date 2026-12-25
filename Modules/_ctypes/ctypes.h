@@ -20,6 +20,7 @@
 #include "pycore_typeobject.h"    // _PyType_GetModuleState()
 #include "pycore_critical_section.h"
 #include "pycore_pyatomic_ft_wrappers.h"
+#include "pycore_pyvalue.h"       // Py_DOUBLE_OFFSET, PyValue_IsLanguageValue()
 
 // Do we support C99 complex types in ffi?
 // For Apple's libffi, this must be determined at runtime (see gh-128156).
@@ -652,4 +653,22 @@ PyStgInfo_Init(ctypes_state *state, PyTypeObject *type)
 
     info->initialized = 1;
     return info;
+}
+
+/* Try to decode a NaN-boxed inline PyValue identity bit pattern (int51 or
+ * non-NaN float, as returned by id()) instead of dereferencing it as a raw
+ * PyObject * heap pointer. Returns true and stores the decoded value in *out
+ * on match; returns false for heap addresses or non-language bit patterns.
+ */
+static inline bool
+_ctypes_try_decode_inline_identity(uintptr_t raw, PyValueBorrow *out)
+{
+    if (raw >= Py_DOUBLE_OFFSET) {
+        PyValueBorrow val = { .bits = raw };
+        if (PyValue_IsLanguageValue(val)) {
+            *out = val;
+            return true;
+        }
+    }
+    return false;
 }

@@ -1093,10 +1093,15 @@ static PyObject *GetResult(ctypes_state *st,
         /* If restype is py_object (detected by comparing getfunc with
            O_get), we have to call Py_XDECREF because O_get has already
            called Py_INCREF, unless the result was NULL, in which case
-           an error is set (by the called function, or by O_get).
+           an error is set (by the called function, or by O_get), or
+           the raw word was an inline PyValue identity freshly boxed by
+           O_get (which owns no pre-existing heap reference).
         */
         if (info->getfunc == _ctypes_get_fielddesc("O")->getfunc) {
-            Py_XDECREF(retval);
+            PyValueBorrow val;
+            if (!_ctypes_try_decode_inline_identity(*(uintptr_t *)result, &val)) {
+                Py_XDECREF(retval);
+            }
         }
     }
     else {
@@ -1452,14 +1457,14 @@ static int
 _parse_voidp(PyValueBorrow obj, void *arg)
 {
     void **address = (void **)arg;
-    PyObject *o = _PyValue_AsObjectAt(obj, BOX_SITE_PARSER);
-    if (o == NULL) {
+    *address = _PyValue_IntAsVoidPtr(obj);
+    if (*address == NULL) {
+        if (!PyErr_Occurred()) {
+            PyErr_SetString(PyExc_SystemError,
+                            "error return without exception set");
+        }
         return 0;
     }
-    *address = _PyValue_IntAsVoidPtr(PyValue_FromObjectBorrow(o));
-    Py_DECREF(o);
-    if (*address == NULL)
-        return 0;
     return 1;
 }
 
@@ -2064,9 +2069,12 @@ _ctypes_addressof_impl(PyObject *module, PyObject *obj)
 static int
 _parse_voidp_object(PyValueBorrow obj, void *arg)
 {
-    PyObject **address = (PyObject **)arg;
-    *address = _PyValue_IntAsVoidPtr(obj);
-    return *address != NULL;
+    void *ptr;
+    if (!_parse_voidp(obj, &ptr)) {
+        return 0;
+    }
+    *(PyObject **)arg = (PyObject *)ptr;
+    return 1;
 }
 
 /*[clinic input]
@@ -2080,21 +2088,18 @@ static PyValue
 _ctypes_PyObj_FromPtr_impl(PyObject *module, PyObject *ob)
 /*[clinic end generated code: output=828bef29f73594f6 input=1baea4849458fe7c]*/
 {
-    uintptr_t raw = (uintptr_t)ob;
-    if (raw >= Py_DOUBLE_OFFSET) {
-        PyValueBorrow val = { .bits = raw };
-        if (PyValue_IsLanguageValue(val)) {
-            PyObject *boxed = _PyValue_AsObjectAt(val, BOX_SITE_FIELD);
-            if (boxed == NULL) {
-                return PyValue_NULL;
-            }
-            if (PySys_Audit("ctypes.PyObj_FromPtr", "(O)", boxed) < 0) {
-                Py_DECREF(boxed);
-                return PyValue_NULL;
-            }
-            Py_DECREF(boxed);
-            return PyValue_DUP(val);
+    PyValueBorrow val;
+    if (_ctypes_try_decode_inline_identity((uintptr_t)ob, &val)) {
+        PyObject *boxed = _PyValue_AsObjectAt(val, BOX_SITE_FIELD);
+        if (boxed == NULL) {
+            return PyValue_NULL;
         }
+        if (PySys_Audit("ctypes.PyObj_FromPtr", "(O)", boxed) < 0) {
+            Py_DECREF(boxed);
+            return PyValue_NULL;
+        }
+        Py_DECREF(boxed);
+        return PyValue_DUP(val);
     }
     if (PySys_Audit("ctypes.PyObj_FromPtr", "(O)", ob) < 0) {
         return PyValue_NULL;

@@ -3107,10 +3107,53 @@ cdata_objects_dict_dealloc(PyObject *op)
     Py_DECREF(tp);
 }
 
+static PyObject *
+cdata_objects_dict_copy(PyObject *self, PyObject *Py_UNUSED(ignored))
+{
+    return PyDict_Copy(self);
+}
+
+static PyObject *
+cdata_objects_dict_reduce(PyObject *self, PyObject *Py_UNUSED(ignored))
+{
+    PyObject *items = PyObject_CallMethodNoArgs(self, &_Py_ID(items));
+    if (items == NULL) {
+        return NULL;
+    }
+    PyObject *iter = _PyValue_GetIter(PyValue_FromObjectBorrow(items));
+    Py_DECREF(items);
+    if (iter == NULL) {
+        return NULL;
+    }
+    PyObject *empty = PyTuple_New(0);
+    if (empty == NULL) {
+        Py_DECREF(iter);
+        return NULL;
+    }
+    PyValueBorrow parts[5] = {
+        _PyValue_FromObjectKnown(_PyObject_CAST(&PyDict_Type)),
+        _PyValue_FromObjectKnown(empty),
+        PyValue_Borrow(PyValue_None),
+        PyValue_Borrow(PyValue_None),
+        _PyValue_FromObjectKnown(iter),
+    };
+    PyObject *res = _PyTuple_PackValues(5, parts);
+    Py_DECREF(empty);
+    Py_DECREF(iter);
+    return res;
+}
+
+static PyMethodDef cdata_objects_dict_methods[] = {
+    {"__copy__", cdata_objects_dict_copy, METH_NOARGS, NULL},
+    {"__reduce__", cdata_objects_dict_reduce, METH_NOARGS, NULL},
+    {NULL, NULL},
+};
+
 static PyType_Slot cdata_objects_dict_slots[] = {
     {Py_tp_dealloc, cdata_objects_dict_dealloc},
     {Py_tp_traverse, cdata_objects_dict_traverse},
     {Py_tp_clear, cdata_objects_dict_clear},
+    {Py_tp_methods, cdata_objects_dict_methods},
     {0, NULL},
 };
 

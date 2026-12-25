@@ -1061,6 +1061,10 @@ O_get(void *ptr, Py_ssize_t size)
                             "PyObject is NULL");
         return NULL;
     }
+    PyValueBorrow val;
+    if (_ctypes_try_decode_inline_identity((uintptr_t)ob, &val)) {
+        return _PyValue_AsObjectAt(val, BOX_SITE_FIELD);
+    }
     return Py_NewRef(ob);
 }
 

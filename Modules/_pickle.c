@@ -647,7 +647,7 @@ Pdata_poplist(Pdata *self, Py_ssize_t start)
 }
 
 typedef struct {
-    PyObject *me_key;
+    PyValue me_key;
     Py_ssize_t me_value;
 } PyMemoEntry;
 
@@ -860,10 +860,9 @@ PyMemoTable_Copy(PyMemoTable *self)
         return NULL;
     }
     for (size_t i = 0; i < self->mt_allocated; i++) {
-        Py_XINCREF(self->mt_table[i].me_key);
+        new->mt_table[i].me_key = PyValue_XDUP(self->mt_table[i].me_key);
+        new->mt_table[i].me_value = self->mt_table[i].me_value;
     }
-    memcpy(new->mt_table, self->mt_table,
-           sizeof(PyMemoEntry) * self->mt_allocated);
 
     return new;
 }
@@ -880,7 +879,7 @@ PyMemoTable_Clear(PyMemoTable *self)
     Py_ssize_t i = self->mt_allocated;
 
     while (--i >= 0) {
-        Py_XDECREF(self->mt_table[i].me_key);
+        PyValue_XCLOSE(self->mt_table[i].me_key);
     }
     self->mt_used = 0;
     memset(self->mt_table, 0, self->mt_allocated * sizeof(PyMemoEntry));
@@ -901,24 +900,31 @@ PyMemoTable_Del(PyMemoTable *self)
 /* Since entries cannot be deleted from this hashtable, _PyMemoTable_Lookup()
    can be considerably simpler than dictobject.c's lookdict(). */
 static PyMemoEntry *
-_PyMemoTable_Lookup(PyMemoTable *self, PyObject *key)
+_PyMemoTable_Lookup(PyMemoTable *self, PyValueBorrow key)
 {
     size_t i;
     size_t perturb;
     size_t mask = self->mt_mask;
     PyMemoEntry *table = self->mt_table;
     PyMemoEntry *entry;
-    Py_hash_t hash = (Py_hash_t)key >> 3;
+    Py_hash_t hash;
+    if (PyValue_IsInline(key)) {
+        uintptr_t ident = _PyValue_Identity(key);
+        hash = (Py_hash_t)(ident ^ (ident >> 32));
+    }
+    else {
+        hash = (Py_hash_t)((uintptr_t)PyValue_AsKnownObjectBorrow(key) >> 3);
+    }
 
     i = hash & mask;
     entry = &table[i];
-    if (entry->me_key == NULL || entry->me_key == key)
+    if (PyValue_IsNull(entry->me_key) || PyValue_Is(entry->me_key, key))
         return entry;
 
     for (perturb = hash; ; perturb >>= PERTURB_SHIFT) {
         i = (i << 2) + i + perturb + 1;
         entry = &table[i & mask];
-        if (entry->me_key == NULL || entry->me_key == key)
+        if (PyValue_IsNull(entry->me_key) || PyValue_Is(entry->me_key, key))
             return entry;
     }
     Py_UNREACHABLE();
@@ -962,12 +968,12 @@ _PyMemoTable_ResizeTable(PyMemoTable *self, size_t min_size)
     /* Copy entries from the old table. */
     to_process = self->mt_used;
     for (oldentry = oldtable; to_process > 0; oldentry++) {
-        if (oldentry->me_key != NULL) {
+        if (!PyValue_IsNull(oldentry->me_key)) {
             to_process--;
             /* newentry is a pointer to a chunk of the new
                mt_table, so we're setting the key:value pair
                in-place. */
-            newentry = _PyMemoTable_Lookup(self, oldentry->me_key);
+            newentry = _PyMemoTable_Lookup(self, PyValue_Borrow(oldentry->me_key));
             newentry->me_key = oldentry->me_key;
             newentry->me_value = oldentry->me_value;
         }
@@ -980,28 +986,37 @@ _PyMemoTable_ResizeTable(PyMemoTable *self, size_t min_size)
 
 /* Returns NULL on failure, a pointer to the value otherwise. */
 static Py_ssize_t *
-PyMemoTable_Get(PyMemoTable *self, PyObject *key)
+PyMemoTable_GetValue(PyMemoTable *self, PyValueBorrow key)
 {
+    assert(!PyValue_IsNull(key));
     PyMemoEntry *entry = _PyMemoTable_Lookup(self, key);
-    if (entry->me_key == NULL)
+    if (PyValue_IsNull(entry->me_key))
         return NULL;
     return &entry->me_value;
 }
 
+static Py_ssize_t *
+PyMemoTable_Get(PyMemoTable *self, PyObject *key)
+{
+    assert(key != NULL);
+    return PyMemoTable_GetValue(self, PyValue_FromObjectBorrow(key));
+}
+
 /* Returns -1 on failure, 0 on success. */
 static int
-PyMemoTable_Set(PyMemoTable *self, PyObject *key, Py_ssize_t value)
+PyMemoTable_SetValue(PyMemoTable *self, PyValueBorrow key, Py_ssize_t value)
 {
     PyMemoEntry *entry;
 
-    assert(key != NULL);
+    assert(!PyValue_IsNull(key));
+    _PyValue_CheckHome(key);
 
     entry = _PyMemoTable_Lookup(self, key);
-    if (entry->me_key != NULL) {
+    if (!PyValue_IsNull(entry->me_key)) {
         entry->me_value = value;
         return 0;
     }
-    entry->me_key = Py_NewRef(key);
+    entry->me_key = PyValue_DUP(key);
     entry->me_value = value;
     self->mt_used++;
 
@@ -1021,6 +1036,13 @@ PyMemoTable_Set(PyMemoTable *self, PyObject *key, Py_ssize_t value)
     // self->mt_used is always < PY_SSIZE_T_MAX, so this can't overflow.
     size_t desired_size = (self->mt_used > 50000 ? 2 : 4) * self->mt_used;
     return _PyMemoTable_ResizeTable(self, desired_size);
+}
+
+static int
+PyMemoTable_Set(PyMemoTable *self, PyObject *key, Py_ssize_t value)
+{
+    assert(key != NULL);
+    return PyMemoTable_SetValue(self, PyValue_FromObjectBorrow(key), value);
 }
 
 #undef MT_MINSIZE
@@ -5052,10 +5074,10 @@ weak_only_type_names(PicklerObject *self)
     PyMemoTable *memo = self->memo;
     if (memo && memo->mt_table) {
         for (size_t i = 0; i < memo->mt_allocated; i++) {
-            PyObject *key = memo->mt_table[i].me_key;
-            if (key == NULL || memo->mt_table[i].me_value >= 0)
+            PyValue key = memo->mt_table[i].me_key;
+            if (PyValue_IsNull(key) || memo->mt_table[i].me_value >= 0)
                 continue;               /* absent or not flagged weak-only */
-            PyObject *tname = PyType_GetFullyQualifiedName(Py_TYPE(key));
+            PyObject *tname = PyType_GetFullyQualifiedName(PyValue_TYPE(key));
             if (tname == NULL)
                 goto error;
             int r = PySet_AddValue(names, PyValue_FromObjectBorrow(tname));
@@ -5647,7 +5669,7 @@ Pickler_traverse(PyObject *op, visitproc visit, void *arg)
     if (memo && memo->mt_table) {
         Py_ssize_t i = memo->mt_allocated;
         while (--i >= 0) {
-            Py_VISIT(memo->mt_table[i].me_key);
+            _Py_VISIT_VALUE(memo->mt_table[i].me_key);
         }
     }
 
@@ -5797,20 +5819,25 @@ _pickle_PicklerMemoProxy_copy_impl(PicklerMemoProxyObject *self)
     memo = self->pickler->memo;
     for (size_t i = 0; i < memo->mt_allocated; ++i) {
         PyMemoEntry entry = memo->mt_table[i];
-        if (entry.me_key != NULL) {
+        if (!PyValue_IsNull(entry.me_key)) {
             int status;
-            PyObject *key, *value;
-
-            key = PyLong_FromVoidPtr(entry.me_key);
-            if (key == NULL) {
+            PyValue key = PyValue_FromUInt64(_PyValue_Identity(entry.me_key));
+            if (PyValue_IsNull(key)) {
                 goto error;
             }
-            value = Py_BuildValue("nO", MEMO_INDEX(entry.me_value), entry.me_key);
+            PyValue idx_v = PyValue_FromInt64(MEMO_INDEX(entry.me_value));
+            if (PyValue_IsNull(idx_v)) {
+                PyValue_CLOSE(key);
+                goto error;
+            }
+            PyObject *value = _PyTuple_FromPairTakeValue(
+                idx_v, PyValue_DUP(entry.me_key));
             if (value == NULL) {
-                Py_DECREF(key);
+                PyValue_CLOSE(key);
                 goto error;
             }
-            status = _PyDict_SetValue_Take2((PyDictObject *)new_memo, PyValue_PrepareOwned(key), PyValue_PrepareOwned(value));
+            status = _PyDict_SetValue_Take2((PyDictObject *)new_memo, key,
+                                            PyValue_PrepareOwned(value));
             if (status < 0)
                 goto error;
         }
@@ -5961,7 +5988,6 @@ Pickler_set_memo(PyObject *op, PyObject *obj, void *Py_UNUSED(closure))
         while (_PyDict_NextBorrowed(obj, &i, NULL, &value_v)) {
             value = PyValue_ObjectOrNull(value_v);
             Py_ssize_t memo_id;
-            PyObject *memo_id_obj = NULL, *memo_obj = NULL;
 
             if (value == NULL || !PyTuple_Check(value)
                 || PyTuple_GET_SIZE(value) != 2) {
@@ -5970,22 +5996,22 @@ Pickler_set_memo(PyObject *op, PyObject *obj, void *Py_UNUSED(closure))
                 goto error;
             }
             PyValue memo_id_obj_v = PyTuple_GetValue(value, 0);
-            memo_id_obj = PyValue_IsNull(memo_id_obj_v) ? NULL : _PyValue_AsObjectStealAt(memo_id_obj_v, BOX_SITE_TUPLE);
+            if (PyValue_IsNull(memo_id_obj_v)) {
+                goto error;
+            }
             PyValue memo_obj_v = PyTuple_GetValue(value, 1);
-            memo_obj = PyValue_IsNull(memo_obj_v) ? NULL : _PyValue_AsObjectStealAt(memo_obj_v, BOX_SITE_TUPLE);
-            if (memo_id_obj == NULL || memo_obj == NULL) {
-                Py_XDECREF(memo_id_obj);
-                Py_XDECREF(memo_obj);
+            if (PyValue_IsNull(memo_obj_v)) {
+                PyValue_CLOSE(memo_id_obj_v);
                 goto error;
             }
-            memo_id = _PyValue_IntAsSsize_t(PyValue_FromObjectBorrow(memo_id_obj));
-            Py_DECREF(memo_id_obj);
+            memo_id = _PyValue_IntAsSsize_t(memo_id_obj_v);
+            PyValue_CLOSE(memo_id_obj_v);
             if (memo_id == -1 && PyErr_Occurred()) {
-                Py_DECREF(memo_obj);
+                PyValue_CLOSE(memo_obj_v);
                 goto error;
             }
-            int err = PyMemoTable_Set(new_memo, memo_obj, memo_id);
-            Py_DECREF(memo_obj);
+            int err = PyMemoTable_SetValue(new_memo, PyValue_Borrow(memo_obj_v), memo_id);
+            PyValue_CLOSE(memo_obj_v);
             if (err < 0)
                 goto error;
         }

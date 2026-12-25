@@ -893,11 +893,12 @@ class RuleTests(unittest.TestCase):
     def test_a_pattern_rule_is_a_matcher_by_the_rows_view_names(self):
         text = self.generated()
         self.assertEqual(rop_rules.check(self.program()), ())
-        self.assertIn("_PyJitV_val_Unbox v = _PyJitV_val_Unbox_from(proto, args);\n"
-                      "    const _PyJitIns *p0 = &ir->ins[v.v];\n"
+        self.assertIn("    JitInsSpan sp = _PyJitIR_Span(ir);\n"
+                      "    _PyJitV_val_Unbox v = _PyJitV_val_Unbox_from(proto, args);\n"
+                      "    const _PyJitIns *p0 = &sp.ins[v.v];\n"
                       "    if (p0->op != _PyJIT_OP_val_Box) {\n"
                       "        return _PyTRACE_RULE_NEXT;\n    }\n"
-                      "    _PyJitV_val_Box v0 = _PyJitV_val_Box_in(ir, p0);\n"
+                      "    _PyJitV_val_Box v0 = _PyJitV_val_Box_from(p0, _PyJitSpan_Operands(sp, p0));\n"
                       "    em->stats.folds++;\n    return v0.s;\n", text)
         self.assertIn("if (p0->imm != 0)", text)
         self.assertIn("_PyJitNode n0 = _PyJitB_arith_Widen(v0.s);\n"

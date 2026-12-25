@@ -399,7 +399,7 @@ class TestTraceRcWorkAccountingAndSkipHomeKeepers(unittest.TestCase):
         self.assertIn("is_owned_frame_slot_load", text)
         self.assertIn("assert(writes->skip_home_keepers == 1);", text)
         self.assertIn("assert(writes_rc.skip_home_keepers == 1);", text)
-        self.assertIn("assert(!(p->built & _PyTRACE_AN_WRITES));", text)
+        self.assertIn("assert(!_PyTracePass_HasAnalysis(p, _PyTRACE_AN_WRITES));", text)
 
         m = re.search(
             r"static int\s+owned_slots_build\s*\([^)]*\)\s*\{(.*?)\n\}",

@@ -386,6 +386,7 @@ class TestJitUseIterKeeperCoverage(unittest.TestCase):
             "} JitUseKind;",
             "} JitUse;",
             "} JitUseIter;",
+            "_PyJitUseIter_Span(",
             "_PyJitUseIter_Init(",
             "_PyJitUseIter_Next(",
         ):
@@ -393,7 +394,7 @@ class TestJitUseIterKeeperCoverage(unittest.TestCase):
 
         # Ensure JitUseIter functions do not cast away const.
         m_iter = re.search(
-            r"_PyJitUseIter_Init\(.*?static inline int\n_PyJitUseIter_Next\(.*?\n\}",
+            r"_PyJitUseIter_Span\(.*?static inline int\n_PyJitUseIter_Next\(.*?\n\}",
             ir_h,
             re.DOTALL,
         )
@@ -402,9 +403,9 @@ class TestJitUseIterKeeperCoverage(unittest.TestCase):
         self.assertNotIn("(_PyJitRef *)", m_iter.group(0))
 
         # Adopted in both Method dom.c (_PyMethodOpt_DceBlock) and Trace analysis.c.
-        self.assertGreaterEqual(dom_c.count("_PyJitUseIter_Init"), 2)
+        self.assertGreaterEqual(dom_c.count("_PyJitUseIter_Span"), 2)
         self.assertGreaterEqual(dom_c.count("_PyJitUseIter_Next"), 2)
-        self.assertGreaterEqual(analysis_c.count("_PyJitUseIter_Init"), 2)
+        self.assertGreaterEqual(analysis_c.count("_PyJitUseIter_Span"), 2)
         self.assertGreaterEqual(analysis_c.count("_PyJitUseIter_Next"), 2)
 
     def test_trace_defuse_and_dce_preserve_keeper_only_producer(self):

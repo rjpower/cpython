@@ -240,6 +240,13 @@ enum {
     _PyTrace_AUX_MV_U8     = 4,  /* PyMemoryView_Type: 'B' (1B) */
 };
 
+/* Type metadata flags in _PyTraceFact.type_flags (0 = none). */
+enum {
+    _PyTrace_TF_NONE          = 0,
+    _PyTrace_TF_STATIC        = 1u << 0, /* immortal static type, never freed */
+    _PyTrace_TF_DICT_SUBCLASS = 1u << 1, /* non-exact dict subclass */
+};
+
 typedef struct {
     uintptr_t type;
     uint32_t type_version;
@@ -248,6 +255,7 @@ typedef struct {
     uint16_t shape;
     uint32_t versioned;
     uint8_t aux;
+    uint8_t type_flags;
 } _PyTraceFact;
 
 typedef enum {

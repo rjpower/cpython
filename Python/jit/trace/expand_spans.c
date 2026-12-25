@@ -2117,26 +2117,8 @@ span_logged_operand_type(compiler *c, int want_operand)
             case _PyTrace_TAG_FLOAT:
                 return &PyFloat_Type;
             case _PyTrace_TAG_OBJECT:
-            case _PyTrace_TAG_IMMORTAL: {
-                if (f->type_version != 0) {
-                    PyTypeObject *tp = _PyType_LookupByVersion(f->type_version);
-                    if (tp != NULL && (uintptr_t)tp == f->type &&
-                        tp->tp_version_tag == f->type_version)
-                    {
-                        return tp;
-                    }
-                    return NULL;
-                }
-                if (f->type == (uintptr_t)&PyBytes_Type ||
-                    f->type == (uintptr_t)&PyByteArray_Type ||
-                    f->type == (uintptr_t)&PyMemoryView_Type ||
-                    f->type == (uintptr_t)&PyLong_Type ||
-                    f->type == (uintptr_t)&PyTuple_Type)
-                {
-                    return (PyTypeObject *)f->type;
-                }
-                return NULL;
-            }
+            case _PyTrace_TAG_IMMORTAL:
+                return _PyTrace_ResolveFactType(f);
             default:
                 return NULL;
         }

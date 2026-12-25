@@ -75,6 +75,7 @@ extern int _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
 extern uint64_t _PyTrace_TreeLinkedSideEntries(const _PyTrace *root);
 
 /* Recorder <-> log compiler internal hooks */
+extern PyTypeObject *_PyTrace_ResolveFactType(const _PyTraceFact *f);
 extern uint16_t _PyTrace_ClassifyLogged(int arm, _PyInterpreterFrame *frame,
                                         const _PyInstr *word, _PyFbCall *entry);
 extern void _PyTrace_Recorded(PyThreadState *tstate, const _PyTraceLog *log);

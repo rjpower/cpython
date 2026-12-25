@@ -1233,15 +1233,27 @@ iwc_emit_raise_block(InlWordCtx *iwc, int raise_bi)
         ic->m->failed = 1;
         return -1;
     }
-    const _PyJitTplBlock *rb = TPL_BLOCK(t, raise_bi);
     int has_cleanup = 0;
-    for (int i = 0; i < rb->nops; i++) {
-        uint8_t c = TPL_OP(t, rb->ops + i)->code;
-        if (c == _PyJIT_TPL_CLOSE || c == _PyJIT_TPL_HOME_CLEAR ||
-            c == _PyJIT_TPL_RETIRE || c == _PyJIT_TPL_OP) {
-            has_cleanup = 1;
+    for (int cur = raise_bi, hops = 0; cur >= 0 && hops <= 4; hops++) {
+        const _PyJitTplBlock *rb = TPL_BLOCK(t, cur);
+        int nxt = -1;
+        for (int i = 0; i < rb->nops; i++) {
+            const _PyJitTplOp *op = TPL_OP(t, rb->ops + i);
+            uint8_t c = op->code;
+            if (c == _PyJIT_TPL_CLOSE || c == _PyJIT_TPL_HOME_CLEAR ||
+                c == _PyJIT_TPL_RETIRE || c == _PyJIT_TPL_OP)
+            {
+                has_cleanup = 1;
+                break;
+            }
+            if (c == _PyJIT_TPL_GOTO) {
+                nxt = TPL_EDGE(t, op->aux)->block;
+            }
+        }
+        if (has_cleanup) {
             break;
         }
+        cur = nxt;
     }
     if (!has_cleanup) {
         return _PyMethodInline_NewMatBlock(ic, iwc->cw, iwc->cw, entry, MJ_MAT_F_RAISE);

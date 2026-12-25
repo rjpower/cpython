@@ -729,7 +729,7 @@ logged_pytype(compiler *c, _PyJitRef r)
     const _PyTraceFact *f = logged_fact_of(c, r);
     if (f != NULL) {
         if (f->type != 0) {
-            return (PyTypeObject *)f->type;
+            return _PyTrace_ResolveFactType(f);
         }
         if (f->tag == _PyTrace_TAG_INT) {
             return &PyLong_Type;

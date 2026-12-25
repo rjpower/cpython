@@ -22,12 +22,6 @@ extern "C" {
 
 #include "jit_ir.h"
 
-/* WAVE6A_BRIDGE: Temporary include for method/passes/verify.c:1402
- * (`m->loctab->n`); remove once verify.c calls _PyJitLocTable_Count(). */
-#define PYJIT_ALLOW_LOC_IMPL 1
-#include "loc_impl.h"
-#undef PYJIT_ALLOW_LOC_IMPL
-
 /* ---- Kernel-only own.Close immediate flag bits ---- */
 
 #define _PyJIT_CLOSE_NODRAIN      1

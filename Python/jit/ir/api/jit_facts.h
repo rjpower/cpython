@@ -72,24 +72,6 @@ typedef uint32_t _PyJitFactSet;
  * ir/facts_impl.h (owned by Python/jit/ir/facts.c). */
 typedef struct _PyJitFacts _PyJitFacts;
 
-/* WAVE6A_BRIDGE: Temporary opaque-field storage kept visible only until
- * Method-JIT callers (rc.c, snap.c, verify.c, codegen.c) and
- * jit_target.h migrate from stack/embedded `_PyJitFacts` to `_PyJitFacts *`
- * via _PyJitFacts_BuildNew(). Define PYJIT_STRICT_OPAQUE_FACTS to verify
- * incomplete-type opacity everywhere else. */
-#if !defined(PYJIT_STRICT_OPAQUE_FACTS) && !defined(PYJIT_ALLOW_FACTS_IMPL)
-struct _PyJitFactRoot;
-struct _PyJitFacts {
-    const _PyJitIR *_priv_ir;
-    uint32_t _priv_n, _priv_cap;
-    _PyJitRef *_priv_root;
-    struct _PyJitFactRoot *_priv_of;
-    uint32_t _priv_loop;
-    uint8_t _priv_or_guard_n;
-    _PyJitRef _priv_or_guard[8];
-};
-#endif
-
 /* Zone-allocated constructors (allocated in ir->zone; no separate free).
  * New() returns an empty analysis for incremental Add(); BuildNew() adds
  * every instruction in ir.  NULL on no memory. */

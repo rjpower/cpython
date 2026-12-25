@@ -1892,7 +1892,9 @@ register_def_origin_normal(PyCodeObject *code, int pc, int edge, int nl, int nt,
         int nspans = _PyIR_SpanCountFields(fmt);
         for (int k = 0; k < nspans; k++) {
             int first, is_source;
-            int count = _PyIR_SpanBounds(wp, handler, k, &first, &is_source);
+            int count = _PyIR_SpanBoundsForHandle(wp, handler,
+                                                  _PyIR_SpanHandle(k),
+                                                  &first, &is_source);
             if (!is_source) {
                 continue;
             }
@@ -1929,7 +1931,9 @@ register_def_origin_normal(PyCodeObject *code, int pc, int edge, int nl, int nt,
         int nspans = _PyIR_SpanCountFields(fmt);
         for (int k = 0; k < nspans; k++) {
             int first, is_source;
-            int count = _PyIR_SpanBounds(wp, handler, k, &first, &is_source);
+            int count = _PyIR_SpanBoundsForHandle(wp, handler,
+                                                  _PyIR_SpanHandle(k),
+                                                  &first, &is_source);
             if (is_source) {
                 continue;
             }

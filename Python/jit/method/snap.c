@@ -199,10 +199,8 @@ mj_snap_build_block_barriers(const MJMethod *m, JitBlockId bid,
             break;
         }
     }
-    _PyJitFacts facts;
-    int have_facts = 0;
-    if (has_close && _PyJitFacts_Build(&facts, ir) == 0) {
-        have_facts = 1;
+    _PyJitFacts *facts = has_close ? _PyJitFacts_BuildNew(ir) : NULL;
+    if (facts != NULL) {
         if ((masks.ints | masks.floats) != 0) {
             for (uint32_t fk = 0; fk < nins; fk++) {
                 int fsl = -1;
@@ -210,11 +208,11 @@ mj_snap_build_block_barriers(const MJMethod *m, JitBlockId bid,
                     fsl >= 0 && fsl < 64)
                 {
                     if (masks.ints & (UINT64_C(1) << fsl)) {
-                        _PyJitFacts_SeedFact(&facts, (_PyJitRef)fk,
+                        _PyJitFacts_SeedFact(facts, (_PyJitRef)fk,
                                              _PyJIT_FACT_INLINE_INT);
                     }
                     else if (masks.floats & (UINT64_C(1) << fsl)) {
-                        _PyJitFacts_SeedFact(&facts, (_PyJitRef)fk,
+                        _PyJitFacts_SeedFact(facts, (_PyJitRef)fk,
                                              _PyJIT_FACT_INLINE_FLOAT);
                     }
                 }
@@ -241,10 +239,10 @@ mj_snap_build_block_barriers(const MJMethod *m, JitBlockId bid,
             store_starts_zero[k] = 1;
         }
         is_barrier[k] = (uint8_t)mj_snap_ins_is_global_barrier(
-            ir, sp, masks, have_facts ? &facts : NULL, k, zero_load);
+            ir, sp, masks, facts, k, zero_load);
         if (ins->op == _PyJIT_OP_own_Close &&
             ins->snap == _PyJIT_NO_SNAP &&
-            mj_snap_close_noop_kind(ir, sp, masks, have_facts ? &facts : NULL,
+            mj_snap_close_noop_kind(ir, sp, masks, facts,
                                     k, zero_load) == 2)
         {
             decisions[k] = MJ_STORE_ELIDED_REDUNDANT;

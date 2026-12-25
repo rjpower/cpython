@@ -3649,11 +3649,8 @@ Python/jit/core/zone.o: $(srcdir)/Python/jit/core/zone.c $(JIT_CORE_API_HEADERS)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) -o $@ $<
 
 # JIT IR (core/api + ir/api + generated only)
-# WAVE6A_BRIDGE: loc_impl.h listed alongside ir_impl.h while ir_impl.h bridges
-# method/passes/verify.c:1402 (`m->loctab->n`).
 JIT_IR_IMPL_HEADERS= \
-		$(srcdir)/Python/jit/ir/ir_impl.h \
-		$(srcdir)/Python/jit/ir/loc_impl.h
+		$(srcdir)/Python/jit/ir/ir_impl.h
 
 Python/jit/ir/ir.o: $(srcdir)/Python/jit/ir/ir.c \
 		$(JIT_IR_IMPL_HEADERS) \

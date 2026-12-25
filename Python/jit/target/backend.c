@@ -711,14 +711,14 @@ written_kind(const _PyJitCodegen *c, _PyJitRef v, uint32_t at)
             return _PyJIT_KIND_INT;
         case _PyJIT_REP_F64:
             return (c->has_facts &&
-                    _PyJitFacts_Has(&c->facts, v, _PyJIT_FACT_BIT(_PyJIT_FACT_NOT_NAN), at))
+                    _PyJitFacts_Has(c->facts, v, _PyJIT_FACT_BIT(_PyJIT_FACT_NOT_NAN), at))
                    ? _PyJIT_KIND_FLOAT : _PyJIT_KIND_ANY;
         case _PyJIT_REP_SIZE:
             return _PyJIT_KIND_INDEX;
         case _PyJIT_REP_BOOL:
             return _PyJIT_KIND_OBJECT;
         case _PyJIT_REP_WORD: {
-            uint8_t kind = c->has_facts ? (uint8_t)_PyJitFacts_Kind(&c->facts, v, at)
+            uint8_t kind = c->has_facts ? (uint8_t)_PyJitFacts_Kind(c->facts, v, at)
                                         : _PyJIT_KIND_ANY;
             return kind == _PyJIT_KIND_IMMORTAL ? _PyJIT_KIND_ANY : kind;
         }
@@ -736,7 +736,7 @@ emits_exit(const _PyJitCodegen *c, uint32_t k)
     }
     if (ins->op == _PyJIT_OP_own_Close) {
         _PyJitRef v = _PyJitV_own_Close_of(c->ir, k).value;
-        int is_uncounted = c->has_facts ? _PyJitFacts_Uncounted(&c->facts, v, k)
+        int is_uncounted = c->has_facts ? _PyJitFacts_Uncounted(c->facts, v, k)
                                         : (c->ir->ins[v].rep != _PyJIT_REP_WORD);
         if (is_uncounted) {
             return 0;
@@ -1607,7 +1607,7 @@ build_reentry_plan(_PyJitCodegen *c, uint32_t anchor, reentry_plan *plan)
         if (own == _PyJIT_OWN_OWNED && found_restore != _PyJIT_RESTORE_STORE) {
             return;
         }
-        uint64_t facts = (uint64_t)_PyJitFacts_MaskAt(&c->facts, (_PyJitRef)p, p + 1);
+        uint64_t facts = (uint64_t)_PyJitFacts_MaskAt(c->facts, (_PyJitRef)p, p + 1);
         if (!phi_facts_supported(rep, own, facts)) {
             return;
         }
@@ -1952,8 +1952,9 @@ _PyTrace_Compile(const _PyJitIR *ir, PyCodeObject *root, uint32_t anchor)
     c.loc = _PyJitZone_Alloc(ir->zone, n * sizeof(_PyJitLoc));
     c.end = _PyJitZone_Alloc(ir->zone, n * sizeof(uint32_t));
     c.uses = _PyJitZone_Alloc(ir->zone, n * sizeof(uint16_t));
+    c.facts = NULL;
     if (c.loc == NULL || c.end == NULL || c.uses == NULL ||
-        _PyJitFacts_Build(&c.facts, ir) < 0) {
+        (c.facts = _PyJitFacts_BuildNew(ir)) == NULL) {
         _PyJitAsm_Error(&c.a, "out of memory");
     }
     else {
@@ -2198,7 +2199,7 @@ _PyJitCodegen_PushColdCall1(_PyJitCodegen *c, int cold, int done, int arg_reg,
         .label = cold,
         .back = done,
         .reg = (uint8_t)arg_reg,
-        .kind = _PyJIT_COLD_CALL1,  /* noqa: pj-cold-call-via-helper */
+        .kind = _PyJIT_COLD_CALL1,
         .exit = fail_label,
         .close_mode = JIT_CLOSE_DRAINING,
         .typed_hint = 0,
@@ -2481,10 +2482,10 @@ _PyJitCodegen_ClassifyValSame(const _PyJitCodegen *c, _PyJitRef k,
                               _PyJitRef a, _PyJitRef b, uint64_t ptr_limit)
 {
     const _PyJitIR *ir = c->ir;
-    if (_PyJitFacts_IsReady(&c->facts)) {
+    if (c->has_facts && _PyJitFacts_IsReady(c->facts)) {
         const _PyJitFactSet obj_bit = _PyJIT_FACT_BIT(_PyJIT_FACT_OBJECT);
-        if (_PyJitFacts_Has(&c->facts, a, obj_bit, k) ||
-            _PyJitFacts_Has(&c->facts, b, obj_bit, k))
+        if (_PyJitFacts_Has(c->facts, a, obj_bit, k) ||
+            _PyJitFacts_Has(c->facts, b, obj_bit, k))
         {
             return _PyJIT_SAME_PTR_MASK;
         }
@@ -2492,8 +2493,8 @@ _PyJitCodegen_ClassifyValSame(const _PyJitCodegen *c, _PyJitRef k,
             _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_INT) |
             _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_FLOAT) |
             _PyJIT_FACT_BIT(_PyJIT_FACT_TAGGED_INDEX);
-        if (_PyJitFacts_Has(&c->facts, a, nonptr_mask, k) ||
-            _PyJitFacts_Has(&c->facts, b, nonptr_mask, k))
+        if (_PyJitFacts_Has(c->facts, a, nonptr_mask, k) ||
+            _PyJitFacts_Has(c->facts, b, nonptr_mask, k))
         {
             return _PyJIT_SAME_EXACT;
         }

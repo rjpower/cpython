@@ -1615,17 +1615,16 @@ _PyMethodPass_ElideRc(MJMethod *m, MJPassCtx *ctx)
         if (!has_dup && !has_close) {
             continue;
         }
-        _PyJitFacts facts;
-        int have_facts = (_PyMethodCfg_NumGuards(m, bid) > 0 &&
-                          _PyJitFacts_Build(&facts, ir) == 0);
-        if (have_facts && mj_elide_block_uncounted(m, bid, &facts)) {
+        _PyJitFacts *facts = (_PyMethodCfg_NumGuards(m, bid) > 0)
+            ? _PyJitFacts_BuildNew(ir) : NULL;
+        if (facts != NULL && mj_elide_block_uncounted(m, bid, facts)) {
             any_changed = 1;
         }
         MJGuardFixupList fl = {.n = 0};
         if (has_dup) {
             for (int pass = 0; pass < 4; pass++) {
                 int p_chg = 0;
-                const _PyJitFacts *pf = (pass == 0 && have_facts) ? &facts : NULL;
+                const _PyJitFacts *pf = (pass == 0) ? facts : NULL;
                 for (uint32_t k = 0; k < sp.n; k++) {
                     if (sp.ins[k].op != _PyJIT_OP_own_Dup || sp.ins[k].nargs != 1) {
                         continue;
@@ -2063,13 +2062,13 @@ mj_reg_scan_block(MJDomRegCtx *rc, int idx)
             if (rb->nld == 0 || _PyMethodCfg_NumGuards(rc->m, rbid) == 0) {
                 return 0;
             }
-            _PyJitFacts xfacts;
-            if (_PyJitFacts_Build(&xfacts, ir) < 0) {
+            _PyJitFacts *xfacts = _PyJitFacts_BuildNew(ir);
+            if (xfacts == NULL) {
                 return 0;
             }
             int proven = 0;
             for (int li = 0; li < rb->nld; li++) {
-                if (_PyJitFacts_Uncounted(&xfacts, (_PyJitRef)rb->ld_k[li],
+                if (_PyJitFacts_Uncounted(xfacts, (_PyJitRef)rb->ld_k[li],
                                           (uint32_t)rb->clr_k)) {
                     proven = 1;
                     break;
@@ -4073,19 +4072,18 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
             continue;
         }
         MJBlockSlotMasks masks = _PyMethodCfg_SlotMasks(m, bid);
-        _PyJitFacts facts;
-        int have_facts = (_PyJitFacts_Build(&facts, ir) == 0);
-        if (have_facts && (masks.ints | masks.floats) != 0) {
+        _PyJitFacts *facts = _PyJitFacts_BuildNew(ir);
+        if (facts != NULL && (masks.ints | masks.floats) != 0) {
             for (uint32_t k = 0; k < sp.n; k++) {
                 int sl = -1;
                 if (mj_is_cur_frame_slot_load(ir, &sp.ins[k], &sl) &&
                     sl >= 0 && sl < 64)
                 {
                     if (masks.ints & (1ULL << sl)) {
-                        _PyJitFacts_SeedFact(&facts, (_PyJitRef)k, _PyJIT_FACT_INLINE_INT);
+                        _PyJitFacts_SeedFact(facts, (_PyJitRef)k, _PyJIT_FACT_INLINE_INT);
                     }
                     else if (masks.floats & (1ULL << sl)) {
-                        _PyJitFacts_SeedFact(&facts, (_PyJitRef)k, _PyJIT_FACT_INLINE_FLOAT);
+                        _PyJitFacts_SeedFact(facts, (_PyJitRef)k, _PyJIT_FACT_INLINE_FLOAT);
                     }
                 }
             }
@@ -4096,7 +4094,7 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
             int used_in = 0;
             if (mj_rc_transfer_unc_block(m, bid, &in_st[bi], &tmp_out, NULL,
                                          local_mask, 1,
-                                         have_facts ? &facts : NULL,
+                                         facts,
                                          &used_in))
             {
                 bchg = 1;
@@ -4111,7 +4109,7 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
             const _PyJitIns *ins = &sp.ins[k];
             if (ins->op == _PyJIT_OP_own_Dup && ins->nargs == 1) {
                 _PyJitRef v = _PyJitSpan_Operands(sp, ins)[0];
-                if (mj_rc_post_ref_uncounted(masks, ir, have_facts ? &facts : NULL, v, k)) {
+                if (mj_rc_post_ref_uncounted(masks, ir, facts, v, k)) {
                     if (rw == NULL) {
                         rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
                         if (rw == NULL) {
@@ -4127,7 +4125,7 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
             }
             else if (ins->op == _PyJIT_OP_own_Close && ins->nargs == 1) {
                 _PyJitRef v = _PyJitSpan_Operands(sp, ins)[0];
-                if (mj_rc_post_ref_uncounted(masks, ir, have_facts ? &facts : NULL, v, k)) {
+                if (mj_rc_post_ref_uncounted(masks, ir, facts, v, k)) {
                     if (rw == NULL) {
                         rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
                         if (rw == NULL) {
@@ -4148,7 +4146,7 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
         if (has_dup) {
             for (int pass = 0; pass < 4; pass++) {
                 int p_chg = 0;
-                const _PyJitFacts *pf = (pass == 0 && have_facts) ? &facts : NULL;
+                const _PyJitFacts *pf = (pass == 0) ? facts : NULL;
                 for (uint32_t k = 0; k < sp.n; k++) {
                     if (sp.ins[k].op != _PyJIT_OP_own_Dup || sp.ins[k].nargs != 1) {
                         continue;

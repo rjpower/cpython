@@ -6238,7 +6238,9 @@ compute_local_read_mask(const MJMethod *m)
             int nspans = _PyIR_SpanCountFields(fmt);
             for (int sp = 0; sp < nspans; sp++) {
                 int first = 0, is_src = 0;
-                int cnt = _PyIR_SpanBounds(&words[w], h, sp, &first, &is_src);
+                int cnt = _PyIR_SpanBoundsForHandle(&words[w], h,
+                                                    _PyIR_SpanHandle(sp),
+                                                    &first, &is_src);
                 if (is_src) {
                     for (int k = 0; k < cnt; k++) {
                         uint32_t s = (uint32_t)_PyIR_SpanElement(
@@ -7252,8 +7254,10 @@ _PyMethodJit_EmitTuple2FastReturn(MJMethod *m, uint32_t build_w,
     }
     else if (mode == MJ_T2_BUILD) {
         int first = 0, is_src = 0;
-        int cnt = _PyIR_SpanBounds(&m->words[build_w], ROP_HANDLER_Build_Tuple,
-                                   0, &first, &is_src);
+        int cnt = _PyIR_SpanBoundsForHandle(&m->words[build_w],
+                                            ROP_HANDLER_Build_Tuple,
+                                            _PyIR_SpanHandle(0),
+                                            &first, &is_src);
         assert(cnt == 2 && is_src);
         (void)cnt;
         src0 = _PyIR_SpanElement(&m->words[build_w], ROP_HANDLER_Build_Tuple, first + 0);

@@ -848,7 +848,7 @@ promote_loop_consts(Scan *s)
             case _PyJIT_OP_val_AsDouble: {
                 _PyJitRef v = _PyJitV_val_AsDouble_of(ir, k).v;
                 if (!c->has_facts ||
-                    !_PyJitFacts_Has(&c->facts, v,
+                    !_PyJitFacts_Has(c->facts, v,
                                      _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_INT), k))
                 {
                     has_imm = _PyJitTarget_TagImm(_PyJIT_IMM_DOUBLE_OFFSET, &implicit_imm);
@@ -860,13 +860,13 @@ promote_loop_consts(Scan *s)
             case _PyJIT_OP_own_Close: {
                 _PyJitRef v = operands[0];
                 int uncounted = c->has_facts
-                    ? _PyJitFacts_Uncounted(&c->facts, v, k)
+                    ? _PyJitFacts_Uncounted(c->facts, v, k)
                     : (ir->ins[v].rep != _PyJIT_REP_WORD);
                 if (!uncounted &&
                     (!c->has_facts ||
-                     (!_PyJitFacts_Has(&c->facts, v,
+                     (!_PyJitFacts_Has(c->facts, v,
                                        _PyJIT_FACT_BIT(_PyJIT_FACT_COUNTED), k) &&
-                      !_PyJitFacts_Has(&c->facts, v,
+                      !_PyJitFacts_Has(c->facts, v,
                                        _PyJIT_FACT_BIT(_PyJIT_FACT_OBJECT), k))))
                 {
                     has_imm = _PyJitTarget_TagImm(_PyJIT_IMM_OWNED_MASK, &implicit_imm);

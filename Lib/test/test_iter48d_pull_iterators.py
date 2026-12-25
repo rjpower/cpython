@@ -85,17 +85,31 @@ test_block_nsucc(const MJBlock *b)
     return n;
 }
 
+uint32_t
+_PyMethodCfg_Epoch(const MJMethod *m)
+{
+    return (m != NULL && m->cfg != NULL) ? m->cfg->cfg_epoch : 0u;
+}
+
+uint32_t
+_PyMethodCfg_NumBlocks(const MJMethod *m)
+{
+    return (m != NULL && m->cfg != NULL) ? m->cfg->nblocks : 0u;
+}
+
 MJSuccIter
 _PyMethodCfg_SuccIter(const MJMethod *m, JitBlockId bid)
 {
     MJSuccIter it;
     it.pos = 0;
     it.idx = -1;
-    if (m == NULL || bid.v < 0 || (uint32_t)bid.v >= m->nblocks) {
+    if (m == NULL || m->cfg == NULL || bid.v < 0 ||
+        (uint32_t)bid.v >= m->cfg->nblocks)
+    {
         it.nsucc = 0;
         return it;
     }
-    const MJBlock *b = &m->blocks[bid.v];
+    const MJBlock *b = &m->cfg->blocks[bid.v];
     int n = test_block_nsucc(b);
     it.nsucc = n;
     for (int i = 0; i < n; i++) {
@@ -113,13 +127,15 @@ _PyMethodCfg_EdgeIter(const MJMethod *m, JitBlockId bid, uint8_t kinds)
     it.kinds = kinds;
     it.kind = 0u;
     it.idx = 0u;
-    if (m == NULL || bid.v < 0 || (uint32_t)bid.v >= m->nblocks || kinds == 0u) {
+    if (m == NULL || m->cfg == NULL || bid.v < 0 ||
+        (uint32_t)bid.v >= m->cfg->nblocks || kinds == 0u)
+    {
         it.nsucc = 0u;
         it.nguards = 0u;
         it.phase = 3u;
         return it;
     }
-    const MJBlock *b = &m->blocks[bid.v];
+    const MJBlock *b = &m->cfg->blocks[bid.v];
     it.nsucc = (kinds & MJ_EDGE_SUCC) ? (uint16_t)test_block_nsucc(b) : 0u;
     for (uint16_t i = 0; i < it.nsucc; i++) {
         it.succ[i] = b->succ[i];
@@ -160,13 +176,17 @@ static int failures = 0;
         }                                                                  \
     } while (0)
 
+static MJCfgStore test_cfg_store;
+
 static void
 init_block(MJMethod *m, MJBlock *b, MJTermKind term)
 {
     memset(m, 0, sizeof(*m));
     memset(b, 0, sizeof(*b));
-    m->blocks = b;
-    m->nblocks = 1u;
+    memset(&test_cfg_store, 0, sizeof(test_cfg_store));
+    test_cfg_store.blocks = b;
+    test_cfg_store.nblocks = 1u;
+    m->cfg = &test_cfg_store;
     b->term = term;
     b->fast_t2_bid = -1;
     b->viter_divert_bid = -1;

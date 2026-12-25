@@ -1399,9 +1399,10 @@ mj_verify_block_ir(const MJMethod *m, MJVerifyLeafCache *lc,
                         "B%u ir->loctab mismatch with method loctab", bi);
         for (uint32_t k = 0; k < ir->nins; k++) {
             JitLocId lid = (ir->locs != NULL) ? ir->locs[k] : JIT_LOC_NONE;
-            MJ_VERIFY_CHECK(lid != JIT_LOC_NONE && lid < m->loctab->n,
+            uint32_t loc_count = _PyJitLocTable_Count(m->loctab);
+            MJ_VERIFY_CHECK(lid != JIT_LOC_NONE && lid < loc_count,
                             "B%u %%%u has invalid JitLocId=%u (n=%u)",
-                            bi, k, (unsigned)lid, (unsigned)m->loctab->n);
+                            bi, k, (unsigned)lid, (unsigned)loc_count);
             const JitLocEntry *le = _PyJitLocTable_Get(m->loctab, lid);
             if (le != NULL && le->kind == (uint8_t)JIT_LOC_CLOSE_TAIL) {
                 uint32_t rcw = mj_loc_root_cw(m->loctab, lid);
@@ -3958,7 +3959,7 @@ mj_verify_block_guard_coupling_v61(const MJMethod *m, const MJBlock *b,
 
 static int
 mj_v66_is_uncounted_at(const MJBlock *b, uint32_t k, uint32_t at,
-                       _PyJitFacts *facts, int *facts_ready)
+                       _PyJitFacts **facts_p, int *facts_ready)
 {
     const _PyJitIR *ir = b->ir;
     const _PyJitIns *ins = &ir->ins[k];
@@ -3982,7 +3983,9 @@ mj_v66_is_uncounted_at(const MJBlock *b, uint32_t k, uint32_t at,
         }
     }
     if (!*facts_ready) {
-        *facts_ready = (_PyJitFacts_Build(facts, ir) == 0) ? 1 : -1;
+        _PyJitFacts *f = _PyJitFacts_BuildNew(ir);
+        *facts_p = f;
+        *facts_ready = (f != NULL) ? 1 : -1;
         if (*facts_ready == 1 &&
             (b->always_int_slots | b->always_float_slots |
              b->always_uncounted_slots) != 0)
@@ -3993,11 +3996,11 @@ mj_v66_is_uncounted_at(const MJBlock *b, uint32_t k, uint32_t at,
                     fsl >= 0 && fsl < 64)
                 {
                     if (b->always_int_slots & (UINT64_C(1) << fsl)) {
-                        _PyJitFacts_SeedFact(facts, (_PyJitRef)fk,
+                        _PyJitFacts_SeedFact(f, (_PyJitRef)fk,
                                              _PyJIT_FACT_INLINE_INT);
                     }
                     else if (b->always_float_slots & (UINT64_C(1) << fsl)) {
-                        _PyJitFacts_SeedFact(facts, (_PyJitRef)fk,
+                        _PyJitFacts_SeedFact(f, (_PyJitRef)fk,
                                              _PyJIT_FACT_INLINE_FLOAT);
                     }
                 }
@@ -4008,6 +4011,7 @@ mj_v66_is_uncounted_at(const MJBlock *b, uint32_t k, uint32_t at,
         return -1;
     }
     if (*facts_ready == 1) {
+        const _PyJitFacts *facts = *facts_p;
         if (_PyJitFacts_Uncounted(facts, (_PyJitRef)k, at)) {
             return 1;
         }
@@ -4025,7 +4029,7 @@ mj_v66_is_uncounted_at(const MJBlock *b, uint32_t k, uint32_t at,
  * verification cannot complete due to fact-table OOM. */
 static int
 mj_v66_can_consume(const MJBlock *b, _PyJitRef o, uint32_t at,
-                   const uint8_t *state, _PyJitFacts *facts,
+                   const uint8_t *state, _PyJitFacts **facts_p,
                    int *facts_ready)
 {
     if (state[o] == 1 || state[o] == 4) {
@@ -4035,7 +4039,7 @@ mj_v66_can_consume(const MJBlock *b, _PyJitRef o, uint32_t at,
      * may elide a subsequent own.Dup(o) and reuse `o` directly even though `o`
      * was already transferred while potentially counted before the guard. */
     if (state[o] == 3) {
-        return mj_v66_is_uncounted_at(b, o, at, facts, facts_ready);
+        return mj_v66_is_uncounted_at(b, o, at, facts_p, facts_ready);
     }
     return 0;
 }
@@ -4049,7 +4053,7 @@ static int
 mj_v66_check_guard_departure(const MJMethod *m, const MJBlock *b, uint32_t k,
                              uint16_t snap_idx, const _PyJitRef *owner_of,
                              const uint8_t *state, uint8_t *snap_transfers,
-                             _PyJitFacts *v66_facts, int *v66_facts_ready,
+                             _PyJitFacts **v66_facts, int *v66_facts_ready,
                              MJVerifyStage stage, const char *detail)
 {
     uint32_t bi = b->id;
@@ -4120,7 +4124,7 @@ mj_v66_check_guard_departure(const MJMethod *m, const MJBlock *b, uint32_t k,
 static void
 mj_v66_check_term_snaps_and_leaks(const MJMethod *m, const MJBlock *b,
                                   const _PyJitRef *owner_of, uint8_t *state,
-                                  _PyJitFacts *v66_facts, int *v66_facts_ready,
+                                  _PyJitFacts **v66_facts, int *v66_facts_ready,
                                   MJVerifyStage stage, const char *detail)
 {
     uint32_t bi = b->id;
@@ -4214,7 +4218,7 @@ mj_v66_check_term_snaps_and_leaks(const MJMethod *m, const MJBlock *b,
 static int
 mj_v66_step_consume(const MJMethod *m, const MJBlock *b, uint32_t k,
                     const _PyJitRef *owner_of, uint8_t *state,
-                    _PyJitRef *slot_owner, _PyJitFacts *v66_facts,
+                    _PyJitRef *slot_owner, _PyJitFacts **v66_facts,
                     int *v66_facts_ready, MJVerifyStage stage,
                     const char *detail)
 {
@@ -4421,7 +4425,7 @@ mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
     for (int s = 0; s < MJ_DEAD_STORE_SLOTS; s++) {
         slot_owner[s] = _PyJIT_NO_REF;
     }
-    _PyJitFacts v66_facts;
+    _PyJitFacts *v66_facts = NULL;
     int v66_facts_ready = 0;
 
     for (uint32_t k = 0; k < nins; k++) {

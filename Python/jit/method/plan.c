@@ -1360,9 +1360,11 @@ plan_fast_entry(MJMethod *m)
                     _PyIR_FormatOf(ROP_HANDLER_Build_Tuple)->roles[0] == _PyIR_ROLE_DST) {
                     uint32_t plen = (uint32_t)_PyIR_WordLength(words[prev_head]);
                     int first = 0, is_src = 0;
-                    int cnt = _PyIR_SpanBounds(&words[prev_head],
+                    int cnt = _PyIR_SpanBoundsForHandle(
+                                               &words[prev_head],
                                                ROP_HANDLER_Build_Tuple,
-                                               0, &first, &is_src);
+                                               _PyIR_SpanHandle(0),
+                                               &first, &is_src);
                     uint32_t dst_slot = IR_A(words[prev_head]);
                     if (prev_head + plen == w && cnt == 2 && is_src &&
                         dst_slot == ret_slot && (int)dst_slot >= nfixed &&
@@ -1626,8 +1628,8 @@ plan_buffer_set2d(MJMethod *m)
                 plan_external_buf_set2d_type(m, sw) != NULL)
             {
                 int first = 0, is_src = 0;
-                int cnt = _PyIR_SpanBounds(&words[w], ROP_HANDLER_Build_Tuple,
-                                           0, &first, &is_src);
+                int cnt = _PyIR_SpanBoundsForHandle(&words[w], ROP_HANDLER_Build_Tuple,
+                                                    _PyIR_SpanHandle(0), &first, &is_src);
                 int dst_slot = (int)IR_A(words[w]);
                 _PyIRWord sword = words[sw];
                 int obj_slot = (int)IR_A(sword);
@@ -1667,8 +1669,8 @@ plan_buffer_set2d(MJMethod *m)
                      plan_mv_buf_get2d_eligible(m, sw))
             {
                 int first = 0, is_src = 0;
-                int cnt = _PyIR_SpanBounds(&words[w], ROP_HANDLER_Build_Tuple,
-                                           0, &first, &is_src);
+                int cnt = _PyIR_SpanBoundsForHandle(&words[w], ROP_HANDLER_Build_Tuple,
+                                                    _PyIR_SpanHandle(0), &first, &is_src);
                 int dst_slot = (int)IR_A(words[w]);
                 _PyIRWord gword = words[sw];
                 int obj_slot = (int)IR_B(gword);
@@ -2986,9 +2988,10 @@ code_may_fast_tuple2_rec(const _PyCodeExec *exec, int depth)
             int ph = IR_HANDLER(words[prev_w]);
             if (ph == ROP_HANDLER_Build_Tuple) {
                 int first = 0, is_src = 0;
-                int cnt = _PyIR_SpanBounds(&words[prev_w],
-                                           ROP_HANDLER_Build_Tuple,
-                                           0, &first, &is_src);
+                int cnt = _PyIR_SpanBoundsForHandle(&words[prev_w],
+                                                    ROP_HANDLER_Build_Tuple,
+                                                    _PyIR_SpanHandle(0),
+                                                    &first, &is_src);
                 if (cnt == 2 && is_src &&
                     IR_A(words[prev_w]) == IR_A(words[w])) {
                     return 1;

@@ -1286,16 +1286,6 @@ _PyIR_SpanBoundsForHandle(const _PyIRWord *head, int handler,
     return count;
 }
 
-/* WAVE6A_BRIDGE: Legacy int-ordinal wrapper kept until Method-JIT callers
- * migrate to _PyIR_SpanBoundsForHandle(..., _PyIR_SpanHandle(k), ...). */
-static inline int
-_PyIR_SpanBounds(const _PyIRWord *head, int handler, int k, int *first,
-                 int *is_source)
-{
-    return _PyIR_SpanBoundsForHandle(head, handler, _PyIR_SpanHandle(k),
-                                     first, is_source);
-}
-
 static inline int
 _PyIR_WordLength(_PyIRWord word)
 {

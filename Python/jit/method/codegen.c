@@ -471,6 +471,7 @@ bind_block_emit(_PyJitCodegen *c, const _PyJitIR *ir, const BlockAlloc *ba)
     c->nlive = 0;
     c->slot_next = 0;
     c->has_facts = 0;
+    c->facts = NULL;
     c->fused_value = _PyJIT_NO_REF;
     c->fuse_want = _PyJIT_NO_REF;
 }
@@ -2129,7 +2130,7 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                 break;
             }
         }
-        if (need_facts && _PyJitFacts_Build(&c->facts, ir) == 0) {
+        if (need_facts && (c->facts = _PyJitFacts_BuildNew(ir)) != NULL) {
             c->has_facts = 1;
             MJBlockSlotMasks sm = _PyMethodCfg_SlotMasks(m, bid);
             if ((sm.uncounted | sm.ints | sm.floats) != 0)
@@ -2140,15 +2141,15 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                         fsl >= 0 && fsl < 64)
                     {
                         if (sm.ints & (1ULL << fsl)) {
-                            _PyJitFacts_SeedFact(&c->facts, (_PyJitRef)fk,
+                            _PyJitFacts_SeedFact(c->facts, (_PyJitRef)fk,
                                                  _PyJIT_FACT_INLINE_INT);
                         }
                         else if (sm.floats & (1ULL << fsl)) {
-                            _PyJitFacts_SeedFact(&c->facts, (_PyJitRef)fk,
+                            _PyJitFacts_SeedFact(c->facts, (_PyJitRef)fk,
                                                  _PyJIT_FACT_INLINE_FLOAT);
                         }
                         else if (sm.uncounted & (1ULL << fsl)) {
-                            _PyJitFacts_SeedFact(&c->facts, (_PyJitRef)fk,
+                            _PyJitFacts_SeedFact(c->facts, (_PyJitRef)fk,
                                                  _PyJIT_FACT_IMMORTAL);
                         }
                     }
@@ -8564,6 +8565,7 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
     c->a.msg = ec->msg;
     c->a.msg_size = sizeof(ec->msg);
     c->has_facts = 0;
+    c->facts = NULL;
     c->linear_fuse = 1;
     c->owned_mask_label = -1;
     c->fuse_want = _PyJIT_NO_REF;

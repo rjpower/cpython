@@ -352,7 +352,7 @@ typedef struct _PyJitCodegen {
     char *pool, *pool_end;
     int max_exits;
     /* What is known of each value, and the instruction being lowered */
-    _PyJitFacts facts;
+    _PyJitFacts *facts;
     uint32_t at;
 } _PyJitCodegen;
 
@@ -605,13 +605,13 @@ extern int _PyJitCodegen_CaseExit(_PyJitCodegen *c, _PyJitRef k, int64_t ncase);
 static inline int
 _PyJitCodegen_FactHas(const _PyJitCodegen *c, _PyJitRef v, uint32_t bit)
 {
-    return c->has_facts && _PyJitFacts_Has(&c->facts, v, bit, c->at);
+    return c->has_facts && _PyJitFacts_Has(c->facts, v, bit, c->at);
 }
 
 static inline int
 _PyJitCodegen_Uncounted(const _PyJitCodegen *c, _PyJitRef v)
 {
-    return c->has_facts ? _PyJitFacts_Uncounted(&c->facts, v, c->at)
+    return c->has_facts ? _PyJitFacts_Uncounted(c->facts, v, c->at)
                         : (_PyJitIR_Span(c->ir).ins[v].rep != _PyJIT_REP_WORD);
 }
 
@@ -659,7 +659,7 @@ _PyJitCodegen_PlanClose(_PyJitCodegen *c, _PyJitRef k,
 #else
     uint8_t typed = _PyJitClose_TypeHint(ins->imm);
     if (typed == 0 && c->has_facts) {
-        const void *tp = _PyJitFacts_Type(&c->facts, v, k);
+        const void *tp = _PyJitFacts_Type(c->facts, v, k);
         if (tp == (const void *)&PyTuple_Type) {
             typed = _PyJIT_CLOSE_TYPE_TUPLE;
         }

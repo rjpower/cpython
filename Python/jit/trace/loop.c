@@ -776,8 +776,7 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyJitIR *ir, int f
     /* Collapsed: one line per log entry with the instructions it gave;
      * full: one line per instruction with its macro chain.  A dump without
      * memory for the facts prints no kinds. */
-    _PyJitFacts facts;
-    const _PyJitFacts *known = _PyJitFacts_Build(&facts, ir) < 0 ? NULL : &facts;
+    const _PyJitFacts *known = _PyJitFacts_BuildNew(ir);
     int rc = -1;
     int entry = -2;
     uint32_t loop = sp.n;

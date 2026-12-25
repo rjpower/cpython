@@ -1053,7 +1053,7 @@ lower_mj_close(_PyJitCodegen *c, const _PyJitMethodEmit *m, _PyJitRef k)
     }
     uint8_t typed = _PyJitClose_TypeHint(ins->imm);
     if (typed == 0 && c->has_facts) {
-        const void *tp = _PyJitFacts_Type(&c->facts, v, k);
+        const void *tp = _PyJitFacts_Type(c->facts, v, k);
         if (tp == (const void *)&PyTuple_Type) {
             typed = _PyJIT_CLOSE_TYPE_TUPLE;
         }
@@ -1185,7 +1185,7 @@ _PyMethodTarget_InsPreservesFlags(const _PyJitCodegen *c, const _PyJitIR *ir,
                 return 0;
             }
             _PyJitRef v = _PyJitV_own_Close_of(ir, j).value;
-            if (c->has_facts && _PyJitFacts_Uncounted(&c->facts, v, j)) {
+            if (c->has_facts && _PyJitFacts_Uncounted(c->facts, v, j)) {
                 return 1;
             }
             if (!_PyTrace_OpRefDebugCalls(op) && ins->snap == _PyJIT_NO_SNAP &&
@@ -1200,7 +1200,7 @@ _PyMethodTarget_InsPreservesFlags(const _PyJitCodegen *c, const _PyJitIR *ir,
         }
         if (op == _PyJIT_OP_own_Dup) {
             _PyJitRef v = _PyJitV_own_Dup_of(ir, j).value;
-            if (c->has_facts && _PyJitFacts_Uncounted(&c->facts, v, j)) {
+            if (c->has_facts && _PyJitFacts_Uncounted(c->facts, v, j)) {
                 return 1;
             }
             if (!_PyTrace_OpRefDebugCalls(op) && v < ir->nins &&

@@ -189,7 +189,7 @@ _PyJitIR_DeclaredRep(const _PyJitIR *ir, const _PyJitIns *ins, const _PyJitRef *
 _PyJitRef
 _PyJitIR_Emit(_PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
 {
-    if (ir->error || (ir->loctab != NULL && ir->loctab->error) ||
+    if (ir->error || (ir->loctab != NULL && _PyJitLocTable_HasError(ir->loctab)) ||
         ir->nins >= _PyJIT_MAX_INS ||
         _PyJitZone_Reserve(ir->zone, (void **)&ir->ins, &ir->ins_cap, ir->nins, 1,
                              sizeof(_PyJitIns)) < 0 ||
@@ -208,7 +208,7 @@ _PyJitIR_Emit(_PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
             assert(args[i] < ir->nins || (ins.op == _PyJIT_OP_core_Phi && i == 1));
         }
         if (!ir->kernel && ir->loctab != NULL) {
-            assert(ir->loc != JIT_LOC_NONE && ir->loc < ir->loctab->n);
+            assert(ir->loc != JIT_LOC_NONE && ir->loc < _PyJitLocTable_Count(ir->loctab));
         }
     }
     ins.args = ir->noperands;

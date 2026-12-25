@@ -1751,8 +1751,10 @@ analyze_commit_tail(const _PyCodeExec *exec, uint32_t cw, MJInlinePlan *plan)
         if (dkind == 1 && rw < exec->nwords && plan->is_head[rw] &&
             IR_HANDLER(exec->words[rw]) == ROP_HANDLER_Retire_Close) {
             int first = 0, count = 0;
-            if (_PyIR_SpanBounds(&exec->words[rw], ROP_HANDLER_Retire_Close,
-                                 0, &first, &count) &&
+            if (_PyIR_SpanBoundsForHandle(&exec->words[rw],
+                                          ROP_HANDLER_Retire_Close,
+                                          _PyIR_SpanHandle(0),
+                                          &first, &count) &&
                 count == 1 &&
                 _PyIR_SpanElement(&exec->words[rw], ROP_HANDLER_Retire_Close, 0) ==
                     (int)IR_A(exec->words[cw])) {

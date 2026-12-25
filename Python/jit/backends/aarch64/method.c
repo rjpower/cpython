@@ -950,7 +950,7 @@ _PyMethodTarget_InsPreservesFlags(const _PyJitCodegen *c, const _PyJitIR *ir,
                 return 0;
             }
             _PyJitRef v = _PyJitV_own_Close_of(ir, j).value;
-            if (c->has_facts && _PyJitFacts_Uncounted(&c->facts, v, j)) {
+            if (c->has_facts && _PyJitFacts_Uncounted(c->facts, v, j)) {
                 return 1;
             }
 #if !defined(Py_REF_DEBUG) && !defined(Py_TRACE_REFS)
@@ -965,7 +965,7 @@ _PyMethodTarget_InsPreservesFlags(const _PyJitCodegen *c, const _PyJitIR *ir,
         }
         if (op == _PyJIT_OP_own_Dup) {
             _PyJitRef v = _PyJitV_own_Dup_of(ir, j).value;
-            if (c->has_facts && _PyJitFacts_Uncounted(&c->facts, v, j)) {
+            if (c->has_facts && _PyJitFacts_Uncounted(c->facts, v, j)) {
                 return 1;
             }
 #if !defined(Py_REF_DEBUG) && !defined(Py_TRACE_REFS)
@@ -978,7 +978,7 @@ _PyMethodTarget_InsPreservesFlags(const _PyJitCodegen *c, const _PyJitIR *ir,
             /* Known-counted objects take COUNT_BARE in lower_ref_inc(),
              * emitting LDR + non-flag ADD + STR without TST. */
             if (!_PyTrace_OpRefDebugCalls(op) && c->has_facts &&
-                _PyJitFacts_Has(&c->facts, v,
+                _PyJitFacts_Has(c->facts, v,
                                 _PyJIT_FACT_BIT(_PyJIT_FACT_COUNTED), j)) {
                 return 1;
             }

@@ -456,8 +456,8 @@ _PyMethodSpecial_ExpandFusedBufferGet2D(MJMethod *m, uint32_t build_w)
     }
 
     int first = 0, is_src = 0;
-    (void)_PyIR_SpanBounds(&m->words[build_w], ROP_HANDLER_Build_Tuple,
-                           0, &first, &is_src);
+    (void)_PyIR_SpanBoundsForHandle(&m->words[build_w], ROP_HANDLER_Build_Tuple,
+                                    _PyIR_SpanHandle(0), &first, &is_src);
     int src0 = _PyIR_SpanElement(&m->words[build_w], ROP_HANDLER_Build_Tuple,
                                  first + 0);
     int src1 = _PyIR_SpanElement(&m->words[build_w], ROP_HANDLER_Build_Tuple,
@@ -550,8 +550,8 @@ _PyMethodSpecial_ExpandFusedBufferSet2D(MJMethod *m, uint32_t build_w)
     }
 
     int first = 0, is_src = 0;
-    (void)_PyIR_SpanBounds(&m->words[build_w], ROP_HANDLER_Build_Tuple,
-                           0, &first, &is_src);
+    (void)_PyIR_SpanBoundsForHandle(&m->words[build_w], ROP_HANDLER_Build_Tuple,
+                                    _PyIR_SpanHandle(0), &first, &is_src);
     int src0 = _PyIR_SpanElement(&m->words[build_w], ROP_HANDLER_Build_Tuple,
                                  first + 0);
     int src1 = _PyIR_SpanElement(&m->words[build_w], ROP_HANDLER_Build_Tuple,
@@ -703,8 +703,8 @@ emit_leased_store2d(MJMethod *m, uint32_t u, uint32_t sw, int32_t ubid,
         return -1;
     }
     int first = 0, is_src = 0;
-    (void)_PyIR_SpanBounds(&m->words[u], ROP_HANDLER_Build_Tuple,
-                           0, &first, &is_src);
+    (void)_PyIR_SpanBoundsForHandle(&m->words[u], ROP_HANDLER_Build_Tuple,
+                                    _PyIR_SpanHandle(0), &first, &is_src);
     int src0 = _PyIR_SpanElement(&m->words[u], ROP_HANDLER_Build_Tuple,
                                  first + 0);
     int src1 = _PyIR_SpanElement(&m->words[u], ROP_HANDLER_Build_Tuple,

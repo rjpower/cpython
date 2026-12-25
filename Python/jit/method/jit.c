@@ -1441,167 +1441,6 @@ fail:
     return NULL;
 }
 
-/* ---- CFG construction helpers ---- */
-
-static uint32_t
-mj_initial_blocks_cap(const MJMethod *m)
-{
-    uint32_t est = 0;
-    if (m->exec != NULL && m->exec->jit_est_blocks > 0) {
-        uint32_t base = (uint32_t)m->exec->jit_est_blocks;
-        /* Reserve ~15% headroom above the pre-expansion estimate so typical
-         * compilations complete without growing m->blocks during expansion. */
-        est = base + (base >> 3) + 16u;
-    }
-    else {
-        uint32_t nw = m->nwords;
-        est = (nw <= 2048u) ? (nw * 3u + 16u) : 6144u;
-    }
-    if (est < 32u) {
-        est = 32u;
-    }
-    else if (est > MJ_BUDGET_MAX_BLOCKS) {
-        est = MJ_BUDGET_MAX_BLOCKS;
-    }
-    /* Round up to a multiple of 32 while staying within the cap. */
-    est = (est + 31u) & ~31u;
-    return est;
-}
-
-int32_t
-_PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_cold)
-{
-    if (m->failed) {
-        return -1;
-    }
-    if (!m->budget.suspended && m->budget.max_blocks != 0 &&
-        m->nblocks >= m->budget.max_blocks)
-    {
-        m->budget.exhausted = 1;
-        m->failed = 1;
-        return -1;
-    }
-    if (m->nblocks == m->blocks_cap) {
-        uint32_t want;
-        if (m->blocks_cap == 0) {
-            want = mj_initial_blocks_cap(m);
-        }
-        else if (m->blocks_cap <= UINT32_MAX / 2u) {
-            want = m->blocks_cap * 2u;
-        }
-        else {
-            m->failed = 1;
-            return -1;
-        }
-        size_t want_n = (size_t)want;
-        if (want_n > SIZE_MAX / sizeof(MJBlock)) {
-            m->failed = 1;
-            return -1;
-        }
-        /* Each newly live MJBlock is zeroed immediately below, so leave unused
-         * tail capacity uninitialized to avoid touching pages unnecessarily. */
-        MJBlock *more = _PyJitZone_GrowRaw(&m->zone, m->blocks,
-                                           (size_t)m->blocks_cap * sizeof(MJBlock),
-                                           want_n * sizeof(MJBlock));
-        if (more == NULL) {
-            m->failed = 1;
-            return -1;
-        }
-        m->blocks = more;
-        m->blocks_cap = want;
-    }
-    uint32_t id = m->nblocks++;
-    MJBlock *b = &m->blocks[id];
-    memset(b, 0, sizeof(*b));
-    b->id = id;
-    b->py_word = py_word;
-    b->is_cold = is_cold;
-    b->ir_dirty = 1;
-    b->label = -1;
-    b->fast_ret_slot0 = -1;
-    b->fast_ret_slot1 = -1;
-    b->fast_t2_bid = -1;
-    b->viter_mat_id = -1;
-    b->viter_hdr_id = -1;
-    for (int i = 0; i < MJ_MAX_CASES; i++) {
-        b->succ[i] = -1;
-    }
-    b->ir = _PyJitIR_New(&m->zone, 0);
-    if (b->ir == NULL) {
-        m->failed = 1;
-        return -1;
-    }
-    b->ir->loctab = m->loctab;
-    mj_cfg_bump_epoch(m);
-    return (int32_t)id;
-}
-
-int
-_PyMethodJit_AddGuard(MJMethod *m, MJBlock *b, int32_t target_block)
-{
-    if (m->failed) {
-        return -1;
-    }
-    if (b->nguards >= MJ_MAX_BLOCK_GUARDS) {
-        m->failed = 1;
-        return -1;
-    }
-    if (b->nguards == b->guards_cap) {
-        uint16_t want = b->guards_cap ? (uint16_t)(b->guards_cap * 2) : 8;
-        int32_t *more = _PyJitZone_Grow(&m->zone, b->guard_targets,
-                                          (size_t)b->guards_cap * sizeof(int32_t),
-                                          (size_t)want * sizeof(int32_t));
-        if (more == NULL) {
-            m->failed = 1;
-            return -1;
-        }
-        b->guard_targets = more;
-        b->guards_cap = want;
-    }
-    int idx = (int)b->nguards++;
-    b->guard_targets[idx] = target_block;
-    uint16_t snap = _PyJitIR_Snapshot(b->ir, _PyJIT_SNAP_BEFORE, 0, 0,
-                                        NULL, 0, NULL, 0, NULL, 0);
-    if (snap == _PyJIT_NO_SNAP || (int)snap != idx) {
-        m->failed = 1;
-        return -1;
-    }
-    mj_cfg_bump_epoch(m);
-    return idx;
-}
-
-int32_t
-_PyMethodJit_GetMissBlock(MJMethod *m, uint32_t w)
-{
-    if (m->winfo[w].miss_block >= 0) {
-        return m->winfo[w].miss_block;
-    }
-    int32_t id = _PyMethodJit_NewBlock(m, -1, 1);
-    if (id < 0) {
-        return -1;
-    }
-    m->blocks[id].term = MJ_TERM_EXIT_MISS;
-    m->blocks[id].u.exit.word = w;
-    m->winfo[w].miss_block = id;
-    return id;
-}
-
-int32_t
-_PyMethodJit_GetInterpretBlock(MJMethod *m, uint32_t w)
-{
-    if (m->winfo[w].interpret_block >= 0) {
-        return m->winfo[w].interpret_block;
-    }
-    int32_t id = _PyMethodJit_NewBlock(m, -1, 1);
-    if (id < 0) {
-        return -1;
-    }
-    m->blocks[id].term = MJ_TERM_EXIT_INTERPRET;
-    m->blocks[id].u.exit.word = w;
-    m->winfo[w].interpret_block = id;
-    return id;
-}
-
 static int
 alloc_osr_sites(MJMethod *m)
 {
@@ -1693,118 +1532,146 @@ annotate_osr_site_inline_flags(MJMethod *m)
 /* ---- Diagnostic dumping via _PyJitLog_* ---- */
 
 static void
-mj_dump_term(const PyInterpreterState *interp, const MJBlock *b)
+mj_dump_term(const PyInterpreterState *interp, const MJMethod *m, JitBlockId bid)
 {
-    switch (b->term) {
+    switch (_PyMethodCfg_TermKind(m, bid)) {
         case MJ_TERM_JUMP:
-            JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, "jump(%B)", (int)b->succ[0]);
+            JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, "jump(%B)",
+                         (int)_PyMethodCfg_Succ(m, bid, 0).v);
             break;
-        case MJ_TERM_BRANCH:
+        case MJ_TERM_BRANCH: {
+            const MJTermBranch *br = _PyMethodCfg_TermBranch(m, bid);
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
                          "branch(%R ? %B : %B)",
-                         (unsigned)b->u.branch.cond, (int)b->succ[0], (int)b->succ[1]);
+                         (unsigned)br->cond,
+                         (int)_PyMethodCfg_Succ(m, bid, 0).v,
+                         (int)_PyMethodCfg_Succ(m, bid, 1).v);
             break;
+        }
         case MJ_TERM_CASES: {
-            const char *opname = b->u.cases.call_op < _PyJIT_OP_COUNT
-                ? _PyJit_Ops[b->u.cases.call_op].name : "?";
+            const MJTermCases *cs = _PyMethodCfg_TermCases(m, bid);
+            const char *opname = cs->call_op < _PyJIT_OP_COUNT
+                ? _PyJit_Ops[cs->call_op].name : "?";
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, "cases(%s", opname);
-            for (int i = 0; i < b->u.cases.call_nargs; i++) {
+            for (int i = 0; i < cs->call_nargs; i++) {
                 JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
                              i == 0 ? " %R" : ",%R",
-                             (unsigned)b->u.cases.call_args[i]);
+                             (unsigned)cs->call_args[i]);
             }
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, " ->");
-            for (int ci = 0; ci < b->u.cases.ncases; ci++) {
+            for (int ci = 0; ci < cs->ncases; ci++) {
                 JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
-                             ci == 0 ? " %B" : "|%B", (int)b->succ[ci]);
-                if (b->u.cases.payload_slot[ci] >= 0) {
+                             ci == 0 ? " %B" : "|%B",
+                             (int)_PyMethodCfg_Succ(m, bid, ci).v);
+                if (cs->payload_slot[ci] >= 0) {
                     JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
-                                 "[t%d]", (int)b->u.cases.payload_slot[ci]);
+                                 "[t%d]", (int)cs->payload_slot[ci]);
                 }
-                if (b->u.cases.second_slot[ci] >= 0) {
+                if (cs->second_slot[ci] >= 0) {
                     JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
-                                 "[t%d]", (int)b->u.cases.second_slot[ci]);
+                                 "[t%d]", (int)cs->second_slot[ci]);
                 }
             }
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, ")%s",
-                         b->u.cases.drain_after ? " [drain]" : "");
+                         cs->drain_after ? " [drain]" : "");
             break;
         }
-        case MJ_TERM_JUMP_WARM:
+        case MJ_TERM_JUMP_WARM: {
+            const MJTermJumpWarm *jw = _PyMethodCfg_TermJumpWarm(m, bid);
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
                          "jump_warm(w%u->w%u %B site=%u)",
-                         b->u.jump_warm.word, b->u.jump_warm.target,
-                         (int)b->succ[0], b->u.jump_warm.site_idx);
+                         jw->word, jw->target,
+                         (int)_PyMethodCfg_Succ(m, bid, 0).v, jw->site_idx);
             break;
-        case MJ_TERM_TAKE_ARGS:
+        }
+        case MJ_TERM_TAKE_ARGS: {
+            const MJTermTakeArgs *ta = _PyMethodCfg_TermTakeArgs(m, bid);
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
                          "take_args(w%u child=%R dst=%R first=%R n=%R -> %B)",
-                         b->u.take_args.word, (unsigned)b->u.take_args.child,
-                         (unsigned)b->u.take_args.dst_off, (unsigned)b->u.take_args.first,
-                         (unsigned)b->u.take_args.count, (int)b->succ[0]);
+                         ta->word, (unsigned)ta->child,
+                         (unsigned)ta->dst_off, (unsigned)ta->first,
+                         (unsigned)ta->count,
+                         (int)_PyMethodCfg_Succ(m, bid, 0).v);
             break;
-        case MJ_TERM_SPEND_ARGS:
+        }
+        case MJ_TERM_SPEND_ARGS: {
+            const MJTermSpendArgs *sa = _PyMethodCfg_TermSpendArgs(m, bid);
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
                          "spend_args(w%u kept=%lld -> %B)",
-                         b->u.spend_args.word, (long long)b->u.spend_args.kept_slot,
-                         (int)b->succ[0]);
+                         sa->word, (long long)sa->kept_slot,
+                         (int)_PyMethodCfg_Succ(m, bid, 0).v);
             break;
-        case MJ_TERM_ALLOC_INIT:
+        }
+        case MJ_TERM_ALLOC_INIT: {
+            const MJTermAllocInit *ai = _PyMethodCfg_TermAllocInit(m, bid);
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
                          "alloc_init(w%u tp=%R -> %B[t%d]|%B)",
-                         b->u.alloc_init.word, (unsigned)b->u.alloc_init.cls,
-                         (int)b->succ[0], (int)b->u.alloc_init.result_slot, (int)b->succ[1]);
+                         ai->word, (unsigned)ai->cls,
+                         (int)_PyMethodCfg_Succ(m, bid, 0).v,
+                         (int)ai->result_slot,
+                         (int)_PyMethodCfg_Succ(m, bid, 1).v);
             break;
-        case MJ_TERM_MATERIALIZE:
+        }
+        case MJ_TERM_MATERIALIZE: {
+            const MJTermMaterialize *mt = _PyMethodCfg_TermMaterialize(m, bid);
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
                          "materialize(w%u->cw%u base=t%u n=%u flags=0x%x)",
-                         b->u.materialize.desc->call_w, b->u.materialize.desc->resume_cw,
-                         (unsigned)b->u.materialize.desc->tpl_base,
-                         (unsigned)b->u.materialize.desc->tpl_count,
-                         (unsigned)b->u.materialize.desc->flags);
+                         mt->desc->call_w, mt->desc->resume_cw,
+                         (unsigned)mt->desc->tpl_base,
+                         (unsigned)mt->desc->tpl_count,
+                         (unsigned)mt->desc->flags);
             break;
-        case MJ_TERM_GEN_SUSPEND:
+        }
+        case MJ_TERM_GEN_SUSPEND: {
+            const MJTermGenSuspend *gs = _PyMethodCfg_TermGenSuspend(m, bid);
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
                          "gen_suspend(w%u val=%R slot=%u state=%u)",
-                         b->u.gen_suspend.word, (unsigned)b->u.gen_suspend.value,
-                         (unsigned)b->u.gen_suspend.resume_slot,
-                         (unsigned)b->u.gen_suspend.state);
+                         gs->word, (unsigned)gs->value,
+                         (unsigned)gs->resume_slot,
+                         (unsigned)gs->state);
             break;
-        case MJ_TERM_GEN_RETURN:
+        }
+        case MJ_TERM_GEN_RETURN: {
+            const MJTermGenReturn *gr = _PyMethodCfg_TermGenReturn(m, bid);
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
                          "gen_return(w%u val=%R empty=%u)",
-                         b->u.gen_return.word, (unsigned)b->u.gen_return.value,
-                         (unsigned)b->u.gen_return.is_empty);
+                         gr->word, (unsigned)gr->value,
+                         (unsigned)gr->is_empty);
             break;
+        }
         case MJ_TERM_EXIT_INTERPRET:
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
-                         "exit_interpret(w%u)", b->u.exit.word);
+                         "exit_interpret(w%u)", _PyMethodCfg_TermExit(m, bid)->word);
             break;
         case MJ_TERM_EXIT_MISS:
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
-                         "exit_miss(w%u)", b->u.exit.word);
+                         "exit_miss(w%u)", _PyMethodCfg_TermExit(m, bid)->word);
             break;
-        case MJ_TERM_EXIT_RAISE:
+        case MJ_TERM_EXIT_RAISE: {
+            const MJTermExitRaise *er = _PyMethodCfg_TermExitRaise(m, bid);
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
                          "exit_raise(w%u entry=%u%s)",
-                         b->u.exit_raise.word, b->u.exit_raise.entry,
-                         b->u.exit_raise.use_frame_ip ? " frame_ip" : "");
+                         er->word, er->entry,
+                         er->use_frame_ip ? " frame_ip" : "");
             break;
+        }
         case MJ_TERM_EXIT_REDIRECT:
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, "exit_redirect()");
             break;
-        case MJ_TERM_EXIT_DISPATCH:
-            if (b->u.dispatch.pc == _PyJIT_NO_REF) {
+        case MJ_TERM_EXIT_DISPATCH: {
+            const MJTermDispatch *dp = _PyMethodCfg_TermDispatch(m, bid);
+            if (dp->pc == _PyJIT_NO_REF) {
                 JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
                              "exit_dispatch(frame=%R, pc=frame->ip)",
-                             (unsigned)b->u.dispatch.frame);
+                             (unsigned)dp->frame);
             }
             else {
                 JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
                              "exit_dispatch(frame=%R, pc=%R)",
-                             (unsigned)b->u.dispatch.frame, (unsigned)b->u.dispatch.pc);
+                             (unsigned)dp->frame, (unsigned)dp->pc);
             }
             break;
+        }
         case MJ_TERM_NONE:
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, "NONE");
             break;
@@ -1846,7 +1713,7 @@ mj_dump_method(const PyInterpreterState *interp, const MJMethod *m,
             continue;
         }
         nreach++;
-        if (m->blocks[bi].is_cold) {
+        if (_PyMethodCfg_IsCold(m, jit_block_id((int32_t)bi))) {
             ncold_blk++;
         }
         else {
@@ -1877,26 +1744,31 @@ mj_dump_method(const PyInterpreterState *interp, const MJMethod *m,
         if (m->reachable != NULL && !m->reachable[bi]) {
             continue;
         }
-        const MJBlock *b = &m->blocks[bi];
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
+        uint16_t nguards = _PyMethodCfg_NumGuards(m, bid);
+        int32_t py_word = _PyMethodCfg_PyWord(m, bid);
         JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
-                     "  %B [%s]", (int)b->id, b->is_cold ? "cold" : "hot");
-        if (b->py_word >= 0 && (uint32_t)b->py_word < m->nwords) {
+                     "  %B [%s]", (int)bi,
+                     _PyMethodCfg_IsCold(m, bid) ? "cold" : "hot");
+        if (py_word >= 0 && (uint32_t)py_word < m->nwords) {
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, " [w%d %W]",
-                         b->py_word, m->words[b->py_word]);
+                         py_word, m->words[py_word]);
         }
-        if (b->has_body_gate) {
+        if (_PyMethodCfg_HasBodyGate(m, bid)) {
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, " [gate]");
         }
         JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, " nins=%u guards=%u -> ",
-                     b->ir != NULL ? b->ir->nins : 0u, (unsigned)b->nguards);
-        mj_dump_term(interp, b);
+                     ir != NULL ? ir->nins : 0u, (unsigned)nguards);
+        mj_dump_term(interp, m, bid);
         JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, "\n");
-        if (dump_ir && b->ir != NULL) {
-            (void)_PyJitIR_WriteEx(sink, b->ir, 0);
-            for (uint16_t gi = 0; gi < b->nguards; gi++) {
+        if (dump_ir && ir != NULL) {
+            (void)_PyJitIR_WriteEx(sink, ir, 0);
+            for (uint16_t gi = 0; gi < nguards; gi++) {
                 JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_IR,
                              "    guard[%u] -> %B\n",
-                             (unsigned)gi, (int)b->guard_targets[gi]);
+                             (unsigned)gi,
+                             (int)_PyMethodCfg_GuardTarget(m, bid, gi).v);
             }
         }
     }

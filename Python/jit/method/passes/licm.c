@@ -332,11 +332,12 @@ mj_licm_collect_loop_cold_blocks(const MJMethod *m, const MJDomTree *dt,
     while (changed) {
         changed = 0;
         for (uint32_t cb = 0; cb < nb; cb++) {
-            if (!m->blocks[cb].is_cold || in_cold_loop[cb]) {
+            JitBlockId cbid = jit_block_id((int32_t)cb);
+            if (!_PyMethodCfg_IsCold(m, cbid) || in_cold_loop[cb]) {
                 continue;
             }
             int hits = 0;
-            MJEdgeIter eit = mj_edge_iter_init(&m->blocks[cb]);
+            MJEdgeIter eit = mj_edge_iter_init(m, cbid);
             int32_t t;
             while (mj_edge_next(&eit, &t, NULL)) {
                 if ((uint32_t)t < nb &&
@@ -367,7 +368,7 @@ static int
 mj_licm_ptr_is_buffer_data(const MJMethod *m, const MJDomTree *dt,
                            uint32_t bi, _PyJitRef r, int depth)
 {
-    const _PyJitIR *ir = m->blocks[bi].ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, jit_block_id((int32_t)bi));
     if (r >= ir->nins || depth > 5) {
         return 0;
     }
@@ -386,7 +387,7 @@ mj_licm_ptr_is_buffer_data(const MJMethod *m, const MJDomTree *dt,
         int64_t tsl = ins->imm;
         int32_t cur = dt->idom[bi];
         for (int hops = 0; hops < 4 && cur >= 0 && (uint32_t)cur < dt->nb; hops++) {
-            const _PyJitIR *cir = m->blocks[cur].ir;
+            const _PyJitIR *cir = _PyMethodCfg_BlockIR(m, jit_block_id(cur));
             for (int32_t k = (int32_t)cir->nins - 1; k >= 0; k--) {
                 if (cir->ins[k].op == _PyJIT_OP_tpl_Store &&
                     cir->ins[k].imm == tsl && cir->ins[k].nargs >= 1)
@@ -409,7 +410,7 @@ static uint64_t
 mj_licm_block_leaf_tpl(const MJMethod *m, const MJDomTree *dt,
                        uint32_t nb, uint32_t h, uint32_t bi)
 {
-    if (bi == h || (!m->blocks[bi].is_cold &&
+    if (bi == h || (!_PyMethodCfg_IsCold(m, jit_block_id((int32_t)bi)) &&
                     (dt->is_must_ext[bi] || dt->is_jw_hdr[bi])))
     {
         return 0;
@@ -417,8 +418,8 @@ mj_licm_block_leaf_tpl(const MJMethod *m, const MJDomTree *dt,
     uint64_t mask = ~0ULL;
     int npreds = 0;
     for (uint32_t p = 0; p < nb; p++) {
-        const MJBlock *pb = &m->blocks[p];
-        MJEdgeIter eit = mj_edge_iter_init(pb);
+        JitBlockId p_id = jit_block_id((int32_t)p);
+        MJEdgeIter eit = mj_edge_iter_init(m, p_id);
         int32_t dst;
         int is_guard;
         while (mj_edge_next(&eit, &dst, &is_guard)) {
@@ -431,7 +432,7 @@ mj_licm_block_leaf_tpl(const MJMethod *m, const MJDomTree *dt,
             uint16_t s = eit.idx;
             npreds++;
             uint64_t emask = 0;
-            const _PyJitIR *pir = pb->ir;
+            const _PyJitIR *pir = _PyMethodCfg_BlockIR(m, p_id);
             for (uint32_t k = 0; k < pir->nins; k++) {
                 const _PyJitIns *ins = &pir->ins[k];
                 if (ins->op == _PyJIT_OP_tpl_Store &&
@@ -449,15 +450,15 @@ mj_licm_block_leaf_tpl(const MJMethod *m, const MJDomTree *dt,
                     }
                 }
             }
-            if (pb->term == MJ_TERM_CASES &&
-                pb->u.cases.payload_slot[s] >= 0 &&
-                pb->u.cases.payload_slot[s] < 64)
-            {
-                if (s == 0 && pb->u.cases.call_op == _PyJIT_OP_arith_BoxI64) {
-                    emask |= (1ULL << pb->u.cases.payload_slot[0]);
-                }
-                else {
-                    emask &= ~(1ULL << pb->u.cases.payload_slot[s]);
+            if (_PyMethodCfg_TermKind(m, p_id) == MJ_TERM_CASES) {
+                const MJTermCases *cases = _PyMethodCfg_TermCases(m, p_id);
+                if (cases->payload_slot[s] >= 0 && cases->payload_slot[s] < 64) {
+                    if (s == 0 && cases->call_op == _PyJIT_OP_arith_BoxI64) {
+                        emask |= (1ULL << cases->payload_slot[0]);
+                    }
+                    else {
+                        emask &= ~(1ULL << cases->payload_slot[s]);
+                    }
                 }
             }
             mask &= emask;
@@ -581,8 +582,9 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
             uint32_t bi = (idx < lqt) ? loop_wk[idx] : cold_wk[idx - lqt];
             const MJDomFacts *bf = (idx < lqt) ? &in_f[bi] : NULL;
             uint64_t blk_leaf_tpl = mj_licm_block_leaf_tpl(m, dt, nb, h, bi);
-            mj_licm_scan_block_leaf_slots(m->blocks[bi].ir, bf, blk_leaf_tpl,
-                                          iter, &non_leaf_written, &closed_slots);
+            mj_licm_scan_block_leaf_slots(
+                _PyMethodCfg_BlockIR(m, jit_block_id((int32_t)bi)), bf,
+                blk_leaf_tpl, iter, &non_leaf_written, &closed_slots);
         }
         if (iter > 0 && non_leaf_written == prev_nlw) {
             nlw_converged = 1;
@@ -601,7 +603,7 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
             uint64_t prev = need_guard_set;
             for (uint32_t idx = 0; idx < total_blks; idx++) {
                 uint32_t bi = (idx < lqt) ? loop_wk[idx] : cold_wk[idx - lqt];
-                const _PyJitIR *ir = m->blocks[bi].ir;
+                const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, jit_block_id((int32_t)bi));
                 for (uint32_t k = 0; k < ir->nins; k++) {
                     const _PyJitIns *ins = &ir->ins[k];
                     int sl = -1;
@@ -663,7 +665,7 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
         assert(((need_guard_set & ~in_f[h].slot_is_uncounted) & ~need_guard) == 0);
         for (uint32_t idx = 0; idx < total_blks; idx++) {
             uint32_t bi = (idx < lqt) ? loop_wk[idx] : cold_wk[idx - lqt];
-            const _PyJitIR *ir = m->blocks[bi].ir;
+            const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, jit_block_id((int32_t)bi));
             for (uint32_t k = 0; k < ir->nins; k++) {
                 const _PyJitIns *ins = &ir->ins[k];
                 int sl = -1;
@@ -697,8 +699,8 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
     uint8_t mh = 0;
     for (uint32_t idx = 0; idx < total_blks; idx++) {
         uint32_t bi = (idx < lqt) ? loop_wk[idx] : cold_wk[idx - lqt];
-        const MJBlock *b = &m->blocks[bi];
-        const _PyJitIR *ir = b->ir;
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
         const MJDomFacts *bf = (idx < lqt) ? &in_f[bi] : NULL;
         uint64_t blk_leaf_tpl = mj_licm_block_leaf_tpl(m, dt, nb, h, bi);
         for (uint32_t k = 0; k < ir->nins; k++) {
@@ -755,7 +757,7 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
             mh |= _PyMethodOpt_InsHeapEffects(ins);
         }
         MJTermEffects te;
-        mj_term_effects(b, &te);
+        mj_term_effects(m, bid, &te);
         if (!te.leaves_frame) {
             if (!mj_slotset_is_all(&ws)) {
                 if (te.writes_all_slots) {
@@ -795,7 +797,7 @@ mj_licm_mark_leaf_closes_nodrain(MJMethod *m, const uint32_t *loop_wk,
     uint32_t total = lqt + (uint32_t)(ncold > 0 ? ncold : 0);
     for (uint32_t idx = 0; idx < total; idx++) {
         uint32_t bi = (idx < lqt) ? loop_wk[idx] : cold_wk[idx - lqt];
-        _PyJitIR *ir = m->blocks[bi].ir;
+        _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, jit_block_id((int32_t)bi));
         for (uint32_t k = 0; k < ir->nins; k++) {
             _PyJitIns *ins = &ir->ins[k];
             if (ins->op != _PyJIT_OP_own_Close ||
@@ -1025,20 +1027,20 @@ mj_licm_record_field_const_guard(const _PyJitIR *ir, const MJGuardFact *gf,
 }
 
 static void
-mj_licm_record_guard(const MJMethod *m, const MJBlock *b, uint32_t guard_k,
+mj_licm_record_guard(const MJMethod *m, JitBlockId bid, uint32_t guard_k,
                      uint64_t lws, uint64_t latch_int, uint64_t latch_flt,
                      uint8_t lmh, int allow_fguards, int hoist_lease,
                      const MJDomFacts *hf, MJDomFacts *hoist_f,
                      uint64_t *cand_num_slots,
                      MJLicmFieldGuard *fguards, int *nfguards)
 {
-    const _PyJitIR *ir = b->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
     uint16_t snap = ir->ins[guard_k].snap;
-    if (snap == _PyJIT_NO_SNAP || snap >= b->nguards) {
+    if (snap == _PyJIT_NO_SNAP || snap >= _PyMethodCfg_NumGuards(m, bid)) {
         return;
     }
-    int32_t gt = b->guard_targets[snap];
-    if (gt < 0 || !m->blocks[gt].is_cold) {
+    JitBlockId gt = _PyMethodCfg_GuardTarget(m, bid, snap);
+    if (!jit_block_is_valid(gt) || !_PyMethodCfg_IsCold(m, gt)) {
         /* Never hoist a hot dispatch branch (e.g. u8->u16 dict or format
          * switch) to a preheader interpreter bailout. */
         return;
@@ -1560,8 +1562,8 @@ mj_licm_scan_block_chains(MJMethod *m, uint32_t bi, uint64_t lws,
                           MJLicmChain *chains, int *nchains,
                           MJLicmUse *cuses, int *ncuses)
 {
-    const MJBlock *b = &m->blocks[bi];
-    const _PyJitIR *ir = b->ir;
+    JitBlockId bid = jit_block_id((int32_t)bi);
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
     uint32_t nins = ir->nins;
     if (nins == 0) {
         return;
@@ -1654,7 +1656,7 @@ mj_licm_scan_block_chains(MJMethod *m, uint32_t bi, uint64_t lws,
             }
         }
     }
-    MJTermUseIter tit = mj_term_uses(b);
+    MJTermUseIter tit = mj_term_uses(m, bid);
     _PyJitRef tr;
     while (mj_term_use_next(&tit, &tr)) {
         if (tr < nins) {
@@ -1745,8 +1747,8 @@ mj_licm_erase_hoisted_fguards(MJMethod *m, const uint32_t *loop_wk,
         return;
     }
     for (uint32_t li = 0; li < lqt; li++) {
-        MJBlock *b = &m->blocks[loop_wk[li]];
-        _PyJitIR *ir = b->ir;
+        JitBlockId bid = jit_block_id((int32_t)loop_wk[li]);
+        _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, bid);
         int erased_any = 0;
         for (uint32_t k = 0; k < ir->nins; k++) {
             if (ir->ins[k].op != _PyJIT_OP_core_Guard || ir->ins[k].nargs != 1) {
@@ -1784,8 +1786,8 @@ mj_licm_erase_hoisted_fguards(MJMethod *m, const uint32_t *loop_wk,
             }
         }
         if (erased_any) {
-            _PyMethodOpt_CompactBlockGuards(b);
-            _PyMethodOpt_DceBlock(&m->zone, b);
+            _PyMethodOpt_CompactBlockGuards(m, bid);
+            _PyMethodOpt_DceBlock(m, bid);
         }
     }
 }
@@ -1804,13 +1806,15 @@ mj_licm_is_pure_release_block(const MJMethod *m, const uint8_t *in_loop,
     if (bid < 0 || (uint32_t)bid >= m->nblocks) {
         return 0;
     }
-    const MJBlock *b = &m->blocks[bid];
-    if (b->term != MJ_TERM_JUMP || b->nguards != 0 || b->ir->nins != 1 ||
-        b->ir->ins[0].op != _PyJIT_OP_obj_BufferLeaseRelease)
+    JitBlockId id = jit_block_id(bid);
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, id);
+    if (_PyMethodCfg_TermKind(m, id) != MJ_TERM_JUMP ||
+        _PyMethodCfg_NumGuards(m, id) != 0 || ir->nins != 1 ||
+        ir->ins[0].op != _PyJIT_OP_obj_BufferLeaseRelease)
     {
         return 0;
     }
-    int32_t s = b->succ[0];
+    int32_t s = _PyMethodCfg_Succ(m, id, 0).v;
     if (s >= 0 && (uint32_t)s < nb && in_loop[s]) {
         return 0;
     }
@@ -1827,17 +1831,17 @@ static int32_t
 mj_licm_emit_lease_release_block(MJMethod *m, int32_t target_bid, uint8_t is_cold,
                                  uint32_t viter_mask)
 {
-    int32_t rbid = mj_cfg_add_block_in_region(m, -1, is_cold, viter_mask, 0u);
-    if (rbid < 0) {
+    JitBlockId rbid = _PyMethodCfg_AddBlockInRegion(m, -1, is_cold, viter_mask, 0u);
+    if (!jit_block_is_valid(rbid)) {
         return -1;
     }
-    mj_cfg_mark_lease_boundary(m, rbid);
+    _PyMethodCfg_MarkLeaseBoundary(m, rbid);
     MJBlockEmit rbe;
-    _PyMethodJit_BeInit(&rbe, m, rbid, (uint32_t)-1, MJ_FRAME_LIVE, NULL);
+    _PyMethodJit_BeInit(&rbe, m, rbid.v, (uint32_t)-1, MJ_FRAME_LIVE, NULL);
     (void)_PyMethodJit_BeEmitOp(
         &rbe, _PyJIT_OP_obj_BufferLeaseRelease, _PyJIT_REP_NONE, 0, 0, NULL, 0);
-    mj_cfg_set_jump(m, rbid, target_bid);
-    return m->failed ? -1 : rbid;
+    _PyMethodCfg_SetJump(m, rbid, jit_block_id(target_bid));
+    return m->failed ? -1 : rbid.v;
 }
 
 static int32_t
@@ -1862,9 +1866,9 @@ mj_licm_get_lease_release_tramp(MJMethod *m, MJLicmLeaseTrampCache *cache,
 }
 
 static int
-mj_licm_block_targets_hdr(const MJBlock *b, int32_t hdr)
+mj_licm_block_targets_hdr(const MJMethod *m, JitBlockId bid, int32_t hdr)
 {
-    return mj_block_targets(b, hdr, MJ_EDGE_ALL);
+    return mj_block_targets(m, bid, hdr, MJ_EDGE_ALL);
 }
 
 /* Detect whether natural loop L (together with any non-reentrant cold rejoin
@@ -1889,14 +1893,14 @@ mj_licm_detect_loop_lease(const MJMethod *m, const MJDomTree *dt,
     uint32_t total = lqt + (uint32_t)ncold;
     for (uint32_t idx = 0; idx < total; idx++) {
         uint32_t bi = (idx < lqt) ? loop_wk[idx] : cold_wk[idx - lqt];
-        const MJBlock *b = &m->blocks[bi];
-        if (idx >= lqt && hdr >= 0 && mj_licm_block_targets_hdr(b, hdr)) {
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        if (idx >= lqt && hdr >= 0 && mj_licm_block_targets_hdr(m, bid, hdr)) {
             /* Do not include a cold interior block that also branches back to
              * header h, since cold-edge redirection to ph_bid would re-enter
              * BufferLeaseAcquire2D while the lease is still held. */
             return 0;
         }
-        const _PyJitIR *ir = b->ir;
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
         for (uint32_t k = 0; k < ir->nins; k++) {
             const _PyJitIns *ins = &ir->ins[k];
             if (ins->op == _PyJIT_OP_obj_BufferLeaseRelease) {
@@ -1930,23 +1934,24 @@ mj_licm_detect_loop_lease(const MJMethod *m, const MJDomTree *dt,
                 return 0;
             }
         }
-        switch (b->term) {
+        switch (_PyMethodCfg_TermKind(m, bid)) {
             case MJ_TERM_JUMP:
             case MJ_TERM_BRANCH:
             case MJ_TERM_JUMP_WARM:
                 break;
             case MJ_TERM_CASES: {
-                if (b->u.cases.call_op == _PyJIT_OP_arith_BoxI64) {
+                const MJTermCases *cases = _PyMethodCfg_TermCases(m, bid);
+                if (cases->call_op == _PyJIT_OP_arith_BoxI64) {
                     break;
                 }
                 if (idx >= lqt ||
-                    b->u.cases.call_op != _PyJIT_OP_obj_BufferLeaseAcquire2D ||
-                    b->u.cases.call_nargs != 1 || b->u.cases.ncases != 2)
+                    cases->call_op != _PyJIT_OP_obj_BufferLeaseAcquire2D ||
+                    cases->call_nargs != 1 || cases->ncases != 2)
                 {
                     return 0;
                 }
                 int sl = -1;
-                if (!mj_licm_ref_is_inv_slot(ir, b->u.cases.call_args[0], lws, &sl)) {
+                if (!mj_licm_ref_is_inv_slot(ir, cases->call_args[0], lws, &sl)) {
                     return 0;
                 }
                 if (lease_slot >= 0 && lease_slot != sl) {
@@ -1987,32 +1992,34 @@ mj_licm_rewrite_loop_for_lease(MJMethod *m, const uint8_t *in_lease,
                                int ncold, int32_t ph_bid)
 {
     MJLicmLeaseTrampCache cache = { .count = 0 };
-    uint32_t hdr_vm = (lqt > 0) ? mj_cfg_block_viter_mask(m, (int32_t)loop_wk[0]) : 0u;
+    uint32_t hdr_vm = (lqt > 0)
+        ? _PyMethodCfg_BlockViterMask(m, jit_block_id((int32_t)loop_wk[0])) : 0u;
     uint32_t total = lqt + (uint32_t)(ncold > 0 ? ncold : 0);
     for (uint32_t idx = 0; idx < total; idx++) {
         uint32_t bi = (idx < lqt) ? loop_wk[idx] : cold_wk[idx - lqt];
-        uint32_t bi_vm = mj_cfg_block_viter_mask(m, (int32_t)bi);
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        uint32_t bi_vm = _PyMethodCfg_BlockViterMask(m, bid);
         /* 1. Convert in-loop BufferLeaseAcquire2D to direct jump to acquired
          *    path and erase in-loop BufferLeaseRelease instructions. */
         int erased_rel = 0;
         {
-            MJBlock *b = &m->blocks[bi];
-            _PyJitIR *ir = b->ir;
+            _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, bid);
             for (uint32_t k = 0; k < ir->nins; k++) {
                 if (ir->ins[k].op == _PyJIT_OP_obj_BufferLeaseRelease) {
                     mj_erase_ins(ir, k);
                     erased_rel = 1;
                 }
             }
-            if (b->term == MJ_TERM_CASES &&
-                b->u.cases.call_op == _PyJIT_OP_obj_BufferLeaseAcquire2D)
+            if (_PyMethodCfg_TermKind(m, bid) == MJ_TERM_CASES &&
+                _PyMethodCfg_TermCases(m, bid)->call_op ==
+                    _PyJIT_OP_obj_BufferLeaseAcquire2D)
             {
-                int32_t acq_ok = b->succ[0];
-                mj_cfg_set_jump(m, (int32_t)bi, acq_ok);
+                JitBlockId acq_ok = _PyMethodCfg_Succ(m, bid, 0);
+                _PyMethodCfg_SetJump(m, bid, acq_ok);
                 erased_rel = 1;
             }
             if (erased_rel) {
-                _PyMethodOpt_DceBlock(&m->zone, &m->blocks[bi]);
+                _PyMethodOpt_DceBlock(m, bid);
             }
         }
 
@@ -2021,16 +2028,18 @@ mj_licm_rewrite_loop_for_lease(MJMethod *m, const uint8_t *in_lease,
          *    Keeps site_idx emitted while guaranteeing the lease is released
          *    before any signal/GIL poll, trace handoff, or interpreter exit. */
         int32_t rel_jw_bid = -1;
-        if (m->blocks[bi].term == MJ_TERM_JUMP_WARM) {
-            uint32_t jw_word = m->blocks[bi].u.jump_warm.word;
-            uint32_t jw_target = m->blocks[bi].u.jump_warm.target;
-            uint32_t jw_site = m->blocks[bi].u.jump_warm.site_idx;
-            int32_t jw_succ = m->blocks[bi].succ[0];
-            rel_jw_bid = mj_cfg_add_block_in_region(m, -1, 1, bi_vm, 0u);
-            if (rel_jw_bid < 0) {
+        if (_PyMethodCfg_TermKind(m, bid) == MJ_TERM_JUMP_WARM) {
+            const MJTermJumpWarm *jw = _PyMethodCfg_TermJumpWarm(m, bid);
+            uint32_t jw_word = jw->word;
+            uint32_t jw_target = jw->target;
+            uint32_t jw_site = jw->site_idx;
+            JitBlockId jw_succ = _PyMethodCfg_Succ(m, bid, 0);
+            JitBlockId rjw = _PyMethodCfg_AddBlockInRegion(m, -1, 1, bi_vm, 0u);
+            if (!jit_block_is_valid(rjw)) {
                 return -1;
             }
-            mj_cfg_mark_lease_boundary(m, rel_jw_bid);
+            rel_jw_bid = rjw.v;
+            _PyMethodCfg_MarkLeaseBoundary(m, rjw);
             {
                 MJBlockEmit rbe;
                 _PyMethodJit_BeInit(&rbe, m, rel_jw_bid, (uint32_t)-1,
@@ -2038,8 +2047,8 @@ mj_licm_rewrite_loop_for_lease(MJMethod *m, const uint8_t *in_lease,
                 (void)_PyMethodJit_BeEmitOp(
                     &rbe, _PyJIT_OP_obj_BufferLeaseRelease,
                     _PyJIT_REP_NONE, 0, 0, NULL, 0);
-                mj_cfg_set_jump_warm(
-                    m, rel_jw_bid, ph_bid, jw_word, jw_target, jw_site);
+                _PyMethodCfg_SetJumpWarm(
+                    m, rjw, jit_block_id(ph_bid), jw_word, jw_target, jw_site);
             }
             MJBlockEmit pbe;
             _PyMethodJit_BeInit(&pbe, m, (int32_t)bi, jw_word,
@@ -2057,13 +2066,13 @@ mj_licm_rewrite_loop_for_lease(MJMethod *m, const uint8_t *in_lease,
             if (_PyMethodJit_BeEmitGuard(&pbe, ok, rel_jw_bid) < 0) {
                 return -1;
             }
-            mj_cfg_set_jump(m, (int32_t)bi, jw_succ);
+            _PyMethodCfg_SetJump(m, bid, jw_succ);
         }
 
         /* 3. Patch every guard exit edge leaving the lease region to release once. */
-        uint16_t ng = m->blocks[bi].nguards;
+        uint16_t ng = _PyMethodCfg_NumGuards(m, bid);
         for (uint16_t g = 0; g < ng; g++) {
-            int32_t tgt = m->blocks[bi].guard_targets[g];
+            int32_t tgt = _PyMethodCfg_GuardTarget(m, bid, g).v;
             if (tgt == rel_jw_bid) {
                 continue;
             }
@@ -2074,26 +2083,27 @@ mj_licm_rewrite_loop_for_lease(MJMethod *m, const uint8_t *in_lease,
                 if (tbid < 0) {
                     return -1;
                 }
-                mj_cfg_set_guard_target(m, (int32_t)bi, g, tbid);
+                _PyMethodCfg_SetGuardTarget(m, bid, g, jit_block_id(tbid));
             }
         }
 
         /* 4. Patch direct exit terminators or successor edges leaving the lease region. */
-        if (mj_licm_is_exit_term(m->blocks[bi].term)) {
-            int32_t ebid = mj_cfg_add_block_in_region(m, -1, 1, bi_vm | hdr_vm, 0u);
-            if (ebid < 0) {
+        if (mj_licm_is_exit_term(_PyMethodCfg_TermKind(m, bid))) {
+            JitBlockId ebid = _PyMethodCfg_AddBlockInRegion(
+                m, -1, 1, bi_vm | hdr_vm, 0u);
+            if (!jit_block_is_valid(ebid)) {
                 return -1;
             }
-            mj_cfg_copy_term(m, ebid, (int32_t)bi);
+            _PyMethodCfg_CopyTerm(m, ebid, bid);
             int32_t tbid = mj_licm_get_lease_release_tramp(
-                m, &cache, ebid, bi_vm | hdr_vm);
+                m, &cache, ebid.v, bi_vm | hdr_vm);
             if (tbid < 0) {
                 return -1;
             }
-            mj_cfg_set_jump(m, (int32_t)bi, tbid);
+            _PyMethodCfg_SetJump(m, bid, jit_block_id(tbid));
             continue;
         }
-        MJSuccIter sit = mj_succ_iter_init(&m->blocks[bi]);
+        MJSuccIter sit = mj_succ_iter_init(m, bid);
         int32_t tgt;
         while (mj_succ_next(&sit, &tgt)) {
             if (tgt == rel_jw_bid) {
@@ -2106,7 +2116,7 @@ mj_licm_rewrite_loop_for_lease(MJMethod *m, const uint8_t *in_lease,
                 if (tbid < 0) {
                     return -1;
                 }
-                mj_cfg_set_succ(m, (int32_t)bi, sit.idx, tbid);
+                _PyMethodCfg_SetSucc(m, bid, sit.idx, jit_block_id(tbid));
             }
         }
     }
@@ -2119,10 +2129,12 @@ _PyMethodOpt_RedirectColdEdgesTo(MJMethod *m, uint32_t nb_scan,
                           int32_t old_tgt, int32_t new_tgt)
 {
     for (uint32_t cb = 0; cb < nb_scan; cb++) {
-        if (!m->blocks[cb].is_cold || (int32_t)cb == new_tgt) {
+        JitBlockId cbid = jit_block_id((int32_t)cb);
+        if (!_PyMethodCfg_IsCold(m, cbid) || (int32_t)cb == new_tgt) {
             continue;
         }
-        (void)mj_cfg_redirect_edge(m, (int32_t)cb, old_tgt, new_tgt);
+        (void)_PyMethodCfg_RedirectEdge(m, cbid, jit_block_id(old_tgt),
+                                        jit_block_id(new_tgt));
     }
 }
 
@@ -2205,11 +2217,12 @@ mj_licm_collect_loop_blocks(MJMethod *m, const MJDomTree *dt, uint32_t h,
         }
         for (uint32_t i = 0; i < li->lqt; i++) {
             uint32_t bi = li->loop_wk[i];
+            MJTermKind bterm = _PyMethodCfg_TermKind(m, jit_block_id((int32_t)bi));
             if (dt->is_must_ext[bi] ||
                 (bi != h && (dt->is_jw_hdr[bi] || dt->loop_id_of_hdr[bi] >= 0)) ||
-                m->blocks[bi].term == MJ_TERM_EXIT_DISPATCH ||
-                m->blocks[bi].term == MJ_TERM_GEN_SUSPEND ||
-                m->blocks[bi].term == MJ_TERM_GEN_RETURN)
+                bterm == MJ_TERM_EXIT_DISPATCH ||
+                bterm == MJ_TERM_GEN_SUSPEND ||
+                bterm == MJ_TERM_GEN_RETURN)
             {
                 li->loop_can_tpl = 0;
                 break;
@@ -2384,7 +2397,7 @@ static int
 mj_licm_resolve_inv_row_slot(const MJMethod *m, const MJLicmLoopInfo *li,
                              uint64_t lws, uint32_t bi, _PyJitRef k0_ref)
 {
-    const _PyJitIR *ir = m->blocks[bi].ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, jit_block_id((int32_t)bi));
     int sl = -1;
     if (mj_licm_ref_is_inv_slot(ir, k0_ref, lws, &sl)) {
         return sl;
@@ -2397,8 +2410,7 @@ mj_licm_resolve_inv_row_slot(const MJMethod *m, const MJLicmLoopInfo *li,
     }
     int32_t unique_pred = -1;
     for (uint32_t p = 0; p < li->nb; p++) {
-        const MJBlock *pb = &m->blocks[p];
-        MJEdgeIter eit = mj_edge_iter_init(pb);
+        MJEdgeIter eit = mj_edge_iter_init(m, jit_block_id((int32_t)p));
         int32_t dst;
         int is_guard;
         while (mj_edge_next(&eit, &dst, &is_guard)) {
@@ -2412,12 +2424,12 @@ mj_licm_resolve_inv_row_slot(const MJMethod *m, const MJLicmLoopInfo *li,
         }
     }
     if (unique_pred < 0 || !li->in_loop[unique_pred] ||
-        m->blocks[unique_pred].is_cold ||
-        m->blocks[unique_pred].term != MJ_TERM_JUMP)
+        _PyMethodCfg_IsCold(m, jit_block_id(unique_pred)) ||
+        _PyMethodCfg_TermKind(m, jit_block_id(unique_pred)) != MJ_TERM_JUMP)
     {
         return -1;
     }
-    const _PyJitIR *pir = m->blocks[unique_pred].ir;
+    const _PyJitIR *pir = _PyMethodCfg_BlockIR(m, jit_block_id(unique_pred));
     for (uint32_t k = pir->nins; k > 0; k--) {
         uint32_t idx = k - 1;
         const _PyJitIns *pins = &pir->ins[idx];
@@ -2510,7 +2522,7 @@ mj_licm_mv2d_find_addr(const MJMethod *m, const MJLicmLoopInfo *li,
                        uint64_t lws, uint32_t bi, const uint8_t *use_cnt,
                        MJLicmMv2dAddr *out)
 {
-    const _PyJitIR *ir = m->blocks[bi].ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, jit_block_id((int32_t)bi));
     out->addr_k = UINT32_MAX;
     for (uint32_t k = 0; k < ir->nins; k++) {
         if (ir->ins[k].op != _PyJIT_OP_obj_AddressAt || ir->ins[k].nargs != 2) {
@@ -2722,10 +2734,11 @@ mj_licm_match_mv2d_block(const MJMethod *m, const MJLicmLoopInfo *li,
                          int *out_has_const_row, int64_t *out_const_row,
                          MJLicmMv2dUse *out_use)
 {
-    const MJBlock *b = &m->blocks[bi];
-    const _PyJitIR *ir = b->ir;
-    if (b->is_cold ||
-        (b->term != MJ_TERM_JUMP && b->term != MJ_TERM_BRANCH) ||
+    JitBlockId bid = jit_block_id((int32_t)bi);
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
+    MJTermKind bterm = _PyMethodCfg_TermKind(m, bid);
+    if (_PyMethodCfg_IsCold(m, bid) ||
+        (bterm != MJ_TERM_JUMP && bterm != MJ_TERM_BRANCH) ||
         ir->nins < 24 || ir->nins > 512)
     {
         return 0;
@@ -3483,8 +3496,8 @@ mj_licm_rewrite_mv2d(MJMethod *m, const MJLicmMv2dPlan *plan)
     for (int ui = 0; ui < plan->nuses; ui++) {
         const MJLicmMv2dUse *u = &plan->uses[ui];
         const MJLicmMv2d *mv = &plan->mvs[u->mv_idx];
-        MJBlock *b = &m->blocks[u->bid];
-        _PyJitIR *ir = b->ir;
+        JitBlockId ubid = jit_block_id((int32_t)u->bid);
+        _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, ubid);
 
         /* 1. Erase hoisted metadata guards. */
         if (u->g_isobj != UINT32_MAX) { mj_erase_ins(ir, u->g_isobj); }
@@ -3610,9 +3623,9 @@ mj_licm_rewrite_mv2d(MJMethod *m, const MJLicmMv2dPlan *plan)
             }
         }
 
-        _PyMethodOpt_CompactBlockGuards(b);
-        _PyMethodOpt_DceBlock(&m->zone, b);
-        b->annot_flags |= MJ_ANNOT_F_MV2D_HOISTED;
+        _PyMethodOpt_CompactBlockGuards(m, ubid);
+        _PyMethodOpt_DceBlock(m, ubid);
+        _PyMethodCfg_OrAnnotFlags(m, ubid, MJ_ANNOT_F_MV2D_HOISTED);
     }
 }
 
@@ -3705,31 +3718,36 @@ mj_licm_emit_preheader(MJMethod *m, const MJLicmLoopInfo *li, uint64_t lws,
                        MJLicmUse *cuses, int *ncuses, int32_t *out_ph_bid)
 {
     uint32_t h = li->h;
-    int32_t interp_bid = mj_cfg_get_interpret_block(m, (uint32_t)m->blocks[h].py_word);
-    uint32_t ph_vm = mj_cfg_block_viter_mask(m, (int32_t)h);
-    uint32_t ph_lm = mj_cfg_block_lease_mask(m, (int32_t)h);
-    uint32_t seal_vm = ph_vm | mj_cfg_header_own_viter_mask(m, (int32_t)h);
-    int32_t ph_bid = mj_cfg_add_block_in_region(m, -1, 0, ph_vm, ph_lm);
-    if (interp_bid < 0 || ph_bid < 0) {
+    JitBlockId h_id = jit_block_id((int32_t)h);
+    uint32_t h_pw = (uint32_t)_PyMethodCfg_PyWord(m, h_id);
+    JitBlockId interp_bid = _PyMethodCfg_GetInterpretBlock(m, h_pw);
+    uint32_t ph_vm = _PyMethodCfg_BlockViterMask(m, h_id);
+    uint32_t ph_lm = _PyMethodCfg_BlockLeaseMask(m, h_id);
+    uint32_t seal_vm = ph_vm | _PyMethodCfg_HeaderOwnViterMask(m, h_id);
+    JitBlockId ph_id = _PyMethodCfg_AddBlockInRegion(m, -1, 0, ph_vm, ph_lm);
+    if (!jit_block_is_valid(interp_bid) || !jit_block_is_valid(ph_id)) {
         return -1;
     }
-    int32_t bail_bid = mj_cfg_seal_exit_for_masks(m, interp_bid, seal_vm, ph_lm);
-    if (bail_bid < 0) {
+    JitBlockId bail_id = _PyMethodCfg_SealExitForMasks(m, interp_bid, seal_vm, ph_lm);
+    if (!jit_block_is_valid(bail_id)) {
         return -1;
     }
+    int32_t ph_bid = ph_id.v;
+    int32_t bail_bid = bail_id.v;
+    JitBlockId chain_id = ph_id;
     int32_t chain_bid = ph_bid;
 #ifndef Py_GIL_DISABLED
     if (hoist_lease) {
-        chain_bid = mj_cfg_add_block_in_region(m, -1, 0, ph_vm, ph_lm);
-        if (chain_bid < 0) {
+        chain_id = _PyMethodCfg_AddBlockInRegion(m, -1, 0, ph_vm, ph_lm);
+        if (!jit_block_is_valid(chain_id)) {
             return -1;
         }
+        chain_bid = chain_id.v;
     }
 #endif
 
     MJBlockEmit pbe;
-    _PyMethodJit_BeInit(&pbe, m, ph_bid, (uint32_t)m->blocks[h].py_word,
-                        MJ_FRAME_LIVE, NULL);
+    _PyMethodJit_BeInit(&pbe, m, ph_bid, h_pw, MJ_FRAME_LIVE, NULL);
     if (!_PyMethodOpt_DomFactsEmpty(hoist_f) &&
         _PyMethodOpt_DomEmitFactGuards(&pbe, hoist_f, bail_bid) < 0)
     {
@@ -3783,12 +3801,11 @@ mj_licm_emit_preheader(MJMethod *m, const MJLicmLoopInfo *li, uint64_t lws,
 #ifndef Py_GIL_DISABLED
     if (hoist_lease) {
         _PyJitRef obj_v = _PyMethodJit_BeLoadHome(&pbe, lease_slot);
-        mj_cfg_set_cases2(
-            m, ph_bid, _PyJIT_OP_obj_BufferLeaseAcquire2D,
-            obj_v, chain_bid, bail_bid);
+        _PyMethodCfg_SetCases2(
+            m, ph_id, _PyJIT_OP_obj_BufferLeaseAcquire2D,
+            obj_v, chain_id, bail_id);
 
-        _PyMethodJit_BeInit(&post_be, m, chain_bid, (uint32_t)m->blocks[h].py_word,
-                            MJ_FRAME_LIVE, NULL);
+        _PyMethodJit_BeInit(&post_be, m, chain_bid, h_pw, MJ_FRAME_LIVE, NULL);
         for (int fi = 0; fi < nfguards; fi++) {
             if (fguards[fi].slot < 0) {
                 int32_t gb = mj_licm_post_lease_bail(
@@ -3870,7 +3887,8 @@ mj_licm_emit_preheader(MJMethod *m, const MJLicmLoopInfo *li, uint64_t lws,
         chains[ci].tpl_slot = tsl;
         _PyJitRef val = mj_licm_emit_dag_node(
             cbe_ptr, dag, chains[ci].node_idx, emitted, num_guarded_ref);
-        assert(m->blocks[cbe_ptr->bid].ir->ins[val].own != _PyJIT_OWN_OWNED);
+        assert(_PyMethodCfg_BlockIR(m, jit_block_id(cbe_ptr->bid))->ins[val].own !=
+               _PyJIT_OWN_OWNED);
         m->cache_tpl_mask |= (1ULL << (uint32_t)tsl);
         _PyMethodJit_BeStoreTpl(cbe_ptr, tsl, val);
     }
@@ -3879,13 +3897,14 @@ mj_licm_emit_preheader(MJMethod *m, const MJLicmLoopInfo *li, uint64_t lws,
     }
 #if !defined(Py_GIL_DISABLED) && !defined(NDEBUG)
     if (hoist_lease) {
-        const MJBlock *cb = &m->blocks[chain_bid];
-        for (uint16_t gi = 0; gi < cb->nguards; gi++) {
-            assert(post_bail >= 0 && cb->guard_targets[gi] == post_bail);
+        uint16_t cng = _PyMethodCfg_NumGuards(m, chain_id);
+        for (uint16_t gi = 0; gi < cng; gi++) {
+            assert(post_bail >= 0 &&
+                   _PyMethodCfg_GuardTarget(m, chain_id, gi).v == post_bail);
         }
     }
 #endif
-    mj_cfg_set_jump(m, chain_bid, (int32_t)h);
+    _PyMethodCfg_SetJump(m, chain_id, h_id);
     *out_ph_bid = ph_bid;
     return 0;
 }
@@ -3900,9 +3919,12 @@ mj_licm_rewrite_and_wire_loop(MJMethod *m, const MJLicmLoopInfo *li,
                               int32_t *licm_ph_of_hdr)
 {
     uint32_t h = li->h;
+    JitBlockId h_id = jit_block_id((int32_t)h);
+    JitBlockId ph_id = jit_block_id(ph_bid);
     for (int ui = 0; ui < ncuses; ui++) {
-        MJBlock *ub = &m->blocks[cuses[ui].bid];
-        _PyJitIns *uins = &ub->ir->ins[cuses[ui].ins_k];
+        JitBlockId ubid = jit_block_id((int32_t)cuses[ui].bid);
+        _PyJitIR *uir = _PyMethodCfg_BlockIRMut(m, ubid);
+        _PyJitIns *uins = &uir->ins[cuses[ui].ins_k];
         const MJLicmChain *ch = &chains[cuses[ui].chain_idx];
         *uins = (_PyJitIns){
             .op = _PyJIT_OP_tpl_Load,
@@ -3913,7 +3935,7 @@ mj_licm_rewrite_and_wire_loop(MJMethod *m, const MJLicmLoopInfo *li,
             .snap = _PyJIT_NO_SNAP,
             .imm = (int64_t)ch->tpl_slot,
         };
-        ub->ir_dirty = 1;
+        _PyMethodCfg_MarkIRDirty(m, ubid);
     }
 
     if (leaf_close_slots != 0 && li->in_loop != NULL) {
@@ -3937,14 +3959,14 @@ mj_licm_rewrite_and_wire_loop(MJMethod *m, const MJLicmLoopInfo *li,
 #endif
 
     for (int pi = 0; pi < li->npres; pi++) {
-        (void)mj_cfg_redirect_edge(m, (int32_t)li->pres[pi],
-                                   (int32_t)h, ph_bid);
+        (void)_PyMethodCfg_RedirectEdge(m, jit_block_id((int32_t)li->pres[pi]),
+                                        h_id, ph_id);
     }
     /* Redirect any cold predecessors (e.g. Resume.Poll slow path or cold miss
      * blocks targeting h) through PH so hoisted guards, tpl loads, and leases
      * always run before entering h. */
     _PyMethodOpt_RedirectColdEdgesTo(m, li->nb, (int32_t)h, ph_bid);
-    (void)mj_cfg_mark_no_ext_entry(m, (int32_t)h);
+    (void)_PyMethodCfg_MarkNoExtEntry(m, h_id);
     if (nchains > 0 || nfguards > 0 || nmv2d > 0 ||
         hoist_lease || leaf_close_slots != 0)
     {
@@ -3952,17 +3974,17 @@ mj_licm_rewrite_and_wire_loop(MJMethod *m, const MJLicmLoopInfo *li,
          * guards, or an active buffer lease must refuse direct external entry
          * so control cannot bypass ph_bid. */
         for (uint32_t i = 0; i < li->lqt; i++) {
-            (void)mj_cfg_mark_no_ext_entry(m, (int32_t)li->loop_wk[i]);
+            (void)_PyMethodCfg_MarkNoExtEntry(m, jit_block_id((int32_t)li->loop_wk[i]));
         }
     }
     /* Reroute every lowered word entry pointing at `h` (both `h->py_word` and
      * any empty-jump word threaded onto `h` by mj_thread_empty_jumps) so no
      * external entry can remain on `h` bypassing `ph_bid`. */
-    (void)mj_cfg_redirect_entries(m, (int32_t)h, ph_bid);
-    if (hoist_lease && mj_cfg_sync_regions(m) < 0) {
+    (void)_PyMethodCfg_RedirectEntries(m, h_id, ph_id);
+    if (hoist_lease && _PyMethodCfg_SyncRegions(m) < 0) {
         return -1;
     }
-    if (mj_cfg_seal_pending(m) < 0) {
+    if (_PyMethodCfg_SealPending(m) < 0) {
         return -1;
     }
     mj_cfg_bump_epoch(m);
@@ -3992,7 +4014,7 @@ mj_licm_loop_is_disjoint(const MJMethod *m, const MJDomTree *dt,
             return 0;
         }
         if (m->nblocks > nb) {
-            MJEdgeIter eit = mj_edge_iter_init(&m->blocks[bi]);
+            MJEdgeIter eit = mj_edge_iter_init(m, jit_block_id((int32_t)bi));
             int32_t dst;
             while (mj_edge_next(&eit, &dst, NULL)) {
                 if ((uint32_t)dst >= nb) {
@@ -4008,7 +4030,7 @@ mj_licm_loop_is_disjoint(const MJMethod *m, const MJDomTree *dt,
         }
         if (m->nblocks > nb) {
             int saw_want_tgt = 0;
-            MJEdgeIter eit = mj_edge_iter_init(&m->blocks[p]);
+            MJEdgeIter eit = mj_edge_iter_init(m, jit_block_id((int32_t)p));
             int32_t dst;
             while (mj_edge_next(&eit, &dst, NULL)) {
                 if ((uint32_t)dst >= nb) {
@@ -4094,13 +4116,13 @@ mj_licm_hoist_loop(MJMethod *m, const MJDomTree *dt, const MJDomFacts *in_f,
     MJLicmFieldGuard fguards[MJ_LICM_MAX_FGUARDS];
     int nfguards = 0;
     for (int di = 0; di < li.ndom_blks; di++) {
-        const MJBlock *db = &m->blocks[li.dom_blks[di]];
-        const _PyJitIR *ir = db->ir;
+        JitBlockId dbid = jit_block_id((int32_t)li.dom_blks[di]);
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, dbid);
         uint64_t li_mask = (li.dom_blks[di] == h) ? latch_int : 0;
         uint64_t lf_mask = (li.dom_blks[di] == h) ? latch_flt : 0;
         for (uint32_t k = 0; k < ir->nins; k++) {
             if (ir->ins[k].op == _PyJIT_OP_core_Guard && ir->ins[k].nargs == 1) {
-                mj_licm_record_guard(m, db, k, lws, li_mask, lf_mask, lmh,
+                mj_licm_record_guard(m, dbid, k, lws, li_mask, lf_mask, lmh,
                                      li.loop_can_tpl, hoist_lease, hf, &hoist_f,
                                      &cand_num_slots, fguards, &nfguards);
             }
@@ -4194,8 +4216,9 @@ _PyMethodOpt_DomLicm(MJMethod *m, const MJDomTree *dt, const MJDomFacts *in_f,
     for (uint32_t hi = dt->nb; hi-- > 0; ) {
         uint32_t h = hi;
         int16_t lid = dt->loop_id_of_hdr[h];
-        if (lid < 0 || m->blocks[h].py_word < 0 ||
-            m->blocks[h].is_cold || dt->is_must_ext[h])
+        JitBlockId h_id = jit_block_id((int32_t)h);
+        if (lid < 0 || _PyMethodCfg_PyWord(m, h_id) < 0 ||
+            _PyMethodCfg_IsCold(m, h_id) || dt->is_must_ext[h])
         {
             continue;
         }

@@ -38,7 +38,8 @@ typedef struct {
 
 typedef struct {
     const MJMethod     *m;
-    MJBlock            *b;
+    JitBlockId          bid;
+    _PyJitIR           *ir;
     const MJDomFacts   *in_f;
     MJDomFacts          cur;
     MJDomInitSet        cur_init;
@@ -122,12 +123,12 @@ extern void mj_dom_init_clear_slot(MJDomInitSet *s, int slot);
 extern void mj_dom_init_clear_slots_mask(MJDomInitSet *s, uint64_t written);
 extern void mj_dom_init_meet(MJDomInitSet *dst, const MJDomInitSet *src);
 extern int mj_dom_init_equal(const MJDomInitSet *a, const MJDomInitSet *b);
-extern int mj_dom_insert_epoch_checks(MJMethod *m, MJBlock *b,
+extern int mj_dom_insert_epoch_checks(MJMethod *m, JitBlockId bid,
                                       uint16_t epoch_slot,
                                       const MJEpochCheck *checks,
                                       uint8_t nchecks);
 extern void mj_dom_emit_save_epoch_be(MJBlockEmit *be, uint16_t epoch_slot);
-extern int mj_dom_prepend_save_epoch(MJMethod *m, MJBlock *b,
+extern int mj_dom_prepend_save_epoch(MJMethod *m, JitBlockId bid,
                                      uint16_t epoch_slot);
 
 /* ---- dom_proofs.c ---- */
@@ -156,14 +157,14 @@ extern void mj_dom_record_cond_facts(MJDomBlockState *st, _PyJitRef cond,
 extern void mj_dom_record_guard_facts(MJDomBlockState *st, _PyJitRef cond);
 
 /* ---- dom_transfer.c ---- */
-extern int mj_dom_transfer_block_ex(MJMethod *m, MJBlock *b,
+extern int mj_dom_transfer_block_ex(MJMethod *m, JitBlockId bid,
                                     const MJDomFacts *in_f, MJDomFacts *out_f,
                                     int rewrite, int *out_used_in,
                                     uint64_t ro_slots, int16_t *epoch_slot_io,
                                     const MJDomInitSet *in_init,
                                     MJDomInitSet *out_init,
                                     MJDomBranchOut *out_br);
-extern int32_t mj_dom_facts_before_ins(MJMethod *m, MJBlock *b,
+extern int32_t mj_dom_facts_before_ins(MJMethod *m, JitBlockId bid,
                                        const MJDomFacts *start_f,
                                        uint32_t stop_k, uint64_t ro_slots,
                                        MJDomFacts *out_f);

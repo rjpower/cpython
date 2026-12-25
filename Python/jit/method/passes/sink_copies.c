@@ -21,20 +21,26 @@
 static int
 mj_sink_is_cold_exit_only(const MJMethod *m, int32_t gt)
 {
-    if (gt < 0 || (uint32_t)gt >= m->nblocks || !m->blocks[gt].is_cold) {
+    if (gt < 0 || (uint32_t)gt >= m->nblocks) {
         return 0;
     }
-    const MJBlock *gb = &m->blocks[gt];
-    if (gb->term >= MJ_TERM_EXIT_INTERPRET || gb->term == MJ_TERM_MATERIALIZE) {
+    JitBlockId gbid = jit_block_id(gt);
+    if (!_PyMethodCfg_IsCold(m, gbid)) {
+        return 0;
+    }
+    MJTermKind gt_term = _PyMethodCfg_TermKind(m, gbid);
+    if (gt_term >= MJ_TERM_EXIT_INTERPRET || gt_term == MJ_TERM_MATERIALIZE) {
         return 1;
     }
-    if (gb->term == MJ_TERM_JUMP && gb->succ[0] >= 0 &&
-        (uint32_t)gb->succ[0] < m->nblocks &&
-        m->blocks[gb->succ[0]].is_cold)
-    {
-        MJTermKind st = m->blocks[gb->succ[0]].term;
-        if (st >= MJ_TERM_EXIT_INTERPRET || st == MJ_TERM_MATERIALIZE) {
-            return 1;
+    if (gt_term == MJ_TERM_JUMP) {
+        JitBlockId s0 = _PyMethodCfg_Succ(m, gbid, 0);
+        if (jit_block_is_valid(s0) && (uint32_t)s0.v < m->nblocks &&
+            _PyMethodCfg_IsCold(m, s0))
+        {
+            MJTermKind st = _PyMethodCfg_TermKind(m, s0);
+            if (st >= MJ_TERM_EXIT_INTERPRET || st == MJ_TERM_MATERIALIZE) {
+                return 1;
+            }
         }
     }
     return 0;
@@ -75,9 +81,12 @@ static void
 mj_sink_collect_p_cands(const MJMethod *m, uint32_t pi, uint32_t bi,
                         int nfixed, MJSinkGroup *grp)
 {
-    const _PyJitIR *pir = m->blocks[pi].ir;
-    uint64_t unc_mask = m->blocks[pi].always_uncounted_slots |
-                        m->blocks[bi].always_uncounted_slots;
+    JitBlockId p_id = jit_block_id((int32_t)pi);
+    JitBlockId b_id = jit_block_id((int32_t)bi);
+    const _PyJitIR *pir = _PyMethodCfg_BlockIR(m, p_id);
+    uint64_t unc_mask = _PyMethodCfg_SlotMasks(m, p_id).uncounted |
+                        _PyMethodCfg_SlotMasks(m, b_id).uncounted;
+    uint16_t p_ng = _PyMethodCfg_NumGuards(m, p_id);
     uint64_t touched_after[2] = {0, 0};
     grp->n = 0;
 
@@ -90,8 +99,8 @@ mj_sink_collect_p_cands(const MJMethod *m, uint32_t pi, uint32_t bi,
         }
         if (pins->snap != _PyJIT_NO_SNAP) {
             uint16_t g = pins->snap;
-            int32_t gt = (g < m->blocks[pi].nguards)
-                ? m->blocks[pi].guard_targets[g] : -1;
+            int32_t gt = (g < p_ng)
+                ? _PyMethodCfg_GuardTarget(m, p_id, g).v : -1;
             if (!mj_sink_is_cold_exit_only(m, gt)) {
                 break;
             }
@@ -251,15 +260,16 @@ static int32_t
 mj_sink_emit_cold_stub(MJMethod *m, uint32_t owner_bid, int32_t gt,
                        const MJSinkGroup *grp, uint32_t mask)
 {
-    int32_t stub_bid = mj_cfg_add_block_from(m, -1, 1, (int32_t)owner_bid);
-    if (stub_bid < 0) {
+    JitBlockId owner_id = jit_block_id((int32_t)owner_bid);
+    JitBlockId stub_bid = _PyMethodCfg_AddBlockFrom(m, -1, 1, owner_id);
+    if (!jit_block_is_valid(stub_bid)) {
         return -1;
     }
-    (void)mj_cfg_mark_no_ext_entry(m, stub_bid);
+    (void)_PyMethodCfg_MarkNoExtEntry(m, stub_bid);
     MJBlockEmit sbe;
-    uint32_t pw = (m->blocks[owner_bid].py_word >= 0)
-        ? (uint32_t)m->blocks[owner_bid].py_word : 0u;
-    _PyMethodJit_BeInit(&sbe, m, stub_bid, pw, MJ_FRAME_LIVE, NULL);
+    int32_t owner_pw = _PyMethodCfg_PyWord(m, owner_id);
+    uint32_t pw = (owner_pw >= 0) ? (uint32_t)owner_pw : 0u;
+    _PyMethodJit_BeInit(&sbe, m, stub_bid.v, pw, MJ_FRAME_LIVE, NULL);
     for (int ci = 0; ci < grp->n; ci++) {
         if (mask & (1u << ci)) {
             _PyJitRef sv = _PyMethodJit_BeLoadHome(&sbe, grp->src[ci]);
@@ -269,8 +279,8 @@ mj_sink_emit_cold_stub(MJMethod *m, uint32_t owner_bid, int32_t gt,
     if (m->failed) {
         return -1;
     }
-    mj_cfg_set_jump(m, stub_bid, gt);
-    return stub_bid;
+    _PyMethodCfg_SetJump(m, stub_bid, jit_block_id(gt));
+    return stub_bid.v;
 }
 
 static int
@@ -278,9 +288,12 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
                      int nfixed, const uint64_t kz_in_p[2],
                      MJSinkGroup *grp, int *any_cfg)
 {
-    const _PyJitIR *pir = m->blocks[pi].ir;
+    JitBlockId p_id = jit_block_id((int32_t)pi);
+    JitBlockId b_id = jit_block_id((int32_t)bi);
+    JitBlockId r_id = jit_block_id((int32_t)ri);
+    const _PyJitIR *pir = _PyMethodCfg_BlockIR(m, p_id);
     int b_guards_cold_exit = 1;
-    MJEdgeIter git = mj_edge_iter_init_kinds(&m->blocks[bi], MJ_EDGE_GUARD);
+    MJEdgeIter git = mj_edge_iter_init_kinds(m, b_id, MJ_EDGE_GUARD);
     int32_t bgt;
     while (mj_edge_next(&git, &bgt, NULL)) {
         if (!mj_sink_is_cold_exit_only(m, bgt)) {
@@ -289,14 +302,15 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
         }
     }
 
-    if (m->blocks[pi].nguards > 0) {
+    uint16_t p_ng = _PyMethodCfg_NumGuards(m, p_id);
+    if (p_ng > 0) {
         uint8_t p_snap_seen[MJ_MAX_BLOCK_GUARDS];
         uint32_t p_snap_mask[MJ_MAX_BLOCK_GUARDS];
         memset(p_snap_seen, 0, sizeof(p_snap_seen));
         uint32_t bad_cands = 0;
         for (uint32_t pk = 0; pk < pir->nins; pk++) {
             uint16_t g = pir->ins[pk].snap;
-            if (g == _PyJIT_NO_SNAP || g >= m->blocks[pi].nguards) {
+            if (g == _PyJIT_NO_SNAP || g >= p_ng) {
                 continue;
             }
             uint32_t mask = 0;
@@ -345,13 +359,13 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
         _PyMethodOpt_KnownZeroTransferIns(pir, &pir->ins[pk], nfixed, pkz);
     }
 
-    uint16_t png = m->blocks[pi].nguards;
+    uint16_t png = _PyMethodCfg_NumGuards(m, p_id);
     if (png > 0) {
         uint8_t p_snap_done[MJ_MAX_BLOCK_GUARDS];
         memset(p_snap_done, 0, sizeof(p_snap_done));
-        uint32_t pir_nins = m->blocks[pi].ir->nins;
+        uint32_t pir_nins = _PyMethodCfg_BlockIR(m, p_id)->nins;
         for (uint32_t pk = 0; pk < pir_nins; pk++) {
-            uint16_t g = m->blocks[pi].ir->ins[pk].snap;
+            uint16_t g = _PyMethodCfg_BlockIR(m, p_id)->ins[pk].snap;
             if (g == _PyJIT_NO_SNAP || g >= png || p_snap_done[g]) {
                 continue;
             }
@@ -365,17 +379,17 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
             if (mask == 0) {
                 continue;
             }
-            int32_t gt = m->blocks[pi].guard_targets[g];
+            int32_t gt = _PyMethodCfg_GuardTarget(m, p_id, g).v;
             int32_t stub_bid = mj_sink_emit_cold_stub(m, pi, gt, grp, mask);
             if (stub_bid < 0) {
                 return -1;
             }
-            mj_cfg_set_guard_target(m, (int32_t)pi, g, stub_bid);
+            _PyMethodCfg_SetGuardTarget(m, p_id, g, jit_block_id(stub_bid));
             *any_cfg = 1;
         }
     }
 
-    _PyJitIR *bir_mut = m->blocks[bi].ir;
+    _PyJitIR *bir_mut = _PyMethodCfg_BlockIRMut(m, b_id);
     for (int ci = 0; ci < grp->n; ci++) {
         uint16_t T = grp->dst[ci];
         uint16_t S = grp->src[ci];
@@ -387,31 +401,29 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
                 bir_mut->ins[bk].imm = (int64_t)S;
             }
         }
-        mj_blk_erase_ins(&m->blocks[pi], grp->st[ci]);
+        _PyMethodCfg_EraseIns(m, p_id, grp->st[ci]);
         m->dead_stores_elided++;
         m->sunk_temp_copies++;
         if (grp->was_zero[ci]) {
-            mj_blk_erase_ins(&m->blocks[ri], grp->clr[ci]);
+            _PyMethodCfg_EraseIns(m, r_id, grp->clr[ci]);
             m->dead_stores_elided++;
         }
-        uint8_t idx = m->blocks[bi].nsunk_copies++;
-        m->blocks[bi].sunk_dst[idx] = T;
-        m->blocks[bi].sunk_src[idx] = S;
+        _PyMethodCfg_AddSunkCopy(m, b_id, T, S);
     }
-    m->blocks[pi].annot_flags |= MJ_ANNOT_F_DEAD_STORE_ELIDED;
-    m->blocks[bi].annot_flags |= MJ_ANNOT_F_SUNK_TEMP_COPY;
-    m->blocks[ri].annot_flags |= MJ_ANNOT_F_DEAD_STORE_ELIDED;
-    _PyMethodOpt_DceBlock(&m->zone, &m->blocks[pi]);
-    _PyMethodOpt_DceBlock(&m->zone, &m->blocks[ri]);
+    _PyMethodCfg_OrAnnotFlags(m, p_id, MJ_ANNOT_F_DEAD_STORE_ELIDED);
+    _PyMethodCfg_OrAnnotFlags(m, b_id, MJ_ANNOT_F_SUNK_TEMP_COPY);
+    _PyMethodCfg_OrAnnotFlags(m, r_id, MJ_ANNOT_F_DEAD_STORE_ELIDED);
+    _PyMethodOpt_DceBlock(m, p_id);
+    _PyMethodOpt_DceBlock(m, r_id);
 
-    uint16_t ng = m->blocks[bi].nguards;
+    uint16_t ng = _PyMethodCfg_NumGuards(m, b_id);
     if (ng > 0) {
         int32_t orig_tgts[MJ_MAX_BLOCK_GUARDS];
         int32_t stub_tgts[MJ_MAX_BLOCK_GUARDS];
         uint16_t ndistinct = 0;
         uint32_t all_mask = (1u << grp->n) - 1u;
         for (uint16_t g = 0; g < ng; g++) {
-            int32_t gt = m->blocks[bi].guard_targets[g];
+            int32_t gt = _PyMethodCfg_GuardTarget(m, b_id, g).v;
             int32_t stub_bid = -1;
             for (uint16_t d = 0; d < ndistinct; d++) {
                 if (orig_tgts[d] == gt) {
@@ -428,7 +440,7 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
                 stub_tgts[ndistinct] = stub_bid;
                 ndistinct++;
             }
-            mj_cfg_set_guard_target(m, (int32_t)bi, g, stub_bid);
+            _PyMethodCfg_SetGuardTarget(m, b_id, g, jit_block_id(stub_bid));
         }
         if (ndistinct > 0) {
             *any_cfg = 1;
@@ -446,7 +458,8 @@ mj_sink_compute_tpl_alias_mask(const MJMethod *m, const uint8_t *reach,
         if (!reach[bi]) {
             continue;
         }
-        const _PyJitIR *ir = m->blocks[bi].ir;
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
         for (uint32_t k = 0; k < ir->nins; k++) {
             const _PyJitIns *ins = &ir->ins[k];
             if (ins->op == _PyJIT_OP_tpl_Store && ins->nargs == 1 &&
@@ -460,13 +473,14 @@ mj_sink_compute_tpl_alias_mask(const MJMethod *m, const uint8_t *reach,
                 }
             }
         }
-        if (m->blocks[bi].term == MJ_TERM_CASES) {
-            for (int ci = 0; ci < m->blocks[bi].u.cases.ncases; ci++) {
-                int16_t ps = m->blocks[bi].u.cases.payload_slot[ci];
+        if (_PyMethodCfg_TermKind(m, bid) == MJ_TERM_CASES) {
+            const MJTermCases *cases = _PyMethodCfg_TermCases(m, bid);
+            for (int ci = 0; ci < cases->ncases; ci++) {
+                int16_t ps = cases->payload_slot[ci];
                 if (ps >= 0 && ps < 64) {
                     tpl_may_alias_frame |= UINT64_C(1) << ps;
                 }
-                int16_t ss = m->blocks[bi].u.cases.second_slot[ci];
+                int16_t ss = cases->second_slot[ci];
                 if (ss >= 0 && ss < 64) {
                     tpl_may_alias_frame |= UINT64_C(1) << ss;
                 }
@@ -530,7 +544,7 @@ _PyMethodPass_SinkTempCopies(MJMethod *m, MJPassCtx *ctx)
         if (!reach[bi]) {
             continue;
         }
-        MJEdgeIter eit = mj_edge_iter_init(&m->blocks[bi]);
+        MJEdgeIter eit = mj_edge_iter_init(m, jit_block_id((int32_t)bi));
         int32_t dst;
         while (mj_edge_next(&eit, &dst, NULL)) {
             if ((uint32_t)dst < orig_nb) {
@@ -550,46 +564,53 @@ _PyMethodPass_SinkTempCopies(MJMethod *m, MJPassCtx *ctx)
     int any_cfg = 0;
 
     for (uint32_t pi = 0; pi < orig_nb; pi++) {
-        if (!reach[pi] || m->blocks[pi].is_cold ||
-            m->blocks[pi].term != MJ_TERM_JUMP ||
-            m->blocks[pi].fast_drain_after ||
-            m->blocks[pi].has_fast_ret != 0 ||
-            _PyMethodOpt_BlockHasAuxEdges(&m->blocks[pi]))
+        JitBlockId p_id = jit_block_id((int32_t)pi);
+        if (!reach[pi] || _PyMethodCfg_IsCold(m, p_id) ||
+            _PyMethodCfg_TermKind(m, p_id) != MJ_TERM_JUMP ||
+            _PyMethodCfg_FastDrainAfter(m, p_id) ||
+            _PyMethodCfg_FastRet(m, p_id).kind != 0 ||
+            _PyMethodCfg_HasAuxEdges(m, p_id))
         {
             continue;
         }
-        int32_t b_id = m->blocks[pi].succ[0];
-        if (b_id < 0 || (uint32_t)b_id >= orig_nb || (uint32_t)b_id == pi) {
+        int32_t b_raw = _PyMethodCfg_Succ(m, p_id, 0).v;
+        if (b_raw < 0 || (uint32_t)b_raw >= orig_nb || (uint32_t)b_raw == pi) {
             continue;
         }
-        uint32_t bi = (uint32_t)b_id;
-        if (m->blocks[bi].is_cold || !m->blocks[bi].no_ext_entry ||
-            pred_count[bi] != 1 || m->blocks[bi].term != MJ_TERM_JUMP ||
-            m->blocks[bi].fast_drain_after || m->blocks[bi].has_fast_ret != 0 ||
-            _PyMethodOpt_BlockHasAuxEdges(&m->blocks[bi]) ||
-            m->blocks[bi].nsunk_copies != 0)
+        uint32_t bi = (uint32_t)b_raw;
+        JitBlockId b_id = jit_block_id(b_raw);
+        if (_PyMethodCfg_IsCold(m, b_id) || !_PyMethodCfg_NoExtEntry(m, b_id) ||
+            pred_count[bi] != 1 || _PyMethodCfg_TermKind(m, b_id) != MJ_TERM_JUMP ||
+            _PyMethodCfg_FastDrainAfter(m, b_id) ||
+            _PyMethodCfg_FastRet(m, b_id).kind != 0 ||
+            _PyMethodCfg_HasAuxEdges(m, b_id) ||
+            _PyMethodCfg_NumSunkCopies(m, b_id) != 0)
         {
             continue;
         }
-        int32_t r_id = m->blocks[bi].succ[0];
-        if (r_id < 0 || (uint32_t)r_id >= orig_nb ||
-            (uint32_t)r_id == pi || (uint32_t)r_id == bi)
+        int32_t r_raw = _PyMethodCfg_Succ(m, b_id, 0).v;
+        if (r_raw < 0 || (uint32_t)r_raw >= orig_nb ||
+            (uint32_t)r_raw == pi || (uint32_t)r_raw == bi)
         {
             continue;
         }
-        uint32_t ri = (uint32_t)r_id;
-        if (m->blocks[ri].is_cold || !m->blocks[ri].no_ext_entry ||
-            pred_count[ri] != 1 || m->blocks[ri].has_body_gate ||
-            m->blocks[ri].fast_drain_after || m->blocks[ri].has_fast_ret != 0 ||
-            _PyMethodOpt_BlockHasAuxEdges(&m->blocks[ri]))
+        uint32_t ri = (uint32_t)r_raw;
+        JitBlockId r_id = jit_block_id(r_raw);
+        if (_PyMethodCfg_IsCold(m, r_id) || !_PyMethodCfg_NoExtEntry(m, r_id) ||
+            pred_count[ri] != 1 || _PyMethodCfg_HasBodyGate(m, r_id) ||
+            _PyMethodCfg_FastDrainAfter(m, r_id) ||
+            _PyMethodCfg_FastRet(m, r_id).kind != 0 ||
+            _PyMethodCfg_HasAuxEdges(m, r_id))
         {
             continue;
         }
         int all_guards_cold = 1;
-        MJEdgeIter git = mj_edge_iter_init_kinds(&m->blocks[bi], MJ_EDGE_GUARD);
+        MJEdgeIter git = mj_edge_iter_init_kinds(m, b_id, MJ_EDGE_GUARD);
         int32_t gt;
         while (mj_edge_next(&git, &gt, NULL)) {
-            if ((uint32_t)gt >= m->nblocks || !m->blocks[gt].is_cold) {
+            if ((uint32_t)gt >= m->nblocks ||
+                !_PyMethodCfg_IsCold(m, jit_block_id(gt)))
+            {
                 all_guards_cold = 0;
                 break;
             }
@@ -603,14 +624,16 @@ _PyMethodPass_SinkTempCopies(MJMethod *m, MJPassCtx *ctx)
         if (grp.n == 0) {
             continue;
         }
+        const _PyJitIR *bir = _PyMethodCfg_BlockIR(m, b_id);
+        const _PyJitIR *rir = _PyMethodCfg_BlockIR(m, r_id);
         int kept = 0;
         for (int ci = 0; ci < grp.n; ci++) {
-            if (!mj_sink_b_allows_cand(m->blocks[bi].ir, grp.dst[ci], grp.src[ci],
+            if (!mj_sink_b_allows_cand(bir, grp.dst[ci], grp.src[ci],
                                        tpl_may_alias_frame))
             {
                 continue;
             }
-            uint32_t clr_k = mj_sink_find_r_zero(m->blocks[ri].ir, grp.dst[ci]);
+            uint32_t clr_k = mj_sink_find_r_zero(rir, grp.dst[ci]);
             if (clr_k == UINT32_MAX) {
                 continue;
             }

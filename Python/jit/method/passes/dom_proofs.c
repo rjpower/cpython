@@ -88,7 +88,7 @@ mj_dom_clear_mutable_rtp(MJDomBlockState *st, uint32_t limit)
 int
 mj_dom_ref_is_live_slot(const MJDomBlockState *st, _PyJitRef r)
 {
-    if (r >= st->b->ir->nins) {
+    if (r >= st->ir->nins) {
         return -1;
     }
     int sl = st->rslot[r];
@@ -101,7 +101,7 @@ mj_dom_ref_is_live_slot(const MJDomBlockState *st, _PyJitRef r)
 static int
 mj_dom_ref_is_live_tpl(const MJDomBlockState *st, _PyJitRef r)
 {
-    if (r >= st->b->ir->nins || st->rtpl == NULL) {
+    if (r >= st->ir->nins || st->rtpl == NULL) {
         return -1;
     }
     int tl = st->rtpl[r];
@@ -179,7 +179,7 @@ mj_dom_fact_query(const void *ctx, uint8_t fact, const void *type,
                   _PyJitRef ref, int *out_from_in)
 {
     const MJDomBlockState *st = (const MJDomBlockState *)ctx;
-    if (ref >= st->b->ir->nins) {
+    if (ref >= st->ir->nins) {
         return -1;
     }
     if (fact == _PyJIT_FACT_EXACT) {
@@ -227,7 +227,7 @@ mj_dom_fact_query(const void *ctx, uint8_t fact, const void *type,
 int
 mj_dom_cond_proven_true(const MJDomBlockState *st, _PyJitRef cond, int *out_from_in)
 {
-    const _PyJitIR *ir = st->b->ir;
+    const _PyJitIR *ir = st->ir;
     if (cond >= ir->nins) {
         return 0;
     }
@@ -270,7 +270,7 @@ _PyMethodOpt_DomExtractCmpConst(const _PyJitIR *ir, const _PyJitIns *ci,
 int
 mj_dom_cond_proven_false(const MJDomBlockState *st, _PyJitRef cond, int *out_from_in)
 {
-    const _PyJitIR *ir = st->b->ir;
+    const _PyJitIR *ir = st->ir;
     if (cond >= ir->nins) {
         return 0;
     }
@@ -302,7 +302,7 @@ int
 mj_dom_arith_guard_check(MJDomBlockState *st, _PyJitRef cond, int record,
                          int is_branch_edge, int *out_from_in)
 {
-    const _PyJitIR *ir = st->b->ir;
+    const _PyJitIR *ir = st->ir;
     MJGuardFact gf;
     if (!_PyMethodOpt_ParseGuardFact(st->m, ir, cond, &gf)) {
         return 0;
@@ -487,7 +487,7 @@ static int
 mj_dom_block_has_later_type_guard(const MJDomBlockState *st, uint32_t start_k,
                                   int want_sl)
 {
-    const _PyJitIR *ir = st->b->ir;
+    const _PyJitIR *ir = st->ir;
     const MJSlotObjFact *so = _PyMethodOpt_DomFindObjConst(&st->cur, want_sl);
     if (so == NULL || (so->type_ver == 0 && so->exact_tp == NULL)) {
         return 0;
@@ -536,7 +536,7 @@ int
 mj_dom_guard_matches_tentative(const MJDomBlockState *st, uint32_t k,
                                _PyJitRef cond)
 {
-    const _PyJitIR *ir = st->b->ir;
+    const _PyJitIR *ir = st->ir;
     if (st->cur.slot_epoch_tentative == 0 || cond >= k) {
         return 0;
     }
@@ -660,7 +660,7 @@ _PyMethodOpt_DomUnwrapBoolCond(const _PyJitIR *ir, _PyJitRef cond, int *truth_io
 static int
 mj_dom_ref_is_local_owned(const MJDomBlockState *st, _PyJitRef v)
 {
-    const _PyJitIR *ir = st->b->ir;
+    const _PyJitIR *ir = st->ir;
     if (v >= ir->nins) {
         return 0;
     }
@@ -680,7 +680,7 @@ void
 mj_dom_record_cond_facts(MJDomBlockState *st, _PyJitRef cond,
                          int truth, int is_branch_edge)
 {
-    const _PyJitIR *ir = st->b->ir;
+    const _PyJitIR *ir = st->ir;
     cond = _PyMethodOpt_DomUnwrapBoolCond(ir, cond, &truth);
     if (cond >= ir->nins) {
         return;

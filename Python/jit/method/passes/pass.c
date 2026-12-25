@@ -390,80 +390,15 @@ mj_select_optimization_passes(const MJMethod *m, MJCompileEffort effort)
     }
 }
 
-static int
-mj_compact_visit_roots(const void *owner, JitVisitRefFn visit, void *ctx)
-{
-    MJTermUseIter tit = mj_term_uses((const MJBlock *)owner);
-    _PyJitRef tr;
-    while (mj_term_use_next(&tit, &tr)) {
-        if (visit(ctx, tr, JIT_ROOT_TERM) < 0) {
-            return -1;
-        }
-    }
-    return 0;
-}
-
-static int
-mj_compact_is_removable(const _PyJitIR *ir, uint32_t k, void *ctx)
-{
-    (void)ctx;
-    const _PyJitIns *ins = &ir->ins[k];
-    if (ins->snap != _PyJIT_NO_SNAP || ins->own != _PyJIT_OWN_NONE) {
-        return 0;
-    }
-    if (ins->op == _PyJIT_OP_core_Const) {
-        return 1;
-    }
-    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
-    return info->lowering == _PyJIT_LOWER_MACHINE &&
-           ins->rep != _PyJIT_REP_NONE &&
-           !_PyJitOp_IsBlockPrelude(ins->op) &&
-           ins->op != _PyJIT_OP_core_Slot &&
-           !_PyJitOp_IsDceRoot(ins->op) &&
-           !_PyJitOp_IsRc(ins->op) &&
-           (info->effects & ~_PyJIT_EFFECT_reads) == 0;
-}
-
-/* Compact dead pure instructions out of block b in place via the shared
- * _PyJitIR_MarkDead + _PyJitIR_CompactInPlace helpers (keeping ir->locs[] in
- * lockstep) and remap terminator refs through mj_block_remap(). */
-int
-_PyMethodOpt_CompactBlockIR(_PyJitZone *zone, MJBlock *b)
-{
-    b->ir_dirty = 0;
-    _PyJitIR *ir = b->ir;
-    if (ir == NULL || ir->nins == 0 || ir->nhomes != 0 || ir->nreleases != 0) {
-        return 0;
-    }
-    uint8_t dead_s[256];
-    uint8_t *dead = (ir->nins <= 256u)
-        ? dead_s : _PyJitZone_Alloc(zone, (size_t)ir->nins);
-    if (dead == NULL) {
-        return 0;
-    }
-    static const JitBoundaryOps ops = {.visit_roots = mj_compact_visit_roots};
-    uint32_t ndead = 0;
-    if (_PyJitIR_MarkDead(ir, &ops, b, mj_compact_is_removable, NULL, NULL,
-                          dead, &ndead) < 0 || ndead == 0)
-    {
-        return 0;
-    }
-    JitRemap remap;
-    if (_PyJitIR_CompactInPlace(ir, dead, &remap) < 0) {
-        return 0;
-    }
-    mj_block_remap(b, &remap);
-    return 1;
-}
-
 static void
 mj_compact_method_dead_ir(MJMethod *m)
 {
     for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-        if (!m->blocks[bi].ir_dirty) {
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        if (!_PyMethodCfg_IsIRDirty(m, bid)) {
             continue;
         }
-        (void)_PyMethodOpt_CompactBlockIR(&m->zone, &m->blocks[bi]);
+        (void)_PyMethodCfg_CompactBlockIR(m, bid);
     }
 }
 
@@ -480,7 +415,7 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
         : (MJCompileEffort)_PyJitPolicy_SelectEffort(
               interp, m->exec, m->nblocks, total_loops);
     uint32_t mask = mj_select_optimization_passes(m, effort);
-    if (mj_cfg_sync_regions(m) < 0) {
+    if (_PyMethodCfg_SyncRegions(m) < 0) {
         return -1;
     }
 
@@ -546,7 +481,7 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
             if (m->regions.viter_seal_pending ||
                 m->regions.lease_seal_pending)
             {
-                if (mj_cfg_seal_pending(m) < 0) {
+                if (_PyMethodCfg_SealPending(m) < 0) {
                     return -1;
                 }
                 rc |= MJ_PASS_CHANGED_CFG;
@@ -590,7 +525,7 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
     if (ctx.any_changed) {
         mj_compact_method_dead_ir(m);
         _PyMethodJit_ThreadAndDedupCFG(m);
-        if (mj_cfg_seal_pending(m) < 0) {
+        if (_PyMethodCfg_SealPending(m) < 0) {
             return -1;
         }
         mj_cfg_bump_epoch(m);

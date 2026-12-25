@@ -266,7 +266,7 @@ _PyMethodTarget_PlanValAsObject(const _PyJitCodegen *c, _PyJitRef v,
 
 _PyMethodLowerCommonResult
 _PyMethodTarget_LowerCommonOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
-                              const MJBlock *b, _PyJitRef k,
+                              const _PyJitMethodBlockEmit *b, _PyJitRef k,
                               uint8_t *cur_dirty, int keep_fused_guard,
                               int *out_fused_neg)
 {

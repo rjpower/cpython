@@ -178,13 +178,13 @@ mj_late_same_base(const _PyJitIR *ir, _PyJitRef a, _PyJitRef b)
 /* Match `trace.Guard(arith.Eq(arith.And(LoadField Thread.eval_breaker, mask), 0))`
  * or unmasked `trace.Guard(arith.Eq(LoadField Thread.eval_breaker, 0))` at `k`. */
 static int
-mj_late_match_eb_guard(const MJBlock *b, uint32_t k,
+mj_late_match_eb_guard(const MJMethod *m, JitBlockId bid, uint32_t k,
                        uint64_t *out_mask, int32_t *out_tgt)
 {
-    const _PyJitIR *ir = b->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
     const _PyJitIns *ins = &ir->ins[k];
     if (ins->op != _PyJIT_OP_core_Guard || ins->nargs != 1 ||
-        ins->snap == _PyJIT_NO_SNAP || ins->snap >= b->nguards)
+        ins->snap == _PyJIT_NO_SNAP || ins->snap >= _PyMethodCfg_NumGuards(m, bid))
     {
         return 0;
     }
@@ -221,7 +221,7 @@ mj_late_match_eb_guard(const MJBlock *b, uint32_t k,
         return 0;
     }
     *out_mask = mask;
-    *out_tgt = b->guard_targets[ins->snap];
+    *out_tgt = _PyMethodCfg_GuardTarget(m, bid, ins->snap).v;
     return 1;
 }
 
@@ -276,10 +276,10 @@ mj_late_ins_pure_between_eb(const _PyJitIns *ins)
  *    eval_breaker test ops between) by `(eb & M2) == 0 -> T` with
  *    `(M1 & ~M2) == 0` is subsumed by the wider check at the same target `T`. */
 static int
-mj_late_fold_eb_guards(MJMethod *m, MJBlock *b)
+mj_late_fold_eb_guards(MJMethod *m, JitBlockId bid)
 {
-    _PyJitIR *ir = b->ir;
-    if (b->nguards < 2) {
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
+    if (_PyMethodCfg_NumGuards(m, bid) < 2) {
         return 0;
     }
     int changed = 0;
@@ -291,20 +291,20 @@ mj_late_fold_eb_guards(MJMethod *m, MJBlock *b)
     for (uint32_t k = 0; k < ir->nins; k++) {
         uint64_t mask = 0;
         int32_t tgt = -1;
-        if (mj_late_match_eb_guard(b, k, &mask, &tgt)) {
+        if (mj_late_match_eb_guard(m, bid, k, &mask, &tgt)) {
             if (prev_k >= 0 && (mask & ~prev_mask) == 0) {
-                mj_blk_erase_ins(b, k);
+                _PyMethodCfg_EraseIns(m, bid, k);
                 m->const_guards_folded++;
-                b->annot_flags |= MJ_ANNOT_F_CONST_GUARD_FOLD;
+                _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_CONST_GUARD_FOLD);
                 changed = 1;
                 continue;
             }
             if (prev_k >= 0 && pure_since && tgt == prev_tgt &&
                 (prev_mask & ~mask) == 0)
             {
-                mj_blk_erase_ins(b, (uint32_t)prev_k);
+                _PyMethodCfg_EraseIns(m, bid, (uint32_t)prev_k);
                 m->const_guards_folded++;
-                b->annot_flags |= MJ_ANNOT_F_CONST_GUARD_FOLD;
+                _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_CONST_GUARD_FOLD);
                 changed = 1;
             }
             prev_k = (int32_t)k;
@@ -378,7 +378,7 @@ mj_late_propagate_branch_slot_facts(MJMethod *m, const uint8_t *reach,
         if (reach != NULL && !reach[bi]) {
             continue;
         }
-        MJEdgeIter eit = mj_edge_iter_init(&m->blocks[bi]);
+        MJEdgeIter eit = mj_edge_iter_init(m, jit_block_id((int32_t)bi));
         int32_t dst;
         while (mj_edge_next(&eit, &dst, NULL)) {
             if ((uint32_t)dst < reach_nb) {
@@ -392,29 +392,38 @@ mj_late_propagate_branch_slot_facts(MJMethod *m, const uint8_t *reach,
 
     int changed = 0;
     for (uint32_t bi = 0; bi < reach_nb; bi++) {
-        if ((reach != NULL && !reach[bi]) || m->blocks[bi].is_cold) {
+        JitBlockId p_id = jit_block_id((int32_t)bi);
+        if ((reach != NULL && !reach[bi]) || _PyMethodCfg_IsCold(m, p_id)) {
             continue;
         }
-        const MJBlock *p = &m->blocks[bi];
-        if (p->term != MJ_TERM_BRANCH ||
-            p->succ[0] < 0 || p->succ[1] < 0 || p->succ[0] == p->succ[1] ||
-            (uint32_t)p->succ[0] >= reach_nb)
+        if (_PyMethodCfg_TermKind(m, p_id) != MJ_TERM_BRANCH) {
+            continue;
+        }
+        JitBlockId s0 = _PyMethodCfg_Succ(m, p_id, 0);
+        JitBlockId s1 = _PyMethodCfg_Succ(m, p_id, 1);
+        if (!jit_block_is_valid(s0) || !jit_block_is_valid(s1) ||
+            jit_block_eq(s0, s1) || (uint32_t)s0.v >= reach_nb)
         {
             continue;
         }
-        MJBlock *tb = &m->blocks[p->succ[0]];
-        if (tb->is_cold || tb->py_word >= 0 || preds[p->succ[0]] != 1) {
+        if (_PyMethodCfg_IsCold(m, s0) || _PyMethodCfg_PyWord(m, s0) >= 0 ||
+            preds[s0.v] != 1)
+        {
             continue;
         }
-        const _PyJitIR *pir = p->ir;
+        const _PyJitIR *pir = _PyMethodCfg_BlockIR(m, p_id);
+        const _PyJitIR *tbir = _PyMethodCfg_BlockIR(m, s0);
         int truth = 1;
-        _PyJitRef cond = _PyMethodOpt_DomUnwrapBoolCond(pir, p->u.branch.cond, &truth);
+        _PyJitRef cond = _PyMethodOpt_DomUnwrapBoolCond(
+            pir, _PyMethodCfg_TermBranch(m, p_id)->cond, &truth);
         if (!truth || cond >= pir->nins) {
             continue;
         }
         const _PyJitIns *ci = &pir->ins[cond];
         const _PyJitOpInfo *info = &_PyJit_Ops[ci->op];
         const _PyJitRef *ca = _PyJitIR_Operands(pir, ci);
+        MJBlockSlotMasks tmasks = _PyMethodCfg_SlotMasks(m, s0);
+        int masks_dirty = 0;
         for (int ti = 0; ti < info->ntests; ti++) {
             uint8_t fact = info->tests[ti].fact;
             if (fact != _PyJIT_FACT_INLINE_FLOAT &&
@@ -435,25 +444,26 @@ mj_late_propagate_branch_slot_facts(MJMethod *m, const uint8_t *reach,
             uint64_t bit = 1ULL << sl;
             if (!mj_late_slot_stable_in_range(pir, sl, (uint32_t)a + 1,
                                               pir->nins, local_mask) ||
-                !mj_late_slot_stable_in_range(tb->ir, sl, 0,
-                                              tb->ir->nins, local_mask))
+                !mj_late_slot_stable_in_range(tbir, sl, 0,
+                                              tbir->nins, local_mask))
             {
                 continue;
             }
-            if (fact == _PyJIT_FACT_INLINE_FLOAT &&
-                !(tb->always_float_slots & bit))
-            {
-                tb->always_float_slots |= bit;
-                tb->always_uncounted_slots |= bit;
+            if (fact == _PyJIT_FACT_INLINE_FLOAT && !(tmasks.floats & bit)) {
+                tmasks.floats |= bit;
+                tmasks.uncounted |= bit;
+                masks_dirty = 1;
                 changed = 1;
             }
-            else if (fact == _PyJIT_FACT_INLINE_INT &&
-                     !(tb->always_int_slots & bit))
-            {
-                tb->always_int_slots |= bit;
-                tb->always_uncounted_slots |= bit;
+            else if (fact == _PyJIT_FACT_INLINE_INT && !(tmasks.ints & bit)) {
+                tmasks.ints |= bit;
+                tmasks.uncounted |= bit;
+                masks_dirty = 1;
                 changed = 1;
             }
+        }
+        if (masks_dirty) {
+            _PyMethodCfg_SetSlotMasks(m, s0, tmasks);
         }
     }
     return changed;
@@ -480,11 +490,11 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
     _PyJitRef cse_stk[256];
 
     for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-        if ((reach != NULL && !reach[bi]) || m->blocks[bi].is_cold) {
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        if ((reach != NULL && !reach[bi]) || _PyMethodCfg_IsCold(m, bid)) {
             continue;
         }
-        MJBlock *b = &m->blocks[bi];
-        _PyJitIR *ir = b->ir;
+        _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, bid);
         uint32_t nins = ir->nins;
         if (nins < 2) {
             continue;
@@ -508,15 +518,15 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
                 if (cond < k) {
                     const _PyJitIns *ci = &ir->ins[cond];
                     if (ci->op == _PyJIT_OP_core_Const && ci->imm != 0) {
-                        mj_blk_erase_ins(b, k);
+                        _PyMethodCfg_EraseIns(m, bid, k);
                         m->const_guards_folded++;
-                        b->annot_flags |= MJ_ANNOT_F_CONST_GUARD_FOLD;
+                        _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_CONST_GUARD_FOLD);
                         bchg = 1;
                         guards_chg = 1;
                         continue;
                     }
                     if (proven[cond]) {
-                        mj_blk_erase_ins(b, k);
+                        _PyMethodCfg_EraseIns(m, bid, k);
                         bchg = 1;
                         guards_chg = 1;
                         continue;
@@ -534,8 +544,8 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
                 {
                     _PyJitRef x = _PyJitIR_Operands(ir, &ir->ins[w])[0];
                     if (x < w && ir->ins[x].rep == _PyJIT_REP_F64) {
-                        mj_replace_ref(b, (_PyJitRef)k, x);
-                        mj_blk_erase_ins(b, k);
+                        _PyMethodCfg_ReplaceRef(m, bid, (_PyJitRef)k, x);
+                        _PyMethodCfg_EraseIns(m, bid, k);
                         bchg = 1;
                         continue;
                     }
@@ -560,8 +570,8 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
                     }
                 }
                 if (fmatch != UINT32_MAX) {
-                    mj_replace_ref(b, (_PyJitRef)k, (_PyJitRef)fmatch);
-                    mj_blk_erase_ins(b, k);
+                    _PyMethodCfg_ReplaceRef(m, bid, (_PyJitRef)k, (_PyJitRef)fmatch);
+                    _PyMethodCfg_EraseIns(m, bid, k);
                     bchg = 1;
                     continue;
                 }
@@ -584,8 +594,8 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
                     return -1;
                 }
                 if (*slot != _PyJIT_NO_REF) {
-                    mj_replace_ref(b, (_PyJitRef)k, *slot);
-                    mj_blk_erase_ins(b, k);
+                    _PyMethodCfg_ReplaceRef(m, bid, (_PyJitRef)k, *slot);
+                    _PyMethodCfg_EraseIns(m, bid, k);
                     bchg = 1;
                     continue;
                 }
@@ -596,19 +606,19 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
             mj_late_invalidate_fields(fields, &nfields, ins);
         }
 
-        if (mj_late_fold_eb_guards(m, b)) {
+        if (mj_late_fold_eb_guards(m, bid)) {
             bchg = 1;
             guards_chg = 1;
         }
         if (guards_chg) {
-            uint16_t old_ng = b->nguards;
-            _PyMethodOpt_CompactBlockGuards(b);
-            if (b->nguards != old_ng) {
+            uint16_t old_ng = _PyMethodCfg_NumGuards(m, bid);
+            _PyMethodOpt_CompactBlockGuards(m, bid);
+            if (_PyMethodCfg_NumGuards(m, bid) != old_ng) {
                 any_cfg = 1;
             }
         }
         if (bchg) {
-            _PyMethodOpt_DceBlock(&m->zone, b);
+            _PyMethodOpt_DceBlock(m, bid);
             any_ir = 1;
         }
     }

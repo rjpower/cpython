@@ -2752,12 +2752,12 @@ _PyMethodPlan_Build(MJMethod *m)
             mj_viter_role_eq(m->winfo[w].viter_role, MJ_VITER_ROLE_UNPACK_CONSUMED)) {
             continue;
         }
-        int32_t bid = _PyMethodJit_NewBlock(m, (int32_t)w, 0);
-        if (bid < 0) {
+        JitBlockId bid = _PyMethodCfg_AddBlock(m, (int32_t)w, 0);
+        if (!jit_block_is_valid(bid)) {
             return -1;
         }
-        m->blocks[bid].has_body_gate = m->winfo[w].has_body_gate;
-        m->winfo[w].entry_block = bid;
+        _PyMethodCfg_SetBodyGate(m, bid, m->winfo[w].has_body_gate);
+        m->winfo[w].entry_block = bid.v;
     }
     return 0;
 }

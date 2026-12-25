@@ -112,12 +112,6 @@ typedef struct {
 
 /* ---- Shared inline helpers ---- */
 
-static inline MJBlock *
-be_block(MJBlockEmit *be)
-{
-    return &be->m->blocks[be->bid];
-}
-
 static inline void
 mj_frame_mark_retired(MJBlockEmit *be)
 {

@@ -62,9 +62,6 @@ typedef struct {
 typedef struct {
     uint8_t *decisions;         /* [ir->nins]: MJStoreDecision per ins */
     uint8_t *store_flags;       /* [ir->nins]: MJ_STORE_F_* per ins */
-    uint8_t *skip_ins;          /* [ir->nins]: derived view for passes/verify.c
-                                 * V66 only (1 iff decision is skipped);
-                                 * snap.c and codegen.c query decisions[] */
     MJSnapHome *homes;          /* [nhomes]: explicit cold snapshot homes */
     uint32_t nhomes;
     uint32_t homes_cap;
@@ -109,7 +106,7 @@ typedef struct {
  * single hot block `b` in one ownership-verified pass. `kz_in` may be NULL when
  * the code object has no temp slots (`nfixed >= nslots`).
  * Returns 0 on success, -1 on OOM. */
-extern int _PyMethodJit_PlanSnapBlock(MJMethod *m, MJBlock *b,
+extern int _PyMethodJit_PlanSnapBlock(MJMethod *m, JitBlockId bid,
                                       const uint64_t *kz_in,
                                       int nfixed, int nslots,
                                       MJSnapBlockPlan *bp);
@@ -166,20 +163,23 @@ _PyMethodSnap_VerifyPlan(const MJMethod *Py_UNUSED(m),
  * block `b` so every deferred value stays live strictly past every guard that
  * references it (preventing checked ops from overwriting home registers), and
  * verify snapshot invariants under debug/assert builds. */
-extern void _PyMethodSnap_ExtendLiveness(const MJBlock *b, uint32_t *end,
-                                         uint16_t *uses, int nfixed);
+extern void _PyMethodSnap_ExtendLiveness(const MJMethod *m, JitBlockId bid,
+                                         uint32_t *end, uint16_t *uses,
+                                         int nfixed);
 
-/* Allocate per-guard capture buffer if block `b` has active snapshots. */
+/* Allocate per-guard capture buffer if block `bid` has active snapshots. */
 extern MJSnapCaptured *_PyMethodSnap_AllocCaptured(_PyJitCodegen *c,
                                                    _PyJitZone *zone,
-                                                   const MJBlock *b,
+                                                   const MJMethod *m,
+                                                   JitBlockId bid,
                                                    const MJSnapPlan *plan);
 
 /* Capture live register/spill/constant locations for every _PyJitHome of
  * guard exits `[prev_nexits, cur_nexits)` emitted while lowering instruction
- * `k` in block `b`. */
+ * `k` in block `bid`. */
 extern void _PyMethodSnap_CaptureExits(const _PyJitCodegen *c,
-                                       const MJBlock *b, uint32_t k,
+                                       const MJMethod *m, JitBlockId bid,
+                                       uint32_t k,
                                        int first_exit, int prev_nexits,
                                        int cur_nexits, int nfixed,
                                        MJSnapCaptured *captured);

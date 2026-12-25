@@ -160,7 +160,7 @@ mj_dom_compute_rc_slot_mask(const MJMethod *m, const MJDomTree *dt)
     MJRpoIter rit = mj_rpo_iter_init(dt);
     uint32_t bi;
     while (mj_rpo_next(&rit, &bi)) {
-        const _PyJitIR *ir = m->blocks[bi].ir;
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, jit_block_id((int32_t)bi));
         for (uint32_t k = 0; k < ir->nins; k++) {
             const _PyJitIns *ins = &ir->ins[k];
             if ((ins->op == _PyJIT_OP_own_Close || ins->op == _PyJIT_OP_own_Dup) &&
@@ -251,7 +251,8 @@ mj_dom_meet_preds(const MJMethod *m, const MJDomTree *dt, uint32_t bi,
             }
         }
         else if (dt->cold_rejoin_dom_k != NULL && dt->cold_rejoin_dom_k[bi] > 0) {
-            if (!mj_dom_facts_before_ins((MJMethod *)m, &((MJMethod *)m)->blocks[d],
+            if (!mj_dom_facts_before_ins((MJMethod *)m,
+                                         jit_block_id((int32_t)d),
                                          &in_f[d], dt->cold_rejoin_dom_k[bi],
                                          ro_slots, &cold_f))
             {
@@ -301,7 +302,8 @@ mj_dom_meet_preds(const MJMethod *m, const MJDomTree *dt, uint32_t bi,
             }
             return;
         }
-        if (m->blocks[p].is_cold) {
+        JitBlockId p_id = jit_block_id((int32_t)p);
+        if (_PyMethodCfg_IsCold(m, p_id)) {
             continue;
         }
         if (!computed[p]) {
@@ -312,14 +314,13 @@ mj_dom_meet_preds(const MJMethod *m, const MJDomTree *dt, uint32_t bi,
         const MJDomInitSet *pi_init = (init_out != NULL) ? &init_out[p] : NULL;
         if (br_idx != NULL && br_out != NULL && br_idx[p] >= 0) {
             const MJDomBranchOut *bo = &br_out[br_idx[p]];
-            const MJBlock *pb = &m->blocks[p];
-            if (bo->has_true && _PyMethodOpt_PredIsPureBranchArm(pb, bi, 0)) {
+            if (bo->has_true && _PyMethodOpt_PredIsPureBranchArm(m, p_id, bi, 0)) {
                 pf = &bo->f_true;
                 if (pi_init != NULL) {
                     pi_init = &bo->init_true;
                 }
             }
-            else if (bo->has_false && _PyMethodOpt_PredIsPureBranchArm(pb, bi, 1)) {
+            else if (bo->has_false && _PyMethodOpt_PredIsPureBranchArm(m, p_id, bi, 1)) {
                 pf = &bo->f_false;
                 if (pi_init != NULL) {
                     pi_init = &bo->init_false;
@@ -418,7 +419,7 @@ static JIT_MUST_USE JitConvergence mj_dom_run_cyclic_df(
             MJDomBranchOut *cur_br = (br_idx != NULL && br_out != NULL && br_idx[bi] >= 0)
                 ? &br_out[br_idx[bi]] : NULL;
             (void)mj_dom_transfer_block_ex(
-                m, &m->blocks[bi], &in_f[bi], &next_out, 0, NULL,
+                m, jit_block_id((int32_t)bi), &in_f[bi], &next_out, 0, NULL,
                 ro_slots, NULL,
                 init_in != NULL ? &init_in[bi] : NULL,
                 init_out != NULL ? &next_init_out : NULL,
@@ -461,11 +462,11 @@ mj_dom_seed_entry_epochs(MJMethod *m, const MJDomTree *dt,
         if (!needs_seed || (fc_has_ext != NULL && fc_has_ext[bi])) {
             continue;
         }
-        MJBlock *b = &m->blocks[bi];
-        if (b->is_cold) {
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        if (_PyMethodCfg_IsCold(m, bid)) {
             continue;
         }
-        if (mj_dom_prepend_save_epoch(m, b, epoch_slot) < 0) {
+        if (mj_dom_prepend_save_epoch(m, bid, epoch_slot) < 0) {
             return -1;
         }
     }
@@ -481,11 +482,15 @@ mj_dom_alloc_branch_table(MJMethod *m, const MJDomTree *dt,
     MJRpoIter rit = mj_rpo_iter_init(dt);
     uint32_t bi;
     while (mj_rpo_next(&rit, &bi)) {
-        const MJBlock *b = &m->blocks[bi];
-        if (b->term == MJ_TERM_BRANCH && b->succ[0] >= 0 && b->succ[1] >= 0 &&
-            b->succ[0] != b->succ[1])
-        {
-            nbranch++;
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        if (_PyMethodCfg_TermKind(m, bid) == MJ_TERM_BRANCH) {
+            JitBlockId s0 = _PyMethodCfg_Succ(m, bid, 0);
+            JitBlockId s1 = _PyMethodCfg_Succ(m, bid, 1);
+            if (jit_block_is_valid(s0) && jit_block_is_valid(s1) &&
+                !jit_block_eq(s0, s1))
+            {
+                nbranch++;
+            }
         }
     }
     if (nbranch == 0) {
@@ -507,11 +512,15 @@ mj_dom_alloc_branch_table(MJMethod *m, const MJDomTree *dt,
     uint32_t cur = 0;
     rit = mj_rpo_iter_init(dt);
     while (mj_rpo_next(&rit, &bi)) {
-        const MJBlock *b = &m->blocks[bi];
-        if (b->term == MJ_TERM_BRANCH && b->succ[0] >= 0 && b->succ[1] >= 0 &&
-            b->succ[0] != b->succ[1])
-        {
-            idx[bi] = (int32_t)cur++;
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        if (_PyMethodCfg_TermKind(m, bid) == MJ_TERM_BRANCH) {
+            JitBlockId s0 = _PyMethodCfg_Succ(m, bid, 0);
+            JitBlockId s1 = _PyMethodCfg_Succ(m, bid, 1);
+            if (jit_block_is_valid(s0) && jit_block_is_valid(s1) &&
+                !jit_block_eq(s0, s1))
+            {
+                idx[bi] = (int32_t)cur++;
+            }
         }
     }
     *out_br_idx = idx;
@@ -536,7 +545,8 @@ mj_dom_assert_no_unguarded_ext_entries(const MJMethod *m, const MJDomTree *dt,
             rejoin_ok &&
             (!_PyMethodOpt_DomFactsEmpty(&in_f[bi]) || init_in[bi].n != 0))
         {
-            assert(mj_cfg_entry_kind(m, (int32_t)bi) == MJ_ENTRY_INTERNAL);
+            assert(_PyMethodCfg_EntryKind(m, jit_block_id((int32_t)bi)) ==
+                   MJ_ENTRY_INTERNAL);
         }
     }
 }
@@ -578,7 +588,7 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
         uint32_t bi;
         while (mj_rpo_next(&rit, &bi)) {
             if ((dt.is_must_ext[bi] || dt.is_cold_rejoin[bi]) &&
-                m->blocks[bi].ir->nins + 4u >= _PyJIT_MAX_INS) {
+                _PyMethodCfg_BlockIR(m, jit_block_id((int32_t)bi))->nins + 4u >= _PyJIT_MAX_INS) {
                 ro_slots = 0;
                 break;
             }
@@ -613,21 +623,22 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
                               init_in, init_out, computed, 0, ro_slots,
                               slot_rc_mask, NULL, &in_f[bi], &init_in[bi],
                               &dummy_skip);
+            JitBlockId bid = jit_block_id((int32_t)bi);
             int used_in = 0;
-            MJTermKind old_term = m->blocks[bi].term;
-            uint16_t old_nguards = m->blocks[bi].nguards;
+            MJTermKind old_term = _PyMethodCfg_TermKind(m, bid);
+            uint16_t old_nguards = _PyMethodCfg_NumGuards(m, bid);
             MJDomBranchOut *cur_br = (br_idx != NULL && br_out != NULL && br_idx[bi] >= 0)
                 ? &br_out[br_idx[bi]] : NULL;
-            if (mj_dom_transfer_block_ex(m, &m->blocks[bi], &in_f[bi],
+            if (mj_dom_transfer_block_ex(m, bid, &in_f[bi],
                                          &out_f[bi], 1, &used_in,
                                          ro_slots, &epoch_slot,
                                          &init_in[bi], &init_out[bi],
                                          cur_br)) {
-                _PyMethodOpt_CompactBlockGuards(&m->blocks[bi]);
-                _PyMethodOpt_DceBlock(&m->zone, &m->blocks[bi]);
+                _PyMethodOpt_CompactBlockGuards(m, bid);
+                _PyMethodOpt_DceBlock(m, bid);
                 any_changed = 1;
-                if (m->blocks[bi].term != old_term ||
-                    m->blocks[bi].nguards != old_nguards) {
+                if (_PyMethodCfg_TermKind(m, bid) != old_term ||
+                    _PyMethodCfg_NumGuards(m, bid) != old_nguards) {
                     cfg_changed = 1;
                 }
                 if (used_in) {
@@ -635,9 +646,10 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
                     any_cross = 1;
                 }
             }
-            if ((m->blocks[bi].always_uncounted_slots & in_f[bi].slot_is_uncounted) != 0 ||
-                (m->blocks[bi].always_int_slots & in_f[bi].slot_is_int) != 0 ||
-                (m->blocks[bi].always_float_slots & in_f[bi].slot_is_float) != 0)
+            MJBlockSlotMasks masks = _PyMethodCfg_SlotMasks(m, bid);
+            if ((masks.uncounted & in_f[bi].slot_is_uncounted) != 0 ||
+                (masks.ints & in_f[bi].slot_is_int) != 0 ||
+                (masks.floats & in_f[bi].slot_is_float) != 0)
             {
                 used_cross[bi] = 1;
                 any_cross = 1;
@@ -665,7 +677,7 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
             if (hoisted > 0) {
                 any_changed = 1;
                 cfg_changed = 1;
-                if (mj_cfg_seal_pending(m) < 0) {
+                if (_PyMethodCfg_SealPending(m) < 0) {
                     return -1;
                 }
                 if (_PyMethodOpt_DomBuild(m, &dt, MJ_DOM_F_FULL) <= 0) {
@@ -699,21 +711,22 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
             MJRpoIter rit = mj_rpo_iter_init(&dt);
             uint32_t bi;
             while (mj_rpo_next(&rit, &bi)) {
+                JitBlockId bid = jit_block_id((int32_t)bi);
                 MJDomFacts tmp_out;
                 MJDomInitSet tmp_init_out;
                 int used_in = 0;
-                MJTermKind old_term = m->blocks[bi].term;
-                uint16_t old_nguards = m->blocks[bi].nguards;
-                if (mj_dom_transfer_block_ex(m, &m->blocks[bi], &in_f[bi],
+                MJTermKind old_term = _PyMethodCfg_TermKind(m, bid);
+                uint16_t old_nguards = _PyMethodCfg_NumGuards(m, bid);
+                if (mj_dom_transfer_block_ex(m, bid, &in_f[bi],
                                              &tmp_out, 1, &used_in,
                                              ro_slots, &epoch_slot,
                                              &init_in[bi], &tmp_init_out,
                                              NULL)) {
-                    _PyMethodOpt_CompactBlockGuards(&m->blocks[bi]);
-                    _PyMethodOpt_DceBlock(&m->zone, &m->blocks[bi]);
+                    _PyMethodOpt_CompactBlockGuards(m, bid);
+                    _PyMethodOpt_DceBlock(m, bid);
                     any_changed = 1;
-                    if (m->blocks[bi].term != old_term ||
-                        m->blocks[bi].nguards != old_nguards) {
+                    if (_PyMethodCfg_TermKind(m, bid) != old_term ||
+                        _PyMethodCfg_NumGuards(m, bid) != old_nguards) {
                         cfg_changed = 1;
                     }
                     if (used_in) {
@@ -721,9 +734,10 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
                         any_cross = 1;
                     }
                 }
-                if ((m->blocks[bi].always_uncounted_slots & in_f[bi].slot_is_uncounted) != 0 ||
-                    (m->blocks[bi].always_int_slots & in_f[bi].slot_is_int) != 0 ||
-                    (m->blocks[bi].always_float_slots & in_f[bi].slot_is_float) != 0) {
+                MJBlockSlotMasks masks = _PyMethodCfg_SlotMasks(m, bid);
+                if ((masks.uncounted & in_f[bi].slot_is_uncounted) != 0 ||
+                    (masks.ints & in_f[bi].slot_is_int) != 0 ||
+                    (masks.floats & in_f[bi].slot_is_float) != 0) {
                     used_cross[bi] = 1;
                     any_cross = 1;
                 }
@@ -773,7 +787,7 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
             return -1;
         }
     }
-    if (mj_cfg_seal_pending(m) < 0) {
+    if (_PyMethodCfg_SealPending(m) < 0) {
         return -1;
     }
     int rc = MJ_PASS_UNCHANGED;

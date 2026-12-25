@@ -98,13 +98,11 @@ _PyMethodSpecial_GuardDictStoreTracked(MJBlockEmit *be, _PyJitRef dict_ptr,
     {
         return -1;
     }
-    be_block(be)->term = MJ_TERM_JUMP;
-    be_block(be)->succ[0] = ok_bid;
+    _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid), jit_block_id(ok_bid));
     return 0;
 #else
     (void)dict_ptr; (void)val_ref; (void)val_is_known_obj; (void)untracked_bid;
-    be_block(be)->term = MJ_TERM_JUMP;
-    be_block(be)->succ[0] = ok_bid;
+    _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid), jit_block_id(ok_bid));
     return 0;
 #endif
 }
@@ -434,7 +432,7 @@ _PyMethodSpecial_DictClassifyKey(const MJBlockEmit *be, _PyJitRef key_ref,
 {
     *out_ko = NULL;
     *out_hash = -1;
-    const _PyJitIR *ir = be_block((MJBlockEmit *)be)->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
     if (key_ref >= ir->nins) {
         return MJ_DKEY_DYNAMIC;
     }
@@ -499,7 +497,7 @@ mj_dict_store_reload_dkv(void *cb_ctx, _PyJitRef *out_d,
 _PyJitRef
 _PyMethodJit_BeMixHash(MJBlockEmit *be, _PyJitRef hash)
 {
-    uint8_t rep = be_block(be)->ir->ins[hash].rep;
+    uint8_t rep = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid))->ins[hash].rep;
     _PyJitRef h1 = mj_emit_node(
                        be,
                        _PyJitB_arith_ShrU(hash, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 17)),
@@ -586,8 +584,7 @@ be_emit_dict_probe0_tail(MJBlockEmit *be, const MJDictProbeSpec *spec,
     if (spec->op_kind == MJ_DICT_OP_GET) {
         mj_store_tpl(be, JIT_TPL_SLOT(spec->hit_pslot), me_val);
     }
-    be_block(be)->term = MJ_TERM_JUMP;
-    be_block(be)->succ[0] = spec->hit_bid;
+    _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid), jit_block_id(spec->hit_bid));
     return be->m->failed ? -1 : 0;
 }
 
@@ -646,7 +643,7 @@ be_emit_dict_probe0_core(MJBlockEmit *be, const MJDictProbeSpec *spec,
     static_assert(DKIX_EMPTY == -1,
                   "Dict probe0 assumes DKIX_EMPTY == -1");
     MJMethod *m = spec->site->m;
-    uint8_t cur_cold = be_block(be)->is_cold;
+    uint8_t cur_cold = _PyMethodCfg_IsCold(be->m, jit_block_id(be->bid));
     uint8_t u16_cold = cur_cold ? 1 : plan->u16_cold;
 
     if (spec->op_kind == MJ_DICT_OP_STORE) {
@@ -729,7 +726,7 @@ be_emit_dict_probe0_core(MJBlockEmit *be, const MJDictProbeSpec *spec,
     int emit_u16_sib = (primary_w == MJ_CDICT_W_U8 && plan->emit_u16_sibling);
     int32_t u16_bid = log2_fail_bid;
     if (emit_u16_sib) {
-        u16_bid = _PyMethodJit_NewBlock(m, -1, u16_cold);
+        u16_bid = _PyMethodCfg_AddBlock(m, -1, u16_cold).v;
         if (u16_bid < 0) {
             return -1;
         }
@@ -872,7 +869,7 @@ emit_dict_int_probe1_block(const MJDictProbeSpec *spec, Py_hash_t const_hash,
     }
     MJMethod *m = spec->site->m;
     int32_t fb = spec->fallback_bid;
-    int32_t bid = _PyMethodJit_NewBlock(m, -1, is_cold);
+    int32_t bid = _PyMethodCfg_AddBlock(m, -1, is_cold).v;
     if (bid < 0) {
         return -1;
     }
@@ -938,8 +935,7 @@ emit_dict_int_probe1_block(const MJDictProbeSpec *spec, Py_hash_t const_hash,
     if (spec->op_kind == MJ_DICT_OP_GET) {
         mj_store_tpl(&p1, JIT_TPL_SLOT(spec->hit_pslot), me_val1);
     }
-    be_block(&p1)->term = MJ_TERM_JUMP;
-    be_block(&p1)->succ[0] = spec->hit_bid;
+    _PyMethodCfg_SetJump(p1.m, jit_block_id(p1.bid), jit_block_id(spec->hit_bid));
     return m->failed ? -1 : bid;
 }
 
@@ -958,7 +954,7 @@ emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
     }
     MJMethod *m = spec->site->m;
     int32_t fb = spec->fallback_bid;
-    int32_t bid = _PyMethodJit_NewBlock(m, -1, is_cold);
+    int32_t bid = _PyMethodCfg_AddBlock(m, -1, is_cold).v;
     if (bid < 0) {
         return -1;
     }
@@ -1011,9 +1007,9 @@ emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
         /* Keep non-interned string equality at the same hotness as probe-1 so
          * hot dynamic-str dicts with non-interned keys stay in .hot without
          * hot->cold page bounces. */
-        eq_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
-        eq4_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
-        p1_eq_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
+        eq_bid = _PyMethodCfg_AddBlock(m, -1, is_cold).v;
+        eq4_bid = _PyMethodCfg_AddBlock(m, -1, is_cold).v;
+        p1_eq_bid = _PyMethodCfg_AddBlock(m, -1, is_cold).v;
         if (eq_bid < 0 || eq4_bid < 0 || p1_eq_bid < 0) {
             return -1;
         }
@@ -1062,8 +1058,7 @@ emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
     if (spec->op_kind == MJ_DICT_OP_GET) {
         mj_store_tpl(&p1, JIT_TPL_SLOT(spec->hit_pslot), me_val1);
     }
-    be_block(&p1)->term = MJ_TERM_JUMP;
-    be_block(&p1)->succ[0] = spec->hit_bid;
+    _PyMethodCfg_SetJump(p1.m, jit_block_id(p1.bid), jit_block_id(spec->hit_bid));
 
 #ifdef _Py_COMPACT_ASCII_OBJECT
     if (eq_bid >= 0) {
@@ -1084,8 +1079,7 @@ emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
         if (be_guard_cmp(&p1eq, _PyJIT_OP_arith_Eq, p1_mh, p1_kh, fb) < 0) {
             return -1;
         }
-        be_block(&p1eq)->term = MJ_TERM_JUMP;
-        be_block(&p1eq)->succ[0] = eq_bid;
+        _PyMethodCfg_SetJump(p1eq.m, jit_block_id(p1eq.bid), jit_block_id(eq_bid));
 
         /* Same 64-bit hash, distinct exact-str pointers: inline compact-ASCII
          * overlapping word equality for 4..7 bytes (two 32-bit loads) and
@@ -1144,8 +1138,7 @@ emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
         if (spec->op_kind == MJ_DICT_OP_GET) {
             mj_store_tpl(&eq, JIT_TPL_SLOT(spec->hit_pslot), ev);
         }
-        be_block(&eq)->term = MJ_TERM_JUMP;
-        be_block(&eq)->succ[0] = spec->hit_bid;
+        _PyMethodCfg_SetJump(eq.m, jit_block_id(eq.bid), jit_block_id(spec->hit_bid));
 
         /* 4..7-byte compact-ASCII equality via two overlapping 32-bit loads.
          * Sole predecessor is eq_bid after verifying both strings are compact
@@ -1186,8 +1179,7 @@ emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
         if (spec->op_kind == MJ_DICT_OP_GET) {
             mj_store_tpl(&eq4, JIT_TPL_SLOT(spec->hit_pslot), ev4);
         }
-        be_block(&eq4)->term = MJ_TERM_JUMP;
-        be_block(&eq4)->succ[0] = spec->hit_bid;
+        _PyMethodCfg_SetJump(eq4.m, jit_block_id(eq4.bid), jit_block_id(spec->hit_bid));
     }
 #endif
     return m->failed ? -1 : bid;
@@ -1207,7 +1199,7 @@ emit_dict_str_const_eq_block(const MJDictProbeSpec *spec, PyObject *const_ko,
     }
     MJMethod *m = spec->site->m;
     int32_t fb = spec->fallback_bid;
-    int32_t bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
     if (bid < 0) {
         return -1;
     }
@@ -1268,8 +1260,7 @@ emit_dict_str_const_eq_block(const MJDictProbeSpec *spec, PyObject *const_ko,
     if (spec->op_kind == MJ_DICT_OP_GET) {
         mj_store_tpl(&eq, JIT_TPL_SLOT(spec->hit_pslot), me_val0);
     }
-    be_block(&eq)->term = MJ_TERM_JUMP;
-    be_block(&eq)->succ[0] = spec->hit_bid;
+    _PyMethodCfg_SetJump(eq.m, jit_block_id(eq.bid), jit_block_id(spec->hit_bid));
     return m->failed ? -1 : bid;
 }
 #endif
@@ -1288,7 +1279,7 @@ emit_dict_str_wide_blocks(const MJDictProbeSpec *spec,
                   "Wide str dict probe assumes DKIX_EMPTY == -1");
     MJMethod *m = spec->site->m;
     int32_t fb = spec->fallback_bid;
-    int32_t bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
     if (bid < 0) {
         return -1;
     }
@@ -1360,8 +1351,7 @@ emit_dict_str_wide_blocks(const MJDictProbeSpec *spec,
         _PyMethodJit_BeStoreOwnedAtOff(&wbe, ep_base, val_disp, nv);
         _PyMethodJit_BeCloseEx(&wbe, me_val, spec->site->ic != NULL);
     }
-    be_block(&wbe)->term = MJ_TERM_JUMP;
-    be_block(&wbe)->succ[0] = spec->hit_bid;
+    _PyMethodCfg_SetJump(wbe.m, jit_block_id(wbe.bid), jit_block_id(spec->hit_bid));
     return m->failed ? -1 : bid;
 }
 
@@ -1383,7 +1373,7 @@ emit_dict_int_wide_blocks(const MJDictProbeSpec *spec, Py_hash_t const_hash,
     }
     MJMethod *m = spec->site->m;
     int32_t fb = spec->fallback_bid;
-    int32_t bid = _PyMethodJit_NewBlock(m, -1, is_cold);
+    int32_t bid = _PyMethodCfg_AddBlock(m, -1, is_cold).v;
     if (bid < 0) {
         return -1;
     }
@@ -1444,13 +1434,12 @@ _PyMethodSpecial_EmitDictProbe0(MJBlockEmit *be, const MJDictProbeSpec *spec,
     MJMethod *m = spec->site->m;
     int allow_empty = (spec->op_kind == MJ_DICT_OP_STORE && spec->allow_empty_insert);
     MJContainerShape sh = _PyMethodLower_ReadContainerShape(
-        spec->site, spec->fb, be_block(be)->is_cold,
+        spec->site, spec->fb, _PyMethodCfg_IsCold(be->m, jit_block_id(be->bid)),
         dict_op_to_container_op(spec->op_kind));
     MJContainerPlan plan = _PyMethodLower_PlanContainerOp(&sh, kkind);
 
     if (plan.key_plan == MJ_CKEY_NONE) {
-        be_block(be)->term = MJ_TERM_JUMP;
-        be_block(be)->succ[0] = spec->fallback_bid;
+        _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid), jit_block_id(spec->fallback_bid));
         return m->failed ? -1 : 0;
     }
 
@@ -1573,14 +1562,14 @@ _PyMethodSpecial_EmitDictProbe0(MJBlockEmit *be, const MJDictProbeSpec *spec,
     }
     int32_t int_bid = spec->fallback_bid;
     if (emit_int_branch) {
-        int_bid = _PyMethodJit_NewBlock(m, -1, plan.secondary_cold);
+        int_bid = _PyMethodCfg_AddBlock(m, -1, plan.secondary_cold).v;
         if (int_bid < 0) {
             return -1;
         }
     }
     int32_t ptr_bid = spec->fallback_bid;
     if (emit_ptr_branch) {
-        ptr_bid = _PyMethodJit_NewBlock(m, -1, 1);
+        ptr_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
         if (ptr_bid < 0) {
             return -1;
         }
@@ -1702,7 +1691,7 @@ _PyMethodLower_TryInlineDictFirstProbe(const MJInlineSite *site, uint16_t *next_
                             int32_t absent_bid)
 {
     MJMethod *m = site->m;
-    if (hit_pslot < 0 || be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 16) {
+    if (hit_pslot < 0 || _PyMethodCfg_NumGuards(be->m, jit_block_id(be->bid)) >= MJ_MAX_BLOCK_GUARDS - 16) {
         return 0;
     }
     int dict_slot = site_find_src_slot(site, 0);
@@ -1718,36 +1707,31 @@ _PyMethodLower_TryInlineDictFirstProbe(const MJInlineSite *site, uint16_t *next_
         return 0;
     }
     MJContainerShape sh = _PyMethodLower_ReadContainerShape(
-        site, fh, be_block(be)->is_cold, MJ_COP_DICT_GET);
+        site, fh, _PyMethodCfg_IsCold(be->m, jit_block_id(be->bid)), MJ_COP_DICT_GET);
     MJContainerPlan plan = _PyMethodLower_PlanContainerOp(&sh, kkind);
     if (plan.key_plan == MJ_CKEY_NONE) {
         return 0;
     }
 
-    int32_t fallback_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t fallback_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
     if (fallback_bid < 0) {
         return -1;
     }
     MJBlockEmit fbe;
     _PyMethodJit_BeInit(&fbe, m, fallback_bid, site->py_word, be->frame_phase, NULL);
-    MJBlock *fb_blk = be_block(&fbe);
-    fb_blk->term = MJ_TERM_CASES;
-    fb_blk->u.cases.call_op = _PyJIT_OP_obj_DictFirstProbe;
-    fb_blk->u.cases.call_nargs = 2;
-    fb_blk->u.cases.ncases = 2;
-    fb_blk->u.cases.drain_after = site_needs_drain(site, _PyJIT_OP_obj_DictFirstProbe);
-    fb_blk->u.cases.call_out_slot = _PyJIT_NO_REF;
-    fb_blk->u.cases.call_args[0] = site_load_slot(site, &fbe, dict_slot);
-    fb_blk->u.cases.call_args[1] = site_load_slot(site, &fbe, key_slot);
-    fb_blk->succ[0] = hit_bid;
-    fb_blk->succ[1] = absent_bid;
-    fb_blk->u.cases.payload_slot[0] = hit_pslot;
-    fb_blk->u.cases.payload_slot[1] = -1;
-    fb_blk->u.cases.second_slot[0] = -1;
-    fb_blk->u.cases.second_slot[1] = -1;
+    _PyJitRef fb_args[2] = {
+        site_load_slot(site, &fbe, dict_slot),
+        site_load_slot(site, &fbe, key_slot),
+    };
+    int32_t fb_succs[2] = { hit_bid, absent_bid };
+    int16_t fb_pslots[2] = { hit_pslot, -1 };
+    _PyMethodCfg_SetCases(m, jit_block_id(fbe.bid), _PyJIT_OP_obj_DictFirstProbe,
+                          fb_args, 2, _PyJIT_NO_REF, 2,
+                          site_needs_drain(site, _PyJIT_OP_obj_DictFirstProbe),
+                          fb_succs, fb_pslots, NULL);
 
     int32_t empty_bid = absent_bid;
-    if (site->ic == NULL && !be_block(be)->is_cold) {
+    if (site->ic == NULL && !_PyMethodCfg_IsCold(be->m, jit_block_id(be->bid))) {
         const MJTryHandlerInfo *th = _PyMethodJit_FindTryHandler(
             m, site->py_word, PyExc_KeyError);
         if (th != NULL) {
@@ -1792,9 +1776,9 @@ _PyMethodLower_TryInlineDictSubscriptTry(const MJInlineSite *site, MJBlockEmit *
                               int32_t err_bid)
 {
     MJMethod *m = site->m;
-    if (site->ic != NULL || be_block(be)->is_cold || ok_pslot < 0 ||
+    if (site->ic != NULL || _PyMethodCfg_IsCold(be->m, jit_block_id(be->bid)) || ok_pslot < 0 ||
         fh == NULL || fh->kind != FB_BINARY ||
-        be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 20)
+        _PyMethodCfg_NumGuards(be->m, jit_block_id(be->bid)) >= MJ_MAX_BLOCK_GUARDS - 20)
     {
         return 0;
     }
@@ -1821,33 +1805,28 @@ _PyMethodLower_TryInlineDictSubscriptTry(const MJInlineSite *site, MJBlockEmit *
         return 0;
     }
     MJContainerShape sh = _PyMethodLower_ReadContainerShape(
-        site, fh, be_block(be)->is_cold, MJ_COP_DICT_GET);
+        site, fh, _PyMethodCfg_IsCold(be->m, jit_block_id(be->bid)), MJ_COP_DICT_GET);
     MJContainerPlan plan = _PyMethodLower_PlanContainerOp(&sh, kkind);
     if (plan.key_plan == MJ_CKEY_NONE) {
         return 0;
     }
 
-    int32_t fallback_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t fallback_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
     if (fallback_bid < 0) {
         return -1;
     }
     MJBlockEmit fbe;
     _PyMethodJit_BeInit(&fbe, m, fallback_bid, site->py_word, be->frame_phase, NULL);
-    MJBlock *fb_blk = be_block(&fbe);
-    fb_blk->term = MJ_TERM_CASES;
-    fb_blk->u.cases.call_op = _PyJIT_OP_obj_Subscript;
-    fb_blk->u.cases.call_nargs = 2;
-    fb_blk->u.cases.ncases = 2;
-    fb_blk->u.cases.drain_after = site_needs_drain(site, _PyJIT_OP_obj_Subscript);
-    fb_blk->u.cases.call_out_slot = _PyJIT_NO_REF;
-    fb_blk->u.cases.call_args[0] = site_load_slot(site, &fbe, dict_slot);
-    fb_blk->u.cases.call_args[1] = site_load_slot(site, &fbe, key_slot);
-    fb_blk->succ[0] = ok_bid;
-    fb_blk->succ[1] = err_bid;
-    fb_blk->u.cases.payload_slot[0] = ok_pslot;
-    fb_blk->u.cases.payload_slot[1] = -1;
-    fb_blk->u.cases.second_slot[0] = -1;
-    fb_blk->u.cases.second_slot[1] = -1;
+    _PyJitRef fb_args[2] = {
+        site_load_slot(site, &fbe, dict_slot),
+        site_load_slot(site, &fbe, key_slot),
+    };
+    int32_t fb_succs[2] = { ok_bid, err_bid };
+    int16_t fb_pslots[2] = { ok_pslot, -1 };
+    _PyMethodCfg_SetCases(m, jit_block_id(fbe.bid), _PyJIT_OP_obj_Subscript,
+                          fb_args, 2, _PyJIT_NO_REF, 2,
+                          site_needs_drain(site, _PyJIT_OP_obj_Subscript),
+                          fb_succs, fb_pslots, NULL);
 
     int32_t elide_bid = _PyMethodJit_EmitTryElideBlock(
         m, site->py_word, be->frame_phase, th, fallback_bid);
@@ -1896,7 +1875,7 @@ _PyMethodLower_TryInlineDictContains(const MJInlineSite *site, MJBlockEmit *be,
                          int32_t err_bid)
 {
     MJMethod *m = site->m;
-    if (be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 16) {
+    if (_PyMethodCfg_NumGuards(be->m, jit_block_id(be->bid)) >= MJ_MAX_BLOCK_GUARDS - 16) {
         return 0;
     }
     int item_slot = site_find_src_slot(site, 0);
@@ -1912,34 +1891,27 @@ _PyMethodLower_TryInlineDictContains(const MJInlineSite *site, MJBlockEmit *be,
         return 0;
     }
     MJContainerShape sh = _PyMethodLower_ReadContainerShape(
-        site, fh, be_block(be)->is_cold, MJ_COP_DICT_CONTAINS);
+        site, fh, _PyMethodCfg_IsCold(be->m, jit_block_id(be->bid)), MJ_COP_DICT_CONTAINS);
     MJContainerPlan plan = _PyMethodLower_PlanContainerOp(&sh, kkind);
     if (plan.key_plan == MJ_CKEY_NONE) {
         return 0;
     }
 
-    int32_t fallback_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t fallback_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
     if (fallback_bid < 0) {
         return -1;
     }
     MJBlockEmit fbe;
     _PyMethodJit_BeInit(&fbe, m, fallback_bid, site->py_word, be->frame_phase, NULL);
-    MJBlock *fb_blk = be_block(&fbe);
-    fb_blk->term = MJ_TERM_CASES;
-    fb_blk->u.cases.call_op = _PyJIT_OP_obj_DictContains;
-    fb_blk->u.cases.call_nargs = 2;
-    fb_blk->u.cases.ncases = 3;
-    fb_blk->u.cases.drain_after = site_needs_drain(site, _PyJIT_OP_obj_DictContains);
-    fb_blk->u.cases.call_out_slot = _PyJIT_NO_REF;
-    fb_blk->u.cases.call_args[0] = site_load_slot(site, &fbe, dict_slot);
-    fb_blk->u.cases.call_args[1] = site_load_slot(site, &fbe, item_slot);
-    fb_blk->succ[0] = yes_bid;
-    fb_blk->succ[1] = no_bid;
-    fb_blk->succ[2] = err_bid;
-    for (int ci = 0; ci < 3; ci++) {
-        fb_blk->u.cases.payload_slot[ci] = -1;
-        fb_blk->u.cases.second_slot[ci] = -1;
-    }
+    _PyJitRef fb_args[2] = {
+        site_load_slot(site, &fbe, dict_slot),
+        site_load_slot(site, &fbe, item_slot),
+    };
+    int32_t fb_succs[3] = { yes_bid, no_bid, err_bid };
+    _PyMethodCfg_SetCases(m, jit_block_id(fbe.bid), _PyJIT_OP_obj_DictContains,
+                          fb_args, 2, _PyJIT_NO_REF, 3,
+                          site_needs_drain(site, _PyJIT_OP_obj_DictContains),
+                          fb_succs, NULL, NULL);
 
     MJDictProbeSpec spec = {
         .site = site,
@@ -1965,7 +1937,7 @@ _PyMethodLower_TryInlineDictContains(const MJInlineSite *site, MJBlockEmit *be,
 static int
 dict_store_val_is_const_non_gc(const MJBlockEmit *be, _PyJitRef val_ref)
 {
-    const _PyJitIR *ir = be_block((MJBlockEmit *)be)->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
     if (val_ref >= ir->nins || ir->ins[val_ref].op != _PyJIT_OP_core_Const ||
         ir->ins[val_ref].rep != _PyJIT_REP_WORD) {
         return 0;
@@ -2010,8 +1982,8 @@ be_emit_dict_store_with_gc_guard(MJBlockEmit *be, const MJDictProbeSpec *spec,
          * carries _Py_OBJ_HAVE_GC in a cold block and bail to C fallback
          * (which re-tracks dict) before mutating me_value. Primitive values
          * (int51/float/bool/None) skip all memory loads and stay inline. */
-        int32_t probe_bid = _PyMethodJit_NewBlock(m, -1, 0);
-        int32_t untracked_chk_bid = _PyMethodJit_NewBlock(m, -1, 1);
+        int32_t probe_bid = _PyMethodCfg_AddBlock(m, -1, 0).v;
+        int32_t untracked_chk_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
         if (probe_bid < 0 || untracked_chk_bid < 0) {
             return -1;
         }
@@ -2025,8 +1997,7 @@ be_emit_dict_store_with_gc_guard(MJBlockEmit *be, const MJDictProbeSpec *spec,
                                    _PyJIT_OP_arith_Ne, untracked_chk_bid) < 0) {
             return -1;
         }
-        be_block(be)->term = MJ_TERM_JUMP;
-        be_block(be)->succ[0] = probe_bid;
+        _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid), jit_block_id(probe_bid));
 
         MJBlockEmit ube;
         _PyMethodJit_BeInit(&ube, m, untracked_chk_bid, spec->site->py_word,
@@ -2038,8 +2009,7 @@ be_emit_dict_store_with_gc_guard(MJBlockEmit *be, const MJDictProbeSpec *spec,
                                    _PyJIT_OP_arith_Eq, spec->fallback_bid) < 0) {
             return -1;
         }
-        be_block(&ube)->term = MJ_TERM_JUMP;
-        be_block(&ube)->succ[0] = probe_bid;
+        _PyMethodCfg_SetJump(ube.m, jit_block_id(ube.bid), jit_block_id(probe_bid));
 
         MJBlockEmit pbe;
         _PyMethodJit_BeInit(&pbe, m, probe_bid, spec->site->py_word,
@@ -2068,7 +2038,7 @@ _PyMethodLower_TryInlineDictStore(const MJInlineSite *site, uint16_t *next_slot,
                       int32_t ok_bid, int32_t err_bid)
 {
     MJMethod *m = site->m;
-    if (be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 16) {
+    if (_PyMethodCfg_NumGuards(be->m, jit_block_id(be->bid)) >= MJ_MAX_BLOCK_GUARDS - 16) {
         return 0;
     }
     int dict_slot = site_find_src_slot(site, 0);
@@ -2085,34 +2055,28 @@ _PyMethodLower_TryInlineDictStore(const MJInlineSite *site, uint16_t *next_slot,
         return 0;
     }
     MJContainerShape sh = _PyMethodLower_ReadContainerShape(
-        site, fh, be_block(be)->is_cold, MJ_COP_DICT_STORE);
+        site, fh, _PyMethodCfg_IsCold(be->m, jit_block_id(be->bid)), MJ_COP_DICT_STORE);
     MJContainerPlan plan = _PyMethodLower_PlanContainerOp(&sh, kkind);
     if (plan.key_plan == MJ_CKEY_NONE) {
         return 0;
     }
 
-    int32_t fallback_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t fallback_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
     if (fallback_bid < 0) {
         return -1;
     }
     MJBlockEmit fbe;
     _PyMethodJit_BeInit(&fbe, m, fallback_bid, site->py_word, be->frame_phase, NULL);
-    MJBlock *fb_blk = be_block(&fbe);
-    fb_blk->term = MJ_TERM_CASES;
-    fb_blk->u.cases.call_op = _PyJIT_OP_obj_DictStore;
-    fb_blk->u.cases.call_nargs = 3;
-    fb_blk->u.cases.ncases = 2;
-    fb_blk->u.cases.drain_after = site_needs_drain(site, _PyJIT_OP_obj_DictStore);
-    fb_blk->u.cases.call_out_slot = _PyJIT_NO_REF;
-    fb_blk->u.cases.call_args[0] = site_load_slot(site, &fbe, dict_slot);
-    fb_blk->u.cases.call_args[1] = site_load_slot(site, &fbe, key_slot);
-    fb_blk->u.cases.call_args[2] = site_load_slot(site, &fbe, val_slot);
-    fb_blk->succ[0] = ok_bid;
-    fb_blk->succ[1] = err_bid;
-    for (int ci = 0; ci < 2; ci++) {
-        fb_blk->u.cases.payload_slot[ci] = -1;
-        fb_blk->u.cases.second_slot[ci] = -1;
-    }
+    _PyJitRef fb_args[3] = {
+        site_load_slot(site, &fbe, dict_slot),
+        site_load_slot(site, &fbe, key_slot),
+        site_load_slot(site, &fbe, val_slot),
+    };
+    int32_t fb_succs[2] = { ok_bid, err_bid };
+    _PyMethodCfg_SetCases(m, jit_block_id(fbe.bid), _PyJIT_OP_obj_DictStore,
+                          fb_args, 3, _PyJIT_NO_REF, 2,
+                          site_needs_drain(site, _PyJIT_OP_obj_DictStore),
+                          fb_succs, NULL, NULL);
 
     MJDictProbeSpec spec = {
         .site = site,
@@ -2146,8 +2110,8 @@ _PyMethodLower_TryInlineDictPut(const MJInlineSite *site, uint16_t *next_slot,
                     int32_t ok_bid, int32_t err_bid)
 {
     MJMethod *m = site->m;
-    if (m->tier == MJ_TIER_BASELINE || be_block(be)->is_cold ||
-        be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 16) {
+    if (m->tier == MJ_TIER_BASELINE || _PyMethodCfg_IsCold(be->m, jit_block_id(be->bid)) ||
+        _PyMethodCfg_NumGuards(be->m, jit_block_id(be->bid)) >= MJ_MAX_BLOCK_GUARDS - 16) {
         return 0;
     }
     PyObject *const_ko = NULL;
@@ -2168,28 +2132,22 @@ _PyMethodLower_TryInlineDictPut(const MJInlineSite *site, uint16_t *next_slot,
     mj_store_tpl(be, JIT_TPL_SLOT(key_tpl), args[1]);
     mj_store_tpl(be, JIT_TPL_SLOT(val_tpl), args[2]);
 
-    int32_t fallback_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t fallback_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
     if (fallback_bid < 0) {
         return -1;
     }
     MJBlockEmit fbe;
     _PyMethodJit_BeInit(&fbe, m, fallback_bid, site->py_word, be->frame_phase, NULL);
-    MJBlock *fb_blk = be_block(&fbe);
-    fb_blk->term = MJ_TERM_CASES;
-    fb_blk->u.cases.call_op = _PyJIT_OP_obj_DictPut;
-    fb_blk->u.cases.call_nargs = 3;
-    fb_blk->u.cases.ncases = 2;
-    fb_blk->u.cases.drain_after = site_needs_drain(site, _PyJIT_OP_obj_DictPut);
-    fb_blk->u.cases.call_out_slot = _PyJIT_NO_REF;
-    fb_blk->u.cases.call_args[0] = mj_load_tpl(&fbe, JIT_TPL_SLOT(dict_tpl), _PyJIT_REP_WORD);
-    fb_blk->u.cases.call_args[1] = mj_load_tpl(&fbe, JIT_TPL_SLOT(key_tpl), _PyJIT_REP_WORD);
-    fb_blk->u.cases.call_args[2] = mj_load_tpl(&fbe, JIT_TPL_SLOT(val_tpl), _PyJIT_REP_WORD);
-    fb_blk->succ[0] = ok_bid;
-    fb_blk->succ[1] = err_bid;
-    for (int ci = 0; ci < 2; ci++) {
-        fb_blk->u.cases.payload_slot[ci] = -1;
-        fb_blk->u.cases.second_slot[ci] = -1;
-    }
+    _PyJitRef fb_args[3] = {
+        mj_load_tpl(&fbe, JIT_TPL_SLOT(dict_tpl), _PyJIT_REP_WORD),
+        mj_load_tpl(&fbe, JIT_TPL_SLOT(key_tpl), _PyJIT_REP_WORD),
+        mj_load_tpl(&fbe, JIT_TPL_SLOT(val_tpl), _PyJIT_REP_WORD),
+    };
+    int32_t fb_succs[2] = { ok_bid, err_bid };
+    _PyMethodCfg_SetCases(m, jit_block_id(fbe.bid), _PyJIT_OP_obj_DictPut,
+                          fb_args, 3, _PyJIT_NO_REF, 2,
+                          site_needs_drain(site, _PyJIT_OP_obj_DictPut),
+                          fb_succs, NULL, NULL);
 
     MJDictProbeSpec spec = {
         .site = site,

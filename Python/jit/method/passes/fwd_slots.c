@@ -33,10 +33,10 @@
  *     it downstream would double-consume or use-after-close it.
  * Eliminates immediate store-then-own.Close-then-reload sequences. */
 static int
-mj_forward_block_frame_slots(const MJMethod *m, MJBlock *b, uint64_t lmask_lo, uint64_t lmask_hi,
-                             int *has_frame_store)
+mj_forward_block_frame_slots(MJMethod *m, JitBlockId bid, uint64_t lmask_lo,
+                             uint64_t lmask_hi, int *has_frame_store)
 {
-    _PyJitIR *ir = b->ir;
+    _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, bid);
     uint32_t nins = ir->nins;
     *has_frame_store = 0;
     if (nins < 2) {
@@ -70,8 +70,8 @@ mj_forward_block_frame_slots(const MJMethod *m, MJBlock *b, uint64_t lmask_lo, u
                 if (prev < k && ir->ins[prev].rep == _PyJIT_REP_WORD &&
                     !_PyMethodEffects_RefCarriesOwned(ir, prev))
                 {
-                    mj_replace_ref(b, (_PyJitRef)k, prev);
-                    mj_blk_erase_ins(b, k);
+                    _PyMethodCfg_ReplaceRef(m, bid, (_PyJitRef)k, prev);
+                    _PyMethodCfg_EraseIns(m, bid, k);
                     changed = 1;
                     continue;
                 }
@@ -87,7 +87,7 @@ mj_forward_block_frame_slots(const MJMethod *m, MJBlock *b, uint64_t lmask_lo, u
                 const void *ign = NULL;
                 if (_PyMethodOpt_DomConstInsFacts(m, &ir->ins[v], &ign) &
                     _PyJIT_FACTS_UNCOUNTED) {
-                    mj_blk_erase_ins(b, k);
+                    _PyMethodCfg_EraseIns(m, bid, k);
                     changed = 1;
                     continue;
                 }
@@ -176,10 +176,10 @@ mj_ir_rw_emit(void *ctx, const _PyJitIns *ins, const _PyJitRef *args)
 }
 
 static int
-mj_rebuild_block_with_rewrite(MJMethod *m, MJBlock *b, uint32_t target_k,
+mj_rebuild_block_with_rewrite(MJMethod *m, JitBlockId bid, uint32_t target_k,
                               const _PyJitRewrite *rw, uint32_t *out_new_k)
 {
-    _PyJitIR *old_ir = b->ir;
+    _PyJitIR *old_ir = _PyMethodCfg_BlockIRMut(m, bid);
     uint32_t old_n = old_ir->nins;
     if (rw->kind != _PyJIT_REWRITE_OPS || rw->nops == 0 || rw->nops > 2 ||
         rw->ops[rw->nops - 1].rep != old_ir->ins[target_k].rep)
@@ -213,7 +213,7 @@ mj_rebuild_block_with_rewrite(MJMethod *m, MJBlock *b, uint32_t target_k,
     for (uint32_t k = 0; k < old_n; k++) {
         if (k == target_k) {
             cp.out->loc = (old_ir->locs != NULL && old_ir->locs[k] != JIT_LOC_NONE)
-                ? old_ir->locs[k] : mj_block_default_loc(m, b);
+                ? old_ir->locs[k] : mj_block_default_loc(m, bid);
             _PyJitRef out_ref = _PyJIT_NO_REF;
             if (_PyJitSimplify_ApplyRewrite(rw, &rebuild_sink, &out_ref) != 1 ||
                 cp.out->error)
@@ -227,7 +227,7 @@ mj_rebuild_block_with_rewrite(MJMethod *m, MJBlock *b, uint32_t target_k,
             return 0;
         }
     }
-    if (mj_block_commit_copy(b, &cp) < 0) {
+    if (_PyMethodCfg_CommitCopy(m, bid, &cp) < 0) {
         return 0;
     }
     *out_new_k = _PyJitRemap_Value(&cp.map, (_PyJitRef)target_k);
@@ -312,24 +312,25 @@ mj_const_fact_query(const void *ctx, uint8_t fact, const void *type,
 }
 
 typedef struct {
-    MJBlock *b;
-    uint32_t k;
+    MJMethod  *m;
+    JitBlockId bid;
+    uint32_t   k;
 } MJFwdReplaceCtx;
 
 static int
 mj_fwd_rw_replace_ref(void *ctx, _PyJitRef ref, _PyJitRef *out_ref)
 {
     const MJFwdReplaceCtx *rc = (const MJFwdReplaceCtx *)ctx;
-    mj_replace_ref(rc->b, (_PyJitRef)rc->k, ref);
-    mj_blk_erase_ins(rc->b, rc->k);
+    _PyMethodCfg_ReplaceRef(rc->m, rc->bid, (_PyJitRef)rc->k, ref);
+    _PyMethodCfg_EraseIns(rc->m, rc->bid, rc->k);
     *out_ref = ref;
     return 1;
 }
 
 static int
-mj_simplify_block_patterns(MJMethod *m, MJBlock *b)
+mj_simplify_block_patterns(MJMethod *m, JitBlockId bid)
 {
-    _PyJitIR *ir = b->ir;
+    _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, bid);
     int changed = 0;
     int rebuilds = 0;
     for (uint32_t k = 0; k < ir->nins; k++) {
@@ -378,7 +379,7 @@ mj_simplify_block_patterns(MJMethod *m, MJBlock *b)
         if (!_PyJitSimplify_Pattern(ir, ins, a, &fq, &rw)) {
             continue;
         }
-        MJFwdReplaceCtx rctx = {b, k};
+        MJFwdReplaceCtx rctx = {m, bid, k};
         int was_same = 0;
         _PyJitRef out_ref = _PyJIT_NO_REF;
         if (_PyJitSimplify_ApplyInPlace(ir, k, &rw, mj_fwd_rw_replace_ref,
@@ -388,8 +389,8 @@ mj_simplify_block_patterns(MJMethod *m, MJBlock *b)
         }
         else if (rw.kind == _PyJIT_REWRITE_OPS && !was_same && rebuilds < 8) {
             uint32_t new_k = k;
-            if (mj_rebuild_block_with_rewrite(m, b, k, &rw, &new_k)) {
-                ir = b->ir;
+            if (mj_rebuild_block_with_rewrite(m, bid, k, &rw, &new_k)) {
+                ir = _PyMethodCfg_BlockIRMut(m, bid);
                 k = new_k;
                 rebuilds++;
                 changed = 1;
@@ -405,11 +406,11 @@ mj_simplify_block_patterns(MJMethod *m, MJBlock *b)
  * frame-slot observer/writer intervenes. Transfers ownership of the stored
  * value directly into own.Close while keeping Frame.slots[s] == 0 throughout. */
 static int
-mj_find_writeslot_retire_close(const MJBlock *b, uint32_t k, int sl,
-                               uint32_t *out_ld, uint32_t *out_clr,
+mj_find_writeslot_retire_close(const MJMethod *m, JitBlockId bid, uint32_t k,
+                               int sl, uint32_t *out_ld, uint32_t *out_clr,
                                uint32_t *out_close)
 {
-    const _PyJitIR *ir = b->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
     uint32_t nins = ir->nins;
     uint32_t k_ld = UINT32_MAX;
     uint32_t k_clr = UINT32_MAX;
@@ -467,7 +468,7 @@ mj_find_writeslot_retire_close(const MJBlock *b, uint32_t k, int sl,
             return 0;
         }
     }
-    if (k_close == UINT32_MAX || mj_ref_used_by_term(b, (_PyJitRef)k_ld)) {
+    if (k_close == UINT32_MAX || mj_ref_used_by_term(m, bid, (_PyJitRef)k_ld)) {
         return 0;
     }
     int ld_uses = 0;
@@ -491,10 +492,10 @@ mj_find_writeslot_retire_close(const MJBlock *b, uint32_t k, int sl,
 }
 
 static int
-mj_elide_writeslot_retire_close(MJMethod *m, MJBlock *b, int nfixed,
+mj_elide_writeslot_retire_close(MJMethod *m, JitBlockId bid, int nfixed,
                                 const uint64_t kz_in[2])
 {
-    _PyJitIR *ir = b->ir;
+    _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, bid);
     uint32_t nins = ir->nins;
     if (nins < 4) {
         return 0;
@@ -512,14 +513,14 @@ mj_elide_writeslot_retire_close(MJMethod *m, MJBlock *b, int nfixed,
             _PyJitRef res = _PyJitIR_Operands(ir, ins)[1];
             uint32_t k_ld = 0, k_clr = 0, k_close = 0;
             if (res < k && ir->ins[res].rep == _PyJIT_REP_WORD &&
-                mj_find_writeslot_retire_close(b, k, sl, &k_ld, &k_clr, &k_close))
+                mj_find_writeslot_retire_close(m, bid, k, sl, &k_ld, &k_clr, &k_close))
             {
                 ir->operands[ir->ins[k_close].args] = res;
-                mj_blk_erase_ins(b, k);
-                mj_blk_erase_ins(b, k_ld);
-                mj_blk_erase_ins(b, k_clr);
+                _PyMethodCfg_EraseIns(m, bid, k);
+                _PyMethodCfg_EraseIns(m, bid, k_ld);
+                _PyMethodCfg_EraseIns(m, bid, k_clr);
                 m->dead_stores_elided += 2;
-                b->annot_flags |= MJ_ANNOT_F_DEAD_STORE_ELIDED;
+                _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_DEAD_STORE_ELIDED);
                 changed = 1;
                 /* Slot sl remained 0; do not clear kz bit for k. */
                 continue;
@@ -530,13 +531,13 @@ mj_elide_writeslot_retire_close(MJMethod *m, MJBlock *b, int nfixed,
     return changed;
 }
 
-/* Quick syntactic pre-check: return 1 if block `b` contains any temp-slot
+/* Quick syntactic pre-check: return 1 if block `bid` contains any temp-slot
  * WriteSlot followed by an own.Close, avoiding ComputeKnownZero on blocks
  * that cannot match mj_elide_writeslot_retire_close. */
 static int
-mj_block_has_temp_writeslot_close(const MJBlock *b, int nfixed)
+mj_block_has_temp_writeslot_close(const MJMethod *m, JitBlockId bid, int nfixed)
 {
-    const _PyJitIR *ir = b->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
     int saw_temp_store = 0;
     for (uint32_t k = 0; k < ir->nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
@@ -576,15 +577,15 @@ _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
         : (nfixed >= 128 ? ~0ULL : ((UINT64_C(1) << (nfixed - 64)) - 1ULL));
     int any = 0;
     for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-        if ((reach != NULL && !reach[bi]) || m->blocks[bi].is_cold) {
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        if ((reach != NULL && !reach[bi]) || _PyMethodCfg_IsCold(m, bid)) {
             continue;
         }
-        MJBlock *b = &m->blocks[bi];
         int has_frame_store = 0;
-        int bchg = mj_forward_block_frame_slots(m, b, lmask_lo, lmask_hi,
+        int bchg = mj_forward_block_frame_slots(m, bid, lmask_lo, lmask_hi,
                                                 &has_frame_store);
         if (has_frame_store && nfixed < nslots && reach != NULL &&
-            mj_block_has_temp_writeslot_close(b, nfixed))
+            mj_block_has_temp_writeslot_close(m, bid, nfixed))
         {
             if (!kz_computed) {
                 int32_t w0_entry = (m->nwords > 0 && m->winfo[0].is_head && m->winfo[0].lowered)
@@ -595,30 +596,32 @@ _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
                 kz_computed = 1;
             }
             if (kz_in != NULL &&
-                mj_elide_writeslot_retire_close(m, b, nfixed, kz_in[bi]))
+                mj_elide_writeslot_retire_close(m, bid, nfixed, kz_in[bi]))
             {
                 bchg = 1;
             }
         }
-        if (mj_simplify_block_patterns(m, b)) {
+        if (mj_simplify_block_patterns(m, bid)) {
             bchg = 1;
         }
         /* Erase provably dead Frame.slots stores before DCE so dead producer
          * chains (such as val.FromIntScaled re-tags) are eliminated too. */
         if (has_frame_store) {
+            const _PyJitIR *bir = _PyMethodCfg_BlockIR(m, bid);
             uint8_t *skip = NULL;
-            _PyMethodJit_MarkDeadFrameStores(&m->zone, b->ir, &skip);
+            _PyMethodJit_MarkDeadFrameStores(&m->zone, bir, &skip);
             if (skip != NULL) {
-                for (uint32_t k = 0; k < b->ir->nins; k++) {
+                uint32_t bnins = bir->nins;
+                for (uint32_t k = 0; k < bnins; k++) {
                     if (skip[k]) {
-                        mj_blk_erase_ins(b, k);
+                        _PyMethodCfg_EraseIns(m, bid, k);
                         bchg = 1;
                     }
                 }
             }
         }
         if (bchg) {
-            _PyMethodOpt_DceBlock(&m->zone, b);
+            _PyMethodOpt_DceBlock(m, bid);
             any = 1;
         }
     }

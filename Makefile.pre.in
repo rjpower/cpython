@@ -3853,13 +3853,13 @@ Python/jit/method/codegen.o: $(srcdir)/Python/jit/method/codegen.c $(JIT_METHOD_
 Python/jit/method/passes/pass.o: $(srcdir)/Python/jit/method/passes/pass.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/cfg.o: $(srcdir)/Python/jit/method/passes/cfg.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+Python/jit/method/passes/cfg.o: $(srcdir)/Python/jit/method/passes/cfg.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/cfg_impl.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/passes/effects.o: $(srcdir)/Python/jit/method/passes/effects.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/dom.o: $(srcdir)/Python/jit/method/passes/dom.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+Python/jit/method/passes/dom.o: $(srcdir)/Python/jit/method/passes/dom.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/cfg_impl.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/passes/dom_facts.o: $(srcdir)/Python/jit/method/passes/dom_facts.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h
@@ -3910,7 +3910,7 @@ Python/jit/method/passes/switch.o: $(srcdir)/Python/jit/method/passes/switch.c $
 Python/jit/method/passes/pea.o: $(srcdir)/Python/jit/method/passes/pea.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/opt.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/verify.o: $(srcdir)/Python/jit/method/passes/verify.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/snap.h
+Python/jit/method/passes/verify.o: $(srcdir)/Python/jit/method/passes/verify.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/snap.h $(srcdir)/Python/jit/method/cfg_impl.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 

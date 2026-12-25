@@ -5,18 +5,19 @@
  *
  * Optimization passes under Python/jit/method/passes/ include this header to
  * walk CFG structure with ordinary C while loops (preserving break, continue,
- * and early return) without hardcoding MJ_MAX_CASES, hand-switching b->term,
- * or repeating the 1-based rpo_order[1..nrpo-1] sentinel convention.
+ * and early return) without seeing MJBlock internals, hardcoding MJ_MAX_CASES,
+ * hand-switching terminators, or repeating the 1-based rpo_order[1..nrpo-1]
+ * sentinel convention.
  *
- * MJSuccIter copies active succ[0..nsucc-1] at init time (at most MJ_MAX_CASES
- * entries) from _PyMethodTermSpec[b->term], so mutating successors or growing
- * m->blocks[] during iteration never reads stale slots or dangling pointers.
+ * MJSuccIter copies active succ[0..nsucc-1] at init time via passes/cfg.c,
+ * so mutating successors or growing m->blocks[] during iteration never reads
+ * stale slots or dangling pointers.
  *
  * MJEdgeIter is strictly target-only: it visits succ[], guard_targets[], and
- * active MJ_BLOCK_AUX_EDGES without scanning b->ir->ins[] for guard departure
+ * active auxiliary edges without scanning block IR for guard departure
  * indices. Callers that need exact mid-block guard departure positions must
- * use _PyMethodOpt_BlockForEachEdge() in passes/dom.c instead. Do not grow
- * m->blocks[] while an MJEdgeIter is live if it may visit MJ_EDGE_GUARD.
+ * use _PyMethodCfg_ForEachEdge() instead. Do not grow m->blocks[] while an
+ * MJEdgeIter is live if it may visit MJ_EDGE_GUARD.
  */
 
 #ifndef Py_JIT_METHOD_CFG_ITER_H
@@ -28,40 +29,10 @@
 
 /* ---- Canonical terminator successor pull iterator ---- */
 
-static inline int
-mj_cfg_iter_nsucc(const MJBlock *b)
-{
-    const MJTermSpec *spec = mj_term_spec(b->term);
-    if (spec->succ_kind == MJ_TERM_SUCC_CASES) {
-        int n = (int)b->u.cases.ncases;
-        return n <= MJ_MAX_CASES ? n : MJ_MAX_CASES;
-    }
-    return (int)spec->nsucc_min;
-}
-
-typedef struct {
-    int32_t succ[MJ_MAX_CASES];
-    int     pos;
-    int     nsucc;
-    int     idx; /* successor slot index of the last yielded target, or -1 */
-} MJSuccIter;
-
 static inline MJSuccIter
-mj_succ_iter_init(const MJBlock *b)
+mj_succ_iter_init(const MJMethod *m, JitBlockId bid)
 {
-    MJSuccIter it;
-    it.pos = 0;
-    it.idx = -1;
-    if (b == NULL) {
-        it.nsucc = 0;
-        return it;
-    }
-    int n = mj_cfg_iter_nsucc(b);
-    it.nsucc = n;
-    for (int i = 0; i < n; i++) {
-        it.succ[i] = b->succ[i];
-    }
-    return it;
+    return _PyMethodCfg_SuccIter(m, bid);
 }
 
 static inline int
@@ -81,63 +52,16 @@ mj_succ_next(MJSuccIter *it, int32_t *out_dst)
 
 /* ---- Target-only CFG edge pull iterator (succ + guard + aux) ---- */
 
-typedef struct {
-    const MJBlock *block;
-    int32_t        aux[MJ_AUX_COUNT];
-    uint16_t       pos;
-    uint16_t       nsucc;
-    uint16_t       nguards;
-    uint8_t        phase; /* 0=succ, 1=guard, 2=aux, 3=done */
-    uint8_t        kinds; /* bitmask of MJ_EDGE_* */
-    uint8_t        kind;  /* MJ_EDGE_* of the last yielded edge */
-    uint16_t       idx;   /* succ index, guard index, or MJAuxEdgeKind */
-} MJEdgeIter;
-
 static inline MJEdgeIter
-mj_edge_iter_init_kinds(const MJBlock *b, uint8_t kinds)
+mj_edge_iter_init_kinds(const MJMethod *m, JitBlockId bid, uint8_t kinds)
 {
-    MJEdgeIter it;
-    it.block = b;
-    it.pos = 0u;
-    it.kinds = kinds;
-    it.kind = 0u;
-    it.idx = 0u;
-    if (b == NULL || kinds == 0u) {
-        it.nsucc = 0u;
-        it.nguards = 0u;
-        it.phase = 3u;
-        return it;
-    }
-    it.nsucc = (kinds & MJ_EDGE_SUCC) ? (uint16_t)mj_cfg_iter_nsucc(b) : 0u;
-    it.nguards = ((kinds & MJ_EDGE_GUARD) && b->guard_targets != NULL)
-        ? b->nguards : 0u;
-    if (kinds & MJ_EDGE_AUX) {
-#define MJ_CFG_ITER_COLLECT_AUX(id, field, cond)                              \
-        do {                                                                  \
-            it.aux[(id)] = (cond) ? (field) : -1;                             \
-        } while (0);
-        MJ_BLOCK_AUX_EDGES(b, MJ_CFG_ITER_COLLECT_AUX)
-#undef MJ_CFG_ITER_COLLECT_AUX
-    }
-    if (it.nsucc > 0u) {
-        it.phase = 0u;
-    }
-    else if (it.nguards > 0u) {
-        it.phase = 1u;
-    }
-    else if (kinds & MJ_EDGE_AUX) {
-        it.phase = 2u;
-    }
-    else {
-        it.phase = 3u;
-    }
-    return it;
+    return _PyMethodCfg_EdgeIter(m, bid, kinds);
 }
 
 static inline MJEdgeIter
-mj_edge_iter_init(const MJBlock *b)
+mj_edge_iter_init(const MJMethod *m, JitBlockId bid)
 {
-    return mj_edge_iter_init_kinds(b, (uint8_t)MJ_EDGE_ALL);
+    return _PyMethodCfg_EdgeIter(m, bid, (uint8_t)MJ_EDGE_ALL);
 }
 
 static inline int
@@ -146,7 +70,7 @@ mj_edge_next(MJEdgeIter *it, int32_t *out_dst, int *out_is_guard)
     if (it->phase == 0u) {
         while (it->pos < it->nsucc) {
             uint16_t si = it->pos++;
-            int32_t dst = it->block->succ[si];
+            int32_t dst = it->succ[si];
             if (dst >= 0) {
                 it->kind = (uint8_t)MJ_EDGE_SUCC;
                 it->idx = si;
@@ -164,7 +88,7 @@ mj_edge_next(MJEdgeIter *it, int32_t *out_dst, int *out_is_guard)
     if (it->phase == 1u) {
         while (it->pos < it->nguards) {
             uint16_t g = it->pos++;
-            int32_t dst = it->block->guard_targets[g];
+            int32_t dst = it->guard_targets[g];
             if (dst >= 0) {
                 it->kind = (uint8_t)MJ_EDGE_GUARD;
                 it->idx = g;
@@ -198,12 +122,13 @@ mj_edge_next(MJEdgeIter *it, int32_t *out_dst, int *out_is_guard)
 }
 
 static inline int
-mj_block_targets(const MJBlock *b, int32_t target, uint8_t kinds)
+mj_block_targets(const MJMethod *m, JitBlockId bid, int32_t target,
+                 uint8_t kinds)
 {
     if (target < 0) {
         return 0;
     }
-    MJEdgeIter it = mj_edge_iter_init_kinds(b, kinds);
+    MJEdgeIter it = _PyMethodCfg_EdgeIter(m, bid, kinds);
     int32_t dst;
     while (mj_edge_next(&it, &dst, NULL)) {
         if (dst == target) {

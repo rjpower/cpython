@@ -30,6 +30,9 @@
 #include "internal.h"
 #include "opt.h"
 #include "snap.h"
+#define PYJIT_ALLOW_CFG_IMPL
+#include "cfg_impl.h"
+#undef PYJIT_ALLOW_CFG_IMPL
 
 static const char *
 mj_verify_stage_name(MJVerifyStage stage, const char *detail)
@@ -656,12 +659,13 @@ mj_verify_ins_is_direct_leaf(const _PyJitIR *ir, uint32_t j)
 }
 
 static void
-mj_verify_propagate_term_leaf_bits(const MJVerifyLeafCache *lc,
+mj_verify_propagate_term_leaf_bits(const MJMethod *m,
+                                   const MJVerifyLeafCache *lc,
                                    const MJBlock *b, MJVerifyLeafBits cur,
                                    MJVerifyLeafDF *df)
 {
     MJTermEffects te;
-    mj_term_effects(b, &te);
+    mj_term_effects(m, jit_block_id((int32_t)b->id), &te);
     MJVerifyLeafBits base_cur = cur;
     if (b->term == MJ_TERM_CASES) {
         uint16_t cop = b->u.cases.call_op;
@@ -686,11 +690,11 @@ mj_verify_propagate_term_leaf_bits(const MJVerifyLeafCache *lc,
 
     int payload_leaf = (b->term == MJ_TERM_CASES)
         ? mj_verify_op_result_is_leaf(b->u.cases.call_op) : 0;
-    int nsucc = mj_term_nsucc(b);
+    int nsucc = mj_term_nsucc(m, jit_block_id((int32_t)b->id));
     for (int si = 0; si < nsucc; si++) {
         MJVerifyLeafBits ecur = base_cur;
         int16_t def_slots[2];
-        int ndefs = _PyMethodEffects_TermEdgeTplDefSlots(b, si, def_slots);
+        int ndefs = _PyMethodEffects_TermEdgeTplDefSlots(m, jit_block_id((int32_t)b->id), si, def_slots);
         for (int di = 0; di < ndefs; di++) {
             if (b->term == MJ_TERM_CASES && si == 0 && di == 0 && payload_leaf &&
                 def_slots[di] == b->u.cases.payload_slot[0])
@@ -705,7 +709,7 @@ mj_verify_propagate_term_leaf_bits(const MJVerifyLeafCache *lc,
     }
 
     int32_t aux[MJ_AUX_COUNT];
-    (void)_PyMethodOpt_BlockAuxEdges(b, aux);
+    (void)_PyMethodCfg_AuxEdges(m, jit_block_id((int32_t)b->id), aux);
     MJVerifyLeafBits call_cur = cur;
     call_cur.slot[0] &= ~lc->fixed_mask[0];
     call_cur.slot[1] &= ~lc->fixed_mask[1];
@@ -760,9 +764,9 @@ mj_verify_apply_guard_leaf(const _PyJitIR *ir, uint32_t j,
 }
 
 static MJVerifyLeafBits
-mj_verify_sim_block_leaf_bits(const MJVerifyLeafCache *lc, const MJBlock *b,
-                              uint32_t stop_k, MJVerifyLeafBits in_cur,
-                              MJVerifyLeafDF *df)
+mj_verify_sim_block_leaf_bits(const MJMethod *m, const MJVerifyLeafCache *lc,
+                              const MJBlock *b, uint32_t stop_k,
+                              MJVerifyLeafBits in_cur, MJVerifyLeafDF *df)
 {
     const _PyJitIR *ir = b->ir;
     MJVerifyLeafBits cur = in_cur;
@@ -774,7 +778,7 @@ mj_verify_sim_block_leaf_bits(const MJVerifyLeafCache *lc, const MJBlock *b,
         cur.slot[0] = cur.slot[1] = 0;
         cur.tpl[0] = cur.tpl[1] = 0;
         if (df != NULL) {
-            mj_verify_propagate_term_leaf_bits(lc, b, cur, df);
+            mj_verify_propagate_term_leaf_bits(m, lc, b, cur, df);
         }
         return cur;
     }
@@ -940,7 +944,7 @@ mj_verify_sim_block_leaf_bits(const MJVerifyLeafCache *lc, const MJBlock *b,
         PyMem_RawFree(ref_leaf);
     }
     if (df != NULL) {
-        mj_verify_propagate_term_leaf_bits(lc, b, cur, df);
+        mj_verify_propagate_term_leaf_bits(m, lc, b, cur, df);
     }
     return cur;
 }
@@ -1010,7 +1014,7 @@ mj_verify_leaf_cache_ensure(const MJMethod *m, MJVerifyLeafCache *lc)
 
         const MJBlock *mb = &m->blocks[bi];
         uint32_t nins = (mb->ir != NULL) ? mb->ir->nins : 0;
-        (void)mj_verify_sim_block_leaf_bits(lc, mb, nins, lc->in_bits[bi], &df);
+        (void)mj_verify_sim_block_leaf_bits(m, lc, mb, nins, lc->in_bits[bi], &df);
     }
 
     PyMem_RawFree(is_ext);
@@ -1037,7 +1041,7 @@ mj_verify_slot_leaf_at(const MJMethod *m, MJVerifyLeafCache *lc,
         return 0;
     }
     MJVerifyLeafBits cur = mj_verify_sim_block_leaf_bits(
-        lc, target_b, target_k, lc->in_bits[target_b->id], NULL);
+        m, lc, target_b, target_k, lc->in_bits[target_b->id], NULL);
     return is_tpl ? mj_leaf_bit_get(cur.tpl, target_slot)
                   : mj_leaf_bit_get(cur.slot, target_slot);
 }
@@ -1401,7 +1405,7 @@ mj_verify_block_ir(const MJMethod *m, MJVerifyLeafCache *lc,
             }
         }
         if (b->fast_drain_after) {
-            MJ_VERIFY_CHECK(mj_block_drain_word(m, b) < m->nwords,
+            MJ_VERIFY_CHECK(mj_block_drain_word(m, jit_block_id((int32_t)b->id)) < m->nwords,
                             "B%u fast_drain_after missing valid term_loc drain word",
                             bi);
         }
@@ -1663,7 +1667,7 @@ mj_verify_term(const MJMethod *m, const MJBlock *b,
             }
             if (b->u.dispatch.leaf_call) {
                 int32_t aux[MJ_AUX_COUNT];
-                (void)_PyMethodOpt_BlockAuxEdges(b, aux);
+                (void)_PyMethodCfg_AuxEdges(m, jit_block_id((int32_t)b->id), aux);
                 MJ_VERIFY_CHECK(aux[MJ_AUX_LEAF_FB] >= 0 &&
                                 (uint32_t)aux[MJ_AUX_LEAF_FB] < m->nblocks,
                                 "B%u EXIT_DISPATCH leaf_fb=%d out of range [0,%u)",
@@ -1807,7 +1811,7 @@ mj_verify_buffer_lease(const MJMethod *m, const uint8_t *is_ext_entry,
             }
         }
         else if (b->term == MJ_TERM_JUMP || b->term == MJ_TERM_BRANCH) {
-            int nsucc = _PyMethodOpt_BlockTermNSucc(b);
+            int nsucc = _PyMethodCfg_TermNSucc(m, jit_block_id((int32_t)b->id));
             for (int si = 0; si < nsucc; si++) {
                 mj_verify_lease_edge(m, stage, detail, is_ext_entry, lease_in, wq, &wqt,
                                      bi, "succ", b->succ[si], st);
@@ -1819,7 +1823,7 @@ mj_verify_buffer_lease(const MJMethod *m, const uint8_t *is_ext_entry,
             MJ_VERIFY_CHECK(st == 0,
                             "B%u: terminator %d forbidden while buffer lease active",
                             bi, (int)b->term);
-            int nsucc = _PyMethodOpt_BlockTermNSucc(b);
+            int nsucc = _PyMethodCfg_TermNSucc(m, jit_block_id((int32_t)b->id));
             for (int si = 0; si < nsucc; si++) {
                 mj_verify_lease_edge(m, stage, detail, is_ext_entry, lease_in, wq, &wqt,
                                      bi, "succ", b->succ[si], 0);
@@ -1830,7 +1834,7 @@ mj_verify_buffer_lease(const MJMethod *m, const uint8_t *is_ext_entry,
                             "B%u: exit terminator %d leaks active buffer lease",
                             bi, (int)b->term);
             int32_t extras[MJ_AUX_COUNT];
-            (void)_PyMethodOpt_BlockAuxEdges(b, extras);
+            (void)_PyMethodCfg_AuxEdges(m, jit_block_id((int32_t)b->id), extras);
             for (int ei = 0; ei < MJ_AUX_COUNT; ei++) {
                 mj_verify_lease_edge(m, stage, detail, is_ext_entry, lease_in, wq, &wqt,
                                      bi, "aux", extras[ei], 0);
@@ -1983,18 +1987,18 @@ mj_verify_tpl_def(const MJMethod *m, const uint8_t *is_ext_entry,
                 mj_tpl_bits_set(&cur, ins->imm);
             }
         }
-        int nsucc = mj_term_nsucc(b);
+        int nsucc = mj_term_nsucc(m, jit_block_id((int32_t)b->id));
         for (int si = 0; si < nsucc; si++) {
             MJVerifyTplBits ecur = cur;
             int16_t def_slots[2];
-            int ndefs = _PyMethodEffects_TermEdgeTplDefSlots(b, si, def_slots);
+            int ndefs = _PyMethodEffects_TermEdgeTplDefSlots(m, jit_block_id((int32_t)b->id), si, def_slots);
             for (int di = 0; di < ndefs; di++) {
                 mj_tpl_bits_set(&ecur, def_slots[di]);
             }
             mj_verify_tpl_meet(&ctx, b->succ[si], ecur);
         }
         int32_t aux[MJ_AUX_COUNT];
-        (void)_PyMethodOpt_BlockAuxEdges(b, aux);
+        (void)_PyMethodCfg_AuxEdges(m, jit_block_id((int32_t)b->id), aux);
         mj_verify_tpl_meet(&ctx, aux[MJ_AUX_FAST_T2], cur);
         if (aux[MJ_AUX_RET1] >= 0) {
             MJVerifyTplBits r1 = cur;
@@ -2096,12 +2100,12 @@ mj_verify_block_targets(const MJMethod *m, const MJBlock *b,
                         "B%u (V50): CASES ncases=%u > MJ_MAX_CASES=%u",
                         bi, (unsigned)b->u.cases.ncases, (unsigned)MJ_MAX_CASES);
     }
-    int nsucc = _PyMethodOpt_BlockTermNSucc(b);
+    int nsucc = _PyMethodCfg_TermNSucc(m, jit_block_id((int32_t)b->id));
     MJ_VERIFY_CHECK(nsucc >= 0 && nsucc <= MJ_MAX_CASES,
                     "B%u (V50): term nsucc=%d out of range [0,%u]",
                     bi, nsucc, (unsigned)MJ_MAX_CASES);
     const char *aux_err = NULL;
-    MJ_VERIFY_CHECK(_PyMethodOpt_BlockVerifyAuxEdges(b, &aux_err) == 0,
+    MJ_VERIFY_CHECK(_PyMethodCfg_VerifyAuxEdges(m, jit_block_id((int32_t)b->id), &aux_err) == 0,
                     "B%u (V45): %s", bi, aux_err != NULL ? aux_err : "aux-edge invariant failed");
     for (uint16_t g = 0; g < b->nguards; g++) {
         int32_t tgt = b->guard_targets[g];
@@ -2115,7 +2119,7 @@ mj_verify_block_targets(const MJMethod *m, const MJBlock *b,
                         "B%u succ[%d]=%d out of range [0,%u)", bi, i, s, nb);
     }
     int32_t extras[MJ_AUX_COUNT];
-    (void)_PyMethodOpt_BlockAuxEdges(b, extras);
+    (void)_PyMethodCfg_AuxEdges(m, jit_block_id((int32_t)b->id), extras);
     for (int i = 0; i < MJ_AUX_COUNT; i++) {
         int32_t eb = extras[i];
         if (eb == -1) {
@@ -2587,7 +2591,7 @@ mj_verify_viter_region_v55(const MJMethod *m, int vid,
         }
         /* V59: Always traverse _PyMethodOpt_BlockForEachEdge including on
          * EXIT_DISPATCH, EXIT_RAISE, and EXIT_REDIRECT blocks. */
-        _PyMethodOpt_BlockForEachEdge(b, mj_verify_viter_edge_cb, &vctx);
+        _PyMethodCfg_ForEachEdge(m, jit_block_id((int32_t)b->id), mj_verify_viter_edge_cb, &vctx);
         if (vctx.bad_to >= 0) {
             vctx.bad_from = (int32_t)bi;
             break;
@@ -2698,7 +2702,7 @@ mj_verify_virtual_iters(const MJMethod *m, MJVerifyStage stage,
                         "interpreter exit (term=%d)",
                         vid, vl->body_entry_bid, (int)body_term);
         const MJBlock *hb = &m->blocks[vl->header_bid];
-        int hnsucc = _PyMethodOpt_BlockTermNSucc(hb);
+        int hnsucc = _PyMethodCfg_TermNSucc(m, jit_block_id((int32_t)hb->id));
         for (int si = 0; si < hnsucc; si++) {
             int32_t hs = hb->succ[si];
             if (hs < 0 || (uint32_t)hs >= nb || hs == vl->done_bid) {
@@ -3285,7 +3289,7 @@ mj_verify_drain_sim_block(MJVerifyDrainCtx *ctx, uint32_t bi)
                     "B%u (V67): terminator %s forbidden while drain_pending=1 (from B%u %%%u)",
                     bi, mj_term_spec(b->term)->name, src_bi, src_k);
             }
-            int nsucc = _PyMethodOpt_BlockTermNSucc(b);
+            int nsucc = _PyMethodCfg_TermNSucc(m, jit_block_id((int32_t)b->id));
             for (int si = 0; si < nsucc; si++) {
                 mj_verify_drain_edge(ctx, bi, "succ", b->succ[si], 0, 0, 0);
             }
@@ -3329,7 +3333,7 @@ mj_verify_drain_sim_block(MJVerifyDrainCtx *ctx, uint32_t bi)
                     bi, mj_term_spec(b->term)->name, src_bi, src_k);
             }
             int32_t extras[MJ_AUX_COUNT];
-            (void)_PyMethodOpt_BlockAuxEdges(b, extras);
+            (void)_PyMethodCfg_AuxEdges(m, jit_block_id((int32_t)b->id), extras);
             for (int ei = 0; ei < MJ_AUX_COUNT; ei++) {
                 mj_verify_drain_edge(ctx, bi, "aux", extras[ei], 0, 0, 0);
             }
@@ -3396,13 +3400,13 @@ mj_verify_drain_pending(const MJMethod *m, MJVerifyLeafCache *lc,
             }
         }
         int32_t extras[MJ_AUX_COUNT];
-        (void)_PyMethodOpt_BlockAuxEdges(b, extras);
+        (void)_PyMethodCfg_AuxEdges(m, jit_block_id((int32_t)b->id), extras);
         for (int ei = 0; ei < MJ_AUX_COUNT; ei++) {
             if (extras[ei] >= 0 && (uint32_t)extras[ei] < nb) {
                 pure_alloc_cls_tpl[extras[ei]] = -2;
             }
         }
-        int nsucc = _PyMethodOpt_BlockTermNSucc(b);
+        int nsucc = _PyMethodCfg_TermNSucc(m, jit_block_id((int32_t)b->id));
         for (int si = 0; si < nsucc; si++) {
             int32_t tgt = b->succ[si];
             if (tgt < 0 || (uint32_t)tgt >= nb) {
@@ -3586,7 +3590,7 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
                 MJ_VERIFY_CHECK(eb >= 0 && (uint32_t)eb < nb,
                                 "lowered EBB head w%u has invalid entry_block=%d (nblocks=%u)",
                                 w, eb, nb);
-                MJEntryKind ek = mj_cfg_entry_kind(m, eb);
+                MJEntryKind ek = _PyMethodCfg_EntryKind(m, jit_block_id(eb));
                 int is_ext = mj_word_is_ext_entry(m, w);
                 MJ_VERIFY_CHECK((ek != MJ_ENTRY_INTERNAL) == (is_ext != 0),
                                 "w%u entry B%d entry_kind=%d disagrees with word_is_ext_entry=%d",
@@ -3719,7 +3723,7 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
         }
 
         int32_t extras[MJ_AUX_COUNT];
-        (void)_PyMethodOpt_BlockAuxEdges(b, extras);
+        (void)_PyMethodCfg_AuxEdges(m, jit_block_id((int32_t)b->id), extras);
         for (int i = 0; i < MJ_AUX_COUNT; i++) {
             int32_t eb = extras[i];
             if (eb == -1) {
@@ -3905,7 +3909,7 @@ mj_verify_block_guard_coupling_v61(const MJMethod *m, const MJBlock *b,
     uint8_t seen_guard[MJ_MAX_BLOCK_GUARDS];
     memset(seen_guard, 0, b->nguards);
     for (uint16_t g = 0; g < b->nguards; g++) {
-        const _PyJitSnap *s = _PyMethodJit_GuardSnap(b, g);
+        const _PyJitSnap *s = _PyMethodCfg_GuardSnap(m, jit_block_id((int32_t)b->id), g);
         MJ_VERIFY_CHECK(s->nhomes == 0 ||
                         (s->homes <= ir->nhomes &&
                          s->nhomes <= ir->nhomes - s->homes),
@@ -4332,7 +4336,7 @@ mj_v66_step_consume(const MJMethod *m, const MJBlock *b, uint32_t k,
  * zero leaked owned SSA temps. */
 static void
 mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
-                                  const uint8_t *skip_ins,
+                                  const MJSnapBlockPlan *bp,
                                   MJVerifyStage stage, const char *detail)
 {
     uint32_t bi = b->id;
@@ -4398,7 +4402,7 @@ mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
         const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
         const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
 
-        if (skip_ins != NULL && skip_ins[k]) {
+        if (bp != NULL && mj_store_decision_is_skipped(mj_block_store_decision(bp, k))) {
             MJ_VERIFY_CHECK(ins->snap == _PyJIT_NO_SNAP,
                             "B%u %%%u (V66): skipped instruction must not carry a guard snapshot",
                             bi, k);
@@ -4498,7 +4502,7 @@ _PyMethodJit_VerifySnapPlanV66(const MJMethod *m, const uint8_t *reachable,
         }
         mj_verify_block_guard_coupling_v61(m, &m->blocks[bi],
                                            MJ_VERIFY_PRE_CODEGEN, "snap-plan");
-        mj_verify_block_owner_balance_v66(m, &m->blocks[bi], bp->skip_ins,
+        mj_verify_block_owner_balance_v66(m, &m->blocks[bi], bp,
                                           MJ_VERIFY_PRE_CODEGEN, "snap-plan");
     }
 }

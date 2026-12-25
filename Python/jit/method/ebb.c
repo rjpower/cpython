@@ -187,7 +187,7 @@ ebb_invalidate_on_close(MJBlockEmit *be)
     }
     int nfixed = (be->m->code != NULL)
         ? _PyCode_IRFixed(be->m->code) : MJ_EBB_MAX_SLOTS;
-    const _PyJitIR *ir = be_block(be)->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
     uint8_t new_used = 0;
     for (uint8_t s = 0; s < ebb->nslots_used; s++) {
         _PyJitRef r = ebb->slot_val[s];
@@ -344,7 +344,7 @@ _PyMethodJit_BeEmit(MJBlockEmit *be, const _PyJitIns *proto, const _PyJitRef *ar
         return _PyJIT_NO_REF;
     }
     _PyJitRef dummy = 0;
-    _PyJitIR *ir = be_block(be)->ir;
+    _PyJitIR *ir = _PyMethodCfg_BlockIRMut(be->m, jit_block_id(be->bid));
     if (ir->loctab != NULL) {
         ir->loc = _PyJitLoc_Id(&be->loc);
         if (ir->loc == JIT_LOC_NONE) {
@@ -391,7 +391,7 @@ _PyMethodJit_BeConst(MJBlockEmit *be, uint8_t rep, int64_t val)
     if (rep == _PyJIT_REP_NONE || rep == _PyJIT_REP_ANY) {
         rep = _PyJIT_REP_I64;
     }
-    const _PyJitIR *ir = be_block(be)->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
     uint32_t n = ir->nins;
     uint32_t lo = (n > 64u) ? (n - 64u) : 0u;
     for (uint32_t k = n; k-- > lo; ) {
@@ -431,8 +431,8 @@ _PyMethodJit_BeLoadTpl(MJBlockEmit *be, uint16_t slot, uint8_t rep)
     if (be->ebb != NULL && slot < be->ebb->ntpl_used &&
         be->ebb->tpl_val[slot] != _PyJIT_NO_REF) {
         _PyJitRef cached = be->ebb->tpl_val[slot];
-        if (cached < be_block(be)->ir->nins &&
-            be_block(be)->ir->ins[cached].rep == want_rep) {
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
+        if (cached < ir->nins && ir->ins[cached].rep == want_rep) {
             return cached;
         }
     }
@@ -492,7 +492,7 @@ _PyMethodJit_BeStoreHome(MJBlockEmit *be, int slot, _PyJitRef val)
         if (prev == val) {
             return;
         }
-        const _PyJitIR *ir = be_block(be)->ir;
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
         if (prev < ir->nins && val < ir->nins &&
             ir->ins[prev].op == _PyJIT_OP_core_Const &&
             ir->ins[val].op == _PyJIT_OP_core_Const &&
@@ -537,7 +537,7 @@ _PyMethodJit_BeDup(MJBlockEmit *be, _PyJitRef v)
     if (be->ebb != NULL && (_PyMethodJit_EbbFlags(be->ebb, v) & MJ_FACT_UNCOUNTED)) {
         return v;
     }
-    const _PyJitIR *ir = be_block(be)->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
     if (v < ir->nins) {
         const _PyJitIns *vi = &ir->ins[v];
         if (vi->op == _PyJIT_OP_thread_Load &&
@@ -570,7 +570,7 @@ _PyMethodJit_BeCloseEx(MJBlockEmit *be, _PyJitRef v, int nodrain)
     if (be->ebb != NULL && (_PyMethodJit_EbbFlags(be->ebb, v) & MJ_FACT_UNCOUNTED)) {
         return;
     }
-    const _PyJitIR *ir = be_block(be)->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
     if (v < ir->nins) {
         const _PyJitIns *vi = &ir->ins[v];
         if (vi->op == _PyJIT_OP_thread_Load &&
@@ -615,7 +615,7 @@ static _PyJitRef
 be_try_fold_const_op(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t field,
                      int64_t imm, const _PyJitRef *args, int nargs)
 {
-    const _PyJitIR *ir = be_block(be)->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
     const _PyJitOpInfo *pinfo = &_PyJit_Ops[op];
     if (pinfo->pure && pinfo->ncases == 1 &&
         nargs > 0 && nargs <= _PyJIT_MAX_ARGS) {
@@ -712,7 +712,7 @@ mj_ebb_fact_query(const void *ctx, uint8_t fact, const void *type,
 {
     (void)out_from_in;
     const MJBlockEmit *be = (const MJBlockEmit *)ctx;
-    const _PyJitIR *ir = be->m->blocks[be->bid].ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
     uint8_t f = (be->ebb != NULL) ? _PyMethodJit_EbbFlags(be->ebb, ref) : 0;
     int is_tagged_idx = 0;
     int not_nan = 0;
@@ -897,7 +897,7 @@ be_rewrite_can_apply(void *ctx, const _PyJitRewrite *rw, uint32_t need_ins)
     if (be->m->failed) {
         return -1;
     }
-    const _PyJitIR *ir = be_block(be)->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
     if (ir->error) {
         return -1;
     }
@@ -930,7 +930,7 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
     if (cfold != _PyJIT_NO_REF) {
         return cfold;
     }
-    const _PyJitIR *ir = be_block(be)->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
 
     if (_PyJitSimplify_OpHasPattern(op)) {
         _PyJitIns proto = {0};
@@ -1047,7 +1047,7 @@ _PyMethodJit_BeRecordOpResult(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_
     if (ebb == NULL || r == _PyJIT_NO_REF) {
         return;
     }
-    const _PyJitIR *ir = be_block(be)->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
     if (_PyJitOp_IsStore(op)) {
         if (_PyJitOp_IsTplSlot(op)) {
             if (nargs == 1 && imm >= 0 && imm < MJ_EBB_MAX_TPL) {
@@ -1302,14 +1302,16 @@ _PyMethodJit_BeEmitGuard(MJBlockEmit *be, _PyJitRef cond, int32_t target_bid)
     if (be->m->failed || cond == _PyJIT_NO_REF) {
         return -1;
     }
-    const _PyJitIR *ir = be_block(be)->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
     if (cond < ir->nins && ir->ins[cond].op == _PyJIT_OP_core_Const &&
         ir->ins[cond].imm != 0) {
         be->m->const_guards_folded++;
-        be_block(be)->annot_flags |= MJ_ANNOT_F_CONST_GUARD_FOLD;
+        _PyMethodCfg_OrAnnotFlags(be->m, jit_block_id(be->bid),
+                                  MJ_ANNOT_F_CONST_GUARD_FOLD);
         return 0;
     }
-    int g = _PyMethodJit_AddGuard(be->m, be_block(be), target_bid);
+    int g = _PyMethodCfg_AddGuard(be->m, jit_block_id(be->bid),
+                                  jit_block_id(target_bid));
     if (g < 0) {
         return -1;
     }
@@ -1475,7 +1477,7 @@ _PyMethodJit_BeStoreOwnedAtOff(MJBlockEmit *be, _PyJitRef base_ptr, int64_t byte
 {
     _PyJitRef ref = ebb_emit_node(
         be, _PyJitB_mem_Store64(base_ptr, val, byte_off), _PyJIT_REP_NONE);
-    _PyJitIR *ir = be_block(be)->ir;
+    _PyJitIR *ir = _PyMethodCfg_BlockIRMut(be->m, jit_block_id(be->bid));
     if (ref < ir->nins) {
         ir->ins[ref].own = _PyJIT_OWN_OWNED;
     }

@@ -23,7 +23,7 @@ static void
 mj_dom_step_own_close(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
                       int rewrite, int *changed, int *used_in)
 {
-    _PyJitIR *ir = st->b->ir;
+    _PyJitIR *ir = st->ir;
     const _PyJitIns *ins = &ir->ins[k];
     _PyJitRef v = _PyJitIR_Operands(ir, ins)[0];
     if (v < k && (st->runc[v] || (st->rf[v] & _PyJIT_FACTS_UNCOUNTED))) {
@@ -134,8 +134,8 @@ static void
 mj_dom_step_guard(MJDomBlockState *st, uint32_t k,
                   int rewrite, int *changed, int *used_in)
 {
-    MJBlock *b = st->b;
-    _PyJitIR *ir = b->ir;
+    MJMethod *mm = (MJMethod *)st->m;
+    _PyJitIR *ir = st->ir;
     const _PyJitIns *ins = &ir->ins[k];
     _PyJitRef cond = _PyJitIR_Operands(ir, ins)[0];
     int from_in = 0;
@@ -143,8 +143,8 @@ mj_dom_step_guard(MJDomBlockState *st, uint32_t k,
         mj_dom_arith_guard_check(st, cond, 0, 0, &from_in)) {
         if (rewrite) {
             mj_erase_ins(ir, k);
-            ((MJMethod *)st->m)->const_guards_folded++;
-            b->annot_flags |= MJ_ANNOT_F_CONST_GUARD_FOLD;
+            mm->const_guards_folded++;
+            _PyMethodCfg_OrAnnotFlags(mm, st->bid, MJ_ANNOT_F_CONST_GUARD_FOLD);
             *changed = 1;
             if (from_in) {
                 *used_in = 1;
@@ -166,10 +166,10 @@ mj_dom_step_guard(MJDomBlockState *st, uint32_t k,
         /* Apply the exact same per-block epoch-check budget during both
          * analysis (rewrite == 0) and rewrite (rewrite == 1) so cyclic
          * fixed-point facts never over-promote past MJ_DOM_MAX_EPOCH_CHECKS. */
-        MJMethod *mm = (MJMethod *)st->m;
         int can_emit = 1;
         if (st->nepoch_checks >= MJ_DOM_MAX_EPOCH_CHECKS ||
-            b->nguards + (uint16_t)(st->nepoch_checks + 1u) * 2u > MJ_MAX_BLOCK_GUARDS ||
+            _PyMethodCfg_NumGuards(st->m, st->bid) +
+                (uint16_t)(st->nepoch_checks + 1u) * 2u > MJ_MAX_BLOCK_GUARDS ||
             ir->nins + (uint32_t)(st->nepoch_checks + 1u) * 14u >= _PyJIT_MAX_INS)
         {
             can_emit = 0;
@@ -197,7 +197,8 @@ mj_dom_step_guard(MJDomBlockState *st, uint32_t k,
             if (rewrite) {
                 st->epoch_checks[st->nepoch_checks] = (MJEpochCheck){
                     .k = k,
-                    .guard_target = b->guard_targets[ins->snap],
+                    .guard_target = _PyMethodCfg_GuardTarget(st->m, st->bid,
+                                                             ins->snap).v,
                 };
                 mj_erase_ins(ir, k);
                 *changed = 1;
@@ -221,8 +222,8 @@ mj_dom_rw_replace_ref(void *ctx, _PyJitRef ref, _PyJitRef *out_ref)
     const MJDomReplaceCtx *rc = (const MJDomReplaceCtx *)ctx;
     MJDomBlockState *st = rc->st;
     uint32_t k = rc->k;
-    mj_replace_ref(st->b, (_PyJitRef)k, ref);
-    mj_erase_ins(st->b->ir, k);
+    _PyMethodCfg_ReplaceRef((MJMethod *)st->m, st->bid, (_PyJitRef)k, ref);
+    mj_erase_ins(st->ir, k);
     st->rf[k] = st->rf[ref];
     st->rtp[k] = st->rtp[ref];
     st->runc[k] = st->runc[ref];
@@ -238,8 +239,7 @@ static int
 mj_dom_try_simplify_ins(MJDomBlockState *st, uint32_t k,
                         int *changed, int *used_in)
 {
-    MJBlock *b = st->b;
-    _PyJitIR *ir = b->ir;
+    _PyJitIR *ir = st->ir;
     const _PyJitIns *ins = &ir->ins[k];
     const _PyJitRef *pa = _PyJitIR_Operands(ir, ins);
     if (ins->nargs > 0 && ins->nargs <= _PyJIT_MAX_ARGS) {
@@ -320,7 +320,7 @@ static void
 mj_dom_step_effects(MJDomBlockState *st, uint32_t k, const _PyJitIns *ins,
                     const _PyJitOpInfo *info, uint64_t local_mask)
 {
-    const _PyJitIR *ir = st->b->ir;
+    const _PyJitIR *ir = st->ir;
     uint8_t heff = _PyMethodOpt_InsHeapEffects(ins);
     int did_tentative_heap = 0;
     if (ins->op == _PyJIT_OP_frame_SlotAddr ||
@@ -493,7 +493,7 @@ static int
 mj_dom_try_fold_init_load(MJDomBlockState *st, uint32_t k,
                           int *changed, int *used_in)
 {
-    _PyJitIR *ir = st->b->ir;
+    _PyJitIR *ir = st->ir;
     const _PyJitIns *ins = &ir->ins[k];
     if (ins->nargs != 1 ||
         ins->own != _PyJIT_OWN_NONE || ins->snap != _PyJIT_NO_SNAP)
@@ -540,7 +540,7 @@ mj_dom_try_fold_init_load(MJDomBlockState *st, uint32_t k,
                 .imm = (int64_t)fn,
             };
             st->rfrom_in[k] = st->rfrom_in[base];
-            st->b->ir_dirty = 1;
+            _PyMethodCfg_MarkIRDirty((MJMethod *)st->m, st->bid);
             *changed = 1;
             if (st->rfrom_in[k]) {
                 *used_in = 1;
@@ -700,7 +700,7 @@ mj_dom_try_fold_init_load(MJDomBlockState *st, uint32_t k,
     };
     st->rstatic_kind[k] = static_kind;
     st->rfrom_in[k] = (uint8_t)fold_from_in;
-    st->b->ir_dirty = 1;
+    _PyMethodCfg_MarkIRDirty((MJMethod *)st->m, st->bid);
     *changed = 1;
     if (fold_from_in) {
         *used_in = 1;
@@ -711,7 +711,7 @@ mj_dom_try_fold_init_load(MJDomBlockState *st, uint32_t k,
 static int
 mj_dom_step_tpl_op(MJDomBlockState *st, uint32_t k, const _PyJitIns *ins)
 {
-    _PyJitIR *ir = st->b->ir;
+    _PyJitIR *ir = st->ir;
     if (ins->op == _PyJIT_OP_tpl_Load && ins->rep == _PyJIT_REP_WORD &&
         ins->imm >= 0 && ins->imm < 64)
     {
@@ -773,8 +773,7 @@ static void
 mj_dom_step_ins(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
                 int rewrite, int *changed, int *used_in)
 {
-    MJBlock *b = st->b;
-    _PyJitIR *ir = b->ir;
+    _PyJitIR *ir = st->ir;
     st->rf[k] = 0;
     st->rtp[k] = NULL;
     st->runc[k] = 0;
@@ -903,7 +902,8 @@ mj_dom_step_ins(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
             st->rtgen[k] = st->rtgen[v];
             if (st->runc[v] || (st->rf[v] & _PyJIT_FACTS_UNCOUNTED)) {
                 if (rewrite) {
-                    mj_replace_ref(b, (_PyJitRef)k, v);
+                    _PyMethodCfg_ReplaceRef((MJMethod *)st->m, st->bid,
+                                            (_PyJitRef)k, v);
                     mj_erase_ins(ir, k);
                     *changed = 1;
                     if (st->rfrom_in[v]) {
@@ -999,11 +999,11 @@ mj_dom_step_ins(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
 }
 
 static void
-mj_dom_apply_term_effects(MJDomBlockState *st, const MJBlock *b,
+mj_dom_apply_term_effects(MJDomBlockState *st, JitBlockId bid,
                           uint64_t ro_slots, uint64_t local_mask)
 {
     MJTermEffects te;
-    mj_term_effects(b, &te);
+    mj_term_effects(st->m, bid, &te);
     if (te.tpl_defs_all != 0) {
         uint64_t keep = ~te.tpl_defs_all;
         st->cur.tpl_is_int &= keep;
@@ -1057,18 +1057,19 @@ mj_dom_apply_term_effects(MJDomBlockState *st, const MJBlock *b,
 }
 
 int
-mj_dom_transfer_block_ex(MJMethod *m, MJBlock *b, const MJDomFacts *in_f,
+mj_dom_transfer_block_ex(MJMethod *m, JitBlockId bid, const MJDomFacts *in_f,
                          MJDomFacts *out_f, int rewrite, int *out_used_in,
                          uint64_t ro_slots, int16_t *epoch_slot_io,
                          const MJDomInitSet *in_init, MJDomInitSet *out_init,
                          MJDomBranchOut *br_out)
 {
-    _PyJitIR *ir = b->ir;
+    _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, bid);
     uint32_t nins = ir->nins;
     MJDomBlockState st;
     mj_dom_init_home_srcs(&st);
     st.m = m;
-    st.b = b;
+    st.bid = bid;
+    st.ir = ir;
     st.in_f = in_f;
     st.cur = *in_f;
     st.use_init = (in_init != NULL || out_init != NULL) ? 1 : 0;
@@ -1166,40 +1167,46 @@ mj_dom_transfer_block_ex(MJMethod *m, MJBlock *b, const MJDomFacts *in_f,
     if (rewrite && st.nepoch_checks > 0 && epoch_slot_io != NULL &&
         *epoch_slot_io >= 0)
     {
-        if (mj_dom_insert_epoch_checks(m, b, (uint16_t)(*epoch_slot_io),
+        if (mj_dom_insert_epoch_checks(m, bid, (uint16_t)(*epoch_slot_io),
                                        st.epoch_checks, st.nepoch_checks) < 0)
         {
             m->failed = 1;
             *out_f = (MJDomFacts){0};
             return 0;
         }
-        ir = b->ir;
+        ir = _PyMethodCfg_BlockIRMut(m, bid);
+        st.ir = ir;
         nins = ir->nins;
     }
-    else if (rewrite && b->term == MJ_TERM_BRANCH && b->u.branch.cond < nins) {
-        int from_in = 0;
-        if (mj_dom_cond_proven_true(&st, b->u.branch.cond, &from_in)) {
-            mj_cfg_set_jump(m, (int32_t)b->id, b->succ[0]);
-            changed = 1;
-            if (from_in) {
-                used_in = 1;
+    else if (rewrite && _PyMethodCfg_TermKind(m, bid) == MJ_TERM_BRANCH) {
+        _PyJitRef br_cond = _PyMethodCfg_TermBranch(m, bid)->cond;
+        if (br_cond < nins) {
+            int from_in = 0;
+            if (mj_dom_cond_proven_true(&st, br_cond, &from_in)) {
+                _PyMethodCfg_SetJump(m, bid, _PyMethodCfg_Succ(m, bid, 0));
+                changed = 1;
+                if (from_in) {
+                    used_in = 1;
+                }
             }
-        }
-        else if (mj_dom_cond_proven_false(&st, b->u.branch.cond, &from_in)) {
-            mj_cfg_set_jump(m, (int32_t)b->id, b->succ[1]);
-            changed = 1;
-            if (from_in) {
-                used_in = 1;
+            else if (mj_dom_cond_proven_false(&st, br_cond, &from_in)) {
+                _PyMethodCfg_SetJump(m, bid, _PyMethodCfg_Succ(m, bid, 1));
+                changed = 1;
+                if (from_in) {
+                    used_in = 1;
+                }
             }
         }
     }
 
-    mj_dom_apply_term_effects(&st, b, ro_slots, local_mask);
+    mj_dom_apply_term_effects(&st, bid, ro_slots, local_mask);
 
     if (rewrite) {
-        b->always_uncounted_slots = st.always_unc & st.cur.slot_is_uncounted;
-        b->always_int_slots = st.always_int & st.cur.slot_is_int;
-        b->always_float_slots = st.always_flt & st.cur.slot_is_float;
+        _PyMethodCfg_SetSlotMasks(m, bid, (MJBlockSlotMasks){
+            .uncounted = st.always_unc & st.cur.slot_is_uncounted,
+            .ints = st.always_int & st.cur.slot_is_int,
+            .floats = st.always_flt & st.cur.slot_is_float,
+        });
     }
     *out_f = st.cur;
     if (out_init != NULL) {
@@ -1209,31 +1216,36 @@ mj_dom_transfer_block_ex(MJMethod *m, MJBlock *b, const MJDomFacts *in_f,
     if (br_out != NULL) {
         br_out->has_true = 0;
         br_out->has_false = 0;
-        if (b->term == MJ_TERM_BRANCH && b->u.branch.cond < nins &&
-            b->succ[0] >= 0 && b->succ[1] >= 0 && b->succ[0] != b->succ[1])
-        {
-            MJDomFacts base_cur = st.cur;
-            MJDomInitSet base_init = st.cur_init;
-            /* Evaluate false edge first so st.rf/st.rtp remain unmutated. */
-            mj_dom_record_cond_facts(&st, b->u.branch.cond, 0, 1);
-            if (!mj_dom_facts_equal(&st.cur, &base_cur) ||
-                (st.use_init && !mj_dom_init_equal(&st.cur_init, &base_init)))
+        if (_PyMethodCfg_TermKind(m, bid) == MJ_TERM_BRANCH) {
+            _PyJitRef br_cond = _PyMethodCfg_TermBranch(m, bid)->cond;
+            JitBlockId s0 = _PyMethodCfg_Succ(m, bid, 0);
+            JitBlockId s1 = _PyMethodCfg_Succ(m, bid, 1);
+            if (br_cond < nins && jit_block_is_valid(s0) &&
+                jit_block_is_valid(s1) && !jit_block_eq(s0, s1))
             {
-                br_out->has_false = 1;
-                br_out->f_false = st.cur;
-                br_out->init_false = st.cur_init;
-                br_out->init_false.from_in_mask = 0;
-            }
-            st.cur = base_cur;
-            st.cur_init = base_init;
-            mj_dom_record_cond_facts(&st, b->u.branch.cond, 1, 1);
-            if (!mj_dom_facts_equal(&st.cur, &base_cur) ||
-                (st.use_init && !mj_dom_init_equal(&st.cur_init, &base_init)))
-            {
-                br_out->has_true = 1;
-                br_out->f_true = st.cur;
-                br_out->init_true = st.cur_init;
-                br_out->init_true.from_in_mask = 0;
+                MJDomFacts base_cur = st.cur;
+                MJDomInitSet base_init = st.cur_init;
+                /* Evaluate false edge first so st.rf/st.rtp remain unmutated. */
+                mj_dom_record_cond_facts(&st, br_cond, 0, 1);
+                if (!mj_dom_facts_equal(&st.cur, &base_cur) ||
+                    (st.use_init && !mj_dom_init_equal(&st.cur_init, &base_init)))
+                {
+                    br_out->has_false = 1;
+                    br_out->f_false = st.cur;
+                    br_out->init_false = st.cur_init;
+                    br_out->init_false.from_in_mask = 0;
+                }
+                st.cur = base_cur;
+                st.cur_init = base_init;
+                mj_dom_record_cond_facts(&st, br_cond, 1, 1);
+                if (!mj_dom_facts_equal(&st.cur, &base_cur) ||
+                    (st.use_init && !mj_dom_init_equal(&st.cur_init, &base_init)))
+                {
+                    br_out->has_true = 1;
+                    br_out->f_true = st.cur;
+                    br_out->init_true = st.cur_init;
+                    br_out->init_true.from_in_mask = 0;
+                }
             }
         }
     }
@@ -1244,10 +1256,11 @@ mj_dom_transfer_block_ex(MJMethod *m, MJBlock *b, const MJDomFacts *in_f,
 }
 
 int
-_PyMethodOpt_DomTransferBlock(MJMethod *m, MJBlock *b, const MJDomFacts *in_f,
-                              MJDomFacts *out_f, int rewrite, int *out_used_in)
+_PyMethodOpt_DomTransferBlock(MJMethod *m, JitBlockId bid,
+                              const MJDomFacts *in_f, MJDomFacts *out_f,
+                              int rewrite, int *out_used_in)
 {
-    return mj_dom_transfer_block_ex(m, b, in_f, out_f, rewrite, out_used_in,
+    return mj_dom_transfer_block_ex(m, bid, in_f, out_f, rewrite, out_used_in,
                                     0, NULL, NULL, NULL, NULL);
 }
 
@@ -1503,11 +1516,10 @@ _PyMethodOpt_DomEmitFactGuards(MJBlockEmit *be, const MJDomFacts *f, int32_t bai
  * header H: checks in_f[H] (exiting to interpreter on miss) and jumps to H.
  * Internal preheader/backedge jumps still target H directly with zero cost. */
 int32_t
-
-mj_dom_facts_before_ins(MJMethod *m, MJBlock *b, const MJDomFacts *start_f,
+mj_dom_facts_before_ins(MJMethod *m, JitBlockId bid, const MJDomFacts *start_f,
                         uint32_t stop_k, uint64_t ro_slots, MJDomFacts *out_f)
 {
-    _PyJitIR *ir = b->ir;
+    _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, bid);
     uint32_t nins = ir->nins;
     if (stop_k > nins) {
         stop_k = nins;
@@ -1515,7 +1527,8 @@ mj_dom_facts_before_ins(MJMethod *m, MJBlock *b, const MJDomFacts *start_f,
     MJDomBlockState st;
     mj_dom_init_home_srcs(&st);
     st.m = m;
-    st.b = b;
+    st.bid = bid;
+    st.ir = ir;
     st.in_f = start_f;
     st.cur = *start_f;
     st.cur_init = (MJDomInitSet){0};

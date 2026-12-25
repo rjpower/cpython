@@ -51,46 +51,38 @@ mj_term_kind_exhaustive_check(MJTermKind k)
 }
 
 int
-_PyMethodEffects_TermNSucc(const MJBlock *b)
+_PyMethodEffects_TermEdgeTplDefSlots(const MJMethod *m, JitBlockId bid,
+                                     int succ_idx, int16_t out[2])
 {
-    (void)mj_term_kind_exhaustive_check;
-    assert(mj_term_kind_exhaustive_check(b->term));
-    const MJTermSpec *spec = mj_term_spec(b->term);
-    if (spec->succ_kind == MJ_TERM_SUCC_CASES) {
-        return b->u.cases.ncases;
-    }
-    return (int)spec->nsucc_min;
-}
-
-int
-_PyMethodEffects_TermEdgeTplDefSlots(const MJBlock *b, int succ_idx,
-                                     int16_t out[2])
-{
-    const MJTermSpec *spec = mj_term_spec(b->term);
+    MJTermKind term = _PyMethodCfg_TermKind(m, bid);
+    const MJTermSpec *spec = mj_term_spec(term);
     int n = 0;
     if (spec->edge_write == MJ_TERM_EW_CASES) {
-        if (succ_idx >= 0 && succ_idx < b->u.cases.ncases) {
-            if (b->u.cases.payload_slot[succ_idx] >= 0) {
-                out[n++] = b->u.cases.payload_slot[succ_idx];
+        const MJTermCases *cases = _PyMethodCfg_TermCases(m, bid);
+        if (succ_idx >= 0 && succ_idx < cases->ncases) {
+            if (cases->payload_slot[succ_idx] >= 0) {
+                out[n++] = cases->payload_slot[succ_idx];
             }
-            if (b->u.cases.second_slot[succ_idx] >= 0) {
-                out[n++] = b->u.cases.second_slot[succ_idx];
+            if (cases->second_slot[succ_idx] >= 0) {
+                out[n++] = cases->second_slot[succ_idx];
             }
         }
     }
     else if (spec->edge_write == MJ_TERM_EW_ALLOC_RESULT) {
-        if (succ_idx == 0 && b->u.alloc_init.result_slot >= 0) {
-            out[n++] = b->u.alloc_init.result_slot;
+        const MJTermAllocInit *ai = _PyMethodCfg_TermAllocInit(m, bid);
+        if (succ_idx == 0 && ai->result_slot >= 0) {
+            out[n++] = ai->result_slot;
         }
     }
     return n;
 }
 
 uint64_t
-_PyMethodEffects_TermEdgeTplDefs(const MJBlock *b, int succ_idx)
+_PyMethodEffects_TermEdgeTplDefs(const MJMethod *m, JitBlockId bid,
+                                 int succ_idx)
 {
     int16_t slots[2];
-    int n = _PyMethodEffects_TermEdgeTplDefSlots(b, succ_idx, slots);
+    int n = _PyMethodEffects_TermEdgeTplDefSlots(m, bid, succ_idx, slots);
     uint64_t mask = 0;
     for (int i = 0; i < n; i++) {
         if ((uint16_t)slots[i] < 64u) {
@@ -101,30 +93,34 @@ _PyMethodEffects_TermEdgeTplDefs(const MJBlock *b, int succ_idx)
 }
 
 void
-_PyMethodEffects_SummarizeTerm(const MJBlock *b, MJTermEffects *out)
+_PyMethodEffects_SummarizeTerm(const MJMethod *m, JitBlockId bid,
+                               MJTermEffects *out)
 {
-    assert(mj_term_kind_exhaustive_check(b->term));
+    MJTermKind term = _PyMethodCfg_TermKind(m, bid);
+    (void)mj_term_kind_exhaustive_check;
+    assert(mj_term_kind_exhaustive_check(term));
     memset(out, 0, sizeof(*out));
 
-    const MJTermSpec *spec = mj_term_spec(b->term);
+    const MJTermSpec *spec = mj_term_spec(term);
     uint16_t eff = spec->effects;
 
-    int nsucc = _PyMethodEffects_TermNSucc(b);
+    int nsucc = _PyMethodCfg_TermNSucc(m, bid);
     for (int si = 0; si < nsucc; si++) {
-        out->tpl_defs_all |= _PyMethodEffects_TermEdgeTplDefs(b, si);
+        out->tpl_defs_all |= _PyMethodEffects_TermEdgeTplDefs(m, bid, si);
     }
 
     if (eff & MJ_TE_DYNAMIC_CALL) {
         /* MJ_TERM_CASES: derive exact effects from call_op + drain_after
          * through the single canonical _PyJitIR_InsEffects query. */
-        uint16_t cop = b->u.cases.call_op;
+        const MJTermCases *cases = _PyMethodCfg_TermCases(m, bid);
+        uint16_t cop = cases->call_op;
         _PyJitIns call_ins = { .op = cop, .snap = _PyJIT_NO_SNAP };
-        uint8_t cheff = b->u.cases.drain_after
+        uint8_t cheff = cases->drain_after
             ? MJ_HEAP_ALL
             : _PyMethodOpt_CallHeapEffects(cop);
         out->heap_effects = cheff;
         out->frame = _PyJitIR_InsEffects(NULL, &call_ins);
-        if (b->u.cases.drain_after) {
+        if (cases->drain_after) {
             out->frame.may_drain = 1;
             out->frame.may_dealloc = 1;
             out->frame.observes_frame = 1;
@@ -132,7 +128,7 @@ _PyMethodEffects_SummarizeTerm(const MJBlock *b, MJTermEffects *out)
                                 _PyJIT_IEFF_READS_FRAME |
                                 _PyJIT_IEFF_WRITES_FRAME;
         }
-        if (b->u.cases.drain_after || mj_call_may_write_slots(cop)) {
+        if (cases->drain_after || mj_call_may_write_slots(cop)) {
             out->frame.flags |= _PyJIT_IEFF_WRITES_FRAME;
             if (mj_call_writes_slots_directly(cop)) {
                 out->writes_all_slots = 1;
@@ -172,8 +168,9 @@ _PyMethodEffects_SummarizeTerm(const MJBlock *b, MJTermEffects *out)
         out->heap_effects = MJ_HEAP_ALL;
     }
     if (eff & MJ_TE_READS_TPL) {
-        if (b->term == MJ_TERM_MATERIALIZE) {
-            const MJMatDesc *mat = b->u.materialize.desc;
+        if (term == MJ_TERM_MATERIALIZE) {
+            const MJTermMaterialize *tmat = _PyMethodCfg_TermMaterialize(m, bid);
+            const MJMatDesc *mat = tmat->desc;
             for (uint16_t k = 0; k < mat->tpl_count; k++) {
                 uint16_t sl = (uint16_t)(mat->tpl_base + k);
                 if (sl < 64u) {
@@ -189,14 +186,15 @@ _PyMethodEffects_SummarizeTerm(const MJBlock *b, MJTermEffects *out)
                 }
             }
         }
-        else if (b->term == MJ_TERM_EXIT_DISPATCH &&
-                 b->u.dispatch.fast_call && b->u.dispatch.tail_tuple2)
-        {
-            if ((uint16_t)b->u.dispatch.ret_tpl0 < 64u) {
-                out->tpl_reads |= 1ULL << (uint16_t)b->u.dispatch.ret_tpl0;
-            }
-            if ((uint16_t)b->u.dispatch.ret_tpl1 < 64u) {
-                out->tpl_reads |= 1ULL << (uint16_t)b->u.dispatch.ret_tpl1;
+        else if (term == MJ_TERM_EXIT_DISPATCH) {
+            const MJTermDispatch *disp = _PyMethodCfg_TermDispatch(m, bid);
+            if (disp->fast_call && disp->tail_tuple2) {
+                if ((uint16_t)disp->ret_tpl0 < 64u) {
+                    out->tpl_reads |= 1ULL << (uint16_t)disp->ret_tpl0;
+                }
+                if ((uint16_t)disp->ret_tpl1 < 64u) {
+                    out->tpl_reads |= 1ULL << (uint16_t)disp->ret_tpl1;
+                }
             }
         }
     }
@@ -490,13 +488,13 @@ _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone, const _PyJitIR *ir,
 
 
 int
-_PyMethodOpt_SlotConsumedBeforeGuard(const MJBlock *b, int slot,
-                                     uint32_t start_k,
+_PyMethodOpt_SlotConsumedBeforeGuard(const MJMethod *m, JitBlockId bid,
+                                     int slot, uint32_t start_k,
                                      int32_t allow_guard_k,
                                      int32_t *out_load_k,
                                      int32_t *out_clear_k)
 {
-    const _PyJitIR *ir = b->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
     int32_t load_k = -1;
     int32_t clear_k = -1;
 
@@ -596,20 +594,27 @@ _PyMethodOpt_InsResultIsUncounted(const _PyJitIns *ins)
 }
 
 int
-_PyMethodOpt_PredIsPureBranchArm(const MJBlock *p, uint32_t bi, int arm)
+_PyMethodOpt_PredIsPureBranchArm(const MJMethod *m, JitBlockId p,
+                                 uint32_t bi, int arm)
 {
-    if (p->term != MJ_TERM_BRANCH || p->succ[0] == p->succ[1] ||
-        p->succ[arm] != (int32_t)bi)
+    if (_PyMethodCfg_TermKind(m, p) != MJ_TERM_BRANCH) {
+        return 0;
+    }
+    JitBlockId s0 = _PyMethodCfg_Succ(m, p, 0);
+    JitBlockId s1 = _PyMethodCfg_Succ(m, p, 1);
+    if (jit_block_eq(s0, s1) ||
+        _PyMethodCfg_Succ(m, p, arm).v != (int32_t)bi)
     {
         return 0;
     }
-    for (uint16_t g = 0; g < p->nguards; g++) {
-        if (p->guard_targets[g] == (int32_t)bi) {
+    uint16_t ng = _PyMethodCfg_NumGuards(m, p);
+    for (uint16_t g = 0; g < ng; g++) {
+        if (_PyMethodCfg_GuardTarget(m, p, g).v == (int32_t)bi) {
             return 0;
         }
     }
     int32_t aux[MJ_AUX_COUNT];
-    (void)_PyMethodOpt_BlockAuxEdges(p, aux);
+    (void)_PyMethodCfg_AuxEdges(m, p, aux);
     for (int ai = 0; ai < MJ_AUX_COUNT; ai++) {
         if (aux[ai] == (int32_t)bi) {
             return 0;

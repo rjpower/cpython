@@ -178,169 +178,101 @@ enum {
     MJ_ANNOT_F_CONST_GUARD_FOLD = 1u << 12,
 };
 
+/* Opaque Method-JIT CFG block (concrete layout lives in method/cfg_impl.h). */
+typedef struct MJBlock MJBlock;
+
+/* Backend-visible terminator payload descriptors shared by method/cfg_impl.h
+ * and _PyJitMethodBlockEmit. */
+typedef struct {
+    uint32_t word;
+    uint32_t target;
+    uint32_t site_idx;
+} MJTermJumpWarm;
+
+typedef struct {
+    const MJMatDesc *desc;
+} MJTermMaterialize;
+
+typedef struct {
+    uint32_t word;
+    _PyJitRef value;
+    uint16_t resume_slot;
+    uint16_t state;
+} MJTermGenSuspend;
+
+typedef struct {
+    uint32_t word;
+    _PyJitRef value;
+    uint8_t is_empty;
+} MJTermGenReturn;
+
+typedef struct {
+    uint32_t word;
+} MJTermExit;
+
+typedef struct {
+    uint32_t word;
+    uint32_t entry;
+    uint8_t use_frame_ip;
+} MJTermExitRaise;
+
+typedef struct {
+    _PyJitRef frame;
+    _PyJitRef pc;          // _PyJIT_NO_REF => load frame->instr_ptr
+    uint8_t entry_zero;    // 1 => pc == frame->ir_words (word 0)
+    uint8_t fast_call;     // 1 => native fast_entry call site
+    uint8_t leaf_call;     // 1 => speculative frameless leaf_entry call site
+    uint8_t leaf_argc;     // 0..MJ_LEAF_MAX_ARGS
+    uint8_t leaf_is_bound; // 1 => arg0 in pc (receiver), rest from leaf_arg_slots
+    uint8_t leaf_is_self;  // 1 => callee_exec == m->exec
+    uint8_t leaf_direct_ret; // 1 => store RAX directly to temp dst_slot
+    uint8_t has_unpack2;   // 1 => followed by 2-element Unpack of dst_slot
+    uint8_t direct_ret1;   // 1 => store RAX directly to temp dst_slot
+    uint8_t discard_ret1;  // 1 => ret1_bid discards RAX; drain1_lbl resumes at ret_w
+    uint8_t direct_ret2;   // 1 => store RAX/RDX directly to temp unpack slots
+    uint8_t tail_tuple2;   // 1 => followed by Return.Empty of dst_slot (fast_mode==2 fwd)
+    uint32_t call_w;
+    uint32_t ret_w;
+    uint32_t after_unpack_w;
+    uint16_t dst_slot;
+    uint16_t unpack_slot0;
+    uint16_t unpack_slot1;
+    uint16_t leaf_arg_slots[MJ_LEAF_MAX_ARGS];
+    const _PyCodeExec *leaf_callee_exec;
+    _PyCodeExec *direct_callee;  // precomputed fast_entry direct-patch callee, or NULL
+    int32_t ret1_bid;
+    int32_t ret2_bid;
+    int32_t tail_t2_bid;
+    int32_t leaf_fb_bid;
+    int16_t ret_tpl0;
+    int16_t ret_tpl1;
+} MJTermDispatch;
+
+/* Narrow read-only per-block emission view populated by method/codegen.c for
+ * target/lower_plan.c and backends/<arch>/method.c (hides MJBlock layout). */
 typedef struct {
     uint32_t id;
-    /* >= 0 if this block is the entry of Python IR word py_word, else -1 */
-    int32_t py_word;
+    int label;
+    int loop_body_label;
     uint8_t is_cold;
-    uint8_t has_body_gate;
-    uint8_t has_viter_divert;    /* 1 => body-gate diversion routes through viter_divert_bid */
     uint8_t no_ext_entry;
-    uint8_t ir_dirty;            /* 1 => block IR created or mutated since last compaction */
-    uint8_t loop_depth;
-    int16_t loop_id;
-    int32_t viter_divert_bid;    /* valid when has_viter_divert == 1 */
     uint8_t wb_mask;
-    uint8_t wb_uncounted_mask;
-    uint8_t has_fast_ret;        /* 0=none, 1=single value, 2=2-tuple */
-    uint8_t fast_drain_after;    /* 1 => emit post-fast-call drain & check */
-    int8_t viter_mat_id;         /* >= 0 => viter materialization tramp block for vid */
-    int8_t viter_hdr_id;         /* >= 0 => viter header/step block for vid */
-    int16_t fast_ret_slot0;      /* tpl_slot for fast return value 0, or -1 */
-    int16_t fast_ret_slot1;      /* tpl_slot for fast return value 1, or -1 */
-    int32_t fast_t2_bid;         /* >= 0 => branch here on fast_mode == 2 */
-    JitLocId term_loc;           /* terminator provenance (e.g. JIT_LOC_DRAIN resume) */
-    uint64_t always_uncounted_slots;
-    uint64_t always_int_slots;
-    uint64_t always_float_slots;
-    uint32_t annot_flags;
-    uint8_t nsunk_copies;
-    uint16_t sunk_dst[MJ_MAX_SUNK_COPIES];
-    uint16_t sunk_src[MJ_MAX_SUNK_COPIES];
-
-    /* Block-local linear SSA IR */
-    _PyJitIR *ir;
-
-    /* Side-exit targets for trace.Guard / checked MACHINE ops inside ir,
-     * indexed by ins->snap (each entry is a block id in blocks) */
-    int32_t *guard_targets;
-    uint16_t nguards;
-    uint16_t guards_cap;
-
-    /* Terminator */
+    uint8_t has_fast_ret;
+    int16_t fast_ret_slot0;
+    int16_t fast_ret_slot1;
+    int32_t fast_t2_bid;
     MJTermKind term;
-    int32_t succ[MJ_MAX_CASES];
-
+    int32_t succ0;
     union {
-        /* MJ_TERM_BRANCH */
-        struct {
-            _PyJitRef cond;
-        } branch;
-
-        /* MJ_TERM_CASES */
-        struct {
-            uint16_t call_op;
-            uint8_t call_nargs;
-            uint8_t ncases;
-            uint8_t drain_after;
-            _PyJitRef call_args[_PyJIT_MAX_ARGS + 1];
-            _PyJitRef call_out_slot;
-            int16_t payload_slot[MJ_MAX_CASES];  // >= 0: tpl_slot index, -1: none
-            int16_t second_slot[MJ_MAX_CASES];   // >= 0: tpl_slot for 2nd payload word, -1: none
-        } cases;
-
-        /* MJ_TERM_JUMP_WARM */
-        struct {
-            uint32_t word;
-            uint32_t target;
-            uint32_t site_idx;
-        } jump_warm;
-
-        /* MJ_TERM_TAKE_ARGS */
-        struct {
-            uint32_t word;
-            _PyJitRef child;
-            _PyJitRef dst_off;
-            _PyJitRef first;
-            _PyJitRef count;
-        } take_args;
-
-        /* MJ_TERM_SPEND_ARGS */
-        struct {
-            uint32_t word;
-            int64_t kept_slot;
-        } spend_args;
-
-        /* MJ_TERM_ALLOC_INIT */
-        struct {
-            uint32_t word;
-            uint32_t slots_tv;       /* > 0 => __slots__ type_version for inline mimalloc lowering */
-            _PyJitRef cls;
-            int16_t result_slot;
-            uint8_t publish_ip;      /* 1 => publish frame->instr_ptr on slow path */
-        } alloc_init;
-
-        /* MJ_TERM_MATERIALIZE */
-        struct {
-            const MJMatDesc *desc;
-        } materialize;
-
-        /* MJ_TERM_GEN_SUSPEND */
-        struct {
-            uint32_t word;
-            _PyJitRef value;
-            uint16_t resume_slot;
-            uint16_t state;
-        } gen_suspend;
-
-        /* MJ_TERM_GEN_RETURN */
-        struct {
-            uint32_t word;
-            _PyJitRef value;
-            uint8_t is_empty;
-        } gen_return;
-
-        /* MJ_TERM_EXIT_INTERPRET / MJ_TERM_EXIT_MISS */
-        struct {
-            uint32_t word;
-        } exit;
-
-        /* MJ_TERM_EXIT_RAISE */
-        struct {
-            uint32_t word;
-            uint32_t entry;
-            uint8_t use_frame_ip;
-        } exit_raise;
-
-        /* MJ_TERM_EXIT_DISPATCH */
-        struct {
-            _PyJitRef frame;
-            _PyJitRef pc;          // _PyJIT_NO_REF => load frame->instr_ptr
-            uint8_t entry_zero;    // 1 => pc == frame->ir_words (word 0)
-            uint8_t fast_call;     // 1 => native fast_entry call site
-            uint8_t leaf_call;     // 1 => speculative frameless leaf_entry call site
-            uint8_t leaf_argc;     // 0..MJ_LEAF_MAX_ARGS
-            uint8_t leaf_is_bound; // 1 => arg0 in pc (receiver), rest from leaf_arg_slots
-            uint8_t leaf_is_self;  // 1 => callee_exec == m->exec
-            uint8_t leaf_direct_ret; // 1 => store RAX directly to temp dst_slot
-            uint8_t has_unpack2;   // 1 => followed by 2-element Unpack of dst_slot
-            uint8_t direct_ret1;   // 1 => store RAX directly to temp dst_slot
-            uint8_t discard_ret1;  // 1 => ret1_bid discards RAX; drain1_lbl resumes at ret_w
-            uint8_t direct_ret2;   // 1 => store RAX/RDX directly to temp unpack slots
-            uint8_t tail_tuple2;   // 1 => followed by Return.Empty of dst_slot (fast_mode==2 fwd)
-            uint32_t call_w;
-            uint32_t ret_w;
-            uint32_t after_unpack_w;
-            uint16_t dst_slot;
-            uint16_t unpack_slot0;
-            uint16_t unpack_slot1;
-            uint16_t leaf_arg_slots[MJ_LEAF_MAX_ARGS];
-            const _PyCodeExec *leaf_callee_exec;
-            _PyCodeExec *direct_callee;  // precomputed fast_entry direct-patch callee, or NULL
-            int32_t ret1_bid;
-            int32_t ret2_bid;
-            int32_t tail_t2_bid;
-            int32_t leaf_fb_bid;
-            int16_t ret_tpl0;
-            int16_t ret_tpl1;
-        } dispatch;
+        MJTermJumpWarm jump_warm;
+        MJTermMaterialize materialize;
+        MJTermGenSuspend gen_suspend;
+        MJTermGenReturn gen_return;
+        MJTermExit exit;
+        MJTermExitRaise exit_raise;
+        MJTermDispatch dispatch;
     } u;
-
-    /* Codegen fields (populated by method/codegen.c) */
-    int label;                  // _PyJitCodegen label for block start (preheader entry)
-    int loop_body_label;        // >= 0: label after loop-entry counter bump (backedge target)
-    _PyTraceSlot *loop_entry_slot; // non-NULL: slot whose entries counter is bumped at label
-} MJBlock;
+} _PyJitMethodBlockEmit;
 
 /* Per-word entry descriptor passed to _PyMethodTarget_EmitExternalEntries */
 typedef struct {
@@ -350,14 +282,14 @@ typedef struct {
 } _PyJitMethodWordEntry;
 
 /* Narrow arch-neutral Method-JIT emission descriptor passed by method/codegen.c
- * to backends/<arch>/method.c (hides MJMethod, MJWordInfo, MJUnitMeta, zone). */
+ * to backends/<arch>/method.c (hides MJMethod, MJBlock, MJWordInfo, zone). */
 typedef struct _PyJitMethodEmit {
     _PyCodeExec *exec;
     _PyJitUnit *unit;
     const _PyIRWord *words;
     uint32_t nwords;
 
-    const MJBlock *blocks;
+    const _PyJitMethodBlockEmit *blocks;
     uint32_t nblocks;
     const _PyJitMethodWordEntry *word_entries;
 
@@ -598,7 +530,7 @@ typedef struct {
 
 static inline int
 _PyMethodTarget_PlanFastCall(_PyJitCodegen *c, const _PyJitMethodEmit *m,
-                             const MJBlock *b, MJTrampolines *tramps,
+                             const _PyJitMethodBlockEmit *b, MJTrampolines *tramps,
                              MJFastCallPlan *out)
 {
     if (c->a.failed) {
@@ -618,21 +550,21 @@ _PyMethodTarget_PlanFastCall(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     int has_u2 = !has_tail_t2 && b->u.dispatch.has_unpack2 &&
                  b->u.dispatch.ret2_bid >= 0;
     _PyCodeExec *direct_callee = b->u.dispatch.direct_callee;
-    int fallback_lbl = _PyJitAsm_Label(&c->a);
-    int bail_lbl = _PyJitAsm_Label(&c->a);
-    int try_fast1_lbl = (has_u2 || has_tail_t2) ? _PyJitAsm_Label(&c->a) : -1;
+    int fallback_lbl = _PyJitAsm_NewLabel(&c->a).id;
+    int bail_lbl = _PyJitAsm_NewLabel(&c->a).id;
+    int try_fast1_lbl = (has_u2 || has_tail_t2) ? _PyJitAsm_NewLabel(&c->a).id : -1;
     if (direct_callee != NULL) {
         if (tramps->fast1_fb_ret0_lbl < 0) {
-            tramps->fast1_fb_ret0_lbl = _PyJitAsm_Label(&c->a);
+            tramps->fast1_fb_ret0_lbl = _PyJitAsm_NewLabel(&c->a).id;
         }
         if ((has_u2 || has_tail_t2) && tramps->fast2_fb_ret0_lbl < 0) {
-            tramps->fast2_fb_ret0_lbl = _PyJitAsm_Label(&c->a);
+            tramps->fast2_fb_ret0_lbl = _PyJitAsm_NewLabel(&c->a).id;
         }
     }
     int reload_lbl = (!has_tail_t2 && m->npinned_locals > 0)
-        ? _PyJitAsm_Label(&c->a) : -1;
-    int reload_back_lbl = (reload_lbl >= 0) ? _PyJitAsm_Label(&c->a) : -1;
-    int box_t2_lbl = (has_tail_t2 || has_u2) ? _PyJitAsm_Label(&c->a) : -1;
+        ? _PyJitAsm_NewLabel(&c->a).id : -1;
+    int reload_back_lbl = (reload_lbl >= 0) ? _PyJitAsm_NewLabel(&c->a).id : -1;
+    int box_t2_lbl = (has_tail_t2 || has_u2) ? _PyJitAsm_NewLabel(&c->a).id : -1;
     if (c->a.failed) {
         return -1;
     }
@@ -781,14 +713,14 @@ extern void _PyMethodTarget_EmitLeafPollJump(_PyJitCodegen *c,
                                              int next_lbl);
 extern void _PyMethodTarget_EmitLeafSelfCall(_PyJitCodegen *c,
                                              const _PyJitMethodEmit *m,
-                                             const MJBlock *b,
+                                             const _PyJitMethodBlockEmit *b,
                                              int leaf_rec_lbl,
                                              int leaf_bail_lbl,
                                              int tgt_lbl,
                                              int next_lbl);
 extern void _PyMethodTarget_EmitLeafOtherCall(_PyJitCodegen *c,
                                               const _PyJitMethodEmit *m,
-                                              const MJBlock *b,
+                                              const _PyJitMethodBlockEmit *b,
                                               MJTrampolines *tramps,
                                               int leaf_bail_lbl,
                                               int tgt_lbl,
@@ -809,7 +741,7 @@ extern void _PyMethodTarget_BeginCold(_PyJitCodegen *c,
                                       int needs_prologue);
 extern void _PyMethodTarget_EmitFastReturn(_PyJitCodegen *c,
                                            const _PyJitMethodEmit *m,
-                                           const MJBlock *b,
+                                           const _PyJitMethodBlockEmit *b,
                                            MJTrampolines *tramps);
 extern const void *_PyMethodTarget_DirectCallTarget(const void *entry);
 extern int _PyMethodTarget_PatchDirectCall(uint8_t *call_at, const void *dest);
@@ -817,7 +749,7 @@ extern int _PyMethodTarget_PatchDirectCallUnsealed(uint8_t *call_at,
                                                    const void *dest);
 extern void _PyMethodTarget_EmitFastTuple2Branch(_PyJitCodegen *c,
                                                  const _PyJitMethodEmit *m,
-                                                 const MJBlock *b);
+                                                 const _PyJitMethodBlockEmit *b);
 extern void _PyMethodTarget_EmitFastDrainAndCheck(_PyJitCodegen *c,
                                                   const _PyJitMethodEmit *m,
                                                   uint32_t resume_w,
@@ -869,12 +801,12 @@ typedef enum {
  * fused trace.Guard elision / multi-use flag preservation, fused
  * trace.ColdCallIfFalse detection, and bool-constant compare fusion). */
 extern _PyMethodLowerCommonResult _PyMethodTarget_LowerCommonOp(
-    _PyJitCodegen *c, const _PyJitMethodEmit *m, const MJBlock *b,
+    _PyJitCodegen *c, const _PyJitMethodEmit *m, const _PyJitMethodBlockEmit *b,
     _PyJitRef k, uint8_t *cur_dirty, int keep_fused_guard,
     int *out_fused_neg);
 
 extern int _PyMethodTarget_LowerOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
-                                   const MJBlock *b, _PyJitRef k,
+                                   const _PyJitMethodBlockEmit *b, _PyJitRef k,
                                    MJTrampolines *tramps,
                                    int32_t close_ip_word,
                                    uint8_t *cur_dirty,
@@ -884,7 +816,7 @@ extern void _PyMethodTarget_EmitDrainCheck(_PyJitCodegen *c,
                                            int preserve_ret);
 extern void _PyMethodTarget_EmitTerminator(_PyJitCodegen *c,
                                            const _PyJitMethodEmit *m,
-                                           const MJBlock *b,
+                                           const _PyJitMethodBlockEmit *b,
                                            MJTrampolines *tramps,
                                            int32_t next_bid,
                                            int inline_hot_dispatch,

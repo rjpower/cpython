@@ -572,7 +572,7 @@ _PyMethodTarget_BeginCold(_PyJitCodegen *c, const _PyJitMethodEmit *m,
 
 void
 _PyMethodTarget_EmitFastTuple2Branch(_PyJitCodegen *c, const _PyJitMethodEmit *m,
-                                     const MJBlock *b)
+                                     const _PyJitMethodBlockEmit *b)
 {
     assert(m->has_fast_tuple2 && b->fast_t2_bid >= 0);
     x64_cmp_mem8_imm(&c->a, RSP, (int32_t)m->fast_mode_off, 2);
@@ -667,7 +667,7 @@ mj_get_shared_drain_stub(_PyJitCodegen *c, MJTrampolines *tramps,
 
 void
 _PyMethodTarget_EmitFastReturn(_PyJitCodegen *c, const _PyJitMethodEmit *m,
-                               const MJBlock *b, MJTrampolines *tramps)
+                               const _PyJitMethodBlockEmit *b, MJTrampolines *tramps)
 {
     assert(m->has_fast_entry && b->has_fast_ret != 0);
     static_assert(_PY_EVAL_LOOP_SWITCH_BIT == (1U << 8),
@@ -828,7 +828,7 @@ emit_ref_debug_close_ip(_PyJitCodegen *c, const _PyJitMethodEmit *m, int32_t pub
  * bumps tstate->datastack_top and zeroes only runs planned by
  * _PyMethodTarget_PlanFrameAllocZeros(). */
 static int
-lower_inline_frame_allocate(_PyJitCodegen *c, const MJBlock *b, _PyJitRef k)
+lower_inline_frame_allocate(_PyJitCodegen *c, const _PyJitMethodBlockEmit *b, _PyJitRef k)
 {
     static_assert((offsetof(_PyInterpreterFrame, slots) % 8) == 0,
                   "inline frame.Allocate assumes 8-byte aligned frame slots");
@@ -1419,7 +1419,7 @@ lower_mj_float_and_int_box(_PyJitCodegen *c, _PyJitRef k, MJTrampolines *tramps)
 
 int
 _PyMethodTarget_LowerOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
-                        const MJBlock *b, _PyJitRef k,
+                        const _PyJitMethodBlockEmit *b, _PyJitRef k,
                         MJTrampolines *tramps, int32_t close_ip_word,
                         uint8_t *cur_dirty, int keep_fused_guard)
 {
@@ -2454,7 +2454,7 @@ _PyMethodTarget_EmitLeafPollJump(_PyJitCodegen *c, int leaf_bail_lbl,
 
 static void
 emit_leaf_load_fn_and_args(_PyJitCodegen *c, const _PyJitMethodEmit *m,
-                           const MJBlock *b, int allow_pinned)
+                           const _PyJitMethodBlockEmit *b, int allow_pinned)
 {
     _PyJitLoc lf = c->cur[b->u.dispatch.frame];
     if (b->u.dispatch.leaf_is_bound) {
@@ -2497,7 +2497,7 @@ emit_leaf_load_fn_and_args(_PyJitCodegen *c, const _PyJitMethodEmit *m,
 
 void
 _PyMethodTarget_EmitLeafSelfCall(_PyJitCodegen *c, const _PyJitMethodEmit *m,
-                                 const MJBlock *b, int leaf_rec_lbl,
+                                 const _PyJitMethodBlockEmit *b, int leaf_rec_lbl,
                                  int leaf_bail_lbl, int tgt_lbl, int next_lbl)
 {
     x64_test_mem64_imm32(&c->a, MJ_PIN_TSTATE,
@@ -2522,7 +2522,7 @@ _PyMethodTarget_EmitLeafSelfCall(_PyJitCodegen *c, const _PyJitMethodEmit *m,
 
 void
 _PyMethodTarget_EmitLeafOtherCall(_PyJitCodegen *c, const _PyJitMethodEmit *m,
-                                  const MJBlock *b, MJTrampolines *tramps,
+                                  const _PyJitMethodBlockEmit *b, MJTrampolines *tramps,
                                   int leaf_bail_lbl, int tgt_lbl, int next_lbl)
 {
     x64_test_mem64_imm32(&c->a, MJ_PIN_TSTATE,
@@ -2598,7 +2598,7 @@ _PyMethodTarget_EmitLeafEpilogues(_PyJitCodegen *c, const _PyJitMethodEmit *m,
 
 static void
 emit_leaf_call_terminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
-                          const MJBlock *b, MJTrampolines *tramps,
+                          const _PyJitMethodBlockEmit *b, MJTrampolines *tramps,
                           int32_t next_bid)
 {
     int fb_lbl = m->blocks[b->u.dispatch.leaf_fb_bid].label;
@@ -2630,7 +2630,7 @@ emit_leaf_call_terminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
 
 static void
 emit_fast_call_terminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
-                          const MJBlock *b, MJTrampolines *tramps,
+                          const _PyJitMethodBlockEmit *b, MJTrampolines *tramps,
                           int32_t next_bid)
 {
     static_assert(sizeof(((_PyInterpreterFrame *)0)->depth) == 4,
@@ -2819,7 +2819,7 @@ emit_tramp_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m, int label, uint32_
 
 void
 _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
-                               const MJBlock *b, MJTrampolines *tramps,
+                               const _PyJitMethodBlockEmit *b, MJTrampolines *tramps,
                                int32_t next_bid, int inline_hot_dispatch,
                                MJSiteEmit *site_emits, uint8_t cur_dirty)
 {
@@ -2830,7 +2830,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             se->emitted = 1;
             se->word = b->u.jump_warm.word;
             se->target = b->u.jump_warm.target;
-            se->target_bid = b->succ[0];
+            se->target_bid = b->succ0;
             se->wb_flush = cur_dirty;
             se->poll_lbl = _PyJitAsm_NewLabel(&c->a).id;
             se->hot_lbl = _PyJitAsm_NewLabel(&c->a).id;
@@ -2852,14 +2852,14 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             x64_jcc(&c->a, CC_E, jit_label_from_raw(se->hot_lbl));
             /* 4. Inactive OSR bypass target: flush dirty locals + loop backedge jump */
             se->bypass_off = c->a.len;
-            uint8_t fl_back = (uint8_t)(cur_dirty & ~m->blocks[b->succ[0]].wb_mask);
+            uint8_t fl_back = (uint8_t)(cur_dirty & ~m->blocks[b->succ0].wb_mask);
             if (fl_back != 0) {
                 _PyMethodTarget_FlushPinnedLocals(c, m, fl_back);
             }
-            const MJBlock *hdr = &m->blocks[b->succ[0]];
+            const _PyJitMethodBlockEmit *hdr = &m->blocks[b->succ0];
             int target_lbl = (hdr->loop_body_label >= 0)
                 ? hdr->loop_body_label : hdr->label;
-            if (b->succ[0] != next_bid || hdr->loop_body_label >= 0) {
+            if (b->succ0 != next_bid || hdr->loop_body_label >= 0) {
                 x64_jmp(&c->a, jit_label_from_raw(target_lbl));
             }
             break;
@@ -3153,7 +3153,7 @@ _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         _PyTraceCallLayout layout;
         (void)_PyJitCodegen_Call(c, (const void *)_PyTrace_Hot,
                                    &_PyMethodTarget_TraceHotSig, args, NULL, &layout);
-        const MJBlock *hdr = &m->blocks[se->target_bid];
+        const _PyJitMethodBlockEmit *hdr = &m->blocks[se->target_bid];
         int resume_lbl = (hdr->loop_body_label >= 0)
             ? hdr->loop_body_label : hdr->label;
         x64_test_r_width(&c->a, RAX, 4);
@@ -3472,8 +3472,8 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             x64_mov_imm(&c->a, R10, (int64_t)packed);
             x64_call_rel32_label(&c->a, deliver_lbl);
             assert(m->blocks[st->ret1_bid].term == MJ_TERM_JUMP &&
-                   m->blocks[st->ret1_bid].succ[0] >= 0);
-            x64_jmp(&c->a, jit_label_from_raw(m->blocks[m->blocks[st->ret1_bid].succ[0]].label));
+                   m->blocks[st->ret1_bid].succ0 >= 0);
+            x64_jmp(&c->a, jit_label_from_raw(m->blocks[m->blocks[st->ret1_bid].succ0].label));
         }
     }
     if (tramps->fast1_fb_ret0_lbl >= 0 && !c->a.failed) {

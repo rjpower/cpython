@@ -39,9 +39,9 @@ _PyMethodLower_EmitFbTick(MJBlockEmit *be, _PyFbHeader *fb, int32_t due_bid)
     MJMethod *m = be->m;
     uint32_t w = be->py_word;
     MJFramePhase phase = be->frame_phase;
-    uint8_t is_cold = be_block(be)->is_cold;
-    int32_t low_bid = _PyMethodJit_NewBlock(m, -1, 1);
-    int32_t cont_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
+    uint8_t is_cold = (uint8_t)_PyMethodCfg_IsCold(m, jit_block_id(be->bid));
+    int32_t low_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
+    int32_t cont_bid = _PyMethodCfg_AddBlock(m, -1, is_cold).v;
     if (low_bid < 0 || cont_bid < 0) {
         return -1;
     }
@@ -61,8 +61,7 @@ _PyMethodLower_EmitFbTick(MJBlockEmit *be, _PyFbHeader *fb, int32_t due_bid)
                          _PyJitB_arith_Sub(cur, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1 << BACKOFF_BITS)),
                          _PyJIT_REP_I64);
     be_store_field(be, fb_ptr, _PyJIT_FIELD_FbHeader_counter, -1, next);
-    be_block(be)->term = MJ_TERM_JUMP;
-    be_block(be)->succ[0] = cont_bid;
+    _PyMethodCfg_SetJump(m, jit_block_id(be->bid), jit_block_id(cont_bid));
 
     MJBlockEmit lbe;
     _PyMethodJit_BeInit(&lbe, m, low_bid, w, phase, NULL);
@@ -77,8 +76,7 @@ _PyMethodLower_EmitFbTick(MJBlockEmit *be, _PyFbHeader *fb, int32_t due_bid)
     if (_PyMethodJit_BeEmitGuard(&lbe, is_unreach, due_bid) < 0) {
         return -1;
     }
-    be_block(&lbe)->term = MJ_TERM_JUMP;
-    be_block(&lbe)->succ[0] = cont_bid;
+    _PyMethodCfg_SetJump(m, jit_block_id(lbe.bid), jit_block_id(cont_bid));
 
     _PyMethodJit_BeInit(be, m, cont_bid, w, phase, NULL);
     return m->failed ? -1 : 0;
@@ -96,7 +94,7 @@ _PyMethodSpecial_ResolveConstOrHintWord(const MJInlineSite *site,
                                         int *out_from_hint,
                                         int *out_hint_builtin)
 {
-    const _PyJitIR *ir = be_block((MJBlockEmit *)be)->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
     if (ref < ir->nins && ir->ins[ref].op == _PyJIT_OP_core_Const &&
         ir->ins[ref].rep == _PyJIT_REP_WORD) {
         *out_word = ir->ins[ref].imm;
@@ -499,7 +497,7 @@ expand_add_generic_fb(MJMethod *m, uint32_t w, int32_t entry_bid,
 static int
 expand_special_generic_entry(MJMethod *m, uint32_t w, MJSpecialHandler kind)
 {
-    int32_t due_bid = _PyMethodJit_GetInterpretBlock(m, w);
+    int32_t due_bid = _PyMethodCfg_GetInterpretBlock(m, w).v;
     if (due_bid < 0) {
         return -1;
     }

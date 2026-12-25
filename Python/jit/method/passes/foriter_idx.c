@@ -18,12 +18,14 @@
 #include "opt.h"
 
 static int
-mj_foriter_rewrite_step(MJMethod *m, MJBlock *hdr, MJBlock *step,
+mj_foriter_rewrite_step(MJMethod *m, JitBlockId hdr_bid, JitBlockId step_bid,
                         _PyJitRef tword_ref, uint32_t tag_k)
 {
+    _PyJitIR *hdr_ir = _PyMethodCfg_BlockIRMut(m, hdr_bid);
+    _PyJitIR *old_ir = _PyMethodCfg_BlockIRMut(m, step_bid);
     if (m->max_tpl_slots >= MJ_EBB_MAX_TPL ||
-        hdr->ir->nins + 1 >= _PyJIT_MAX_INS ||
-        step->ir->nins + 3 >= _PyJIT_MAX_INS) {
+        hdr_ir->nins + 1 >= _PyJIT_MAX_INS ||
+        old_ir->nins + 3 >= _PyJIT_MAX_INS) {
         return 0;
     }
     uint16_t t_tagged = (uint16_t)m->max_tpl_slots++;
@@ -37,17 +39,16 @@ mj_foriter_rewrite_step(MJMethod *m, MJBlock *hdr, MJBlock *step,
         .field = _PyJIT_FIELD_COUNT,
         .imm = (int64_t)t_tagged,
     };
-    uint32_t saved_loc = hdr->ir->loc;
-    hdr->ir->loc = (hdr->ir->locs != NULL && tword_ref < hdr->ir->nins &&
-                    hdr->ir->locs[tword_ref] != JIT_LOC_NONE)
-        ? hdr->ir->locs[tword_ref] : mj_block_default_loc(m, hdr);
-    if (_PyJitIR_Emit(hdr->ir, &ts, &tword_ref) == _PyJIT_NO_REF || hdr->ir->error) {
-        hdr->ir->loc = saved_loc;
+    uint32_t saved_loc = hdr_ir->loc;
+    hdr_ir->loc = (hdr_ir->locs != NULL && tword_ref < hdr_ir->nins &&
+                   hdr_ir->locs[tword_ref] != JIT_LOC_NONE)
+        ? hdr_ir->locs[tword_ref] : mj_block_default_loc(m, hdr_bid);
+    if (_PyJitIR_Emit(hdr_ir, &ts, &tword_ref) == _PyJIT_NO_REF || hdr_ir->error) {
+        hdr_ir->loc = saved_loc;
         return -1;
     }
-    hdr->ir->loc = saved_loc;
+    hdr_ir->loc = saved_loc;
 
-    _PyJitIR *old_ir = step->ir;
     uint32_t old_n = old_ir->nins;
     JitIRCopy cp;
     if (_PyJitIRCopy_Begin(&cp, &m->zone, old_ir) < 0) {
@@ -56,7 +57,7 @@ mj_foriter_rewrite_step(MJMethod *m, MJBlock *hdr, MJBlock *step,
     for (uint32_t k = 0; k < old_n; k++) {
         if (k == tag_k) {
             JitLocId loc = (old_ir->locs != NULL && old_ir->locs[k] != JIT_LOC_NONE)
-                ? old_ir->locs[k] : mj_block_default_loc(m, step);
+                ? old_ir->locs[k] : mj_block_default_loc(m, step_bid);
             _PyJitRef dummy = 0;
             _PyJitIns ld = {
                 .op = _PyJIT_OP_tpl_Load,
@@ -101,10 +102,10 @@ mj_foriter_rewrite_step(MJMethod *m, MJBlock *hdr, MJBlock *step,
             return -1;
         }
     }
-    if (mj_block_commit_copy(step, &cp) < 0) {
+    if (_PyMethodCfg_CommitCopy(m, step_bid, &cp) < 0) {
         return -1;
     }
-    _PyMethodOpt_DceBlock(&m->zone, step);
+    _PyMethodOpt_DceBlock(m, step_bid);
     return 1;
 }
 
@@ -203,22 +204,28 @@ _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
         if (dt != NULL && !dt->reach[bi]) {
             continue;
         }
-        MJBlock *hdr = &m->blocks[bi];
-        if (hdr->is_cold || hdr->term != MJ_TERM_BRANCH) {
+        JitBlockId hdr_bid = jit_block_id((int32_t)bi);
+        if (_PyMethodCfg_IsCold(m, hdr_bid) ||
+            _PyMethodCfg_TermKind(m, hdr_bid) != MJ_TERM_BRANCH)
+        {
             continue;
         }
-        int32_t s0 = hdr->succ[0];
+        int32_t s0 = _PyMethodCfg_Succ(m, hdr_bid, 0).v;
         if (s0 < 0 || (uint32_t)s0 == bi || (uint32_t)s0 >= nb) {
             continue;
         }
-        MJBlock *step = &m->blocks[s0];
-        if (step->is_cold || step->has_body_gate || step->nguards != 0 ||
-            step->py_word >= 0) {
+        JitBlockId step_bid = jit_block_id(s0);
+        if (_PyMethodCfg_IsCold(m, step_bid) ||
+            _PyMethodCfg_HasBodyGate(m, step_bid) ||
+            _PyMethodCfg_NumGuards(m, step_bid) != 0 ||
+            _PyMethodCfg_PyWord(m, step_bid) >= 0)
+        {
             continue;
         }
-        const _PyJitIR *hir = hdr->ir;
+        const _PyJitIR *hir = _PyMethodCfg_BlockIR(m, hdr_bid);
         _PyJitRef untag_r = _PyJIT_NO_REF, tword_r = _PyJIT_NO_REF;
-        if (!mj_foriter_match_hdr_untag(hir, hdr->u.branch.cond,
+        if (!mj_foriter_match_hdr_untag(hir,
+                                        _PyMethodCfg_TermBranch(m, hdr_bid)->cond,
                                         &untag_r, &tword_r)) {
             continue;
         }
@@ -234,7 +241,8 @@ _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
                 if (dt != NULL && !dt->reach[pi]) {
                     continue;
                 }
-                _PyMethodOpt_BlockForEachEdge(&m->blocks[pi], mj_foriter_pred_cb, &fpc);
+                _PyMethodCfg_ForEachEdge(m, jit_block_id((int32_t)pi),
+                                         mj_foriter_pred_cb, &fpc);
             }
         }
         if (pred_cnt[s0] != 1) {
@@ -255,7 +263,7 @@ _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
         if (t_idx < 0) {
             continue;
         }
-        const _PyJitIR *sir = step->ir;
+        const _PyJitIR *sir = _PyMethodCfg_BlockIR(m, step_bid);
         int32_t tld_k = -1, add_k = -1, tag_k = -1;
         for (uint32_t k = 0; k < sir->nins; k++) {
             const _PyJitIns *ins = &sir->ins[k];
@@ -289,7 +297,8 @@ _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
         if (tag_k < 0) {
             continue;
         }
-        int r = mj_foriter_rewrite_step(m, hdr, step, tword_r, (uint32_t)tag_k);
+        int r = mj_foriter_rewrite_step(m, hdr_bid, step_bid, tword_r,
+                                        (uint32_t)tag_k);
         if (r < 0) {
             return -1;
         }

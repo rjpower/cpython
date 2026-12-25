@@ -1324,11 +1324,11 @@ wc_alloc_standalone_blocks(WordCtx *wc)
             wc->tb_inline[bi] || wc->tb_no_standalone[bi]) {
             continue;
         }
-        int32_t bid = _PyMethodJit_NewBlock(wc->m, -1, wc->tb_cold[bi]);
-        if (bid < 0) {
+        JitBlockId bid = _PyMethodCfg_AddBlock(wc->m, -1, wc->tb_cold[bi]);
+        if (!jit_block_is_valid(bid)) {
             return -1;
         }
-        wc->tb_block[bi] = bid;
+        wc->tb_block[bi] = bid.v;
     }
     return 0;
 }
@@ -1981,11 +1981,11 @@ wc_apply_cached_analysis(WordCtx *wc, const TplAnalyzeEntry *ce,
     wc->tb_block[0] = wc->entry_bid;
     for (uint16_t i = 0; i < fv->nstandalone; i++) {
         int bi = fv->standalone_blocks[i];
-        int32_t bid = _PyMethodJit_NewBlock(wc->m, -1, wc->tb_cold[bi]);
-        if (bid < 0) {
+        JitBlockId bid = _PyMethodCfg_AddBlock(wc->m, -1, wc->tb_cold[bi]);
+        if (!jit_block_is_valid(bid)) {
             return -1;
         }
-        wc->tb_block[bi] = bid;
+        wc->tb_block[bi] = bid.v;
     }
     return 0;
 }
@@ -2026,47 +2026,49 @@ static_assert(_PyJIT_OP_tpl_Store == _PyJIT_OP_tpl_Load + 1,
               "TplLoad and TplStore must be adjacent opcodes");
 
 static inline uint64_t
-mj_block_tpl_live_out(const MJBlock *b, int32_t bi,
+mj_block_tpl_live_out(const MJMethod *m, JitBlockId bid,
                       const uint64_t *tpl_live_in, uint8_t *back_target)
 {
     uint64_t live = 0;
-    int nsucc = mj_term_nsucc(b);
+    int nsucc = mj_term_nsucc(m, bid);
     for (int si = 0; si < nsucc; si++) {
-        int32_t s = b->succ[si];
+        int32_t s = _PyMethodCfg_Succ(m, bid, si).v;
         if (s < 0) {
             continue;
         }
-        if (back_target != NULL && s <= bi) {
+        if (back_target != NULL && s <= bid.v) {
             back_target[s] = 1;
         }
         uint64_t edge_live = tpl_live_in[s];
-        uint64_t edge_defs = mj_term_edge_tpl_defs(b, si);
+        uint64_t edge_defs = mj_term_edge_tpl_defs(m, bid, si);
         live |= (edge_live & ~edge_defs);
     }
-    if ((mj_term_spec(b->term)->effects & MJ_TE_READS_TPL) != 0) {
+    if ((mj_term_spec(_PyMethodCfg_TermKind(m, bid))->effects & MJ_TE_READS_TPL) != 0) {
         MJTermEffects te;
-        mj_term_effects(b, &te);
+        mj_term_effects(m, bid, &te);
         live |= te.tpl_reads;
     }
     return live;
 }
 
 static inline int
-mj_block_is_zero_tpl_exit(const MJBlock *b)
+mj_block_is_zero_tpl_exit(const MJMethod *m, JitBlockId bid)
 {
-    return b->ir->nins == 0 && b->has_fast_ret == 0 &&
-           (mj_term_spec(b->term)->effects & MJ_TE_PURE_EXIT) != 0;
+    MJFastRetInfo fr = _PyMethodCfg_FastRet(m, bid);
+    return _PyMethodCfg_BlockIR(m, bid)->nins == 0 && fr.kind == 0 &&
+           (mj_term_spec(_PyMethodCfg_TermKind(m, bid))->effects & MJ_TE_PURE_EXIT) != 0;
 }
 
 static inline uint64_t
-mj_block_fast_ret_use(const MJBlock *b)
+mj_block_fast_ret_use(const MJMethod *m, JitBlockId bid)
 {
+    MJFastRetInfo fr = _PyMethodCfg_FastRet(m, bid);
     uint64_t u = 0;
-    if (b->has_fast_ret >= 1 && b->fast_ret_slot0 >= 0 && b->fast_ret_slot0 < 64) {
-        u |= (1ULL << b->fast_ret_slot0);
+    if (fr.kind >= 1 && fr.slot0 >= 0 && fr.slot0 < 64) {
+        u |= (1ULL << fr.slot0);
     }
-    if (b->has_fast_ret == 2 && b->fast_ret_slot1 >= 0 && b->fast_ret_slot1 < 64) {
-        u |= (1ULL << b->fast_ret_slot1);
+    if (fr.kind == 2 && fr.slot1 >= 0 && fr.slot1 < 64) {
+        u |= (1ULL << fr.slot1);
     }
     return u;
 }
@@ -2097,16 +2099,16 @@ mj_block_scan_use_kill(const _PyJitIR *ir, uint64_t *out_use, uint64_t *out_kill
 }
 
 static uint64_t
-mj_block_scan_tpl_with_guards(const MJBlock *b, uint64_t live,
+mj_block_scan_tpl_with_guards(const MJMethod *m, JitBlockId bid, uint64_t live,
                               const uint64_t *tpl_live_in)
 {
-    const _PyJitIR *ir = b->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
     const _PyJitIns *ins_arr = ir->ins;
     for (int32_t k = (int32_t)ir->nins - 1; k >= 0; k--) {
         const _PyJitIns *ins = &ins_arr[k];
         if (ins->snap != _PyJIT_NO_SNAP) {
-            assert(ins->snap < b->nguards);
-            int32_t gt = b->guard_targets[ins->snap];
+            assert(ins->snap < _PyMethodCfg_NumGuards(m, bid));
+            int32_t gt = _PyMethodCfg_GuardTarget(m, bid, ins->snap).v;
             if (gt >= 0) {
                 live |= tpl_live_in[gt];
             }
@@ -2172,26 +2174,27 @@ _PyMethodJit_ComputeTplLiveness(MJMethod *m, const uint8_t *reachable,
         if (!reachable[bi]) {
             continue;
         }
-        const MJBlock *b = &m->blocks[bi];
+        JitBlockId bid = jit_block_id(bi);
         uint64_t use = 0, kill = 0;
-        mj_block_scan_use_kill(b->ir, &use, &kill);
-        uint64_t fr_use = mj_block_fast_ret_use(b);
+        mj_block_scan_use_kill(_PyMethodCfg_BlockIR(m, bid), &use, &kill);
+        uint64_t fr_use = mj_block_fast_ret_use(m, bid);
         use |= fr_use;
         blk_use[bi] = use;
         blk_kill[bi] = kill;
 
-        uint64_t live_out = mj_block_tpl_live_out(b, bi, tpl_live_in, back_target);
+        uint64_t live_out = mj_block_tpl_live_out(m, bid, tpl_live_in, back_target);
         tpl_live_out[bi] = live_out;
 
         uint8_t has_guard = 0;
         int any_gt_live = 0;
-        for (uint16_t g = 0; g < b->nguards; g++) {
-            int32_t gt = b->guard_targets[g];
+        uint16_t nguards = _PyMethodCfg_NumGuards(m, bid);
+        for (uint16_t g = 0; g < nguards; g++) {
+            int32_t gt = _PyMethodCfg_GuardTarget(m, bid, g).v;
             if (gt >= 0) {
                 if (gt <= bi) {
                     back_target[gt] = 1;
                 }
-                if (!mj_block_is_zero_tpl_exit(&m->blocks[gt])) {
+                if (!mj_block_is_zero_tpl_exit(m, jit_block_id(gt))) {
                     has_guard = 1;
                     if (tpl_live_in[gt] != 0) {
                         any_gt_live = 1;
@@ -2202,13 +2205,13 @@ _PyMethodJit_ComputeTplLiveness(MJMethod *m, const uint8_t *reachable,
         blk_guard[bi] = has_guard;
 
         uint64_t live_in = Py_UNLIKELY(any_gt_live)
-            ? (mj_block_scan_tpl_with_guards(b, live_out, tpl_live_in) | fr_use)
+            ? (mj_block_scan_tpl_with_guards(m, bid, live_out, tpl_live_in) | fr_use)
             : (use | (live_out & ~kill));
         tpl_live_in[bi] = live_in;
         if (live_in != 0 && back_target[bi]) {
             need_fixpoint = 1;
         }
-        int has_succ = (mj_term_nsucc(b) > 0);
+        int has_succ = (mj_term_nsucc(m, bid) > 0);
         if (has_succ || has_guard) {
             active[nactive++] = (uint32_t)bi;
         }
@@ -2222,23 +2225,24 @@ _PyMethodJit_ComputeTplLiveness(MJMethod *m, const uint8_t *reachable,
         int changed = 0;
         for (uint32_t ai = 0; ai < nactive; ai++) {
             uint32_t bi = active[ai];
-            const MJBlock *b = &m->blocks[bi];
-            uint64_t live_out = mj_block_tpl_live_out(b, (int32_t)bi, tpl_live_in, NULL);
+            JitBlockId bid = jit_block_id((int32_t)bi);
+            uint64_t live_out = mj_block_tpl_live_out(m, bid, tpl_live_in, NULL);
             tpl_live_out[bi] = live_out;
 
             uint64_t live_in;
             if (blk_guard[bi]) {
                 int any_gt_live = 0;
-                for (uint16_t g = 0; g < b->nguards; g++) {
-                    int32_t gt = b->guard_targets[g];
+                uint16_t nguards = _PyMethodCfg_NumGuards(m, bid);
+                for (uint16_t g = 0; g < nguards; g++) {
+                    int32_t gt = _PyMethodCfg_GuardTarget(m, bid, g).v;
                     if (gt >= 0 && tpl_live_in[gt] != 0) {
                         any_gt_live = 1;
                         break;
                     }
                 }
                 live_in = Py_UNLIKELY(any_gt_live)
-                    ? (mj_block_scan_tpl_with_guards(b, live_out, tpl_live_in) |
-                       mj_block_fast_ret_use(b))
+                    ? (mj_block_scan_tpl_with_guards(m, bid, live_out, tpl_live_in) |
+                       mj_block_fast_ret_use(m, bid))
                     : (blk_use[bi] | (live_out & ~blk_kill[bi]));
             }
             else {

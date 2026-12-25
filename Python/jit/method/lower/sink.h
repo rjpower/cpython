@@ -92,7 +92,8 @@ static inline _PyJitRef
 mj_emit_checked_node(MJBlockEmit *be, _PyJitNode node, uint8_t rep,
                      int32_t fail_bid)
 {
-    int g = _PyMethodJit_AddGuard(be->m, be_block(be), fail_bid);
+    int g = _PyMethodCfg_AddGuard(be->m, jit_block_id(be->bid),
+                                  jit_block_id(fail_bid));
     if (g < 0) {
         be->m->failed = 1;
         return _PyJIT_NO_REF;
@@ -141,7 +142,8 @@ static inline _PyJitRef
 be_emit_checked_op(MJBlockEmit *be, uint16_t op, uint8_t rep,
                    const _PyJitRef *args, int nargs, int32_t fail_bid)
 {
-    int g = _PyMethodJit_AddGuard(be->m, be_block(be), fail_bid);
+    int g = _PyMethodCfg_AddGuard(be->m, jit_block_id(be->bid),
+                                  jit_block_id(fail_bid));
     if (g < 0) {
         be->m->failed = 1;
         return _PyJIT_NO_REF;
@@ -246,7 +248,7 @@ static inline int32_t
 mj_sink_new_block(void *ctx, int is_cold)
 {
     MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
-    return _PyMethodJit_NewBlock(sc->be->m, -1, (uint8_t)(is_cold != 0));
+    return _PyMethodCfg_AddBlock(sc->be->m, -1, (uint8_t)(is_cold != 0)).v;
 }
 
 static inline void
@@ -261,20 +263,16 @@ static inline void
 mj_sink_branch(void *ctx, _PyJitRef cond, int32_t true_bid, int32_t false_bid)
 {
     MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
-    MJBlock *b = be_block(sc->be);
-    b->term = MJ_TERM_BRANCH;
-    b->u.branch.cond = cond;
-    b->succ[0] = true_bid;
-    b->succ[1] = false_bid;
+    _PyMethodCfg_SetBranch(sc->be->m, jit_block_id(sc->be->bid), cond,
+                           jit_block_id(true_bid), jit_block_id(false_bid));
 }
 
 static inline void
 mj_sink_jump(void *ctx, int32_t target_bid)
 {
     MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
-    MJBlock *b = be_block(sc->be);
-    b->term = MJ_TERM_JUMP;
-    b->succ[0] = target_bid;
+    _PyMethodCfg_SetJump(sc->be->m, jit_block_id(sc->be->bid),
+                         jit_block_id(target_bid));
 }
 
 static inline int

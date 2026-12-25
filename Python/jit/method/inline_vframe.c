@@ -183,7 +183,7 @@ _PyMethodInline_NewMatBlock(MJInlineCtx *ic, uint32_t origin_cw,
         md->flags = (uint8_t)(ic->mat_base_flags | extra_flags | MJ_MAT_F_DRAIN);
     }
 
-    int32_t bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
     if (bid < 0) {
         return -1;
     }
@@ -204,8 +204,7 @@ _PyMethodInline_NewMatBlock(MJInlineCtx *ic, uint32_t origin_cw,
             return -1;
         }
     }
-    m->blocks[bid].term = MJ_TERM_MATERIALIZE;
-    m->blocks[bid].u.materialize.desc = md;
+    _PyMethodCfg_SetMaterialize(m, jit_block_id(bid), md);
     return bid;
 }
 
@@ -364,7 +363,7 @@ inl_close_may_finalize(MJBlockEmit *be, _PyJitRef v)
          (MJ_FACT_UNCOUNTED | MJ_FACT_INT | MJ_FACT_FLOAT)) != 0) {
         return 0;
     }
-    const _PyJitIR *ir = inl_block(be)->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
     if (v < ir->nins && ir->ins[v].op == _PyJIT_OP_core_Const &&
         (ir->ins[v].imm == 0 ||
          mj_const_origin(&ir->ins[v]) == MJ_CONST_IMMORTAL))
@@ -385,7 +384,7 @@ inl_close_needs_refdec(MJBlockEmit *be, _PyJitRef v)
     {
         return 0;
     }
-    const _PyJitIR *ir = inl_block(be)->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
     if (v < ir->nins && ir->ins[v].op == _PyJIT_OP_core_Const &&
         (ir->ins[v].imm == 0 ||
          mj_const_origin(&ir->ins[v]) == MJ_CONST_IMMORTAL))
@@ -829,7 +828,7 @@ inl_new_post_close_mat_block(MJInlineCtx *ic, uint32_t origin_cw,
     md->nslots = ic->plan->nslots;
     md->flags = (uint8_t)(MJ_MAT_F_CHAIN | MJ_MAT_F_DRAIN);
 
-    int32_t bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
     if (bid < 0) {
         return -1;
     }
@@ -850,8 +849,7 @@ inl_new_post_close_mat_block(MJInlineCtx *ic, uint32_t origin_cw,
             return -1;
         }
     }
-    m->blocks[bid].term = MJ_TERM_MATERIALIZE;
-    m->blocks[bid].u.materialize.desc = md;
+    _PyMethodCfg_SetMaterialize(m, jit_block_id(bid), md);
     return bid;
 }
 
@@ -875,7 +873,7 @@ inl_emit_prepub_drain_guard(MJInlineCtx *ic, MJBlockEmit *be,
     }
     _PyMethodJit_BeStoreTpl(be, (uint16_t)pub_tpl, val);
     MJTransition tr;
-    if (mj_transition_begin(ic->m, be->bid, origin_cw, resume_cw,
+    if (mj_transition_begin(ic->m, jit_block_id(be->bid), origin_cw, resume_cw,
                             MJ_EDGE_MATERIALIZE, &tr) < 0)
     {
         return -1;
@@ -920,14 +918,15 @@ _PyMethodInline_CloseChainWithDrains(MJInlineCtx *ic, MJBlockEmit *be,
                 _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
         }
         int may_fin = inl_close_may_finalize(be, v);
-        MJBlock *cur_b = inl_block(be);
-        uint32_t k0 = cur_b->ir->nins;
+        const _PyJitIR *cur_ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
+        uint32_t k0 = cur_ir->nins;
         _PyMethodJit_BeCloseEx(be, v, 1);
         if (may_fin) {
+            cur_ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
             int any_dealloc = 0;
-            for (uint32_t k = k0; k < cur_b->ir->nins; k++) {
-                if (cur_b->ir->ins[k].op == _PyJIT_OP_own_Close &&
-                    _PyJitClose_MayInvokeDealloc(&cur_b->ir->ins[k]))
+            for (uint32_t k = k0; k < cur_ir->nins; k++) {
+                if (cur_ir->ins[k].op == _PyJIT_OP_own_Close &&
+                    _PyJitClose_MayInvokeDealloc(&cur_ir->ins[k]))
                 {
                     any_dealloc = 1;
                     break;
@@ -989,7 +988,7 @@ _PyMethodInline_CloseChainWithDrains(MJInlineCtx *ic, MJBlockEmit *be,
             }
         }
         MJTransition tr;
-        if (mj_transition_begin(ic->m, be->bid, origin_cw, resume_cw,
+        if (mj_transition_begin(ic->m, jit_block_id(be->bid), origin_cw, resume_cw,
                                 MJ_EDGE_MATERIALIZE, &tr) < 0)
         {
             return -1;
@@ -1023,7 +1022,7 @@ _PyMethodInline_EmitDrainGuard(MJInlineCtx *ic, MJBlockEmit *be,
         return -1;
     }
     MJTransition tr;
-    if (mj_transition_begin(ic->m, be->bid, origin_cw, resume_cw,
+    if (mj_transition_begin(ic->m, jit_block_id(be->bid), origin_cw, resume_cw,
                             MJ_EDGE_MATERIALIZE, &tr) < 0)
     {
         return -1;
@@ -1063,7 +1062,7 @@ inl_finish_word_edge(MJInlineCtx *ic, MJBlockEmit *be, uint32_t close_cw,
             return -2;
         }
         MJTransition tr;
-        if (mj_transition_begin(ic->m, be->bid, close_cw, resume_cw,
+        if (mj_transition_begin(ic->m, jit_block_id(be->bid), close_cw, resume_cw,
                                 MJ_EDGE_MATERIALIZE, &tr) < 0)
         {
             return -2;
@@ -1082,8 +1081,8 @@ inl_finish_word_edge(MJInlineCtx *ic, MJBlockEmit *be, uint32_t close_cw,
         return -2;
     }
     if (need_jump) {
-        inl_block(be)->term = MJ_TERM_JUMP;
-        inl_block(be)->succ[0] = ic->word_bid[resume_cw];
+        _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid),
+                             jit_block_id(ic->word_bid[resume_cw]));
         return -1;
     }
     return (int32_t)resume_cw;
@@ -1196,7 +1195,7 @@ iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
                 res_slot = iwc->val_tpl[op->dst] >= 0
                     ? iwc->val_tpl[op->dst] : inl_alloc_tpl(ic);
             }
-            int32_t cont_bid = _PyMethodJit_NewBlock(ic->m, -1, 0);
+            int32_t cont_bid = _PyMethodCfg_AddBlock(ic->m, -1, 0).v;
             if (cont_bid < 0) {
                 return -1;
             }
@@ -1248,7 +1247,7 @@ iwc_emit_raise_block(InlWordCtx *iwc, int raise_bi)
     if (!has_cleanup) {
         return _PyMethodInline_NewMatBlock(ic, iwc->cw, iwc->cw, entry, MJ_MAT_F_RAISE);
     }
-    int32_t cbid = _PyMethodJit_NewBlock(ic->m, -1, 1);
+    int32_t cbid = _PyMethodCfg_AddBlock(ic->m, -1, 1).v;
     int32_t mbid = _PyMethodInline_NewMatBlock(ic, iwc->cw, iwc->cw, entry, MJ_MAT_F_RAISE);
     if (cbid < 0 || mbid < 0) {
         return -1;
@@ -1289,8 +1288,7 @@ iwc_emit_raise_block(InlWordCtx *iwc, int raise_bi)
     }
     memcpy(ic->vslot, saved_vslot, sizeof(saved_vslot));
     ic->callee_func = saved_fn;
-    ic->m->blocks[cbid].term = MJ_TERM_JUMP;
-    ic->m->blocks[cbid].succ[0] = mbid;
+    _PyMethodCfg_SetJump(ic->m, jit_block_id(cbid), jit_block_id(mbid));
     return ic->m->failed ? -1 : cbid;
 }
 
@@ -1312,7 +1310,8 @@ iwc_expand_cases(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
     if (nargs < 0) return -1;
 
     if (info->lowering == _PyJIT_LOWER_MACHINE) {
-        int g = _PyMethodJit_AddGuard(ic->m, inl_block(be), bail_bid);
+        int g = _PyMethodCfg_AddGuard(ic->m, jit_block_id(be->bid),
+                                      jit_block_id(bail_bid));
         if (g < 0) return -1;
         _PyJitIns ins = {
             .op = op->op, .rep = info->cases[0], .nargs = (uint8_t)nargs,
@@ -1331,7 +1330,7 @@ iwc_expand_cases(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
     /* Owned-mode LOWER_CALL CASES: emit MJ_TERM_CASES and continue case 0 in a
      * fresh hot MJBlock. */
     assert(ic->plan->use_owned && info->lowering == _PyJIT_LOWER_CALL);
-    int32_t cont_bid = _PyMethodJit_NewBlock(ic->m, -1, 0);
+    int32_t cont_bid = _PyMethodCfg_AddBlock(ic->m, -1, 0).v;
     if (cont_bid < 0) return -1;
     int16_t pslot0 = -1;
     iwc_spill_for_split(iwc, be, op->aux + 0, &pslot0);
@@ -1369,19 +1368,9 @@ iwc_expand_cases(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
         return -1;
     }
     if (handled == 0) {
-        MJBlock *b = inl_block(be);
-        b->term = MJ_TERM_CASES;
-        b->u.cases.call_op = op->op;
-        b->u.cases.call_nargs = (uint8_t)nargs;
-        b->u.cases.ncases = op->flags;
-        b->u.cases.drain_after = 0;
-        b->u.cases.call_out_slot = out_slot;
-        for (int ai = 0; ai < nargs; ai++) b->u.cases.call_args[ai] = args[ai];
-        for (int ci = 0; ci < op->flags; ci++) {
-            b->succ[ci] = case_succ[ci];
-            b->u.cases.payload_slot[ci] = pslot[ci];
-            b->u.cases.second_slot[ci] = -1;
-        }
+        _PyMethodCfg_SetCases(be->m, jit_block_id(be->bid), op->op,
+                              args, (uint8_t)nargs, out_slot,
+                              op->flags, 0, case_succ, pslot, NULL);
     }
 
     iwc_continue_block(iwc, be, cont_bid);
@@ -1520,7 +1509,7 @@ iwc_emit_owned_branch_arms(InlWordCtx *iwc, MJBlockEmit *be, _PyJitRef cond,
     int arm_bi[2] = {bi0, bi1};
     int32_t arm_w[2] = {w0, w1};
     for (int ai = 0; ai < 2; ai++) {
-        arm_bid[ai] = _PyMethodJit_NewBlock(ic->m, -1, 0);
+        arm_bid[ai] = _PyMethodCfg_AddBlock(ic->m, -1, 0).v;
         if (arm_bid[ai] < 0) {
             return -1;
         }
@@ -1603,10 +1592,8 @@ iwc_emit_owned_branch_arms(InlWordCtx *iwc, MJBlockEmit *be, _PyJitRef cond,
             return -1;
         }
     }
-    inl_block(be)->term = MJ_TERM_BRANCH;
-    inl_block(be)->u.branch.cond = cond;
-    inl_block(be)->succ[0] = arm_bid[0];
-    inl_block(be)->succ[1] = arm_bid[1];
+    _PyMethodCfg_SetBranch(be->m, jit_block_id(be->bid), cond,
+                           jit_block_id(arm_bid[0]), jit_block_id(arm_bid[1]));
     return ic->m->failed ? -1 : 0;
 }
 
@@ -1623,15 +1610,15 @@ iwc_expand_branch(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
     const _PyJitTplEdge *e0 = TPL_EDGE(t, op->aux + 0);
     const _PyJitTplEdge *e1 = TPL_EDGE(t, op->aux + 1);
 
-    if (cond < inl_block(be)->ir->nins &&
-        inl_block(be)->ir->ins[cond].op == _PyJIT_OP_core_Const) {
-        int taken = inl_block(be)->ir->ins[cond].imm != 0 ? 0 : 1;
+    const _PyJitIR *bir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
+    if (cond < bir->nins &&
+        bir->ins[cond].op == _PyJIT_OP_core_Const) {
+        int taken = bir->ins[cond].imm != 0 ? 0 : 1;
         const _PyJitTplEdge *te = TPL_EDGE(t, op->aux + taken);
         if (iwc_edge_is_cold(iwc, te)) {
             int32_t fb = iwc_resolve_cold_edge(iwc, te, bail_miss, bail_interp);
             if (fb < 0) return -1;
-            inl_block(be)->term = MJ_TERM_JUMP;
-            inl_block(be)->succ[0] = fb;
+            _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid), jit_block_id(fb));
             return 1;
         }
         iwc_bind_edge(iwc, be, op->aux + taken, _PyJIT_NO_REF);
@@ -1645,10 +1632,8 @@ iwc_expand_branch(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
         int32_t fb0 = iwc_resolve_cold_edge(iwc, e0, bail_miss, bail_interp);
         int32_t fb1 = iwc_resolve_cold_edge(iwc, e1, bail_miss, bail_interp);
         if (fb0 < 0 || fb1 < 0) return -1;
-        inl_block(be)->term = MJ_TERM_BRANCH;
-        inl_block(be)->u.branch.cond = cond;
-        inl_block(be)->succ[0] = fb0;
-        inl_block(be)->succ[1] = fb1;
+        _PyMethodCfg_SetBranch(be->m, jit_block_id(be->bid), cond,
+                               jit_block_id(fb0), jit_block_id(fb1));
         return 1;
     }
     if (!e0_cold && e1_cold) {
@@ -1670,8 +1655,9 @@ iwc_expand_branch(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
         return 0;
     }
 
-    if (cond < inl_block(be)->ir->nins &&
-        inl_block(be)->ir->ins[cond].op == _PyJIT_OP_val_BothInlineInt) {
+    bir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
+    if (cond < bir->nins &&
+        bir->ins[cond].op == _PyJIT_OP_val_BothInlineInt) {
         if (_PyMethodJit_BeEmitGuard(be, cond, bail_miss) < 0) {
             return -1;
         }
@@ -1685,10 +1671,9 @@ iwc_expand_branch(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
     int32_t w1 = _PyMethodInline_TplTrivialExitWord(
         t, iwc->opd, iwc->consts, iwc->cw, iwc->wlen, e1->block, 0, !owned);
     if (w0 >= 0 && w1 >= 0 && ic->word_bid[w0] >= 0 && ic->word_bid[w1] >= 0) {
-        inl_block(be)->term = MJ_TERM_BRANCH;
-        inl_block(be)->u.branch.cond = cond;
-        inl_block(be)->succ[0] = ic->word_bid[w0];
-        inl_block(be)->succ[1] = ic->word_bid[w1];
+        _PyMethodCfg_SetBranch(be->m, jit_block_id(be->bid), cond,
+                               jit_block_id(ic->word_bid[w0]),
+                               jit_block_id(ic->word_bid[w1]));
         return 1;
     }
     if (owned) {
@@ -1728,12 +1713,10 @@ iwc_expand_exit(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
             ? iwc->consts[a0->index] : (int64_t)iwc->opd[a0->index]);
         int32_t rb = _PyMethodInline_NewMatBlock(ic, iwc->cw, iwc->cw, entry, MJ_MAT_F_RAISE);
         if (rb < 0) return -2;
-        inl_block(be)->term = MJ_TERM_JUMP;
-        inl_block(be)->succ[0] = rb;
+        _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid), jit_block_id(rb));
         return -1;
     }
-    inl_block(be)->term = MJ_TERM_JUMP;
-    inl_block(be)->succ[0] = bail_interp;
+    _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid), jit_block_id(bail_interp));
     return -1;
 }
 
@@ -1798,8 +1781,7 @@ iwc_expand_block_op(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
             if (iwc_edge_is_cold(iwc, ge)) {
                 int32_t fb = iwc_resolve_cold_edge(iwc, ge, bail_miss, bail_interp);
                 if (fb < 0) return -1;
-                inl_block(be)->term = MJ_TERM_JUMP;
-                inl_block(be)->succ[0] = fb;
+                _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid), jit_block_id(fb));
                 *out_ret = -1;
                 return 1;
             }
@@ -1817,8 +1799,8 @@ iwc_expand_block_op(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
             return 0;
         }
         case _PyJIT_TPL_MISS:
-            inl_block(be)->term = MJ_TERM_JUMP;
-            inl_block(be)->succ[0] = bail_miss;
+            _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid),
+                                 jit_block_id(bail_miss));
             *out_ret = -1;
             return 1;
         case _PyJIT_TPL_EXIT:
@@ -1860,8 +1842,8 @@ inl_try_emit_len_fallback(MJInlineCtx *ic, const _PyFbCall *cfb,
     uint32_t dq_ver = _PyCollections_GetDequeAppendInfo(interp, &dq)
         ? dq.deque_type_version : 0;
     int owned = ic->plan->use_owned;
-    int32_t fb_bid = _PyMethodJit_NewBlock(m, -1, 1);
-    int32_t bound_bid = owned ? _PyMethodJit_NewBlock(m, -1, 1) : miss_bid;
+    int32_t fb_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
+    int32_t bound_bid = owned ? _PyMethodCfg_AddBlock(m, -1, 1).v : miss_bid;
     if (fb_bid < 0 || bound_bid < 0) {
         return -2;
     }
@@ -1870,22 +1852,16 @@ inl_try_emit_len_fallback(MJInlineCtx *ic, const _PyFbCall *cfb,
         MJBlockEmit bbe;
         inl_be_init(ic, &bbe, bound_bid, MJ_FRAME_LIVE, NULL);
         _PyJitRef ba0 = _PyMethodInline_LoadVSlotFresh(ic, &bbe, a0_slot);
-        MJBlock *b_blk = inl_block(&bbe);
-        b_blk->term = MJ_TERM_CASES;
-        b_blk->u.cases.call_op = _PyJIT_OP_call_Bound1;
-        b_blk->u.cases.call_nargs = 2;
-        b_blk->u.cases.ncases = 2;
-        b_blk->u.cases.drain_after = 0;
-        b_blk->u.cases.call_out_slot = _PyJIT_NO_REF;
-        b_blk->u.cases.call_args[0] = _PyMethodJit_BeConst(
-            &bbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)cfb->bound.binding);
-        b_blk->u.cases.call_args[1] = ba0;
-        b_blk->succ[0] = ok_bid;
-        b_blk->succ[1] = miss_bid;
-        b_blk->u.cases.payload_slot[0] = ok_pslot;
-        b_blk->u.cases.payload_slot[1] = -1;
-        b_blk->u.cases.second_slot[0] = -1;
-        b_blk->u.cases.second_slot[1] = -1;
+        _PyJitRef cargs[2] = {
+            _PyMethodJit_BeConst(
+                &bbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)cfb->bound.binding),
+            ba0,
+        };
+        int32_t csuccs[2] = { ok_bid, miss_bid };
+        int16_t cpslots[2] = { ok_pslot, -1 };
+        _PyMethodCfg_SetCases(m, jit_block_id(bbe.bid), _PyJIT_OP_call_Bound1,
+                              cargs, 2, _PyJIT_NO_REF, 2, 0,
+                              csuccs, cpslots, NULL);
     }
 
     MJBlockEmit fbe;
@@ -1924,8 +1900,7 @@ inl_try_emit_len_fallback(MJInlineCtx *ic, const _PyFbCall *cfb,
     _PyJitRef res = _PyMethodJit_BeEmitUnary(
         &fbe, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD, sz);
     _PyMethodJit_BeStoreTpl(&fbe, (uint16_t)ok_pslot, res);
-    inl_block(&fbe)->term = MJ_TERM_JUMP;
-    inl_block(&fbe)->succ[0] = ok_bid;
+    _PyMethodCfg_SetJump(m, jit_block_id(fbe.bid), jit_block_id(ok_bid));
     return fb_bid;
 }
 
@@ -2078,13 +2053,15 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
     const _PyFbCall *cfb = (const _PyFbCall *)fh;
 
     /* Ensure ample guard headroom before emitting builtin guards/intrinsics. */
-    if (inl_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 32) {
-        int32_t fresh_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    if (_PyMethodCfg_NumGuards(be->m, jit_block_id(be->bid)) >=
+        MJ_MAX_BLOCK_GUARDS - 32)
+    {
+        int32_t fresh_bid = _PyMethodCfg_AddBlock(m, -1, 0).v;
         if (fresh_bid < 0) {
             return -2;
         }
-        inl_block(be)->term = MJ_TERM_JUMP;
-        inl_block(be)->succ[0] = fresh_bid;
+        _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid),
+                             jit_block_id(fresh_bid));
         MJEbbState *ebb = be->ebb;
         inl_be_init(ic, be, fresh_bid, MJ_FRAME_LIVE, ebb);
         inl_invalidate_ssa_cache(ic);
@@ -2093,7 +2070,7 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
     int owned = plan->use_owned;
     int32_t mat_miss = owned ? _PyMethodInline_GetMatResume(ic, cw, 1) : ic->fallback_bid;
     int32_t mat_interp = owned ? _PyMethodInline_GetMatResume(ic, cw, 0) : ic->fallback_bid;
-    int32_t ok_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    int32_t ok_bid = _PyMethodCfg_AddBlock(m, -1, 0).v;
     if (mat_miss < 0 || mat_interp < 0 || ok_bid < 0) {
         return -2;
     }
@@ -2256,8 +2233,8 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
         return -2;
     }
     if (handled == 0) {
-        inl_block(be)->term = MJ_TERM_JUMP;
-        inl_block(be)->succ[0] = mat_interp;
+        _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid),
+                             jit_block_id(mat_interp));
         return -1;
     }
 
@@ -2346,9 +2323,9 @@ inl_expand_testbranch_set_contains(MJInlineCtx *ic, MJBlockEmit *be,
     uint32_t fall_w = cw + plan->wlen[cw];
     int32_t bail_miss = _PyMethodInline_GetMatResume(ic, cw, 1);
     int32_t bail_interp = _PyMethodInline_GetMatResume(ic, cw, 0);
-    int32_t yes_bid = _PyMethodJit_NewBlock(m, -1, 0);
-    int32_t no_bid = _PyMethodJit_NewBlock(m, -1, 0);
-    int32_t miss0_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    int32_t yes_bid = _PyMethodCfg_AddBlock(m, -1, 0).v;
+    int32_t no_bid = _PyMethodCfg_AddBlock(m, -1, 0).v;
+    int32_t miss0_bid = _PyMethodCfg_AddBlock(m, -1, 0).v;
     if (bail_miss < 0 || bail_interp < 0 ||
         yes_bid < 0 || no_bid < 0 || miss0_bid < 0 ||
         *ic->next_tpl_slot >= MJ_EBB_MAX_TPL) {
@@ -2410,7 +2387,7 @@ inl_expand_testbranch_set_contains(MJInlineCtx *ic, MJBlockEmit *be,
     _PyJitRef p_xv = xv;
 #if defined(_Py_COMPACT_ASCII_OBJECT) && !defined(WORDS_BIGENDIAN)
     if (mj_has_compact_ascii_layout()) {
-        int32_t probe0_bid = _PyMethodJit_NewBlock(m, -1, 1);
+        int32_t probe0_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
         if (probe0_bid < 0) {
             return -2;
         }
@@ -2457,10 +2434,8 @@ inl_expand_testbranch_set_contains(MJInlineCtx *ic, MJBlockEmit *be,
     _PyMethodJit_BeStoreTpl(pbe, ekey_slot, ekey);
     _PyJitRef hit = _PyMethodJit_BeEmitBinop(
         pbe, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, ekey, p_xv);
-    inl_block(pbe)->term = MJ_TERM_BRANCH;
-    inl_block(pbe)->u.branch.cond = hit;
-    inl_block(pbe)->succ[0] = yes_bid;
-    inl_block(pbe)->succ[1] = miss0_bid;
+    _PyMethodCfg_SetBranch(pbe->m, jit_block_id(pbe->bid), hit,
+                           jit_block_id(yes_bid), jit_block_id(miss0_bid));
 
     MJBlockEmit mbe;
     inl_be_init(ic, &mbe, miss0_bid, MJ_FRAME_LIVE, NULL);
@@ -2468,10 +2443,8 @@ inl_expand_testbranch_set_contains(MJInlineCtx *ic, MJBlockEmit *be,
     _PyJitRef is_empty = _PyMethodJit_BeEmitBinop(
         &mbe, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
         mk, _PyMethodJit_BeConst(&mbe, _PyJIT_REP_WORD, 0));
-    inl_block(&mbe)->term = MJ_TERM_BRANCH;
-    inl_block(&mbe)->u.branch.cond = is_empty;
-    inl_block(&mbe)->succ[0] = no_bid;
-    inl_block(&mbe)->succ[1] = bail_interp;
+    _PyMethodCfg_SetBranch(m, jit_block_id(mbe.bid), is_empty,
+                           jit_block_id(no_bid), jit_block_id(bail_interp));
     return m->failed ? -2 : -1;
 }
 
@@ -2528,8 +2501,8 @@ inl_expand_truth_slot_deque(MJInlineCtx *ic, MJBlockEmit *be,
         int32_t tgt_bid = ic->word_bid[tgt_w];
         int32_t next_bid = ic->word_bid[next_w];
         if (owned && !val_local) {
-            int32_t t_arm = _PyMethodJit_NewBlock(m, -1, 0);
-            int32_t f_arm = _PyMethodJit_NewBlock(m, -1, 0);
+            int32_t t_arm = _PyMethodCfg_AddBlock(m, -1, 0).v;
+            int32_t f_arm = _PyMethodCfg_AddBlock(m, -1, 0).v;
             if (t_arm < 0 || f_arm < 0) {
                 return -2;
             }
@@ -2557,10 +2530,8 @@ inl_expand_truth_slot_deque(MJInlineCtx *ic, MJBlockEmit *be,
             tgt_bid = t_arm;
             next_bid = f_arm;
         }
-        inl_block(be)->term = MJ_TERM_BRANCH;
-        inl_block(be)->u.branch.cond = take;
-        inl_block(be)->succ[0] = tgt_bid;
-        inl_block(be)->succ[1] = next_bid;
+        _PyMethodCfg_SetBranch(be->m, jit_block_id(be->bid), take,
+                               jit_block_id(tgt_bid), jit_block_id(next_bid));
         return m->failed ? -2 : -1;
     }
 
@@ -2626,8 +2597,8 @@ inl_expand_truth_plain(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw, int eff_h)
         plan->exec->words, fb_idx);
 
     int32_t bail_miss = _PyMethodInline_GetMatResume(ic, cw, 1);
-    int32_t none_bid = _PyMethodJit_NewBlock(m, -1, 0);
-    int32_t obj_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    int32_t none_bid = _PyMethodCfg_AddBlock(m, -1, 0).v;
+    int32_t obj_bid = _PyMethodCfg_AddBlock(m, -1, 0).v;
     if (bail_miss < 0 || none_bid < 0 || obj_bid < 0) {
         return -2;
     }
@@ -2645,10 +2616,8 @@ inl_expand_truth_plain(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw, int eff_h)
     _PyJitRef v = _PyMethodInline_ReadVSlot(ic, be, val_slot);
     _PyJitRef is_none = _PyMethodJit_BeEmitUnary(
         be, _PyJIT_OP_val_ExactNone, _PyJIT_REP_BOOL, v);
-    inl_block(be)->term = MJ_TERM_BRANCH;
-    inl_block(be)->u.branch.cond = is_none;
-    inl_block(be)->succ[0] = none_bid;
-    inl_block(be)->succ[1] = obj_bid;
+    _PyMethodCfg_SetBranch(be->m, jit_block_id(be->bid), is_none,
+                           jit_block_id(none_bid), jit_block_id(obj_bid));
 
     /* Arm 0: value is None */
     MJBlockEmit nbe;
@@ -2868,16 +2837,16 @@ _PyMethodInline_ExpandWord(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
         }
         uint32_t nw = cw + plan->wlen[cw];
         if (plan->leader[nw]) {
-            inl_block(be)->term = MJ_TERM_JUMP;
-            inl_block(be)->succ[0] = ic->word_bid[nw];
+            _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid),
+                                 jit_block_id(ic->word_bid[nw]));
             return -1;
         }
         return (int32_t)nw;
     }
     if (eff_h == ROP_HANDLER_Jump_Direct) {
         int tgt = _PyIR_StaticTarget(plan->exec->words, cw);
-        inl_block(be)->term = MJ_TERM_JUMP;
-        inl_block(be)->succ[0] = ic->word_bid[tgt];
+        _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid),
+                             jit_block_id(ic->word_bid[tgt]));
         return -1;
     }
     if (eff_h == ROP_HANDLER_Jump_Warm || eff_h == ROP_HANDLER_Jump_Poll) {
@@ -2903,8 +2872,8 @@ _PyMethodInline_ExpandWord(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
         if (_PyMethodJit_BeEmitGuard(be, ok, poll_mat) < 0) {
             return -2;
         }
-        inl_block(be)->term = MJ_TERM_JUMP;
-        inl_block(be)->succ[0] = ic->word_bid[tgt];
+        _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid),
+                             jit_block_id(ic->word_bid[tgt]));
         return -1;
     }
     if (eff_h == ROP_HANDLER_Truth_Slot ||

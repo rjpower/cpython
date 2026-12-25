@@ -166,8 +166,8 @@ extern int _PyMethodOpt_InsMayMutateHeap(const _PyJitIns *ins);
 extern int _PyMethodOpt_CallMayMutateHeap(uint16_t op);
 extern uint8_t _PyMethodOpt_InsHeapEffects(const _PyJitIns *ins);
 extern uint8_t _PyMethodOpt_CallHeapEffects(uint16_t op);
-extern void _PyMethodOpt_CompactBlockGuards(MJBlock *b);
-extern void _PyMethodOpt_DceBlock(_PyJitZone *zone, MJBlock *b);
+extern void _PyMethodOpt_CompactBlockGuards(MJMethod *m, JitBlockId bid);
+extern void _PyMethodOpt_DceBlock(MJMethod *m, JitBlockId bid);
 /* Compute Cooper-Harvey-Kennedy immediate dominators; returns converged=true
  * on convergence, converged=false if the iteration budget was exhausted
  * (callers must check `.converged` and fail closed). */
@@ -191,8 +191,8 @@ extern int _PyMethodOpt_OpWritesNonFrameMem(const _PyJitIns *ins);
 extern int _PyMethodOpt_InsResultIsUncounted(const _PyJitIns *ins);
 /* True if predecessor block `p` reaches `bi` exclusively via MJ_TERM_BRANCH
  * succ[arm] (not via the opposite arm, any guard target, or any aux edge). */
-extern int _PyMethodOpt_PredIsPureBranchArm(const MJBlock *p, uint32_t bi,
-                                            int arm);
+extern int _PyMethodOpt_PredIsPureBranchArm(const MJMethod *m, JitBlockId p,
+                                            uint32_t bi, int arm);
 /* Single canonical known-zero temp-slot forward must-analysis (known_zero.c).
  * Consumed by both _PyMethodPass_SinkTempCopies (sink_copies.c) and
  * _PyMethodSnap_BuildPlan (snap.c); uses MJBlockEdge.depart_ins directly
@@ -208,7 +208,8 @@ extern uint64_t (*_PyMethodOpt_ComputeKnownZero(
 /* Prove that Frame.slots[slot] is overwritten/cleared inside block `b` from
  * `start_k` onward with zero intervening deopt guards (except an optional
  * proven-redundant `allow_guard_k`), raising ops, or frame-slot observers. */
-extern int _PyMethodOpt_SlotConsumedBeforeGuard(const MJBlock *b, int slot,
+extern int _PyMethodOpt_SlotConsumedBeforeGuard(const MJMethod *m,
+                                                JitBlockId bid, int slot,
                                                 uint32_t start_k,
                                                 int32_t allow_guard_k,
                                                 int32_t *out_load_k,
@@ -224,7 +225,7 @@ extern int _PyMethodOpt_DomExtractCmpConst(const _PyJitIR *ir,
                                            const _PyJitIns *ci,
                                            _PyJitRef *out_lhs,
                                            int64_t *out_imm);
-extern int _PyMethodOpt_DomTransferBlock(MJMethod *m, MJBlock *b,
+extern int _PyMethodOpt_DomTransferBlock(MJMethod *m, JitBlockId bid,
                                          const MJDomFacts *in_f,
                                          MJDomFacts *out_f, int rewrite,
                                          int *out_used_in);

@@ -231,12 +231,6 @@ inl_is_return_handler(const MJInlinePlan *plan, int h)
     return h == ROP_HANDLER_Return_Empty;
 }
 
-static inline MJBlock *
-inl_block(MJBlockEmit *be)
-{
-    return &be->m->blocks[be->bid];
-}
-
 static inline int16_t
 inl_alloc_tpl(MJInlineCtx *ic)
 {

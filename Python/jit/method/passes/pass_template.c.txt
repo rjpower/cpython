@@ -21,19 +21,19 @@
 /* ---- Analysis queries and legality proof ---- */
 
 static int
-mj_example_block_eligible(const MJMethod *m, const MJBlock *b)
+mj_example_block_eligible(const MJMethod *m, JitBlockId bid)
 {
     /* Query terminators through _PyMethodTermSpec[] / mj_term_effects() —
-     * never write hand-switched `switch (b->term)` blocks in passes. */
+     * never write hand-switched `switch (term)` blocks in passes. */
     MJTermEffects te;
-    mj_term_effects(b, &te);
+    mj_term_effects(m, bid, &te);
     if (te.leaves_frame) {
         return 0;
     }
     /* Walk target-only CFG edges via MJEdgeIter (succ + guard + aux) without
-     * scanning b->ir->ins[]. Use _PyMethodOpt_BlockForEachEdge() only when
-     * exact mid-block guard departure indices (edge->depart_ins) are needed. */
-    MJEdgeIter eit = mj_edge_iter_init(b);
+     * scanning block IR. Use _PyMethodCfg_ForEachEdge() only when exact
+     * mid-block guard departure indices (edge->depart_ins) are needed. */
+    MJEdgeIter eit = mj_edge_iter_init(m, bid);
     int32_t dst;
     int is_guard;
     while (mj_edge_next(&eit, &dst, &is_guard)) {
@@ -70,26 +70,26 @@ _PyMethodPass_NAME(MJMethod *m, MJPassCtx *ctx)
     MJRpoIter rit = mj_rpo_iter_init(dt);
     uint32_t bi;
     while (mj_rpo_next(&rit, &bi)) {
-        MJBlock *b = &m->blocks[bi];
-        if (!mj_example_block_eligible(m, b)) {
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        if (!mj_example_block_eligible(m, bid)) {
             continue;
         }
 
         /* Walk terminator successors via MJSuccIter (never hardcode
          * MJ_MAX_CASES). MJSuccIter snapshots active succ[0..nsucc-1], so
-         * mj_cfg_set_succ() and mj_cfg_add_block*() are safe inside the loop. */
-        MJSuccIter sit = mj_succ_iter_init(b);
+         * _PyMethodCfg_SetSucc() and _PyMethodCfg_AddBlock*() are safe inside
+         * the loop. */
+        MJSuccIter sit = mj_succ_iter_init(m, bid);
         int32_t succ_bid;
         while (mj_succ_next(&sit, &succ_bid)) {
             (void)succ_bid;
         }
 
         /* Inspect instructions via _PyJit_Ops[ins->op], mj_const_origin() for
-         * trace.Const provenance, and preserve ins->keeper on every rewrite.
-         * Mutate CFG exclusively through _PyMethodCfg_* / mj_cfg_* helpers
-         * (never assign directly to succ[], guard_targets[], term, or
-         * entry_block) and clean up erased IR with _PyMethodOpt_DceBlock(). */
-        _PyJitIR *ir = b->ir;
+         * core.Const provenance, and preserve ins->keeper on every rewrite.
+         * Mutate CFG exclusively through _PyMethodCfg_* helpers and clean up
+         * erased IR with _PyMethodOpt_DceBlock(). */
+        _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, bid);
         for (uint32_t k = 0; k < ir->nins; k++) {
             const _PyJitIns *ins = &ir->ins[k];
             if (ins->op == _PyJIT_OP_core_Const &&
@@ -102,7 +102,7 @@ _PyMethodPass_NAME(MJMethod *m, MJPassCtx *ctx)
     }
 
     /* 4. Re-seal pending virtual-iterator / buffer-lease exits after CFG edits. */
-    if (changed_cfg && mj_cfg_seal_pending(m) < 0) {
+    if (changed_cfg && _PyMethodCfg_SealPending(m) < 0) {
         return -1;
     }
 

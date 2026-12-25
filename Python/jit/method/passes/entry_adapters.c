@@ -23,22 +23,23 @@ mj_dom_emit_hdr_ext_adapter(MJMethod *m, uint32_t h_bid, uint32_t entry_w,
     if (entry_w >= m->nwords) {
         return -1;
     }
-    int32_t interp_bid = mj_cfg_get_interpret_block(m, entry_w);
-    int32_t ext_bid = mj_cfg_add_block_from(m, -1, 1, (int32_t)h_bid);
-    if (interp_bid < 0 || ext_bid < 0) {
+    JitBlockId h_id = jit_block_id((int32_t)h_bid);
+    JitBlockId interp_bid = _PyMethodCfg_GetInterpretBlock(m, entry_w);
+    JitBlockId ext_bid = _PyMethodCfg_AddBlockFrom(m, -1, 1, h_id);
+    if (!jit_block_is_valid(interp_bid) || !jit_block_is_valid(ext_bid)) {
         return -1;
     }
-    uint32_t seal_vm = mj_cfg_block_viter_mask(m, (int32_t)h_bid) |
-                       mj_cfg_header_own_viter_mask(m, (int32_t)h_bid);
-    uint32_t seal_lm = mj_cfg_block_lease_mask(m, (int32_t)h_bid);
-    int32_t bail_bid = mj_cfg_seal_exit_for_masks(m, interp_bid,
-                                                  seal_vm, seal_lm);
-    if (bail_bid < 0) {
+    uint32_t seal_vm = _PyMethodCfg_BlockViterMask(m, h_id) |
+                       _PyMethodCfg_HeaderOwnViterMask(m, h_id);
+    uint32_t seal_lm = _PyMethodCfg_BlockLeaseMask(m, h_id);
+    JitBlockId bail_bid = _PyMethodCfg_SealExitForMasks(m, interp_bid,
+                                                        seal_vm, seal_lm);
+    if (!jit_block_is_valid(bail_bid)) {
         return -1;
     }
     MJBlockEmit be;
-    _PyMethodJit_BeInit(&be, m, ext_bid, entry_w, MJ_FRAME_LIVE, NULL);
-    if (_PyMethodOpt_DomEmitFactGuards(&be, f, bail_bid) < 0) {
+    _PyMethodJit_BeInit(&be, m, ext_bid.v, entry_w, MJ_FRAME_LIVE, NULL);
+    if (_PyMethodOpt_DomEmitFactGuards(&be, f, bail_bid.v) < 0) {
         return -1;
     }
     uint64_t guarded_unc = f->slot_is_int | f->slot_is_float |
@@ -55,20 +56,20 @@ mj_dom_emit_hdr_ext_adapter(MJMethod *m, uint32_t h_bid, uint32_t entry_w,
     while (extra_unc != 0) {
         int sl = __builtin_ctzll(extra_unc);
         extra_unc &= extra_unc - 1ULL;
-        if (m->blocks[ext_bid].ir->nins + 16u >= _PyJIT_MAX_INS ||
-            m->blocks[ext_bid].nguards + 2u >= MJ_MAX_BLOCK_GUARDS)
+        if (_PyMethodCfg_BlockIR(m, ext_bid)->nins + 16u >= _PyJIT_MAX_INS ||
+            _PyMethodCfg_NumGuards(m, ext_bid) + 2u >= MJ_MAX_BLOCK_GUARDS)
         {
             return -1;
         }
-        if (_PyMethodJit_BeEmitSlotNoObjectCloseGuard(&be, sl, bail_bid) < 0) {
+        if (_PyMethodJit_BeEmitSlotNoObjectCloseGuard(&be, sl, bail_bid.v) < 0) {
             return -1;
         }
     }
     if (m->epoch_tpl_slot_plus1 != 0) {
         mj_dom_emit_save_epoch_be(&be, (uint16_t)(m->epoch_tpl_slot_plus1 - 1u));
     }
-    mj_cfg_set_jump(m, ext_bid, (int32_t)h_bid);
-    return m->failed ? -1 : ext_bid;
+    _PyMethodCfg_SetJump(m, ext_bid, h_id);
+    return m->failed ? -1 : ext_bid.v;
 }
 
 
@@ -82,15 +83,18 @@ mj_dom_collect_fc_edges(const MJMethod *m, const MJDomTree *dt,
     int any_cand = 0;
     for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
         uint32_t bi = dt->rpo_order[ri];
-        const MJBlock *b = &m->blocks[bi];
-        if (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call &&
-            !b->u.dispatch.tail_tuple2 && !b->is_cold) {
-            count++;
-            any_cand = 1;
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        int is_cold = _PyMethodCfg_IsCold(m, bid);
+        if (!is_cold && _PyMethodCfg_TermKind(m, bid) == MJ_TERM_EXIT_DISPATCH) {
+            const MJTermDispatch *disp = _PyMethodCfg_TermDispatch(m, bid);
+            if (disp->fast_call && !disp->tail_tuple2) {
+                count++;
+                any_cand = 1;
+            }
         }
-        if (dt->is_must_ext[bi] && !b->is_cold &&
-            mj_cfg_entry_kind(m, (int32_t)bi) == MJ_ENTRY_EXTERNAL &&
-            mj_cfg_entry_word_of_block(m, bi) > 0 &&
+        if (dt->is_must_ext[bi] && !is_cold &&
+            _PyMethodCfg_EntryKind(m, bid) == MJ_ENTRY_EXTERNAL &&
+            _PyMethodCfg_EntryWordOfBlock(m, bid) > 0 &&
             !dt->is_jw_hdr[bi] && !dt->is_cold_rejoin[bi]) {
             any_cand = 1;
         }
@@ -119,9 +123,10 @@ mj_dom_collect_fc_edges(const MJMethod *m, const MJDomTree *dt,
         if (!dt->reach[bi]) {
             continue;
         }
-        const MJBlock *b = &m->blocks[bi];
-        for (uint16_t g = 0; g < b->nguards; g++) {
-            int32_t gt = b->guard_targets[g];
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        uint16_t ng = _PyMethodCfg_NumGuards(m, bid);
+        for (uint16_t g = 0; g < ng; g++) {
+            int32_t gt = _PyMethodCfg_GuardTarget(m, bid, g).v;
             if (gt >= 0 && (uint32_t)gt < nb) {
                 disallowed[gt] = 1;
             }
@@ -144,38 +149,46 @@ mj_dom_collect_fc_edges(const MJMethod *m, const MJDomTree *dt,
     }
     for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
         uint32_t bi = dt->rpo_order[ri];
-        const MJBlock *b = &m->blocks[bi];
-        if (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call &&
-            !b->u.dispatch.tail_tuple2 && !b->is_cold) {
-            uint32_t rw = b->u.dispatch.ret_w;
-            if (rw == 0 || rw >= m->nwords || !m->winfo[rw].is_head ||
-                !m->winfo[rw].lowered) {
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        int is_cold = _PyMethodCfg_IsCold(m, bid);
+        if (!is_cold && _PyMethodCfg_TermKind(m, bid) == MJ_TERM_EXIT_DISPATCH) {
+            const MJTermDispatch *disp = _PyMethodCfg_TermDispatch(m, bid);
+            if (disp->fast_call && !disp->tail_tuple2) {
+                uint32_t rw = disp->ret_w;
+                if (rw == 0 || rw >= m->nwords || !m->winfo[rw].is_head ||
+                    !m->winfo[rw].lowered) {
+                    continue;
+                }
+                int32_t rb = m->winfo[rw].entry_block;
+                if (rb < 0 || (uint32_t)rb >= nb) {
+                    continue;
+                }
+                JitBlockId rbid = jit_block_id(rb);
+                if (_PyMethodCfg_IsCold(m, rbid) ||
+                    _PyMethodCfg_EntryKind(m, rbid) != MJ_ENTRY_EXTERNAL ||
+                    _PyMethodCfg_EntryWordOfBlock(m, rbid) != (int32_t)rw ||
+                    !dt->is_must_ext[rb] || dt->is_jw_hdr[rb] ||
+                    dt->is_cold_rejoin[rb] || disallowed[rb]) {
+                    continue;
+                }
+                fc->edges[fc->nedges++] = (MJFcEdge){ .call_bi = bi, .ret_bi = (uint32_t)rb };
+                fc->is_fc_ret[rb] = 1;
+                fc->has_fc_ret = 1;
                 continue;
             }
-            int32_t rb = m->winfo[rw].entry_block;
-            if (rb < 0 || (uint32_t)rb >= nb || m->blocks[rb].is_cold ||
-                mj_cfg_entry_kind(m, rb) != MJ_ENTRY_EXTERNAL ||
-                mj_cfg_entry_word_of_block(m, (uint32_t)rb) != (int32_t)rw ||
-                !dt->is_must_ext[rb] || dt->is_jw_hdr[rb] ||
-                dt->is_cold_rejoin[rb] || disallowed[rb]) {
-                continue;
-            }
-            fc->edges[fc->nedges++] = (MJFcEdge){ .call_bi = bi, .ret_bi = (uint32_t)rb };
-            fc->is_fc_ret[rb] = 1;
-            fc->has_fc_ret = 1;
-            continue;
         }
         /* Also catch call-return blocks whose hot predecessor was inlined
          * (so the hot path jumps directly to bi, while cold slow-path calls
          * return via winfo[entry_w].entry_block = ext_bi). */
-        if (dt->is_must_ext[bi] && !b->is_cold &&
-            mj_cfg_entry_kind(m, (int32_t)bi) == MJ_ENTRY_EXTERNAL &&
-            mj_cfg_entry_word_of_block(m, bi) > 0 &&
+        if (dt->is_must_ext[bi] && !is_cold &&
+            _PyMethodCfg_EntryKind(m, bid) == MJ_ENTRY_EXTERNAL &&
+            _PyMethodCfg_EntryWordOfBlock(m, bid) > 0 &&
             !dt->is_jw_hdr[bi] && !dt->is_cold_rejoin[bi] && !disallowed[bi])
         {
             for (uint32_t pi = dt->pred_off[bi]; pi < dt->pred_off[bi + 1]; pi++) {
                 uint32_t p = dt->pred_edges[pi];
-                if (p != dt->root && p < nb && !m->blocks[p].is_cold) {
+                if (p != dt->root && p < nb &&
+                    !_PyMethodCfg_IsCold(m, jit_block_id((int32_t)p))) {
                     fc->is_fc_ret[bi] = 1;
                     fc->has_fc_ret = 1;
                     break;
@@ -196,17 +209,19 @@ mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
     /* Resolve owning word via MJEntryKind / winfo[].entry_block rather than
      * py_word != -1 so synthetic blocks installed as external entries (e.g.
      * LICM preheaders with py_word == -1) are sealed or wrapped identically. */
-    int32_t entry_w = mj_cfg_entry_word_of_block(m, u);
-    if (ph >= 0 && m->blocks[u].py_word >= 0) {
-        entry_w = m->blocks[u].py_word;
+    JitBlockId u_id = jit_block_id((int32_t)u);
+    int32_t entry_w = _PyMethodCfg_EntryWordOfBlock(m, u_id);
+    int32_t u_pw = _PyMethodCfg_PyWord(m, u_id);
+    if (ph >= 0 && u_pw >= 0) {
+        entry_w = u_pw;
     }
-    else if (entry_w < 0 && m->blocks[u].py_word >= 0) {
-        entry_w = m->blocks[u].py_word;
+    else if (entry_w < 0 && u_pw >= 0) {
+        entry_w = u_pw;
     }
     if (entry_w < 0) {
         return 0;
     }
-    int changed = mj_cfg_mark_no_ext_entry(m, (int32_t)u);
+    int changed = _PyMethodCfg_MarkNoExtEntry(m, u_id);
     int32_t cur_eb = m->winfo[entry_w].entry_block;
     if (!(dt->is_jw_hdr[u] || is_fc_r)) {
         return changed;
@@ -215,7 +230,9 @@ mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
         /* Never install an external adapter jumping directly to `u` when LICM
          * hoisted invariants into `ph`; only wrap `ph` itself if it is still
          * an active external entry. */
-        if (cur_eb != ph || mj_cfg_entry_kind(m, ph) == MJ_ENTRY_INTERNAL) {
+        if (cur_eb != ph ||
+            _PyMethodCfg_EntryKind(m, jit_block_id(ph)) == MJ_ENTRY_INTERNAL)
+        {
             return changed;
         }
     }
@@ -226,22 +243,24 @@ mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
      * `in_f[ph]` (not `in_f[u]`, which the loop backedge may have weakened)
      * and seal `ph` so external entries cannot bypass the adapter. */
     uint32_t target_bid = (ph >= 0) ? (uint32_t)ph : u;
+    JitBlockId target_id = jit_block_id((int32_t)target_bid);
     if (target_bid != u) {
         if (target_bid >= nb || dt->is_must_ext[target_bid]) {
             return changed;
         }
-        changed |= mj_cfg_mark_no_ext_entry(m, (int32_t)target_bid);
+        changed |= _PyMethodCfg_MarkNoExtEntry(m, target_id);
     }
     int32_t ext_bid = mj_dom_emit_hdr_ext_adapter(
         m, target_bid, (uint32_t)entry_w, &in_f[target_bid]);
     if (ext_bid < 0) {
         return changed;
     }
-    (void)mj_cfg_redirect_entries(m, (int32_t)target_bid, ext_bid);
+    JitBlockId ext_id = jit_block_id(ext_bid);
+    (void)_PyMethodCfg_RedirectEntries(m, target_id, ext_id);
     if (target_bid != u) {
-        (void)mj_cfg_redirect_entries(m, (int32_t)u, ext_bid);
+        (void)_PyMethodCfg_RedirectEntries(m, u_id, ext_id);
     }
-    mj_cfg_set_entry(m, (uint32_t)entry_w, ext_bid);
+    _PyMethodCfg_SetEntry(m, (uint32_t)entry_w, ext_id);
     _PyMethodOpt_RedirectColdEdgesTo(m, nb, (int32_t)u, ext_bid);
     if (target_bid != u) {
         _PyMethodOpt_RedirectColdEdgesTo(m, nb, (int32_t)target_bid, ext_bid);
@@ -252,7 +271,8 @@ mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
         }
         for (uint32_t fi = 0; fi < fc->nedges; fi++) {
             if (fc->edges[fi].ret_bi == u) {
-                mj_cfg_set_dispatch_ret1(m, fc->edges[fi].call_bi, (int32_t)u);
+                _PyMethodCfg_SetDispatchRet1(
+                    m, jit_block_id((int32_t)fc->edges[fi].call_bi), u_id);
             }
         }
     }
@@ -314,7 +334,7 @@ mj_dom_mark_no_ext_entries(MJMethod *m, const MJDomTree *dt,
         for (uint32_t pi = dt->pred_off[u]; pi < dt->pred_off[u + 1]; pi++) {
             uint32_t p = dt->pred_edges[pi];
             int p_fc = (fc != NULL && fc->is_fc_ret != NULL && p < nb && fc->is_fc_ret[p]);
-            int p_ok = (p < nb && !m->blocks[p].is_cold) &&
+            int p_ok = (p < nb && !_PyMethodCfg_IsCold(m, jit_block_id((int32_t)p))) &&
                 (!dt->is_cold_rejoin[p] ||
                  (dt->cold_rejoin_safe != NULL && dt->cold_rejoin_safe[p]));
             int p_has = (p < nb) &&
@@ -347,10 +367,11 @@ mj_dom_mark_no_ext_entries(MJMethod *m, const MJDomTree *dt,
      * adapter still needs external entry and cold edges routed through PH. */
     if (licm_ph_of_hdr != NULL) {
         for (uint32_t h = 0; h < licm_ph_len; h++) {
+            JitBlockId h_id = jit_block_id((int32_t)h);
             if (licm_ph_of_hdr[h] >= 0 &&
-                mj_cfg_redirect_entries(m, (int32_t)h, licm_ph_of_hdr[h]))
+                _PyMethodCfg_RedirectEntries(m, h_id, jit_block_id(licm_ph_of_hdr[h])))
             {
-                (void)mj_cfg_mark_no_ext_entry(m, (int32_t)h);
+                (void)_PyMethodCfg_MarkNoExtEntry(m, h_id);
                 _PyMethodOpt_RedirectColdEdgesTo(m, nb, (int32_t)h, licm_ph_of_hdr[h]);
                 added_blocks = 1;
             }

@@ -1,12 +1,14 @@
 /*
  * Shared CFG, IR-builder, and unit-metadata types bridging Method JIT planning,
  * template/inline expansion, optimization passes, and codegen. Defines
- * MJMethod, MJBlock, MJEbbState, MJBlockEmit, MJWordInfo, and cross-module
- * helper prototypes.
+ * JitBlockId, MJMethod, MJEbbState, MJBlockEmit, MJWordInfo, and the sole
+ * _PyMethodCfg_* CFG API (concrete MJBlock layout lives privately in
+ * method/cfg_impl.h).
  *
- * Guard indices stay paired 1:1 with b->ir->snaps and auxiliary cold/resume
- * edges must be visited through MJ_BLOCK_AUX_EDGES so CFG transformations keep
- * every target valid. Public JIT-core entry points live in api/jit_method.h.
+ * Guard indices stay paired 1:1 with block IR snapshots and every CFG read or
+ * mutation routes through _PyMethodCfg_* and cfg_iter.h so cfg_epoch, region
+ * sealing, and auxiliary cold/resume edges stay synchronized by construction.
+ * Public JIT-core entry points live in api/jit_method.h.
  */
 
 #ifndef Py_JIT_METHOD_INTERNAL_H
@@ -27,6 +29,88 @@
 #include "effects.h"
 
 #ifdef _PY_JIT_SUPPORTED
+
+/* Strong 4-byte value handle for a block index in MJMethod.blocks[].
+ * Prevents silent mixing of block IDs, bytecode word indices, and SSA refs. */
+typedef struct {
+    int32_t v;
+} JitBlockId;
+
+static_assert(sizeof(JitBlockId) == sizeof(int32_t),
+              "JitBlockId must remain a 4-byte register value");
+
+#define JIT_BLOCK_NONE ((JitBlockId){-1})
+
+static inline JitBlockId
+jit_block_id(int32_t v)
+{
+    return (JitBlockId){v};
+}
+
+static inline int
+jit_block_is_valid(JitBlockId b)
+{
+    return b.v >= 0;
+}
+
+static inline int
+jit_block_eq(JitBlockId a, JitBlockId b)
+{
+    return a.v == b.v;
+}
+
+/* Method-only terminator payload descriptors (backend-visible payloads live in
+ * target/api/jit_method_target.h). */
+typedef struct {
+    _PyJitRef cond;
+} MJTermBranch;
+
+typedef struct {
+    uint16_t call_op;
+    uint8_t call_nargs;
+    uint8_t ncases;
+    uint8_t drain_after;
+    _PyJitRef call_args[_PyJIT_MAX_ARGS + 1];
+    _PyJitRef call_out_slot;
+    int16_t payload_slot[MJ_MAX_CASES];  // >= 0: tpl_slot index, -1: none
+    int16_t second_slot[MJ_MAX_CASES];   // >= 0: tpl_slot for 2nd payload word, -1: none
+} MJTermCases;
+
+typedef struct {
+    uint32_t word;
+    _PyJitRef child;
+    _PyJitRef dst_off;
+    _PyJitRef first;
+    _PyJitRef count;
+} MJTermTakeArgs;
+
+typedef struct {
+    uint32_t word;
+    int64_t kept_slot;
+} MJTermSpendArgs;
+
+typedef struct {
+    uint32_t word;
+    uint32_t slots_tv;       /* > 0 => __slots__ type_version for inline mimalloc lowering */
+    _PyJitRef cls;
+    int16_t result_slot;
+    uint8_t publish_ip;      /* 1 => publish frame->instr_ptr on slow path */
+} MJTermAllocInit;
+
+/* Read-only aggregate views returned by _PyMethodCfg_* accessors. */
+typedef struct {
+    uint8_t kind;            /* 0=none, 1=single value, 2=2-tuple */
+    int16_t slot0;           /* tpl_slot for fast return value 0, or -1 */
+    int16_t slot1;           /* tpl_slot for fast return value 1, or -1 */
+} MJFastRetInfo;
+
+typedef struct {
+    uint64_t uncounted;
+    uint64_t ints;
+    uint64_t floats;
+} MJBlockSlotMasks;
+
+typedef struct MJMethod MJMethod;
 
 /* Provenance of a trace.Const instruction in Method-JIT IR, stored in
  * ins->field (unused by trace.Const). Distinguishes raw non-object bits,
@@ -185,11 +269,14 @@ typedef struct {
 } MJTermEffects;
 
 extern const MJTermSpec _PyMethodTermSpec[MJ_TERM_COUNT];
-extern void _PyMethodEffects_SummarizeTerm(const MJBlock *b, MJTermEffects *out);
-extern uint64_t _PyMethodEffects_TermEdgeTplDefs(const MJBlock *b, int succ_idx);
-extern int _PyMethodEffects_TermEdgeTplDefSlots(const MJBlock *b, int succ_idx,
+extern void _PyMethodEffects_SummarizeTerm(const MJMethod *m, JitBlockId bid,
+                                           MJTermEffects *out);
+extern uint64_t _PyMethodEffects_TermEdgeTplDefs(const MJMethod *m,
+                                                 JitBlockId bid, int succ_idx);
+extern int _PyMethodEffects_TermEdgeTplDefSlots(const MJMethod *m,
+                                                JitBlockId bid, int succ_idx,
                                                 int16_t out[2]);
-extern int _PyMethodEffects_TermNSucc(const MJBlock *b);
+extern int _PyMethodCfg_TermNSucc(const MJMethod *m, JitBlockId bid);
 
 static inline const MJTermSpec *
 mj_term_spec(MJTermKind term)
@@ -199,21 +286,21 @@ mj_term_spec(MJTermKind term)
 }
 
 static inline void
-mj_term_effects(const MJBlock *b, MJTermEffects *out)
+mj_term_effects(const MJMethod *m, JitBlockId bid, MJTermEffects *out)
 {
-    _PyMethodEffects_SummarizeTerm(b, out);
+    _PyMethodEffects_SummarizeTerm(m, bid, out);
 }
 
 static inline uint64_t
-mj_term_edge_tpl_defs(const MJBlock *b, int succ_idx)
+mj_term_edge_tpl_defs(const MJMethod *m, JitBlockId bid, int succ_idx)
 {
-    return _PyMethodEffects_TermEdgeTplDefs(b, succ_idx);
+    return _PyMethodEffects_TermEdgeTplDefs(m, bid, succ_idx);
 }
 
 static inline int
-mj_term_nsucc(const MJBlock *b)
+mj_term_nsucc(const MJMethod *m, JitBlockId bid)
 {
-    return _PyMethodEffects_TermNSucc(b);
+    return _PyMethodCfg_TermNSucc(m, bid);
 }
 
 static inline MJConstOrigin
@@ -287,8 +374,6 @@ typedef enum {
     MJ_SPCHK_UNPACK_COUNT,      /* wlen > 0 && w + wlen <= nwords && IR_A <= _PY_ROP_PARK */
     MJ_SPCHK_GENERIC_FALLBACK,  /* generic fallback (min_wlen or unpack count) + !cold_generic */
 } MJSpecialCheckKind;
-
-typedef struct MJMethod MJMethod;
 
 typedef struct {
     uint16_t handlers[2];       /* up to 2 ROP_HANDLER_* arms (0 = unused) */
@@ -482,81 +567,20 @@ mj_term_ref_layout(MJTermKind term)
     return MJ_REFS_NONE;
 }
 
-/* Single exhaustive switch over MJTermRefLayout (no default: fallback) shared
- * by mutable mj_block_term_refs() and const-correct MJTermUseIter. */
-#define MJ_TERM_VISIT_REFS(b, EMIT)                                           \
-    do {                                                                      \
-        switch (mj_term_ref_layout((b)->term)) {                              \
-            case MJ_REFS_NONE:                                                \
-                break;                                                        \
-            case MJ_REFS_BRANCH:                                              \
-                EMIT((b)->u.branch.cond);                                     \
-                break;                                                        \
-            case MJ_REFS_CASES:                                               \
-                for (int _ti = 0; _ti < (b)->u.cases.call_nargs; _ti++) {     \
-                    EMIT((b)->u.cases.call_args[_ti]);                        \
-                }                                                             \
-                if ((b)->u.cases.call_out_slot != _PyJIT_NO_REF) {            \
-                    EMIT((b)->u.cases.call_out_slot);                         \
-                }                                                             \
-                break;                                                        \
-            case MJ_REFS_TAKE_ARGS:                                           \
-                EMIT((b)->u.take_args.child);                                 \
-                EMIT((b)->u.take_args.dst_off);                               \
-                EMIT((b)->u.take_args.first);                                 \
-                EMIT((b)->u.take_args.count);                                 \
-                break;                                                        \
-            case MJ_REFS_ALLOC_INIT:                                          \
-                EMIT((b)->u.alloc_init.cls);                                  \
-                break;                                                        \
-            case MJ_REFS_GEN_SUSPEND:                                         \
-                EMIT((b)->u.gen_suspend.value);                               \
-                break;                                                        \
-            case MJ_REFS_GEN_RETURN:                                          \
-                EMIT((b)->u.gen_return.value);                                \
-                break;                                                        \
-            case MJ_REFS_EXIT_DISPATCH:                                       \
-                EMIT((b)->u.dispatch.frame);                                  \
-                if ((b)->u.dispatch.pc != _PyJIT_NO_REF) {                    \
-                    EMIT((b)->u.dispatch.pc);                                 \
-                }                                                             \
-                break;                                                        \
-        }                                                                     \
-    } while (0)
-
-/* Collect pointers to every live SSA _PyJitRef slot owned by b's terminator.
- * Single source of truth across Method-JIT passes, derived exhaustively from
- * MJ_TERM_LIST_EX's MJ_REFS_* column. */
-static inline int
-mj_block_term_refs(MJBlock *b, _PyJitRef **out)
-{
-    int n = 0;
-#define MJ_TERM_EMIT_PTR(slot) (out[n++] = &(slot))
-    MJ_TERM_VISIT_REFS(b, MJ_TERM_EMIT_PTR);
-#undef MJ_TERM_EMIT_PTR
-    assert(n <= MJ_MAX_TERM_REFS);
-    return n;
-}
-
-/* Const-correct pull iterator over the SSA _PyJitRef values read by b's
- * terminator, backed by the same exhaustive MJ_TERM_VISIT_REFS dispatch. */
+/* Const-correct pull iterator over the SSA _PyJitRef values read by a block's
+ * terminator (initialized by _PyMethodCfg_TermUses in passes/cfg.c). */
 typedef struct {
     _PyJitRef refs[MJ_MAX_TERM_REFS];
     uint8_t   index;
     uint8_t   count;
 } MJTermUseIter;
 
+extern MJTermUseIter _PyMethodCfg_TermUses(const MJMethod *m, JitBlockId bid);
+
 static inline MJTermUseIter
-mj_term_uses(const MJBlock *b)
+mj_term_uses(const MJMethod *m, JitBlockId bid)
 {
-    MJTermUseIter it;
-    it.index = 0;
-    it.count = 0;
-#define MJ_TERM_EMIT_VAL(slot) (it.refs[it.count++] = (slot))
-    MJ_TERM_VISIT_REFS(b, MJ_TERM_EMIT_VAL);
-#undef MJ_TERM_EMIT_VAL
-    assert(it.count <= MJ_MAX_TERM_REFS);
-    return it;
+    return _PyMethodCfg_TermUses(m, bid);
 }
 
 static inline int
@@ -588,17 +612,18 @@ mj_erase_ins(_PyJitIR *ir, uint32_t k)
     };
 }
 
-static inline void
-mj_blk_erase_ins(MJBlock *b, uint32_t k)
-{
-    mj_erase_ins(b->ir, k);
-    b->ir_dirty = 1;
-}
+extern void _PyMethodCfg_EraseIns(MJMethod *m, JitBlockId bid, uint32_t k);
+extern void _PyMethodCfg_ReplaceRef(MJMethod *m, JitBlockId bid,
+                                    _PyJitRef old_r, _PyJitRef new_r);
+extern void _PyMethodCfg_RemapTermRefs(MJMethod *m, JitBlockId bid,
+                                       const JitRemap *remap);
+extern int _PyMethodCfg_CommitCopy(MJMethod *m, JitBlockId bid, JitIRCopy *cp);
+extern int _PyMethodCfg_CompactBlockIR(MJMethod *m, JitBlockId bid);
 
 static inline int
-mj_ref_used_by_term(const MJBlock *b, _PyJitRef r)
+mj_ref_used_by_term(const MJMethod *m, JitBlockId bid, _PyJitRef r)
 {
-    MJTermUseIter it = mj_term_uses(b);
+    MJTermUseIter it = _PyMethodCfg_TermUses(m, bid);
     _PyJitRef tr;
     while (mj_term_use_next(&it, &tr)) {
         if (tr == r) {
@@ -607,72 +632,6 @@ mj_ref_used_by_term(const MJBlock *b, _PyJitRef r)
     }
     return 0;
 }
-
-static inline void
-mj_replace_ref(MJBlock *b, _PyJitRef old_r, _PyJitRef new_r)
-{
-    b->ir_dirty = 1;
-    _PyJitIR *ir = b->ir;
-    for (uint32_t k = (uint32_t)old_r + 1; k < ir->nins; k++) {
-        _PyJitIns *ins = &ir->ins[k];
-        _PyJitRef *args = &ir->operands[ins->args];
-        for (int i = 0; i < ins->nargs; i++) {
-            if (args[i] == old_r) {
-                args[i] = new_r;
-            }
-        }
-        if (ins->keeper == old_r) {
-            ins->keeper = new_r;
-        }
-    }
-    _PyJitRef *refs[MJ_MAX_TERM_REFS];
-    int n = mj_block_term_refs(b, refs);
-    for (int i = 0; i < n; i++) {
-        if (*refs[i] == old_r) {
-            *refs[i] = new_r;
-        }
-    }
-}
-
-/* Remap every terminator SSA operand on block b using JitRemap.values[]
- * after JitIRCopy, _PyJitIR_CompactInPlace, or _PyJitIR_Split. */
-static inline void
-mj_block_remap(MJBlock *b, const JitRemap *remap)
-{
-    _PyJitRef *refs[MJ_MAX_TERM_REFS];
-    int n = mj_block_term_refs(b, refs);
-    for (int i = 0; i < n; i++) {
-        if (*refs[i] < remap->old_n) {
-            _PyJitRef mapped = _PyJitRemap_Value(remap, *refs[i]);
-            assert(mapped != _PyJIT_NO_REF);
-            *refs[i] = mapped;
-        }
-    }
-}
-
-/* Commit a JitIRCopy onto block b, preserving snapshot headers/frames and
- * remapping terminator operands in one step. */
-static inline int
-mj_block_commit_copy(MJBlock *b, JitIRCopy *cp)
-{
-    _PyJitIR *old_ir = b->ir;
-    _PyJitIR *nir = _PyJitIRCopy_Commit(cp);
-    if (nir == NULL) {
-        return -1;
-    }
-    nir->snaps = old_ir->snaps;
-    nir->nsnaps = old_ir->nsnaps;
-    nir->snaps_cap = old_ir->snaps_cap;
-    nir->frames = old_ir->frames;
-    nir->nframes = old_ir->nframes;
-    nir->frames_cap = old_ir->frames_cap;
-    b->ir = nir;
-    b->ir_dirty = 1;
-    mj_block_remap(b, &cp->map);
-    return 0;
-}
-
-extern int _PyMethodOpt_CompactBlockIR(_PyJitZone *zone, MJBlock *b);
 
 #define MJ_DICT_CELL_INLINE_HASHES 4
 
@@ -1382,18 +1341,25 @@ mj_close_ip_word(const MJMethod *m, const _PyJitIR *ir, uint32_t ins_idx,
     return (int32_t)root_cw;
 }
 
+/* Forward declarations for inline loc helpers below. */
+extern const _PyJitIR *_PyMethodCfg_BlockIR(const MJMethod *m, JitBlockId bid);
+extern _PyJitIR *_PyMethodCfg_BlockIRMut(MJMethod *m, JitBlockId bid);
+extern int32_t _PyMethodCfg_PyWord(const MJMethod *m, JitBlockId bid);
+extern JitLocId _PyMethodCfg_TermLoc(const MJMethod *m, JitBlockId bid);
+
 /* Attach an explicit resume word to an already-emitted JIT_LOC_CLOSE_TAIL
  * instruction by appending a new immutable JitLocEntry (never mutating in place). */
 static inline void
-mj_tag_close_tail_resume(MJMethod *m, MJBlock *b, uint32_t ins_idx,
+mj_tag_close_tail_resume(MJMethod *m, JitBlockId bid, uint32_t ins_idx,
                          uint32_t py_word, uint32_t resume_word)
 {
-    if (m->loctab == NULL || b->ir == NULL || b->ir->locs == NULL ||
-        ins_idx >= b->ir->nins)
+    _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, bid);
+    if (m->loctab == NULL || ir == NULL || ir->locs == NULL ||
+        ins_idx >= ir->nins)
     {
         return;
     }
-    JitLocId old_id = b->ir->locs[ins_idx];
+    JitLocId old_id = ir->locs[ins_idx];
     const JitLocEntry *old_e = _PyJitLocTable_Get(m->loctab, old_id);
     JitLocEntry e;
     if (old_e != NULL) {
@@ -1421,7 +1387,7 @@ mj_tag_close_tail_resume(MJMethod *m, MJBlock *b, uint32_t ins_idx,
         m->failed = 1;
         return;
     }
-    b->ir->locs[ins_idx] = nid;
+    ir->locs[ins_idx] = nid;
 }
 
 static inline JitLocId
@@ -1445,9 +1411,10 @@ mj_make_drain_loc(MJMethod *m, uint32_t origin_cw, uint32_t resume_cw)
 }
 
 static inline uint32_t
-mj_block_drain_word(const MJMethod *m, const MJBlock *b)
+mj_block_drain_word(const MJMethod *m, JitBlockId bid)
 {
-    const JitLocEntry *e = _PyJitLocTable_Get(m->loctab, b->term_loc);
+    const JitLocEntry *e = _PyJitLocTable_Get(
+        m->loctab, _PyMethodCfg_TermLoc(m, bid));
     if (e != NULL && e->kind == (uint8_t)JIT_LOC_DRAIN && e->aux < m->nwords) {
         return e->aux;
     }
@@ -1455,20 +1422,25 @@ mj_block_drain_word(const MJMethod *m, const MJBlock *b)
 }
 
 /* Return a valid non-JIT_LOC_NONE location for synthetic instructions emitted
- * into block b outside MJBlockEmit (e.g. pass prepends or cold drain stubs). */
+ * into block bid outside MJBlockEmit (e.g. pass prepends or cold drain stubs). */
 static inline JitLocId
-mj_block_default_loc(MJMethod *m, const MJBlock *b)
+mj_block_default_loc(MJMethod *m, JitBlockId bid)
 {
-    if (b != NULL && b->ir != NULL && b->ir->nins > 0 &&
-        b->ir->locs != NULL && b->ir->locs[0] != JIT_LOC_NONE)
-    {
-        return b->ir->locs[0];
+    if (jit_block_is_valid(bid)) {
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
+        if (ir != NULL && ir->nins > 0 &&
+            ir->locs != NULL && ir->locs[0] != JIT_LOC_NONE)
+        {
+            return ir->locs[0];
+        }
+        JitLocId tloc = _PyMethodCfg_TermLoc(m, bid);
+        if (tloc != JIT_LOC_NONE) {
+            return tloc;
+        }
     }
-    if (b != NULL && b->term_loc != JIT_LOC_NONE) {
-        return b->term_loc;
-    }
-    uint32_t cw = (b != NULL && b->py_word >= 0 && (uint32_t)b->py_word < m->nwords)
-        ? (uint32_t)b->py_word : JIT_LOC_NO_CW;
+    int32_t pw = jit_block_is_valid(bid) ? _PyMethodCfg_PyWord(m, bid) : -1;
+    uint32_t cw = (pw >= 0 && (uint32_t)pw < m->nwords)
+        ? (uint32_t)pw : JIT_LOC_NO_CW;
     JitLocEntry e = {
         .parent = JIT_LOC_NONE,
         .cw = cw,
@@ -1496,10 +1468,6 @@ extern MJDictCell *_PyMethodJit_AcquireDictCell(PyInterpreterState *interp,
                                                 PyObject *dict);
 extern int _PyMethodJit_DictCellAddKey(MJDictCell *cell, Py_hash_t hash);
 extern void _PyMethodJit_ReleaseDictCell(MJDictCell *cell);
-extern int32_t _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_cold);
-extern int _PyMethodJit_AddGuard(MJMethod *m, MJBlock *b, int32_t target_block);
-extern int32_t _PyMethodJit_GetMissBlock(MJMethod *m, uint32_t w);
-extern int32_t _PyMethodJit_GetInterpretBlock(MJMethod *m, uint32_t w);
 static inline int
 _PyMethodJit_StaticTarget(const _PyIRWord *words, uint32_t i)
 {
@@ -1702,16 +1670,7 @@ extern int _PyMethodOpt_DomGetCached(MJMethod *m, int flags,
 extern uint64_t _PyMethodOpt_CfgFingerprint(const MJMethod *m);
 #endif
 
-extern int _PyMethodJit_RefOnlyUsedBy(const MJBlock *b, _PyJitRef r,
-                                      uint32_t only_k);
-extern void _PyMethodJit_BlockSuccs(const MJBlock *b,
-                                    int32_t out[MJ_MAX_CASES], int *nout);
-
-/* Single source of truth for all 6 auxiliary CFG edges on an MJBlock
- * (in addition to b->succ[0..nsucc) and b->guard_targets[0..nguards)).
- * X(enum_id, field_lvalue, active_cond) */
-#define MJ_IS_DISPATCH(b) ((b)->term == MJ_TERM_EXIT_DISPATCH)
-
+/* Auxiliary edge identifiers (concrete fields live in method/cfg_impl.h). */
 typedef enum {
     MJ_AUX_FAST_T2 = 0,
     MJ_AUX_RET1    = 1,
@@ -1722,20 +1681,6 @@ typedef enum {
     MJ_AUX_COUNT   = 6,
 } MJAuxEdgeKind;
 
-#define MJ_BLOCK_AUX_EDGES(b, X)                                              \
-    X(MJ_AUX_FAST_T2, (b)->fast_t2_bid, 1)                                    \
-    X(MJ_AUX_RET1,    (b)->u.dispatch.ret1_bid,                               \
-      MJ_IS_DISPATCH(b) &&                                                    \
-      ((b)->u.dispatch.fast_call || (b)->u.dispatch.leaf_call))               \
-    X(MJ_AUX_RET2,    (b)->u.dispatch.ret2_bid,                               \
-      MJ_IS_DISPATCH(b) && (b)->u.dispatch.fast_call)                         \
-    X(MJ_AUX_TAIL_T2, (b)->u.dispatch.tail_t2_bid,                            \
-      MJ_IS_DISPATCH(b) && (b)->u.dispatch.fast_call)                         \
-    X(MJ_AUX_LEAF_FB, (b)->u.dispatch.leaf_fb_bid,                            \
-      MJ_IS_DISPATCH(b) && (b)->u.dispatch.leaf_call)                         \
-    X(MJ_AUX_DIVERT,  (b)->viter_divert_bid,                                  \
-      (b)->has_body_gate && (b)->has_viter_divert)
-
 typedef enum {
     MJ_EDGE_SUCC  = 1u << 0,
     MJ_EDGE_GUARD = 1u << 1,
@@ -1743,50 +1688,41 @@ typedef enum {
     MJ_EDGE_ALL   = MJ_EDGE_SUCC | MJ_EDGE_GUARD | MJ_EDGE_AUX,
 } MJEdgeKind;
 
-/* Unified guard-edge + snapshot coupling descriptor (Consolidation 1).
- * In the method JIT, every guard index gi in [0, b->nguards) pairs one
- * side-exit target block (b->guard_targets[gi]) with its snapshot record
- * (b->ir->snaps[gi], enforcing b->nguards == b->ir->nsnaps). */
+/* Pull-iterator storage (populated by _PyMethodCfg_SuccIter / EdgeIter). */
+typedef struct {
+    int32_t succ[MJ_MAX_CASES];
+    int     pos;
+    int     nsucc;
+    int     idx; /* successor slot index of the last yielded target, or -1 */
+} MJSuccIter;
+
+typedef struct {
+    const int32_t *guard_targets;
+    int32_t        succ[MJ_MAX_CASES];
+    int32_t        aux[MJ_AUX_COUNT];
+    uint16_t       pos;
+    uint16_t       nsucc;
+    uint16_t       nguards;
+    uint8_t        phase; /* 0=succ, 1=guard, 2=aux, 3=done */
+    uint8_t        kinds; /* bitmask of MJ_EDGE_* */
+    uint8_t        kind;  /* MJ_EDGE_* of the last yielded edge */
+    uint16_t       idx;   /* succ index, guard index, or MJAuxEdgeKind */
+} MJEdgeIter;
+
+/* Unified guard-edge + snapshot coupling descriptor.
+ * Every guard index gi in [0, nguards) pairs one side-exit target block with
+ * its snapshot record (ir->snaps[gi], enforcing nguards == ir->nsnaps). */
 typedef struct {
     int32_t  target_bid;
-    int      depart_ins; /* exact guard ins index k in b->ir, or -1 if unattached */
+    int      depart_ins; /* exact guard ins index k in block IR, or -1 if unattached */
     uint16_t snap_idx;
 } MJGuard;
 
-static inline int32_t
-_PyMethodJit_GuardTarget(const MJBlock *b, uint16_t gi)
-{
-    assert(b != NULL && b->ir != NULL);
-    assert(b->nguards == b->ir->nsnaps);
-    assert(gi < b->nguards);
-    return b->guard_targets[gi];
-}
-
-static inline _PyJitSnap *
-_PyMethodJit_GuardSnap(const MJBlock *b, uint16_t gi)
-{
-    assert(b != NULL && b->ir != NULL);
-    assert(b->nguards == b->ir->nsnaps);
-    assert(gi < b->nguards && gi < b->ir->nsnaps);
-    return &b->ir->snaps[gi];
-}
-
-static inline MJGuard
-_PyMethodJit_GetGuard(const MJBlock *b, uint16_t gi, int depart_ins)
-{
-    return (MJGuard){
-        .target_bid = _PyMethodJit_GuardTarget(b, gi),
-        .depart_ins = depart_ins,
-        .snap_idx = gi,
-    };
-}
-
-/* Unified CFG edge inspection & atomic rewiring (passes/dom.c).
- * Handles terminator successors (b->succ[]), guard side-exit targets
- * (b->guard_targets[]), and all 6 MJ_BLOCK_AUX_EDGES together.
- * For MJ_EDGE_GUARD edges, `depart_ins` is the exact instruction index `k`
- * in b->ir where the guard departs (or -1 if unattached); for MJ_EDGE_SUCC
- * and MJ_EDGE_AUX edges, `depart_ins` is always -1. */
+/* Unified CFG edge inspection descriptor (passes/dom.c).
+ * Handles terminator successors, guard side-exit targets, and all 6 auxiliary
+ * edges together. For MJ_EDGE_GUARD edges, `depart_ins` is the exact
+ * instruction index `k` in block IR where the guard departs (or -1 if
+ * unattached); for MJ_EDGE_SUCC and MJ_EDGE_AUX edges, `depart_ins` is -1. */
 typedef struct {
     int32_t  target;
     int      depart_ins;
@@ -1795,339 +1731,233 @@ typedef struct {
     uint16_t idx;       /* succ index, guard index, or MJAuxEdgeKind */
 } MJBlockEdge;
 
-extern int _PyMethodOpt_BlockTermNSucc(const MJBlock *b);
-extern int _PyMethodOpt_BlockAuxEdges(const MJBlock *b,
-                                      int32_t out[MJ_AUX_COUNT]);
-extern int _PyMethodOpt_BlockHasAuxEdges(const MJBlock *b);
-extern int _PyMethodOpt_BlockVerifyAuxEdges(const MJBlock *b,
-                                            const char **out_err);
-extern void _PyMethodOpt_BlockSetDispatchRet1(MJMethod *m, uint32_t bid,
-                                              int32_t target);
-extern void _PyMethodJit_InitExitDispatch(MJBlock *b, _PyJitRef frame,
-                                          _PyJitRef pc, uint8_t entry_zero);
-extern int _PyMethodOpt_BlockRemapEdges(
-    MJBlock *b,
-    int32_t (*map_fn)(int32_t target, void *ctx),
-    void *ctx);
-extern int _PyMethodOpt_BlockRedirectTarget(MJMethod *m, int32_t bid,
-                                            int32_t old_target,
-                                            int32_t new_target);
-extern void _PyMethodOpt_BlockSetTermJump(MJMethod *m, int32_t bid,
-                                          int32_t dst);
-extern void _PyMethodOpt_BlockSetTermBranch(MJMethod *m, int32_t bid,
-                                            _PyJitRef cond,
-                                            int32_t t_dst, int32_t f_dst);
-extern void _PyMethodOpt_BlockSetTermJumpWarm(MJMethod *m, int32_t bid,
-                                              int32_t dst, uint32_t word,
-                                              uint32_t target,
-                                              uint32_t site_idx);
-extern void _PyMethodOpt_BlockSetTermCases2(MJMethod *m, int32_t bid,
-                                            uint16_t call_op, _PyJitRef arg0,
-                                            int32_t dst0, int32_t dst1);
-extern void _PyMethodOpt_BlockForEachEdge(
-    const MJBlock *b,
-    void (*fn)(const MJBlockEdge *edge, void *ctx),
-    void *ctx);
+/* ---- Sole Method-JIT CFG read & mutation API (passes/cfg.c, passes/dom.c) ---- */
 
-/* Atomic CFG mutation & explicit MJRegion API (passes/cfg.c).
- * All pass-layer mutations to succ[], guard_targets[], entry_block,
- * no_ext_entry, and terminators route through these primitives so cfg_epoch,
- * target bounds, MJRegion membership, and viter/lease exit sealing stay
- * synchronized by construction. */
+/* Region tracking & exit sealing */
 extern int _PyMethodCfg_SyncRegions(MJMethod *m);
-extern uint32_t _PyMethodCfg_BlockViterMask(const MJMethod *m, int32_t bid);
-extern uint32_t _PyMethodCfg_BlockLeaseMask(const MJMethod *m, int32_t bid);
-extern uint32_t _PyMethodCfg_HeaderOwnViterMask(const MJMethod *m, int32_t bid);
-extern int _PyMethodCfg_IsRegionBoundary(const MJMethod *m, int32_t bid);
-extern void _PyMethodCfg_MarkLeaseBoundary(MJMethod *m, int32_t bid);
-extern void _PyMethodCfg_SetBlockRegions(MJMethod *m, int32_t bid,
+extern uint32_t _PyMethodCfg_BlockViterMask(const MJMethod *m, JitBlockId bid);
+extern uint32_t _PyMethodCfg_BlockLeaseMask(const MJMethod *m, JitBlockId bid);
+extern uint32_t _PyMethodCfg_HeaderOwnViterMask(const MJMethod *m,
+                                                JitBlockId bid);
+extern int _PyMethodCfg_IsRegionBoundary(const MJMethod *m, JitBlockId bid);
+extern void _PyMethodCfg_MarkLeaseBoundary(MJMethod *m, JitBlockId bid);
+extern void _PyMethodCfg_SetBlockRegions(MJMethod *m, JitBlockId bid,
                                          uint32_t viter_mask,
                                          uint32_t lease_mask);
-extern int32_t _PyMethodCfg_SealExitForMasks(MJMethod *m, int32_t target_bid,
-                                             uint32_t viter_mask,
-                                             uint32_t lease_mask);
-extern int32_t _PyMethodCfg_SealRegionExit(MJMethod *m, int32_t from_bid,
-                                           int32_t target_bid);
+extern JitBlockId _PyMethodCfg_SealExitForMasks(MJMethod *m,
+                                                JitBlockId target_bid,
+                                                uint32_t viter_mask,
+                                                uint32_t lease_mask);
+extern JitBlockId _PyMethodCfg_SealRegionExit(MJMethod *m, JitBlockId from_bid,
+                                              JitBlockId target_bid);
 extern int _PyMethodCfg_SealPending(MJMethod *m);
 
-extern int32_t _PyMethodCfg_AddBlock(MJMethod *m, int32_t py_word,
-                                     uint8_t is_cold);
-extern int32_t _PyMethodCfg_AddBlockFrom(MJMethod *m, int32_t py_word,
-                                         uint8_t is_cold, int32_t parent_bid);
-extern int32_t _PyMethodCfg_AddBlockInRegion(MJMethod *m, int32_t py_word,
-                                             uint8_t is_cold,
-                                             uint32_t viter_mask,
-                                             uint32_t lease_mask);
-extern int32_t _PyMethodCfg_GetInterpretBlock(MJMethod *m, uint32_t word);
+/* Block lifecycle */
+extern uint32_t _PyMethodCfg_NumBlocks(const MJMethod *m);
+extern JitBlockId _PyMethodCfg_AddBlock(MJMethod *m, int32_t py_word,
+                                        uint8_t is_cold);
+extern JitBlockId _PyMethodCfg_AddBlockFrom(MJMethod *m, int32_t py_word,
+                                            uint8_t is_cold,
+                                            JitBlockId parent_bid);
+extern JitBlockId _PyMethodCfg_AddBlockInRegion(MJMethod *m, int32_t py_word,
+                                                uint8_t is_cold,
+                                                uint32_t viter_mask,
+                                                uint32_t lease_mask);
+extern JitBlockId _PyMethodCfg_GetMissBlock(MJMethod *m, uint32_t word);
+extern JitBlockId _PyMethodCfg_GetInterpretBlock(MJMethod *m, uint32_t word);
 extern int _PyMethodCfg_InheritNewBlocks(MJMethod *m, uint32_t nb_before,
-                                         int32_t parent_bid);
-extern void _PyMethodCfg_ResetBlockTerm(MJBlock *b, MJTermKind term);
-extern void _PyMethodCfg_SetSucc(MJMethod *m, int32_t bid, int idx,
-                                 int32_t target);
-extern void _PyMethodCfg_SetJump(MJMethod *m, int32_t bid, int32_t target);
-extern void _PyMethodCfg_SetBranch(MJMethod *m, int32_t bid, _PyJitRef cond,
-                                   int32_t t_bid, int32_t f_bid);
-extern void _PyMethodCfg_SetJumpWarm(MJMethod *m, int32_t bid, int32_t target,
-                                     uint32_t word, uint32_t target_w,
-                                     uint32_t site_idx);
-extern void _PyMethodCfg_SetCases(MJMethod *m, int32_t bid, uint16_t call_op,
+                                         JitBlockId parent_bid);
+extern int _PyMethodCfg_MoveBodyTo(MJMethod *m, JitBlockId src_bid,
+                                   JitBlockId dst_bid);
+
+/* Block IR & dirty state */
+extern void _PyMethodCfg_ReplaceIR(MJMethod *m, JitBlockId bid,
+                                   _PyJitIR *new_ir);
+extern int _PyMethodCfg_IsIRDirty(const MJMethod *m, JitBlockId bid);
+extern void _PyMethodCfg_MarkIRDirty(MJMethod *m, JitBlockId bid);
+extern void _PyMethodCfg_ClearIRDirty(MJMethod *m, JitBlockId bid);
+extern int _PyMethodCfg_RefOnlyUsedBy(const MJMethod *m, JitBlockId bid,
+                                      _PyJitRef r, uint32_t only_k);
+
+/* Block metadata & flags */
+extern void _PyMethodCfg_SetPyWord(MJMethod *m, JitBlockId bid,
+                                   int32_t py_word);
+extern int _PyMethodCfg_IsCold(const MJMethod *m, JitBlockId bid);
+extern void _PyMethodCfg_SetCold(MJMethod *m, JitBlockId bid, uint8_t is_cold);
+extern int _PyMethodCfg_HasBodyGate(const MJMethod *m, JitBlockId bid);
+extern void _PyMethodCfg_SetBodyGate(MJMethod *m, JitBlockId bid,
+                                     uint8_t has_body_gate);
+extern int _PyMethodCfg_NoExtEntry(const MJMethod *m, JitBlockId bid);
+extern int _PyMethodCfg_MarkNoExtEntry(MJMethod *m, JitBlockId bid);
+extern int _PyMethodCfg_HasViterDivert(const MJMethod *m, JitBlockId bid);
+extern JitBlockId _PyMethodCfg_ViterDivertBid(const MJMethod *m,
+                                              JitBlockId bid);
+extern void _PyMethodCfg_SetViterDivert(MJMethod *m, JitBlockId bid,
+                                        JitBlockId divert_bid);
+extern void _PyMethodCfg_ClearViterDivert(MJMethod *m, JitBlockId bid);
+extern void _PyMethodCfg_TransferViterDivert(MJMethod *m, JitBlockId src_bid,
+                                             JitBlockId dst_bid);
+extern int8_t _PyMethodCfg_ViterMatId(const MJMethod *m, JitBlockId bid);
+extern void _PyMethodCfg_SetViterMatId(MJMethod *m, JitBlockId bid, int8_t vid);
+extern int8_t _PyMethodCfg_ViterHdrId(const MJMethod *m, JitBlockId bid);
+extern void _PyMethodCfg_SetViterHdrId(MJMethod *m, JitBlockId bid, int8_t vid);
+extern uint8_t _PyMethodCfg_LoopDepth(const MJMethod *m, JitBlockId bid);
+extern int16_t _PyMethodCfg_LoopId(const MJMethod *m, JitBlockId bid);
+extern void _PyMethodCfg_SetTermLoc(MJMethod *m, JitBlockId bid, JitLocId loc);
+extern MJFastRetInfo _PyMethodCfg_FastRet(const MJMethod *m, JitBlockId bid);
+extern void _PyMethodCfg_SetFastRet(MJMethod *m, JitBlockId bid, uint8_t kind,
+                                    int16_t slot0, int16_t slot1);
+extern uint8_t _PyMethodCfg_FastDrainAfter(const MJMethod *m, JitBlockId bid);
+extern void _PyMethodCfg_SetFastDrainAfter(MJMethod *m, JitBlockId bid,
+                                           uint8_t flag);
+extern JitBlockId _PyMethodCfg_FastT2Bid(const MJMethod *m, JitBlockId bid);
+extern void _PyMethodCfg_SetFastT2Bid(MJMethod *m, JitBlockId bid,
+                                      JitBlockId target);
+extern MJBlockSlotMasks _PyMethodCfg_SlotMasks(const MJMethod *m,
+                                               JitBlockId bid);
+extern void _PyMethodCfg_SetSlotMasks(MJMethod *m, JitBlockId bid,
+                                      MJBlockSlotMasks masks);
+extern uint8_t _PyMethodCfg_WbMask(const MJMethod *m, JitBlockId bid);
+extern uint8_t _PyMethodCfg_WbUncountedMask(const MJMethod *m, JitBlockId bid);
+extern void _PyMethodCfg_SetWbMasks(MJMethod *m, JitBlockId bid,
+                                    uint8_t wb_mask,
+                                    uint8_t wb_uncounted_mask);
+extern uint32_t _PyMethodCfg_AnnotFlags(const MJMethod *m, JitBlockId bid);
+extern void _PyMethodCfg_OrAnnotFlags(MJMethod *m, JitBlockId bid,
+                                      uint32_t flags);
+extern uint8_t _PyMethodCfg_NumSunkCopies(const MJMethod *m, JitBlockId bid);
+extern void _PyMethodCfg_GetSunkCopy(const MJMethod *m, JitBlockId bid,
+                                     uint8_t idx, uint16_t *out_dst,
+                                     uint16_t *out_src);
+extern void _PyMethodCfg_AddSunkCopy(MJMethod *m, JitBlockId bid,
+                                     uint16_t dst, uint16_t src);
+extern void _PyMethodCfg_ClearSunkCopies(MJMethod *m, JitBlockId bid);
+
+/* Guards */
+extern int _PyMethodCfg_AddGuard(MJMethod *m, JitBlockId bid,
+                                 JitBlockId target);
+extern uint16_t _PyMethodCfg_NumGuards(const MJMethod *m, JitBlockId bid);
+extern JitBlockId _PyMethodCfg_GuardTarget(const MJMethod *m, JitBlockId bid,
+                                           uint16_t gi);
+extern _PyJitSnap *_PyMethodCfg_GuardSnap(const MJMethod *m, JitBlockId bid,
+                                          uint16_t gi);
+extern MJGuard _PyMethodCfg_GetGuard(const MJMethod *m, JitBlockId bid,
+                                     uint16_t gi, int depart_ins);
+extern void _PyMethodCfg_SetGuardTarget(MJMethod *m, JitBlockId bid,
+                                        uint16_t gidx, JitBlockId target);
+extern void _PyMethodCfg_RemoveGuard(MJMethod *m, JitBlockId bid,
+                                     uint16_t gidx);
+extern void _PyMethodCfg_TruncateGuards(MJMethod *m, JitBlockId bid,
+                                        uint32_t keep_nins);
+
+/* Terminator & edge queries */
+extern MJTermKind _PyMethodCfg_TermKind(const MJMethod *m, JitBlockId bid);
+extern JitBlockId _PyMethodCfg_Succ(const MJMethod *m, JitBlockId bid, int idx);
+extern void _PyMethodCfg_BlockSuccs(const MJMethod *m, JitBlockId bid,
+                                    int32_t out[MJ_MAX_CASES], int *nout);
+extern int _PyMethodCfg_AuxEdges(const MJMethod *m, JitBlockId bid,
+                                 int32_t out[MJ_AUX_COUNT]);
+extern int _PyMethodCfg_HasAuxEdges(const MJMethod *m, JitBlockId bid);
+extern int _PyMethodCfg_VerifyAuxEdges(const MJMethod *m, JitBlockId bid,
+                                       const char **out_err);
+extern MJSuccIter _PyMethodCfg_SuccIter(const MJMethod *m, JitBlockId bid);
+extern MJEdgeIter _PyMethodCfg_EdgeIter(const MJMethod *m, JitBlockId bid,
+                                        uint8_t kinds);
+extern void _PyMethodCfg_ForEachEdge(
+    const MJMethod *m, JitBlockId bid,
+    void (*fn)(const MJBlockEdge *edge, void *ctx), void *ctx);
+
+/* Read-only per-kind terminator payload views */
+extern const MJTermBranch *_PyMethodCfg_TermBranch(const MJMethod *m,
+                                                   JitBlockId bid);
+extern const MJTermCases *_PyMethodCfg_TermCases(const MJMethod *m,
+                                                 JitBlockId bid);
+extern const MJTermJumpWarm *_PyMethodCfg_TermJumpWarm(const MJMethod *m,
+                                                       JitBlockId bid);
+extern const MJTermTakeArgs *_PyMethodCfg_TermTakeArgs(const MJMethod *m,
+                                                       JitBlockId bid);
+extern const MJTermSpendArgs *_PyMethodCfg_TermSpendArgs(const MJMethod *m,
+                                                         JitBlockId bid);
+extern const MJTermAllocInit *_PyMethodCfg_TermAllocInit(const MJMethod *m,
+                                                         JitBlockId bid);
+extern const MJTermMaterialize *_PyMethodCfg_TermMaterialize(const MJMethod *m,
+                                                             JitBlockId bid);
+extern const MJTermGenSuspend *_PyMethodCfg_TermGenSuspend(const MJMethod *m,
+                                                           JitBlockId bid);
+extern const MJTermGenReturn *_PyMethodCfg_TermGenReturn(const MJMethod *m,
+                                                         JitBlockId bid);
+extern const MJTermExit *_PyMethodCfg_TermExit(const MJMethod *m,
+                                               JitBlockId bid);
+extern const MJTermExitRaise *_PyMethodCfg_TermExitRaise(const MJMethod *m,
+                                                         JitBlockId bid);
+extern const MJTermDispatch *_PyMethodCfg_TermDispatch(const MJMethod *m,
+                                                       JitBlockId bid);
+
+/* Atomic terminator & edge mutators */
+extern void _PyMethodCfg_SetSucc(MJMethod *m, JitBlockId bid, int idx,
+                                 JitBlockId target);
+extern void _PyMethodCfg_SetJump(MJMethod *m, JitBlockId bid,
+                                 JitBlockId target);
+extern void _PyMethodCfg_SetBranch(MJMethod *m, JitBlockId bid, _PyJitRef cond,
+                                   JitBlockId t_bid, JitBlockId f_bid);
+extern void _PyMethodCfg_SetJumpWarm(MJMethod *m, JitBlockId bid,
+                                     JitBlockId target, uint32_t word,
+                                     uint32_t target_w, uint32_t site_idx);
+extern void _PyMethodCfg_SetCases(MJMethod *m, JitBlockId bid, uint16_t call_op,
                                   const _PyJitRef *call_args, uint8_t call_nargs,
                                   _PyJitRef call_out_slot, uint8_t ncases,
                                   uint8_t drain_after, const int32_t *succs,
                                   const int16_t *payload_slots,
                                   const int16_t *second_slots);
-extern void _PyMethodCfg_SetCases2(MJMethod *m, int32_t bid, uint16_t call_op,
-                                   _PyJitRef arg0, int32_t dst0, int32_t dst1);
-extern void _PyMethodCfg_SetExitInterpret(MJMethod *m, int32_t bid,
+extern void _PyMethodCfg_SetCases2(MJMethod *m, JitBlockId bid,
+                                   uint16_t call_op, _PyJitRef arg0,
+                                   JitBlockId dst0, JitBlockId dst1);
+extern void _PyMethodCfg_SetTakeArgs(MJMethod *m, JitBlockId bid,
+                                     JitBlockId target,
+                                     const MJTermTakeArgs *spec);
+extern void _PyMethodCfg_SetSpendArgs(MJMethod *m, JitBlockId bid,
+                                      JitBlockId target, uint32_t word,
+                                      int64_t kept_slot);
+extern void _PyMethodCfg_SetAllocInit(MJMethod *m, JitBlockId bid,
+                                      JitBlockId ok_bid, JitBlockId err_bid,
+                                      const MJTermAllocInit *spec);
+extern void _PyMethodCfg_SetMaterialize(MJMethod *m, JitBlockId bid,
+                                        const MJMatDesc *desc);
+extern void _PyMethodCfg_SetGenSuspend(MJMethod *m, JitBlockId bid,
+                                       const MJTermGenSuspend *spec);
+extern void _PyMethodCfg_SetGenReturn(MJMethod *m, JitBlockId bid,
+                                      const MJTermGenReturn *spec);
+extern void _PyMethodCfg_SetExitInterpret(MJMethod *m, JitBlockId bid,
                                           uint32_t word);
-extern void _PyMethodCfg_SetExitRaise(MJMethod *m, int32_t bid, uint32_t word,
-                                      uint32_t entry, uint8_t use_frame_ip);
-extern void _PyMethodCfg_ClearTerm(MJMethod *m, int32_t bid);
-extern void _PyMethodCfg_CopyTerm(MJMethod *m, int32_t dst_bid,
-                                  int32_t src_bid);
-extern void _PyMethodCfg_SetGuardTarget(MJMethod *m, int32_t bid,
-                                        uint16_t gidx, int32_t target);
-extern void _PyMethodCfg_RemoveGuard(MJMethod *m, int32_t bid, uint16_t gidx);
-extern void _PyMethodCfg_TruncateGuards(MJMethod *m, int32_t bid,
-                                        uint32_t keep_nins);
-extern int _PyMethodCfg_RedirectEdge(MJMethod *m, int32_t bid,
-                                     int32_t old_t, int32_t new_t);
-extern int _PyMethodCfg_RemapEdges(MJMethod *m, int32_t bid,
+extern void _PyMethodCfg_SetExitMiss(MJMethod *m, JitBlockId bid,
+                                     uint32_t word);
+extern void _PyMethodCfg_SetExitRaise(MJMethod *m, JitBlockId bid,
+                                      uint32_t word, uint32_t entry,
+                                      uint8_t use_frame_ip);
+extern void _PyMethodCfg_SetExitRedirect(MJMethod *m, JitBlockId bid);
+extern void _PyMethodCfg_SetExitDispatch(MJMethod *m, JitBlockId bid,
+                                         _PyJitRef frame, _PyJitRef pc,
+                                         uint8_t entry_zero);
+extern void _PyMethodCfg_UpdateDispatch(MJMethod *m, JitBlockId bid,
+                                        const MJTermDispatch *spec);
+extern void _PyMethodCfg_SetDispatchRet1(MJMethod *m, JitBlockId bid,
+                                         JitBlockId target);
+extern void _PyMethodCfg_ClearTerm(MJMethod *m, JitBlockId bid);
+extern void _PyMethodCfg_CopyTerm(MJMethod *m, JitBlockId dst_bid,
+                                  JitBlockId src_bid);
+extern int _PyMethodCfg_RedirectEdge(MJMethod *m, JitBlockId bid,
+                                     JitBlockId old_t, JitBlockId new_t);
+extern int _PyMethodCfg_RemapEdges(MJMethod *m, JitBlockId bid,
                                    int32_t (*map_fn)(int32_t target, void *ctx),
                                    void *ctx);
-extern void _PyMethodCfg_SetEntry(MJMethod *m, uint32_t word, int32_t bid);
-extern int _PyMethodCfg_RedirectEntries(MJMethod *m, int32_t old_bid,
-                                        int32_t new_bid);
-extern int _PyMethodCfg_MarkNoExtEntry(MJMethod *m, int32_t bid);
-extern void _PyMethodCfg_TransferViterDivert(MJMethod *m, uint32_t src_bid,
-                                             uint32_t dst_bid);
+extern void _PyMethodCfg_SetEntry(MJMethod *m, uint32_t word, JitBlockId bid);
+extern int _PyMethodCfg_RedirectEntries(MJMethod *m, JitBlockId old_bid,
+                                        JitBlockId new_bid);
 
-static inline int
-mj_cfg_sync_regions(MJMethod *m)
-{
-    return _PyMethodCfg_SyncRegions(m);
-}
-
-static inline uint32_t
-mj_cfg_block_viter_mask(const MJMethod *m, int32_t bid)
-{
-    return _PyMethodCfg_BlockViterMask(m, bid);
-}
-
-static inline uint32_t
-mj_cfg_block_lease_mask(const MJMethod *m, int32_t bid)
-{
-    return _PyMethodCfg_BlockLeaseMask(m, bid);
-}
-
-static inline uint32_t
-mj_cfg_header_own_viter_mask(const MJMethod *m, int32_t bid)
-{
-    return _PyMethodCfg_HeaderOwnViterMask(m, bid);
-}
-
-static inline int
-mj_cfg_is_region_boundary(const MJMethod *m, int32_t bid)
-{
-    return _PyMethodCfg_IsRegionBoundary(m, bid);
-}
-
-static inline void
-mj_cfg_mark_lease_boundary(MJMethod *m, int32_t bid)
-{
-    _PyMethodCfg_MarkLeaseBoundary(m, bid);
-}
-
-static inline void
-mj_cfg_set_block_regions(MJMethod *m, int32_t bid,
-                         uint32_t viter_mask, uint32_t lease_mask)
-{
-    _PyMethodCfg_SetBlockRegions(m, bid, viter_mask, lease_mask);
-}
-
-static inline int32_t
-mj_cfg_seal_exit_for_masks(MJMethod *m, int32_t target_bid,
-                           uint32_t viter_mask, uint32_t lease_mask)
-{
-    return _PyMethodCfg_SealExitForMasks(m, target_bid, viter_mask, lease_mask);
-}
-
-static inline int32_t
-mj_cfg_seal_region_exit(MJMethod *m, int32_t from_bid, int32_t target_bid)
-{
-    return _PyMethodCfg_SealRegionExit(m, from_bid, target_bid);
-}
-
-static inline int
-mj_cfg_seal_pending(MJMethod *m)
-{
-    return _PyMethodCfg_SealPending(m);
-}
-
-static inline int32_t
-mj_cfg_add_block(MJMethod *m, int32_t py_word, uint8_t is_cold)
-{
-    return _PyMethodCfg_AddBlock(m, py_word, is_cold);
-}
-
-static inline int32_t
-mj_cfg_add_block_from(MJMethod *m, int32_t py_word, uint8_t is_cold,
-                      int32_t parent_bid)
-{
-    return _PyMethodCfg_AddBlockFrom(m, py_word, is_cold, parent_bid);
-}
-
-static inline int32_t
-mj_cfg_add_block_in_region(MJMethod *m, int32_t py_word, uint8_t is_cold,
-                           uint32_t viter_mask, uint32_t lease_mask)
-{
-    return _PyMethodCfg_AddBlockInRegion(m, py_word, is_cold,
-                                         viter_mask, lease_mask);
-}
-
-static inline int32_t
-mj_cfg_get_interpret_block(MJMethod *m, uint32_t word)
-{
-    return _PyMethodCfg_GetInterpretBlock(m, word);
-}
-
-static inline int
-mj_cfg_inherit_new_blocks(MJMethod *m, uint32_t nb_before, int32_t parent_bid)
-{
-    return _PyMethodCfg_InheritNewBlocks(m, nb_before, parent_bid);
-}
-
-static inline void
-mj_cfg_set_succ(MJMethod *m, int32_t bid, int idx, int32_t target)
-{
-    _PyMethodCfg_SetSucc(m, bid, idx, target);
-}
-
-static inline void
-mj_cfg_set_jump(MJMethod *m, int32_t bid, int32_t target)
-{
-    _PyMethodCfg_SetJump(m, bid, target);
-}
-
-static inline void
-mj_cfg_set_branch(MJMethod *m, int32_t bid, _PyJitRef cond,
-                  int32_t t_bid, int32_t f_bid)
-{
-    _PyMethodCfg_SetBranch(m, bid, cond, t_bid, f_bid);
-}
-
-static inline void
-mj_cfg_set_jump_warm(MJMethod *m, int32_t bid, int32_t target,
-                     uint32_t word, uint32_t target_w, uint32_t site_idx)
-{
-    _PyMethodCfg_SetJumpWarm(m, bid, target, word, target_w, site_idx);
-}
-
-static inline void
-mj_cfg_set_cases(MJMethod *m, int32_t bid, uint16_t call_op,
-                 const _PyJitRef *call_args, uint8_t call_nargs,
-                 _PyJitRef call_out_slot, uint8_t ncases, uint8_t drain_after,
-                 const int32_t *succs, const int16_t *payload_slots,
-                 const int16_t *second_slots)
-{
-    _PyMethodCfg_SetCases(m, bid, call_op, call_args, call_nargs,
-                          call_out_slot, ncases, drain_after,
-                          succs, payload_slots, second_slots);
-}
-
-static inline void
-mj_cfg_set_cases2(MJMethod *m, int32_t bid, uint16_t call_op, _PyJitRef arg0,
-                  int32_t dst0, int32_t dst1)
-{
-    _PyMethodCfg_SetCases2(m, bid, call_op, arg0, dst0, dst1);
-}
-
-static inline void
-mj_cfg_set_exit_interpret(MJMethod *m, int32_t bid, uint32_t word)
-{
-    _PyMethodCfg_SetExitInterpret(m, bid, word);
-}
-
-static inline void
-mj_cfg_set_exit_raise(MJMethod *m, int32_t bid, uint32_t word, uint32_t entry,
-                      uint8_t use_frame_ip)
-{
-    _PyMethodCfg_SetExitRaise(m, bid, word, entry, use_frame_ip);
-}
-
-static inline void
-mj_cfg_clear_term(MJMethod *m, int32_t bid)
-{
-    _PyMethodCfg_ClearTerm(m, bid);
-}
-
-static inline void
-mj_cfg_copy_term(MJMethod *m, int32_t dst_bid, int32_t src_bid)
-{
-    _PyMethodCfg_CopyTerm(m, dst_bid, src_bid);
-}
-
-static inline void
-mj_cfg_set_guard_target(MJMethod *m, int32_t bid, uint16_t gidx,
-                        int32_t target)
-{
-    _PyMethodCfg_SetGuardTarget(m, bid, gidx, target);
-}
-
-static inline void
-mj_cfg_remove_guard(MJMethod *m, int32_t bid, uint16_t gidx)
-{
-    _PyMethodCfg_RemoveGuard(m, bid, gidx);
-}
-
-static inline void
-mj_cfg_truncate_guards(MJMethod *m, int32_t bid, uint32_t keep_nins)
-{
-    _PyMethodCfg_TruncateGuards(m, bid, keep_nins);
-}
-
-static inline int
-mj_cfg_redirect_edge(MJMethod *m, int32_t bid, int32_t old_t, int32_t new_t)
-{
-    return _PyMethodCfg_RedirectEdge(m, bid, old_t, new_t);
-}
-
-static inline int
-mj_cfg_remap_edges(MJMethod *m, int32_t bid,
-                   int32_t (*map_fn)(int32_t target, void *ctx), void *ctx)
-{
-    return _PyMethodCfg_RemapEdges(m, bid, map_fn, ctx);
-}
-
-static inline void
-mj_cfg_set_entry(MJMethod *m, uint32_t word, int32_t bid)
-{
-    _PyMethodCfg_SetEntry(m, word, bid);
-}
-
-static inline int
-mj_cfg_redirect_entries(MJMethod *m, int32_t old_bid, int32_t new_bid)
-{
-    return _PyMethodCfg_RedirectEntries(m, old_bid, new_bid);
-}
-
-static inline int
-mj_cfg_mark_no_ext_entry(MJMethod *m, int32_t bid)
-{
-    return _PyMethodCfg_MarkNoExtEntry(m, bid);
-}
-
-static inline void
-mj_cfg_set_dispatch_ret1(MJMethod *m, uint32_t bid, int32_t target)
-{
-    _PyMethodOpt_BlockSetDispatchRet1(m, bid, target);
-}
-
-static inline void
-mj_cfg_transfer_viter_divert(MJMethod *m, uint32_t src_bid, uint32_t dst_bid)
-{
-    _PyMethodCfg_TransferViterDivert(m, src_bid, dst_bid);
-}
+/* Backend emission view population (called once per block in codegen.c) */
+extern void _PyMethodCfg_FillBlockEmit(const MJMethod *m, JitBlockId bid,
+                                       int label, int loop_body_label,
+                                       _PyJitMethodBlockEmit *out);
 
 /* Canonical CFG reachability views and external-entry classification
  * (passes/cfg.c).
@@ -2180,14 +2010,14 @@ typedef struct {
 } MJTransition;
 
 extern int _PyMethodCfg_WordIsExtEntry(const MJMethod *m, uint32_t w);
-extern int32_t _PyMethodCfg_EntryWordOfBlock(const MJMethod *m, uint32_t bid);
-extern MJEntryKind _PyMethodCfg_EntryKind(const MJMethod *m, int32_t bid);
-extern int _PyMethodCfg_BlockIsExtEntry(const MJMethod *m, uint32_t bid);
+extern int32_t _PyMethodCfg_EntryWordOfBlock(const MJMethod *m, JitBlockId bid);
+extern MJEntryKind _PyMethodCfg_EntryKind(const MJMethod *m, JitBlockId bid);
+extern int _PyMethodCfg_BlockIsExtEntry(const MJMethod *m, JitBlockId bid);
 extern void _PyMethodCfg_CollectExtEntries(const MJMethod *m, uint8_t *out_ext,
                                            uint32_t nb);
 extern void _PyMethodCfg_ComputeReachable(const MJMethod *m, MJReachView view,
                                           uint8_t *out_reach, uint32_t *bfs_q);
-extern int _PyMethodCfg_TransitionBegin(const MJMethod *m, int32_t from_bid,
+extern int _PyMethodCfg_TransitionBegin(const MJMethod *m, JitBlockId from_bid,
                                         uint32_t origin_cw, uint32_t resume_cw,
                                         MJTransitionKind kind, MJTransition *out);
 extern int _PyMethodCfg_TransitionFinish(MJBlockEmit *be, MJTransition *tr);
@@ -2203,20 +2033,8 @@ mj_word_is_ext_entry(const MJMethod *m, uint32_t w)
     return _PyMethodCfg_WordIsExtEntry(m, w);
 }
 
-static inline int32_t
-mj_cfg_entry_word_of_block(const MJMethod *m, uint32_t bid)
-{
-    return _PyMethodCfg_EntryWordOfBlock(m, bid);
-}
-
-static inline MJEntryKind
-mj_cfg_entry_kind(const MJMethod *m, int32_t bid)
-{
-    return _PyMethodCfg_EntryKind(m, bid);
-}
-
 static inline int
-mj_transition_begin(const MJMethod *m, int32_t from_bid,
+mj_transition_begin(const MJMethod *m, JitBlockId from_bid,
                     uint32_t origin_cw, uint32_t resume_cw,
                     MJTransitionKind kind, MJTransition *out)
 {
@@ -2231,7 +2049,7 @@ mj_transition_finish(MJBlockEmit *be, MJTransition *tr)
 }
 
 static inline int
-mj_block_is_ext_entry(const MJMethod *m, uint32_t bid)
+mj_block_is_ext_entry(const MJMethod *m, JitBlockId bid)
 {
     return _PyMethodCfg_BlockIsExtEntry(m, bid);
 }

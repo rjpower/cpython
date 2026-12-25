@@ -171,7 +171,7 @@ _PyMethodOpt_KnownZeroTransferIns(const _PyJitIR *ir, const _PyJitIns *ins,
 }
 
 static void
-mj_kz_transfer_and_meet(const MJBlock *b, int nfixed,
+mj_kz_transfer_and_meet(const MJMethod *m, JitBlockId bid, int nfixed,
                         const uint64_t in_kz[2],
                         uint64_t (*kz_in)[2], uint32_t nb,
                         MJKzWorklist *wl, int *changed)
@@ -184,10 +184,10 @@ mj_kz_transfer_and_meet(const MJBlock *b, int nfixed,
     ectx.nb = nb;
     ectx.wl = wl;
     ectx.changed = 0;
-    _PyMethodOpt_BlockForEachEdge(b, mj_kz_collect_edge_cb, &ectx);
+    _PyMethodCfg_ForEachEdge(m, bid, mj_kz_collect_edge_cb, &ectx);
     *changed |= ectx.changed;
 
-    const _PyJitIR *ir = b->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
     int gi = 0;
     for (uint32_t k = 0; k < ir->nins; k++) {
         /* Guard edges depart BEFORE instruction k completes, routed directly
@@ -206,7 +206,7 @@ mj_kz_transfer_and_meet(const MJBlock *b, int nfixed,
         gi++;
     }
     MJTermEffects te;
-    mj_term_effects(b, &te);
+    mj_term_effects(m, bid, &te);
     if (te.writes_all_slots || te.leaves_frame) {
         out_kz[0] = 0;
         out_kz[1] = 0;
@@ -278,7 +278,8 @@ _PyMethodOpt_ComputeKnownZero(MJMethod *m, const uint8_t *reachable,
             }
         }
         else if ((ext_entry != NULL && ext_entry[bi]) ||
-                 (m->blocks[bi].py_word >= 0 && !m->blocks[bi].no_ext_entry))
+                 (_PyMethodCfg_PyWord(m, jit_block_id((int32_t)bi)) >= 0 &&
+                  !_PyMethodCfg_NoExtEntry(m, jit_block_id((int32_t)bi))))
         {
             kz_in[bi][0] = kz_in[bi][1] = 0;
         }
@@ -287,8 +288,11 @@ _PyMethodOpt_ComputeKnownZero(MJMethod *m, const uint8_t *reachable,
             kz_in[bi][1] = temp_mask[1];
         }
         /* Conservatively clear any slot with sunk copies from predecessor. */
-        for (uint8_t si = 0; si < m->blocks[bi].nsunk_copies; si++) {
-            uint16_t d = m->blocks[bi].sunk_dst[si];
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        uint8_t nsunk = _PyMethodCfg_NumSunkCopies(m, bid);
+        for (uint8_t si = 0; si < nsunk; si++) {
+            uint16_t d = 0, s_ign = 0;
+            _PyMethodCfg_GetSunkCopy(m, bid, si, &d, &s_ign);
             if (d < MJ_DEAD_STORE_SLOTS) {
                 kz_in[bi][d >> 6] &= ~(UINT64_C(1) << (d & 63));
             }
@@ -340,7 +344,7 @@ _PyMethodOpt_ComputeKnownZero(MJMethod *m, const uint8_t *reachable,
         wl.in_queue[bi] = 0;
         pops++;
         int dummy_changed = 0;
-        mj_kz_transfer_and_meet(&m->blocks[bi], nfixed, kz_in[bi],
+        mj_kz_transfer_and_meet(m, jit_block_id((int32_t)bi), nfixed, kz_in[bi],
                                 kz_in, nb, &wl, &dummy_changed);
     }
     int kz_converged = (wl.count == 0);
@@ -358,7 +362,7 @@ _PyMethodOpt_ComputeKnownZero(MJMethod *m, const uint8_t *reachable,
             if (!reachable[bi]) {
                 continue;
             }
-            mj_kz_transfer_and_meet(&m->blocks[bi], nfixed, kz_in[bi],
+            mj_kz_transfer_and_meet(m, jit_block_id((int32_t)bi), nfixed, kz_in[bi],
                                     kz_in, nb, NULL, &verify_changed);
         }
         assert(!verify_changed);
@@ -367,8 +371,11 @@ _PyMethodOpt_ComputeKnownZero(MJMethod *m, const uint8_t *reachable,
 
     /* Re-apply conservative sunk_dst clearing after fixed point. */
     for (uint32_t bi = 0; bi < nb; bi++) {
-        for (uint8_t si = 0; si < m->blocks[bi].nsunk_copies; si++) {
-            uint16_t d = m->blocks[bi].sunk_dst[si];
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        uint8_t nsunk = _PyMethodCfg_NumSunkCopies(m, bid);
+        for (uint8_t si = 0; si < nsunk; si++) {
+            uint16_t d = 0, s_ign = 0;
+            _PyMethodCfg_GetSunkCopy(m, bid, si, &d, &s_ign);
             if (d < MJ_DEAD_STORE_SLOTS) {
                 kz_in[bi][d >> 6] &= ~(UINT64_C(1) << (d & 63));
             }

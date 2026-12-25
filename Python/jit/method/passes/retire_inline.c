@@ -68,7 +68,7 @@ mj_emit_inline_retire_blocks(MJMethod *m, const MJDomFacts *rf_facts,
         .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
     };
     (void)_PyMethodJit_BeEmit(&cbe, &c_ins, c_args);
-    mj_cfg_set_jump(m, cold_bid, orig_succ);
+    _PyMethodCfg_SetJump(m, jit_block_id(cold_bid), jit_block_id(orig_succ));
 
     /* Hot path: guard non-chunk-head, close discard + live counted locals +
      * f_funcobj (skipping when _PyFRAME_F_BORROWED_FUNC), then pop frame. */
@@ -173,14 +173,14 @@ mj_emit_inline_retire_blocks(MJMethod *m, const MJDomFacts *rf_facts,
     if (mj_emit_inline_retire_close(&hbe, funcobj, NULL) < 0) {
         return -1;
     }
-    mj_cfg_set_jump(m, hot_bid, pop_bid);
+    _PyMethodCfg_SetJump(m, jit_block_id(hot_bid), jit_block_id(pop_bid));
 
     MJBlockEmit pbe;
     _PyMethodJit_BeInit(&pbe, m, pop_bid, py_w, MJ_FRAME_RETIRED, NULL);
     _PyMethodJit_BeInitField(&pbe, _PyMethodJit_BeThread(&pbe),
                              _PyJIT_FIELD_Thread_datastack_top, -1,
                              _PyMethodJit_BeFrame(&pbe));
-    mj_cfg_set_jump(m, pop_bid, orig_succ);
+    _PyMethodCfg_SetJump(m, jit_block_id(pop_bid), jit_block_id(orig_succ));
     return m->failed ? -1 : 1;
 }
 
@@ -200,16 +200,20 @@ mj_try_inline_retire_block(MJMethod *m, const MJDomTree *dt,
                            const MJDomFacts *in_f, uint32_t bi,
                            uint8_t *used_cross, int *any_cross)
 {
-    MJBlock *b = &m->blocks[bi];
-    if (b->is_cold || b->term != MJ_TERM_JUMP || b->succ[0] < 0 ||
-        b->py_word < 0 || (uint32_t)b->py_word >= m->nwords ||
+    JitBlockId bid = jit_block_id((int32_t)bi);
+    int32_t pw = _PyMethodCfg_PyWord(m, bid);
+    JitBlockId orig_succ = _PyMethodCfg_Succ(m, bid, 0);
+    if (_PyMethodCfg_IsCold(m, bid) ||
+        _PyMethodCfg_TermKind(m, bid) != MJ_TERM_JUMP ||
+        !jit_block_is_valid(orig_succ) ||
+        pw < 0 || (uint32_t)pw >= m->nwords ||
         m->tier == MJ_TIER_BASELINE || m->exec == NULL ||
         m->exec->const_first > 64 || m->exec->nconst > 128 ||
         m->exec->const_first + m->exec->nconst + 1 != _PyCode_IRFixed(m->code))
     {
         return 0;
     }
-    _PyJitIR *ir = b->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
     int32_t rf_k = -1;
     for (uint32_t k = 0; k < ir->nins; k++) {
         if (ir->ins[k].op == _PyJIT_OP_own_RetireFixed && ir->ins[k].nargs == 4) {
@@ -248,14 +252,14 @@ mj_try_inline_retire_block(MJMethod *m, const MJDomTree *dt,
         : (hwm > 0 ? ((1ULL << hwm) - 1ULL) : 0ULL);
     uint8_t disc_may_write = 1;
     if (hwm > 0 && _PyMethodPlan_EnsureLocalMayWrite(m)) {
-        may_write &= m->local_may_write[b->py_word];
-        disc_may_write = m->discard_may_write[b->py_word];
+        may_write &= m->local_may_write[pw];
+        disc_may_write = m->discard_may_write[pw];
     }
-    int can_use_dom_unc = (b->no_ext_entry || !dt->is_must_ext[bi]);
+    int can_use_dom_unc = (_PyMethodCfg_NoExtEntry(m, bid) || !dt->is_must_ext[bi]);
     MJDomFacts empty_f = {0};
     MJDomFacts rf_facts = {0};
     int have_rf_facts = mj_dom_facts_before_ins(
-        m, b, can_use_dom_unc ? &in_f[bi] : &empty_f,
+        m, bid, can_use_dom_unc ? &in_f[bi] : &empty_f,
         (uint32_t)rf_k, 0, &rf_facts);
     uint64_t unc_mask = have_rf_facts ? rf_facts.slot_is_uncounted : 0ULL;
     uint64_t live_mask = may_write & ~unc_mask;
@@ -291,26 +295,26 @@ mj_try_inline_retire_block(MJMethod *m, const MJDomTree *dt,
         }
     }
 
-    int32_t orig_succ = b->succ[0];
-    uint32_t py_w = (uint32_t)b->py_word;
+    uint32_t py_w = (uint32_t)pw;
     /* Place wide (nlive > 16) inline retire sequences out-of-line in the
      * function's cold tail so 200+ bytes of slot closes never split hot
      * branches/loops in L1i while still avoiding _PyRop_RetireFixed. */
     uint8_t out_cold = (nlive > 16) ? 1 : 0;
-    int32_t hot_bid = mj_cfg_add_block_from(m, -1, out_cold, (int32_t)bi);
-    int32_t pop_bid = mj_cfg_add_block_from(m, -1, out_cold, (int32_t)bi);
-    int32_t cold_bid = mj_cfg_add_block_from(m, -1, 1, (int32_t)bi);
-    if (hot_bid < 0 || pop_bid < 0 || cold_bid < 0) {
+    JitBlockId hot_bid = _PyMethodCfg_AddBlockFrom(m, -1, out_cold, bid);
+    JitBlockId pop_bid = _PyMethodCfg_AddBlockFrom(m, -1, out_cold, bid);
+    JitBlockId cold_bid = _PyMethodCfg_AddBlockFrom(m, -1, 1, bid);
+    if (!jit_block_is_valid(hot_bid) || !jit_block_is_valid(pop_bid) ||
+        !jit_block_is_valid(cold_bid))
+    {
         return -1;
     }
-    b = &m->blocks[bi];
-    mj_blk_erase_ins(b, (uint32_t)rf_k);
-    mj_cfg_set_succ(m, (int32_t)bi, 0, hot_bid);
+    _PyMethodCfg_EraseIns(m, bid, (uint32_t)rf_k);
+    _PyMethodCfg_SetSucc(m, bid, 0, hot_bid);
     int used_exact_tp = 0;
     int r = mj_emit_inline_retire_blocks(
         m, have_rf_facts ? &rf_facts : NULL, py_w, hwm, nconst_adj,
-        live_mask, disc_may_write, hot_bid, pop_bid, cold_bid, orig_succ,
-        &used_exact_tp);
+        live_mask, disc_may_write, hot_bid.v, pop_bid.v, cold_bid.v,
+        orig_succ.v, &used_exact_tp);
     if (r > 0 && (used_unc || used_exact_tp) && can_use_dom_unc &&
         !_PyMethodOpt_DomFactsEmpty(&in_f[bi])) {
         used_cross[bi] = 1;

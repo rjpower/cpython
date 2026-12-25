@@ -20,12 +20,15 @@
 /* Check whether block `b` is a pure FbHeader.counter tick block (e.g. from
  * Binary.Generic) that reads/writes no frame slots and jumps to b->succ[0]. */
 static int
-mj_is_pure_fb_tick_block(const MJBlock *b)
+mj_is_pure_fb_tick_block(const MJMethod *m, JitBlockId bid)
 {
-    if (b->is_cold || b->term != MJ_TERM_JUMP || b->succ[0] < 0) {
+    if (_PyMethodCfg_IsCold(m, bid) ||
+        _PyMethodCfg_TermKind(m, bid) != MJ_TERM_JUMP ||
+        !jit_block_is_valid(_PyMethodCfg_Succ(m, bid, 0)))
+    {
         return 0;
     }
-    const _PyJitIR *ir = b->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
     int saw_fb = 0;
     for (uint32_t k = 0; k < ir->nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
@@ -113,13 +116,13 @@ typedef struct {
  * Frame.slots[tmp_slot] before ANY deopt guard (except the single redundant
  * BothInlineInt(ld_k, const_inline_int) guard), raising op, or observer. */
 static int
-mj_block_consumes_slot_and_mask(const MJBlock *b, int tmp_slot,
+mj_block_consumes_slot_and_mask(const MJMethod *m, JitBlockId bid, int tmp_slot,
                                 MJMaskConsumeInfo *out)
 {
-    if (b->is_cold) {
+    if (_PyMethodCfg_IsCold(m, bid)) {
         return 0;
     }
-    const _PyJitIR *ir = b->ir;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
     MJMaskConsumeInfo info = {
         .ld_k = -1, .both_k = -1, .guard_k = -1, .scaled_k = -1,
         .and_k = -1, .from_k = -1, .clear_k = -1, .and_uses = 0, .mask = -1,
@@ -219,20 +222,17 @@ mj_block_consumes_slot_and_mask(const MJBlock *b, int tmp_slot,
      * raising ops, or frame-slot observers anywhere from block entry to clear_k. */
     int32_t v_load_k = -1, v_clear_k = -1;
     if (!_PyMethodOpt_SlotConsumedBeforeGuard(
-            b, tmp_slot, 0, info.guard_k, &v_load_k, &v_clear_k) ||
+            m, bid, tmp_slot, 0, info.guard_k, &v_load_k, &v_clear_k) ||
         v_load_k != info.ld_k || v_clear_k != info.clear_k)
     {
         return 0;
     }
     /* Make sure ld_k / scaled_k do not escape through the terminator. */
-    _PyJitRef *trefs[MJ_MAX_TERM_REFS];
-    int nt = mj_block_term_refs((MJBlock *)b, trefs);
-    for (int i = 0; i < nt; i++) {
-        if (*trefs[i] == (_PyJitRef)info.ld_k ||
-            (info.scaled_k >= 0 && *trefs[i] == (_PyJitRef)info.scaled_k))
-        {
-            return 0;
-        }
+    if (mj_ref_used_by_term(m, bid, (_PyJitRef)info.ld_k) ||
+        (info.scaled_k >= 0 &&
+         mj_ref_used_by_term(m, bid, (_PyJitRef)info.scaled_k)))
+    {
+        return 0;
     }
     *out = info;
     return 1;
@@ -270,16 +270,16 @@ mj_scaled_const_i64(const _PyJitIR *ir, _PyJitRef r, int64_t *out_val)
  * its overflow guard.  When `and_k >= 0` (same-block Case 1), also elides
  * the redundant `arith.And` at `and_k`. */
 static int
-mj_rewrite_mul_checked_masked(MJMethod *m, MJBlock *b, uint32_t mul_k,
+mj_rewrite_mul_checked_masked(MJMethod *m, JitBlockId bid, uint32_t mul_k,
                               int32_t from_k, int32_t and_k, int64_t mask)
 {
-    _PyJitIR *old_ir = b->ir;
+    _PyJitIR *old_ir = _PyMethodCfg_BlockIRMut(m, bid);
     uint32_t old_n = old_ir->nins;
     if (old_n + 8 >= _PyJIT_MAX_INS) {
         return 0;
     }
     uint16_t mul_snap = old_ir->ins[mul_k].snap;
-    if (mul_snap == _PyJIT_NO_SNAP || mul_snap >= b->nguards) {
+    if (mul_snap == _PyJIT_NO_SNAP || mul_snap >= _PyMethodCfg_NumGuards(m, bid)) {
         return 0;
     }
     JitIRCopy cp;
@@ -292,7 +292,7 @@ mj_rewrite_mul_checked_masked(MJMethod *m, MJBlock *b, uint32_t mul_k,
         const _PyJitRef *oa = _PyJitIR_Operands(old_ir, ins);
         if (k == mul_k) {
             JitLocId loc = (old_ir->locs != NULL && old_ir->locs[k] != JIT_LOC_NONE)
-                ? old_ir->locs[k] : mj_block_default_loc(m, b);
+                ? old_ir->locs[k] : mj_block_default_loc(m, bid);
             _PyJitRef a0 = _PyJitIRCopy_MapRef(&cp, oa[0]);
             _PyJitRef a1 = _PyJitIRCopy_MapRef(&cp, oa[1]);
             _PyJitRef dummy = 0;
@@ -384,11 +384,11 @@ mj_rewrite_mul_checked_masked(MJMethod *m, MJBlock *b, uint32_t mul_k,
         }
     }
     /* Compact snaps and guard_targets by removing mul_snap. */
-    mj_cfg_remove_guard(m, (int32_t)b->id, mul_snap);
-    if (mj_block_commit_copy(b, &cp) < 0) {
+    _PyMethodCfg_RemoveGuard(m, bid, mul_snap);
+    if (_PyMethodCfg_CommitCopy(m, bid, &cp) < 0) {
         return -1;
     }
-    _PyMethodOpt_DceBlock(&m->zone, b);
+    _PyMethodOpt_DceBlock(m, bid);
     return 1;
 }
 
@@ -417,7 +417,8 @@ mj_count_preds_excluding(const MJMethod *m, int32_t target,
         if ((int32_t)bi == ignore1 || (int32_t)bi == ignore2) {
             continue;
         }
-        _PyMethodOpt_BlockForEachEdge(&m->blocks[bi], mj_count_target_cb, &pc);
+        _PyMethodCfg_ForEachEdge(m, jit_block_id((int32_t)bi),
+                                 mj_count_target_cb, &pc);
     }
     return pc.cnt;
 }
@@ -437,26 +438,31 @@ mj_elide_redundant_and_block(MJMethod *m, const MJDomTree *dt,
     if (mi->from_k < 0 || mi->and_uses != 1) {
         return 0;
     }
-    MJBlock *b = &m->blocks[b_id];
-    MJBlock *and_b = &m->blocks[and_bid];
-    if (mj_ref_used_by_term(and_b, (_PyJitRef)mi->and_k)) {
+    JitBlockId bid = jit_block_id(b_id);
+    JitBlockId and_id = jit_block_id(and_bid);
+    if (mj_ref_used_by_term(m, and_id, (_PyJitRef)mi->and_k)) {
         return 0;
     }
-    int gate_safe_inline = !and_b->has_body_gate ||
-        (and_b->py_word >= 0 &&
-         (m->winfo[and_b->py_word].handler == ROP_HANDLER_Binary_Generic ||
-          m->winfo[and_b->py_word].handler == ROP_HANDLER_Binary_Int_NB_AND));
-    /* Fast path 1: inline guardless JUMP `and_b` directly into `b` so
+    int32_t and_pw = _PyMethodCfg_PyWord(m, and_id);
+    int gate_safe_inline = !_PyMethodCfg_HasBodyGate(m, and_id) ||
+        (and_pw >= 0 &&
+         (m->winfo[and_pw].handler == ROP_HANDLER_Binary_Generic ||
+          m->winfo[and_pw].handler == ROP_HANDLER_Binary_Int_NB_AND));
+    /* Fast path 1: inline guardless JUMP `and_id` directly into `bid` so
      * ForwardSlots can also forward `ld_k` and eliminate the temp-slot store
-     * without disturbing `and_b` for any external rejoin path. */
+     * without disturbing `and_id` for any external rejoin path. */
     uint16_t expected_guards = (mi->guard_k >= 0) ? 1u : 0u;
+    JitBlockId and_s0 = _PyMethodCfg_Succ(m, and_id, 0);
+    _PyJitIR *bir = _PyMethodCfg_BlockIRMut(m, bid);
+    const _PyJitIR *air = _PyMethodCfg_BlockIR(m, and_id);
     if (gate_safe_inline &&
-        and_b->term == MJ_TERM_JUMP && and_b->succ[0] >= 0 &&
-        and_b->nguards == expected_guards &&
-        and_b->has_fast_ret == 0 && !_PyMethodOpt_BlockHasAuxEdges(and_b) &&
-        b->ir->nins + and_b->ir->nins + 4u < _PyJIT_MAX_INS)
+        _PyMethodCfg_TermKind(m, and_id) == MJ_TERM_JUMP &&
+        jit_block_is_valid(and_s0) &&
+        _PyMethodCfg_NumGuards(m, and_id) == expected_guards &&
+        _PyMethodCfg_FastRet(m, and_id).kind == 0 &&
+        !_PyMethodCfg_HasAuxEdges(m, and_id) &&
+        bir->nins + air->nins + 4u < _PyJIT_MAX_INS)
     {
-        const _PyJitIR *air = and_b->ir;
         uint32_t an = air->nins;
         _PyJitRef *amap = _PyJitZone_Alloc(&m->zone, (size_t)an * sizeof(_PyJitRef));
         if (amap == NULL) {
@@ -486,24 +492,24 @@ mj_elide_redundant_and_block(MJMethod *m, const MJDomTree *dt,
             if (copy.keeper < an && amap[copy.keeper] != _PyJIT_NO_REF) {
                 copy.keeper = amap[copy.keeper];
             }
-            amap[k] = _PyJitIR_EmitLike(b->ir, air, k, &copy, na);
-            if (amap[k] == _PyJIT_NO_REF || b->ir->error) {
+            amap[k] = _PyJitIR_EmitLike(bir, air, k, &copy, na);
+            if (amap[k] == _PyJIT_NO_REF || bir->error) {
                 return -1;
             }
         }
-        mj_cfg_set_succ(m, b_id, 0, and_b->succ[0]);
-        _PyMethodOpt_DceBlock(&m->zone, &m->blocks[b_id]);
+        _PyMethodCfg_SetSucc(m, bid, 0, and_s0);
+        _PyMethodOpt_DceBlock(m, bid);
         return 1;
     }
 
-    if (and_b->has_body_gate) {
+    if (_PyMethodCfg_HasBodyGate(m, and_id)) {
         return 0;
     }
 
-    /* Fast path 2: in-place elision when `b` is the sole remaining live
+    /* Fast path 2: in-place elision when `bid` is the sole remaining live
      * predecessor of `and_bid` and external entry can be disabled. */
-    if (dt == NULL || dt->is_must_ext[and_bid] || and_b->py_word == 0 ||
-        (and_b->py_word > 0 && m->winfo[and_b->py_word].is_exc_handler))
+    if (dt == NULL || dt->is_must_ext[and_bid] || and_pw == 0 ||
+        (and_pw > 0 && m->winfo[and_pw].is_exc_handler))
     {
         return 0;
     }
@@ -514,9 +520,10 @@ mj_elide_redundant_and_block(MJMethod *m, const MJDomTree *dt,
     }
     int32_t ign2 = -1;
     if (bypass_tick) {
+        int32_t next_pw = _PyMethodCfg_PyWord(m, jit_block_id(next_bid));
         if (dt->is_must_ext[next_bid] ||
-            m->blocks[next_bid].py_word <= 0 ||
-            m->winfo[m->blocks[next_bid].py_word].is_exc_handler ||
+            next_pw <= 0 ||
+            m->winfo[next_pw].is_exc_handler ||
             mj_count_preds_excluding(m, next_bid, ovf_ok, -1) != 0)
         {
             return 0;
@@ -527,15 +534,15 @@ mj_elide_redundant_and_block(MJMethod *m, const MJDomTree *dt,
         return 0;
     }
     if (bypass_tick) {
-        (void)mj_cfg_mark_no_ext_entry(m, next_bid);
+        (void)_PyMethodCfg_MarkNoExtEntry(m, jit_block_id(next_bid));
     }
-    (void)mj_cfg_mark_no_ext_entry(m, and_bid);
-    mj_replace_ref(and_b, (_PyJitRef)mi->from_k, (_PyJitRef)mi->ld_k);
+    (void)_PyMethodCfg_MarkNoExtEntry(m, and_id);
+    _PyMethodCfg_ReplaceRef(m, and_id, (_PyJitRef)mi->from_k, (_PyJitRef)mi->ld_k);
     if (mi->guard_k >= 0) {
-        mj_blk_erase_ins(and_b, (uint32_t)mi->guard_k);
-        _PyMethodOpt_CompactBlockGuards(and_b);
+        _PyMethodCfg_EraseIns(m, and_id, (uint32_t)mi->guard_k);
+        _PyMethodOpt_CompactBlockGuards(m, and_id);
     }
-    _PyMethodOpt_DceBlock(&m->zone, and_b);
+    _PyMethodOpt_DceBlock(m, and_id);
     return 1;
 }
 
@@ -622,26 +629,28 @@ mj_fuse_mul_and_mask(MJMethod *m, const MJDomTree *dt)
         if (dt != NULL && !dt->reach[bi]) {
             continue;
         }
-        MJBlock *b = &m->blocks[bi];
-        if (b->is_cold || b->nguards == 0) {
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        uint16_t ng = _PyMethodCfg_NumGuards(m, bid);
+        if (_PyMethodCfg_IsCold(m, bid) || ng == 0) {
             continue;
         }
-        const _PyJitIR *ir = b->ir;
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
         for (uint32_t k = 0; k < ir->nins; k++) {
             const _PyJitIns *ins = &ir->ins[k];
             if (ins->op != _PyJIT_OP_arith_MulChecked || ins->nargs != 2 ||
                 ins->imm != 0 || ins->snap == _PyJIT_NO_SNAP ||
-                ins->snap >= b->nguards)
+                ins->snap >= ng)
             {
                 continue;
             }
-            int32_t ovf_bid = b->guard_targets[ins->snap];
+            int32_t ovf_bid = _PyMethodCfg_GuardTarget(m, bid, ins->snap).v;
             if (ovf_bid < 0 || (uint32_t)ovf_bid >= nb) {
                 continue;
             }
-            const MJBlock *ovf = &m->blocks[ovf_bid];
-            if (!ovf->is_cold || ovf->term != MJ_TERM_CASES ||
-                ovf->u.cases.call_op != _PyJIT_OP_arith_MultiplyWide)
+            JitBlockId ovf_id = jit_block_id(ovf_bid);
+            if (!_PyMethodCfg_IsCold(m, ovf_id) ||
+                _PyMethodCfg_TermKind(m, ovf_id) != MJ_TERM_CASES ||
+                _PyMethodCfg_TermCases(m, ovf_id)->call_op != _PyJIT_OP_arith_MultiplyWide)
             {
                 continue;
             }
@@ -658,18 +667,9 @@ mj_fuse_mul_and_mask(MJMethod *m, const MJDomTree *dt)
             int tmp_slot = sc.tmp_slot;
             int guard_after_mul = sc.guard_after_mul;
             /* Ensure mul_k/from_k don't escape via terminator. */
-            int bad_use = 0;
-            _PyJitRef *trefs[MJ_MAX_TERM_REFS];
-            int nt = mj_block_term_refs(b, trefs);
-            for (int ti = 0; ti < nt; ti++) {
-                if (*trefs[ti] == (_PyJitRef)k ||
-                    (from_k >= 0 && *trefs[ti] == (_PyJitRef)from_k))
-                {
-                    bad_use = 1;
-                    break;
-                }
-            }
-            if (bad_use) {
+            if (mj_ref_used_by_term(m, bid, (_PyJitRef)k) ||
+                (from_k >= 0 && mj_ref_used_by_term(m, bid, (_PyJitRef)from_k)))
+            {
                 continue;
             }
 
@@ -681,12 +681,12 @@ mj_fuse_mul_and_mask(MJMethod *m, const MJDomTree *dt)
                 if (!slot_safe && sc.store_k >= 0) {
                     int32_t clear_k = -1;
                     slot_safe = _PyMethodOpt_SlotConsumedBeforeGuard(
-                        b, tmp_slot, (uint32_t)sc.store_k + 1u, -1,
+                        m, bid, tmp_slot, (uint32_t)sc.store_k + 1u, -1,
                         NULL, &clear_k);
                 }
                 if (slot_safe) {
                     int r = mj_rewrite_mul_checked_masked(
-                        m, b, k, from_k, and_k, mask);
+                        m, bid, k, from_k, and_k, mask);
                     if (r < 0) {
                         return -1;
                     }
@@ -699,27 +699,25 @@ mj_fuse_mul_and_mask(MJMethod *m, const MJDomTree *dt)
 
             /* Case 2: Cross-block `MulChecked -> Frame.slots[tmp_slot] -> jump`
              * followed by `[pure fb.Tick] -> And(slots[tmp_slot], mask)`. */
-            if (guard_after_mul || b->term != MJ_TERM_JUMP || b->succ[0] < 0 ||
+            int32_t next_bid = _PyMethodCfg_Succ(m, bid, 0).v;
+            if (guard_after_mul || _PyMethodCfg_TermKind(m, bid) != MJ_TERM_JUMP ||
+                next_bid < 0 || (uint32_t)next_bid >= nb ||
                 tmp_slot < 0 || from_k < 0)
             {
                 continue;
             }
-            int32_t next_bid = b->succ[0];
-            if ((uint32_t)next_bid >= nb) {
-                continue;
-            }
             /* Verify ovf's success block joins the same next_bid. */
-            int32_t ovf_ok = ovf->succ[0];
+            int32_t ovf_ok = _PyMethodCfg_Succ(m, ovf_id, 0).v;
             if (ovf_ok < 0 || (uint32_t)ovf_ok >= nb ||
-                m->blocks[ovf_ok].term != MJ_TERM_JUMP ||
-                m->blocks[ovf_ok].succ[0] != next_bid)
+                _PyMethodCfg_TermKind(m, jit_block_id(ovf_ok)) != MJ_TERM_JUMP ||
+                _PyMethodCfg_Succ(m, jit_block_id(ovf_ok), 0).v != next_bid)
             {
                 continue;
             }
             int32_t and_bid = next_bid;
             int bypass_tick = 0;
-            if (mj_is_pure_fb_tick_block(&m->blocks[next_bid])) {
-                int32_t after_tick = m->blocks[next_bid].succ[0];
+            if (mj_is_pure_fb_tick_block(m, jit_block_id(next_bid))) {
+                int32_t after_tick = _PyMethodCfg_Succ(m, jit_block_id(next_bid), 0).v;
                 if (after_tick < 0 || (uint32_t)after_tick >= nb) {
                     continue;
                 }
@@ -727,19 +725,19 @@ mj_fuse_mul_and_mask(MJMethod *m, const MJDomTree *dt)
                 bypass_tick = 1;
             }
             MJMaskConsumeInfo mi;
-            if (!mj_block_consumes_slot_and_mask(&m->blocks[and_bid],
+            if (!mj_block_consumes_slot_and_mask(m, jit_block_id(and_bid),
                                                  tmp_slot, &mi))
             {
                 continue;
             }
             int r = mj_rewrite_mul_checked_masked(
-                m, b, k, from_k, -1, mi.mask);
+                m, bid, k, from_k, -1, mi.mask);
             if (r < 0) {
                 return -1;
             }
             if (r > 0) {
                 if (bypass_tick) {
-                    mj_cfg_set_succ(m, (int32_t)bi, 0, and_bid);
+                    _PyMethodCfg_SetSucc(m, bid, 0, jit_block_id(and_bid));
                 }
                 if (mj_elide_redundant_and_block(
                         m, dt, (int32_t)bi, ovf_bid, ovf_ok,

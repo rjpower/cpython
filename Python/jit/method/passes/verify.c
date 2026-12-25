@@ -3053,10 +3053,497 @@ mj_verify_cases_is_pea_pure_alloc(const MJBlock *b, int16_t *out_cls_tpl)
 }
 
 typedef struct {
+    int8_t kind;     /* -2 = bottom/mixed, -1 = unvisited, 0 = tpl_slot, 1 = frame_slot */
+    int8_t duped;    /* 0 = alias in cls_tpl only, 1 = extra strong ref held (refcnt >= 2) */
+    int16_t slot;    /* tpl_slot (kind==0) or frame_slot (kind==1) holding old_cls */
+    int16_t cls_tpl; /* tpl_slot carrying cls_ptr across EmitAllocSlotsInit (-1 if none) */
+} MJVerifyAllocCls;
+
+static inline MJVerifyAllocCls
+mj_verify_alloc_cls_bottom(void)
+{
+    return (MJVerifyAllocCls){-2, 0, -1, -1};
+}
+
+static inline int
+mj_verify_alloc_cls_eq(MJVerifyAllocCls a, MJVerifyAllocCls b)
+{
+    return a.kind == b.kind && a.duped == b.duped &&
+           a.slot == b.slot && a.cls_tpl == b.cls_tpl;
+}
+
+static _PyJitRef
+mj_verify_unwrap_dup(const _PyJitIR *ir, _PyJitRef ref)
+{
+    for (int hop = 0; hop < 4 && ref < ir->nins; hop++) {
+        if (ir->ins[ref].op == _PyJIT_OP_own_Dup && ir->ins[ref].nargs == 1) {
+            ref = _PyJitIR_Operands(ir, &ir->ins[ref])[0];
+        }
+        else {
+            break;
+        }
+    }
+    return ref;
+}
+
+static int
+mj_verify_frame_slot_untouched_after(const _PyJitIR *ir, uint32_t after_k,
+                                     int64_t slot)
+{
+    for (uint32_t k = after_k + 1u; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+        if (ins->op == _PyJIT_OP_frame_WriteSlot) {
+            if (ins->nargs != 2 || ins->imm < 0 || ins->imm == slot) {
+                return 0;
+            }
+        }
+        if ((info->effects & _PyJIT_EFFECT_runs_python) != 0 ||
+            _PyJitOp_MayRunPython(info))
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int
+mj_verify_tpl_slot_untouched_after(const _PyJitIR *ir, uint32_t after_k,
+                                   int64_t slot)
+{
+    for (uint32_t k = after_k + 1u; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        if (ins->op == _PyJIT_OP_tpl_Store && ins->imm == slot) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Trace a class pointer `cls_ref` (typically `val.AsObject(fn_word)`) back to
+ * the frame slot or tpl slot that still holds the same value at the end of
+ * `ir`. Used by V67 to recognize the non-dying `own.Close` of `old_cls` right
+ * after `MJ_TERM_ALLOC_INIT` (or its lowered `call.AllocInit` /
+ * `_PyMethodSpecial_EmitAllocSlotsInit` sequences). */
+static int
+mj_verify_trace_cls_slot(const _PyJitIR *ir, _PyJitRef cls_ref,
+                         int prefer_frame_slot, int skip_tpl_slot,
+                         MJVerifyAllocCls *out)
+{
+    if (cls_ref >= ir->nins) {
+        return 0;
+    }
+    _PyJitRef src = cls_ref;
+    if (ir->ins[src].op == _PyJIT_OP_val_AsObject && ir->ins[src].nargs == 1) {
+        src = _PyJitIR_Operands(ir, &ir->ins[src])[0];
+    }
+    if (src >= ir->nins) {
+        return 0;
+    }
+    _PyJitRef src_root = mj_verify_unwrap_dup(ir, src);
+
+    if (prefer_frame_slot >= 0 && prefer_frame_slot <= INT16_MAX) {
+        for (uint32_t k = ir->nins; k-- > 0;) {
+            const _PyJitIns *ins = &ir->ins[k];
+            const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+            if (ins->op == _PyJIT_OP_frame_WriteSlot) {
+                if (ins->nargs != 2 || ins->imm < 0) {
+                    break;
+                }
+                if (ins->imm == (int64_t)prefer_frame_slot) {
+                    _PyJitRef v = _PyJitIR_Operands(ir, ins)[1];
+                    if (v == src || mj_verify_unwrap_dup(ir, v) == src_root) {
+                        *out = (MJVerifyAllocCls){1, 0, (int16_t)prefer_frame_slot, -1};
+                        return 1;
+                    }
+                    break;
+                }
+            }
+            if (ins->op == _PyJIT_OP_frame_LoadSlot && ins->nargs == 1 &&
+                ins->imm == (int64_t)prefer_frame_slot &&
+                (k == src || k == src_root))
+            {
+                *out = (MJVerifyAllocCls){1, 0, (int16_t)prefer_frame_slot, -1};
+                return 1;
+            }
+            if ((info->effects & _PyJIT_EFFECT_runs_python) != 0 ||
+                _PyJitOp_MayRunPython(info))
+            {
+                break;
+            }
+        }
+    }
+
+    if (ir->ins[src].op == _PyJIT_OP_frame_LoadSlot &&
+        ir->ins[src].nargs == 1 &&
+        ir->ins[src].imm >= 0 && ir->ins[src].imm <= INT16_MAX &&
+        mj_verify_frame_slot_untouched_after(ir, src, ir->ins[src].imm))
+    {
+        *out = (MJVerifyAllocCls){1, 0, (int16_t)ir->ins[src].imm, -1};
+        return 1;
+    }
+    if (ir->ins[src].op == _PyJIT_OP_tpl_Load &&
+        ir->ins[src].imm >= 0 && ir->ins[src].imm <= INT16_MAX &&
+        ir->ins[src].imm != (int64_t)skip_tpl_slot &&
+        mj_verify_tpl_slot_untouched_after(ir, src, ir->ins[src].imm))
+    {
+        *out = (MJVerifyAllocCls){0, 0, (int16_t)ir->ins[src].imm, -1};
+        return 1;
+    }
+
+    int saw_python = 0;
+    int saw_indexed_write = 0;
+    for (uint32_t k = ir->nins; k-- > 0;) {
+        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+        if (ins->op == _PyJIT_OP_tpl_Store && ins->nargs == 1 &&
+            ins->imm >= 0 && ins->imm <= INT16_MAX &&
+            ins->imm != (int64_t)skip_tpl_slot)
+        {
+            _PyJitRef v = _PyJitIR_Operands(ir, ins)[0];
+            if ((v == src || mj_verify_unwrap_dup(ir, v) == src_root) &&
+                mj_verify_tpl_slot_untouched_after(ir, k, ins->imm))
+            {
+                *out = (MJVerifyAllocCls){0, 0, (int16_t)ins->imm, -1};
+                return 1;
+            }
+        }
+        if (!saw_python && !saw_indexed_write &&
+            ins->op == _PyJIT_OP_frame_WriteSlot)
+        {
+            if (ins->nargs != 2 || ins->imm < 0) {
+                saw_indexed_write = 1;
+            }
+            else if (ins->imm <= INT16_MAX) {
+                _PyJitRef v = _PyJitIR_Operands(ir, ins)[1];
+                if ((v == src || mj_verify_unwrap_dup(ir, v) == src_root) &&
+                    mj_verify_frame_slot_untouched_after(ir, k, ins->imm))
+                {
+                    *out = (MJVerifyAllocCls){1, 0, (int16_t)ins->imm, -1};
+                    return 1;
+                }
+            }
+        }
+        if ((info->effects & _PyJIT_EFFECT_runs_python) != 0 ||
+            _PyJitOp_MayRunPython(info))
+        {
+            saw_python = 1;
+        }
+    }
+    return 0;
+}
+
+static void
+mj_verify_alloc_cls_meet(MJVerifyAllocCls *alloc_cls_in, uint32_t u,
+                         MJVerifyAllocCls val, uint32_t nb,
+                         uint8_t *in_q, uint32_t *wq,
+                         uint32_t *wqt, uint32_t *qcount)
+{
+    if (alloc_cls_in[u].kind == -2) {
+        return;
+    }
+    int changed = 0;
+    if (alloc_cls_in[u].kind == -1) {
+        alloc_cls_in[u] = val;
+        changed = 1;
+    }
+    else if (!mj_verify_alloc_cls_eq(alloc_cls_in[u], val)) {
+        alloc_cls_in[u] = mj_verify_alloc_cls_bottom();
+        changed = 1;
+    }
+    if (changed && !in_q[u]) {
+        in_q[u] = 1;
+        wq[*wqt] = u;
+        *wqt = (*wqt + 1u == nb) ? 0u : *wqt + 1u;
+        (*qcount)++;
+    }
+}
+
+static int
+mj_verify_block_keeps_alloc_cls(const _PyJitIR *ir, MJVerifyAllocCls in,
+                                MJVerifyAllocCls *out)
+{
+    MJVerifyAllocCls cur = in;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+        if (cur.duped == 0 && cur.cls_tpl >= 0) {
+            if (ins->op == _PyJIT_OP_own_Dup && ins->nargs == 1) {
+                _PyJitRef a = _PyJitIR_Operands(ir, ins)[0];
+                if (a < k && ir->ins[a].op == _PyJIT_OP_val_FromObject &&
+                    ir->ins[a].nargs == 1)
+                {
+                    a = _PyJitIR_Operands(ir, &ir->ins[a])[0];
+                }
+                if (a < k && ir->ins[a].op == _PyJIT_OP_tpl_Load &&
+                    ir->ins[a].imm == (int64_t)cur.cls_tpl)
+                {
+                    cur.duped = 1;
+                    cur.cls_tpl = -1;
+                    continue;
+                }
+            }
+            if (ins->op == _PyJIT_OP_tpl_Store &&
+                ins->imm == (int64_t)cur.cls_tpl)
+            {
+                return 0;
+            }
+        }
+        if (cur.kind == 0 && ins->op == _PyJIT_OP_tpl_Store &&
+            ins->imm == (int64_t)cur.slot)
+        {
+            return 0;
+        }
+        if (cur.kind == 1 && ins->op == _PyJIT_OP_frame_WriteSlot &&
+            (ins->nargs != 2 || ins->imm < 0 || ins->imm == (int64_t)cur.slot))
+        {
+            return 0;
+        }
+        if (ins->op == _PyJIT_OP_own_Close ||
+            ins->op == _PyJIT_OP_own_CloseCompletedReceiver ||
+            (info->effects & (_PyJIT_EFFECT_runs_python |
+                              _PyJIT_EFFECT_releases)) != 0 ||
+            _PyJitOp_MayRunPython(info))
+        {
+            return 0;
+        }
+    }
+    *out = cur;
+    return 1;
+}
+
+static inline int
+mj_verify_alloc_cls_written_at(MJVerifyAllocCls cls, const _PyJitIns *ins)
+{
+    if (cls.kind == 0) {
+        return ins->op == _PyJIT_OP_tpl_Store && ins->imm == (int64_t)cls.slot;
+    }
+    if (cls.kind == 1) {
+        return ins->op == _PyJIT_OP_frame_WriteSlot &&
+               (ins->nargs != 2 || ins->imm < 0 || ins->imm == (int64_t)cls.slot);
+    }
+    return 0;
+}
+
+static inline int
+mj_verify_matches_live_alloc_cls(MJVerifyAllocCls cls, const _PyJitIR *ir,
+                                 uint32_t k, _PyJitRef arg,
+                                 uint32_t pa_cls_store_k)
+{
+    if (cls.kind < 0 || arg >= k || arg >= pa_cls_store_k) {
+        return 0;
+    }
+    if (cls.kind == 0) {
+        return ir->ins[arg].op == _PyJIT_OP_tpl_Load &&
+               ir->ins[arg].imm == (int64_t)cls.slot;
+    }
+    return ir->ins[arg].op == _PyJIT_OP_frame_LoadSlot &&
+           ir->ins[arg].nargs == 1 &&
+           ir->ins[arg].imm == (int64_t)cls.slot;
+}
+
+static int
+mj_verify_find_branch_cls_store(const MJMethod *m, const MJBlock *b,
+                                MJVerifyAllocCls *out)
+{
+    const _PyJitIR *ir = b->ir;
+    int prefer = (b->py_word >= 0 && (uint32_t)b->py_word < m->nwords)
+                     ? (int)IR_B(m->words[(uint32_t)b->py_word])
+                     : -1;
+    for (uint32_t k = ir->nins; k-- > 0;) {
+        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+        if (ins->op == _PyJIT_OP_tpl_Store && ins->nargs == 1 &&
+            ins->imm >= 0 && ins->imm <= INT16_MAX)
+        {
+            _PyJitRef v = _PyJitIR_Operands(ir, ins)[0];
+            if (v < k && ir->ins[v].op == _PyJIT_OP_val_AsObject &&
+                mj_verify_tpl_slot_untouched_after(ir, k, ins->imm))
+            {
+                MJVerifyAllocCls traced;
+                if (mj_verify_trace_cls_slot(ir, v, prefer, (int)ins->imm,
+                                             &traced))
+                {
+                    traced.duped = 0;
+                    traced.cls_tpl = (int16_t)ins->imm;
+                    *out = traced;
+                    return 1;
+                }
+            }
+        }
+        if ((info->effects & _PyJIT_EFFECT_runs_python) != 0 ||
+            _PyJitOp_MayRunPython(info))
+        {
+            break;
+        }
+    }
+    return 0;
+}
+
+static int
+mj_verify_cases_word_fn_slot(const MJMethod *m, const MJBlock *b)
+{
+    if (b->u.cases.call_nargs < 4 || m->words == NULL) {
+        return -1;
+    }
+    const _PyJitIR *ir = b->ir;
+    _PyJitRef wref = b->u.cases.call_args[3];
+    if (wref >= ir->nins || ir->ins[wref].op != _PyJIT_OP_core_Const) {
+        return -1;
+    }
+    uintptr_t p = (uintptr_t)ir->ins[wref].imm;
+    uintptr_t base = (uintptr_t)m->words;
+    uintptr_t end = base + (uintptr_t)m->nwords * sizeof(_PyIRWord);
+    if (p < base || p >= end || ((p - base) % sizeof(_PyIRWord)) != 0) {
+        return -1;
+    }
+    uint32_t wi = (uint32_t)((p - base) / sizeof(_PyIRWord));
+    return (int)IR_B(m->words[wi]);
+}
+
+static void
+mj_verify_alloc_cls_transfer(const MJMethod *m, const MJBlock *b,
+                             MJVerifyAllocCls in_c,
+                             MJVerifyAllocCls *out_succ0,
+                             MJVerifyAllocCls *out_other)
+{
+    MJVerifyAllocCls cls_bot = mj_verify_alloc_cls_bottom();
+    *out_succ0 = cls_bot;
+    *out_other = cls_bot;
+    const _PyJitIR *ir = b->ir;
+    int16_t pa_tpl = -1;
+    if (mj_verify_cases_is_pea_pure_alloc(b, &pa_tpl)) {
+        if (pa_tpl >= 0) {
+            *out_succ0 = (MJVerifyAllocCls){0, 1, pa_tpl, -1};
+        }
+        return;
+    }
+    if (b->term == MJ_TERM_ALLOC_INIT) {
+        int prefer = (b->u.alloc_init.word < m->nwords)
+                         ? (int)IR_B(m->words[b->u.alloc_init.word])
+                         : -1;
+        MJVerifyAllocCls traced;
+        if (mj_verify_trace_cls_slot(ir, b->u.alloc_init.cls, prefer, -1,
+                                     &traced))
+        {
+            traced.duped = 1;
+            traced.cls_tpl = -1;
+            *out_succ0 = traced;
+        }
+        return;
+    }
+    if (b->term == MJ_TERM_CASES &&
+        b->u.cases.call_op == _PyJIT_OP_call_AllocInit &&
+        b->u.cases.call_nargs >= 3)
+    {
+        _PyJitRef cls_ref = b->u.cases.call_args[2];
+        MJVerifyAllocCls kept;
+        if (in_c.kind >= 0 && in_c.duped == 0 && in_c.cls_tpl >= 0 &&
+            cls_ref < ir->nins &&
+            ir->ins[cls_ref].op == _PyJIT_OP_tpl_Load &&
+            ir->ins[cls_ref].imm == (int64_t)in_c.cls_tpl &&
+            mj_verify_block_keeps_alloc_cls(ir, in_c, &kept))
+        {
+            kept.duped = 1;
+            kept.cls_tpl = -1;
+            *out_succ0 = kept;
+            return;
+        }
+        MJVerifyAllocCls traced;
+        int prefer = mj_verify_cases_word_fn_slot(m, b);
+        if (mj_verify_trace_cls_slot(ir, cls_ref, prefer, -1, &traced)) {
+            traced.duped = 1;
+            traced.cls_tpl = -1;
+            *out_succ0 = traced;
+        }
+        return;
+    }
+    if (b->term == MJ_TERM_BRANCH || b->term == MJ_TERM_JUMP) {
+        MJVerifyAllocCls kept;
+        if (in_c.kind >= 0 &&
+            mj_verify_block_keeps_alloc_cls(ir, in_c, &kept) &&
+            kept.duped == 1)
+        {
+            *out_succ0 = kept;
+            *out_other = kept;
+            return;
+        }
+        if (b->term == MJ_TERM_BRANCH) {
+            MJVerifyAllocCls aliased;
+            if (mj_verify_find_branch_cls_store(m, b, &aliased)) {
+                *out_succ0 = aliased;
+                *out_other = aliased;
+            }
+        }
+    }
+}
+
+static void
+mj_verify_compute_alloc_cls_in(const MJMethod *m, const uint8_t *reach,
+                               const uint8_t *is_ext_entry, uint32_t nb,
+                               MJVerifyAllocCls *alloc_cls_in,
+                               uint8_t *in_q, uint32_t *wq)
+{
+    MJVerifyAllocCls cls_bot = mj_verify_alloc_cls_bottom();
+    MJVerifyAllocCls cls_top = {-1, 0, -1, -1};
+    uint32_t wqh = 0, wqt = 0, qcount = 0;
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (is_ext_entry[bi]) {
+            alloc_cls_in[bi] = cls_bot;
+            in_q[bi] = 1;
+            wq[wqt] = bi;
+            wqt = (wqt + 1u == nb) ? 0u : wqt + 1u;
+            qcount++;
+        }
+        else {
+            alloc_cls_in[bi] = cls_top;
+        }
+    }
+    while (qcount > 0) {
+        uint32_t bi = wq[wqh];
+        wqh = (wqh + 1u == nb) ? 0u : wqh + 1u;
+        qcount--;
+        in_q[bi] = 0;
+        if (!reach[bi]) {
+            continue;
+        }
+        const MJBlock *b = &m->cfg->blocks[bi];
+        for (uint16_t g = 0; g < b->nguards; g++) {
+            int32_t gt = b->guard_targets[g];
+            if (gt >= 0 && (uint32_t)gt < nb) {
+                mj_verify_alloc_cls_meet(alloc_cls_in, (uint32_t)gt, cls_bot,
+                                         nb, in_q, wq, &wqt, &qcount);
+            }
+        }
+        int32_t extras[MJ_AUX_COUNT];
+        (void)_PyMethodCfg_AuxEdges(m, jit_block_id((int32_t)b->id), extras);
+        for (int ei = 0; ei < MJ_AUX_COUNT; ei++) {
+            if (extras[ei] >= 0 && (uint32_t)extras[ei] < nb) {
+                mj_verify_alloc_cls_meet(alloc_cls_in, (uint32_t)extras[ei],
+                                         cls_bot, nb, in_q, wq, &wqt, &qcount);
+            }
+        }
+        MJVerifyAllocCls succ0_val, succ_other_val;
+        mj_verify_alloc_cls_transfer(m, b, alloc_cls_in[bi],
+                                     &succ0_val, &succ_other_val);
+        int nsucc = _PyMethodCfg_TermNSucc(m, jit_block_id((int32_t)b->id));
+        for (int si = 0; si < nsucc; si++) {
+            int32_t tgt = b->succ[si];
+            if (tgt >= 0 && (uint32_t)tgt < nb) {
+                mj_verify_alloc_cls_meet(
+                    alloc_cls_in, (uint32_t)tgt,
+                    (si == 0) ? succ0_val : succ_other_val,
+                    nb, in_q, wq, &wqt, &qcount);
+            }
+        }
+    }
+}
+
+typedef struct {
     const MJMethod *m;
     MJVerifyLeafCache *lc;
     const uint8_t *is_ext_entry;
-    const int16_t *pure_alloc_cls_tpl;
+    const MJVerifyAllocCls *alloc_cls_in;
     MJVerifyStage stage;
     const char *detail;
     uint32_t nb;
@@ -3142,7 +3629,10 @@ mj_verify_drain_sim_block(MJVerifyDrainCtx *ctx, uint32_t bi)
     }
     uint32_t src_bi = ctx->pend_bi[bi];
     uint32_t src_k = ctx->pend_k[bi];
-    int16_t live_pa_cls = ctx->pure_alloc_cls_tpl[bi];
+    MJVerifyAllocCls live_pa_cls = ctx->alloc_cls_in[bi];
+    if (live_pa_cls.kind < 0 || !live_pa_cls.duped) {
+        live_pa_cls = mj_verify_alloc_cls_bottom();
+    }
     uint32_t pa_cls_store_k = UINT32_MAX;
 
     if (ctx->check_mode == 1 && st == 1) {
@@ -3190,30 +3680,29 @@ mj_verify_drain_sim_block(MJVerifyDrainCtx *ctx, uint32_t bi)
             }
         }
 
-        if (live_pa_cls >= 0 && ins->op == _PyJIT_OP_tpl_Store &&
-            ins->imm == (int64_t)live_pa_cls && pa_cls_store_k == UINT32_MAX)
+        if (pa_cls_store_k == UINT32_MAX &&
+            mj_verify_alloc_cls_written_at(live_pa_cls, ins))
         {
             pa_cls_store_k = k;
         }
 
         if (ins->op == _PyJIT_OP_frame_DrainFinalizers) {
             st = 0;
-            live_pa_cls = -1;
+            live_pa_cls = mj_verify_alloc_cls_bottom();
             continue;
         }
         if (ins->op == _PyJIT_OP_own_Close) {
             if (mj_ins_close_is_nodrain(ins)) {
-                if (live_pa_cls >= 0 && ins->nargs == 1 &&
-                    args[0] < k && args[0] < pa_cls_store_k &&
-                    ir->ins[args[0]].op == _PyJIT_OP_tpl_Load &&
-                    ir->ins[args[0]].imm == (int64_t)live_pa_cls)
+                if (ins->nargs == 1 &&
+                    mj_verify_matches_live_alloc_cls(
+                        live_pa_cls, ir, k, args[0], pa_cls_store_k))
                 {
-                    /* Freshly PyType_GenericAlloc'd heap instance holds a
-                     * strong Py_INCREF in ob_type, so cls_tpl refcnt >= 2. */
-                    live_pa_cls = -1;
+                    /* Freshly allocated heap instance holds a strong Py_INCREF
+                     * in ob_type, so the class refcnt is >= 2. */
+                    live_pa_cls = mj_verify_alloc_cls_bottom();
                     continue;
                 }
-                if ((st == 0 || live_pa_cls >= 0) && ins->nargs == 1 &&
+                if ((st == 0 || live_pa_cls.kind >= 0) && ins->nargs == 1 &&
                     !mj_verify_close_is_finalizer_free(m, ctx->lc, b, k, args[0]))
                 {
                     if (st == 0) {
@@ -3221,11 +3710,11 @@ mj_verify_drain_sim_block(MJVerifyDrainCtx *ctx, uint32_t bi)
                         src_bi = bi;
                         src_k = k;
                     }
-                    live_pa_cls = -1;
+                    live_pa_cls = mj_verify_alloc_cls_bottom();
                 }
             }
             else {
-                live_pa_cls = -1;
+                live_pa_cls = mj_verify_alloc_cls_bottom();
                 if (ctx->check_mode == 1) {
                     MJ_VERIFY_CHECK(
                         st == 0,
@@ -3236,7 +3725,7 @@ mj_verify_drain_sim_block(MJVerifyDrainCtx *ctx, uint32_t bi)
             continue;
         }
         if (ins->op == _PyJIT_OP_own_CloseCompletedReceiver) {
-            live_pa_cls = -1;
+            live_pa_cls = mj_verify_alloc_cls_bottom();
             if (st == 0) {
                 st = 1;
                 src_bi = bi;
@@ -3244,12 +3733,12 @@ mj_verify_drain_sim_block(MJVerifyDrainCtx *ctx, uint32_t bi)
             }
             continue;
         }
-        if (live_pa_cls >= 0 &&
+        if (live_pa_cls.kind >= 0 &&
             ((info->effects & (_PyJIT_EFFECT_runs_python |
                                _PyJIT_EFFECT_releases)) != 0 ||
              _PyJitOp_MayRunPython(info)))
         {
-            live_pa_cls = -1;
+            live_pa_cls = mj_verify_alloc_cls_bottom();
         }
         if (st == 1 && ctx->check_mode == 1) {
             MJ_VERIFY_CHECK(
@@ -3392,16 +3881,16 @@ mj_verify_drain_pending(const MJMethod *m, MJVerifyLeafCache *lc,
     assert(reach_nb == nb);
     (void)reach_nb;
     int8_t *drain_in = PyMem_RawMalloc((size_t)nb);
-    int16_t *pure_alloc_cls_tpl = PyMem_RawMalloc((size_t)nb * sizeof(int16_t));
+    MJVerifyAllocCls *alloc_cls_in = PyMem_RawMalloc((size_t)nb * sizeof(MJVerifyAllocCls));
     uint32_t *pend_bi = PyMem_RawCalloc(nb, sizeof(uint32_t));
     uint32_t *pend_k = PyMem_RawCalloc(nb, sizeof(uint32_t));
     uint8_t *in_q = PyMem_RawCalloc(nb, 1);
     uint32_t *wq = PyMem_RawMalloc((size_t)nb * sizeof(uint32_t));
-    if (drain_in == NULL || pure_alloc_cls_tpl == NULL ||
+    if (drain_in == NULL || alloc_cls_in == NULL ||
         pend_bi == NULL || pend_k == NULL || in_q == NULL || wq == NULL)
     {
         PyMem_RawFree(drain_in);
-        PyMem_RawFree(pure_alloc_cls_tpl);
+        PyMem_RawFree(alloc_cls_in);
         PyMem_RawFree(pend_bi);
         PyMem_RawFree(pend_k);
         PyMem_RawFree(in_q);
@@ -3409,52 +3898,12 @@ mj_verify_drain_pending(const MJMethod *m, MJVerifyLeafCache *lc,
         return;
     }
     memset(drain_in, -1, (size_t)nb);
-    for (uint32_t bi = 0; bi < nb; bi++) {
-        pure_alloc_cls_tpl[bi] = is_ext_entry[bi] ? -2 : -1;
-    }
-    for (uint32_t bi = 0; bi < nb; bi++) {
-        if (!reach[bi]) {
-            continue;
-        }
-        const MJBlock *b = &m->cfg->blocks[bi];
-        int16_t alloc_cls = -1;
-        int is_pa = mj_verify_cases_is_pea_pure_alloc(b, &alloc_cls);
-        for (uint16_t g = 0; g < b->nguards; g++) {
-            int32_t gt = b->guard_targets[g];
-            if (gt >= 0 && (uint32_t)gt < nb) {
-                pure_alloc_cls_tpl[gt] = -2;
-            }
-        }
-        int32_t extras[MJ_AUX_COUNT];
-        (void)_PyMethodCfg_AuxEdges(m, jit_block_id((int32_t)b->id), extras);
-        for (int ei = 0; ei < MJ_AUX_COUNT; ei++) {
-            if (extras[ei] >= 0 && (uint32_t)extras[ei] < nb) {
-                pure_alloc_cls_tpl[extras[ei]] = -2;
-            }
-        }
-        int nsucc = _PyMethodCfg_TermNSucc(m, jit_block_id((int32_t)b->id));
-        for (int si = 0; si < nsucc; si++) {
-            int32_t tgt = b->succ[si];
-            if (tgt < 0 || (uint32_t)tgt >= nb) {
-                continue;
-            }
-            if (is_pa && alloc_cls >= 0 && si == 0) {
-                if (pure_alloc_cls_tpl[tgt] == -1) {
-                    pure_alloc_cls_tpl[tgt] = alloc_cls;
-                }
-                else if (pure_alloc_cls_tpl[tgt] != alloc_cls) {
-                    pure_alloc_cls_tpl[tgt] = -2;
-                }
-            }
-            else {
-                pure_alloc_cls_tpl[tgt] = -2;
-            }
-        }
-    }
+    mj_verify_compute_alloc_cls_in(m, reach, is_ext_entry, nb,
+                                   alloc_cls_in, in_q, wq);
 
     MJVerifyDrainCtx ctx = {
         .m = m, .lc = lc, .is_ext_entry = is_ext_entry,
-        .pure_alloc_cls_tpl = pure_alloc_cls_tpl,
+        .alloc_cls_in = alloc_cls_in,
         .stage = stage, .detail = detail, .nb = nb,
         .drain_in = drain_in, .pend_bi = pend_bi, .pend_k = pend_k,
         .in_q = in_q, .wq = wq,
@@ -3556,7 +4005,7 @@ mj_verify_drain_pending(const MJMethod *m, MJVerifyLeafCache *lc,
     }
 
     PyMem_RawFree(drain_in);
-    PyMem_RawFree(pure_alloc_cls_tpl);
+    PyMem_RawFree(alloc_cls_in);
     PyMem_RawFree(pend_bi);
     PyMem_RawFree(pend_k);
     PyMem_RawFree(in_q);

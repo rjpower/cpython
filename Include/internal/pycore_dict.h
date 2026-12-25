@@ -155,8 +155,11 @@ PyAPI_FUNC(int) _PyDict_ContainsValue(PyDictObject *, PyValueBorrow);
  * be NULL), 0 if absent, -1 with an exception. */
 PyAPI_FUNC(int) PyDict_PopValue(PyObject *, PyValueBorrow, PyValue *);
 PyAPI_FUNC(int) _PyDict_PopValue(PyDictObject *, PyValueBorrow, PyValue *);
+PyAPI_FUNC(int) _PyDict_PopValue_KnownHash(PyDictObject *, PyValueBorrow, Py_hash_t, PyValue *);
 #define PyDict_PopValue(D, K, R) (PyDict_PopValue)(D, PyValue_Borrow(K), R)
 #define _PyDict_PopValue(D, K, R) (_PyDict_PopValue)(D, PyValue_Borrow(K), R)
+#define _PyDict_PopValue_KnownHash(D, K, H, R) \
+    (_PyDict_PopValue_KnownHash)(D, PyValue_Borrow(K), H, R)
 /* As PyDict_SetItemString(): retains its borrowed value. */
 PyAPI_FUNC(int) PyDict_SetValueString(PyObject *, const char *, PyValueBorrow);
 #define PyDict_SetValueString(D, S, V) \

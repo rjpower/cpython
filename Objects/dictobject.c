@@ -6553,6 +6553,13 @@ _PyDict_Pop_KnownHash(PyDictObject *mp, PyObject *key, Py_hash_t hash,
 }
 
 int
+(_PyDict_PopValue_KnownHash)(PyDictObject *mp, PyValueBorrow key,
+                             Py_hash_t hash, PyValue *result)
+{
+    return dict_pop_knownhash(mp, key, hash, result, NULL);
+}
+
+int
 _PyDict_PopByValueIdentity_KnownHash_LockHeld(PyDictObject *mp,
                                               Py_hash_t hash,
                                               PyObject *expected_value,

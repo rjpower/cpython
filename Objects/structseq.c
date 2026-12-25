@@ -215,13 +215,7 @@ structseq_new_impl(PyTypeObject *type, PyValueBorrow arg, PyValueBorrow dict)
         return PyValue_NULL;
     }
 
-    PyObject *arg_obj = _PyValue_AsObjectAt(arg, BOX_SITE_PARSER);
-    if (arg_obj == NULL) {
-        return PyValue_NULL;
-    }
-    PyObject *seq = _PyValue_SequenceTuple(PyValue_FromObjectBorrow(arg_obj));
-    Py_DECREF(arg_obj);
-
+    PyObject *seq = _PyValue_SequenceFast(arg, "constructor requires a sequence");
     if (!seq) {
         return PyValue_NULL;
     }
@@ -267,9 +261,10 @@ structseq_new_impl(PyTypeObject *type, PyValueBorrow arg, PyValueBorrow dict)
         Py_DECREF(seq);
         return PyValue_NULL;
     }
+    PyValue *items = PyList_Check(seq) ? _PyList_ITEMS(seq)
+                                       : _PyTuple_ITEMS(seq);
     for (i = 0; i < len; ++i) {
-        PyValueBorrow value = PyTuple_GET_VALUE(seq, i);
-        res->ob_item[i] = PyValue_DUP(value);
+        res->ob_item[i] = PyValue_DUP(PyValue_Borrow(items[i]));
     }
     Py_DECREF(seq);
     PyObject *dict_obj = PyValue_IsNull(dict) ? NULL

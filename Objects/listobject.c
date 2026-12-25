@@ -3091,6 +3091,7 @@ list_sort_impl(PyListObject *self, PyValueBorrow keyfunc, int reverse)
     saved_ob_size = Py_SIZE(self);
     saved_ob_item = self->ob_item;
     saved_allocated = self->allocated;
+    bool was_tracked = _PyObject_GC_IS_TRACKED(self) != 0;
     Py_SET_SIZE(self, 0);
     FT_ATOMIC_STORE_PTR_RELEASE(self->ob_item, NULL);
     self->allocated = -1; /* any operation will reset it to >= 0 */
@@ -3310,6 +3311,9 @@ keyfunc_fail:
     Py_SET_SIZE(self, saved_ob_size);
     FT_ATOMIC_STORE_PTR_RELEASE(self->ob_item, saved_ob_item);
     FT_ATOMIC_STORE_SSIZE_RELAXED(self->allocated, saved_allocated);
+    if (was_tracked && !_PyObject_GC_IS_TRACKED(self)) {
+        _PyObject_GC_TrackAndCount((PyObject *)self);
+    }
     if (final_ob_item != NULL) {
         /* we cannot use list_clear() for this because it does not
            guarantee that the list is really empty when it returns */

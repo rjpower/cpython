@@ -5598,6 +5598,11 @@ _PyLong_WordPowMod(_PyLongSpan a, _PyLongSpan b, int64_t c)
     /* Left-to-right binary exponentiation (HAC Algorithm 14.79) */
     uint64_t z = 1;
     for (Py_ssize_t i = b.n - 1; i >= 0; --i) {
+        if (i > 0 && (i & 63) == 0) {
+            SIGCHECK({
+                return PyValue_NULL;
+            });
+        }
         for (int j = PyLong_SHIFT - 1; j >= 0; --j) {
             z = (uint64_t)((unsigned __int128)z * z % (uint64_t)c);
             if ((b.d[i] >> j) & 1) {

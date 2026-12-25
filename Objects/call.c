@@ -124,6 +124,21 @@ _PyObject_VectorcallDictTstate(PyThreadState *tstate, PyObject *callable,
     Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
     assert(nargs >= 0 && (nargs == 0 || args != NULL));
     assert(kwargs == NULL || PyDict_Check(kwargs));
+    if (PyVectorcall_Function(callable) == NULL) {
+        PyTypeObject *tp = Py_TYPE(callable);
+        _Py_vectorcallvaluefunc vf = NULL;
+        if ((tp->tp_flags & Py_TPFLAGS_HAVE_VECTORCALL) &&
+            tp->tp_value_vectorcall_offset != 0)
+        {
+            _PyValue_ASSERT_INSTANCE(callable);
+            memcpy(&vf, (char *)callable + tp->tp_value_vectorcall_offset,
+                   sizeof(vf));
+        }
+        if (vf == NULL) {
+            /* Use tp_call directly with the original kwargs dict, as upstream. */
+            return _PyObject_MakeTpCall(tstate, callable, args, nargs, kwargs);
+        }
+    }
     PyObject *kwnames = NULL;
     PyObject *const *owned_stack = NULL;
     PyObject *result = NULL;

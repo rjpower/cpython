@@ -1495,6 +1495,20 @@ viter_emit_slice_header(MJMethod *m, const MJVirtualIterLoop *vl, const MJViterH
     return m->failed ? -1 : 0;
 }
 
+/* Finish a post-SlotStep (drain_after=1) exit block: jump to target_bid with
+ * an explicit fast-drain observer fence attributing origin src_w -> dst_w so
+ * no exit path can omit the Rule V68 fence (including bail paths whose target
+ * an outer virtual iterator wraps in a materialization trampoline). */
+static void
+viter_finish_slot_step_jump(MJMethod *m, MJBlockEmit *be, int32_t target_bid,
+                            uint32_t src_w, uint32_t dst_w)
+{
+    JitBlockId bid = jit_block_id(be->bid);
+    _PyMethodCfg_SetJump(m, bid, jit_block_id(target_bid));
+    _PyMethodCfg_SetFastDrainAfter(m, bid, 1);
+    _PyMethodCfg_SetTermLoc(m, bid, mj_make_drain_loc(m, src_w, dst_w));
+}
+
 /* Emit cold in-unit _PyRop_SlotStep fallback for when a virtual iterator
  * loop's (it_slot, cur_slot) holds a real materialized iterator (cur_slot is
  * vacant, e.g. after a mid-loop Jump.Warm / eval_breaker materialization).
@@ -1536,10 +1550,7 @@ viter_emit_slot_fallback(MJMethod *m, const MJVirtualIterLoop *vl,
     _PyMethodJit_BeStoreHome(&be, vl->it_slot, ezw);
     _PyMethodJit_BeStoreHome(&be, vl->cur_slot, ezw);
     _PyMethodJit_BeClose(&be, eer);
-    _PyMethodCfg_SetJump(be.m, jit_block_id(be.bid), jit_block_id(vl->done_bid));
-    _PyMethodCfg_SetFastDrainAfter(m, jit_block_id(be.bid), 1);
-    _PyMethodCfg_SetTermLoc(m, jit_block_id(be.bid),
-                            mj_make_drain_loc(m, hc->w, vl->done_w));
+    viter_finish_slot_step_jump(m, &be, vl->done_bid, hc->w, vl->done_w);
 
     if (!vl->has_unpack2) {
         _PyMethodJit_BeInit(&be, m, slot_item_bid, hc->w, MJ_FRAME_IP_PUBLISHED, NULL);
@@ -1547,10 +1558,7 @@ viter_emit_slot_fallback(MJMethod *m, const MJVirtualIterLoop *vl,
         _PyJitRef old_item = _PyMethodJit_BeLoadHome(&be, vl->item_slot);
         _PyMethodJit_BeStoreHome(&be, vl->item_slot, item);
         _PyMethodJit_BeClose(&be, old_item);
-        _PyMethodCfg_SetJump(be.m, jit_block_id(be.bid), jit_block_id(hc->body_bid));
-        _PyMethodCfg_SetFastDrainAfter(m, jit_block_id(be.bid), 1);
-        _PyMethodCfg_SetTermLoc(m, jit_block_id(be.bid),
-                                mj_make_drain_loc(m, hc->w, vl->body_start_w));
+        viter_finish_slot_step_jump(m, &be, hc->body_bid, hc->w, vl->body_start_w);
         return m->failed ? -1 : slot_step_bid;
     }
 
@@ -1559,14 +1567,14 @@ viter_emit_slot_fallback(MJMethod *m, const MJVirtualIterLoop *vl,
     if (interp_unpack < 0 || unpack_bail_bid < 0) {
         return -1;
     }
-    _PyMethodJit_BeInit(&be, m, unpack_bail_bid, hc->w, MJ_FRAME_LIVE, NULL);
+    _PyMethodJit_BeInit(&be, m, unpack_bail_bid, hc->w, MJ_FRAME_IP_PUBLISHED, NULL);
     _PyJitRef bitem = mj_load_tpl(&be, JIT_TPL_SLOT(hc->tup_tpl), _PyJIT_REP_WORD);
     _PyJitRef bold = _PyMethodJit_BeLoadHome(&be, vl->item_slot);
     _PyMethodJit_BeStoreHome(&be, vl->item_slot, bitem);
     _PyMethodJit_BeClose(&be, bold);
-    _PyMethodCfg_SetJump(be.m, jit_block_id(be.bid), jit_block_id(interp_unpack));
+    viter_finish_slot_step_jump(m, &be, interp_unpack, hc->w, vl->unpack_w);
 
-    _PyMethodJit_BeInit(&be, m, slot_item_bid, hc->w, MJ_FRAME_LIVE, NULL);
+    _PyMethodJit_BeInit(&be, m, slot_item_bid, hc->w, MJ_FRAME_IP_PUBLISHED, NULL);
     _PyJitRef item = mj_load_tpl(&be, JIT_TPL_SLOT(hc->tup_tpl), _PyJIT_REP_WORD);
     if (viter_emit_guard_is_object(&be, item, unpack_bail_bid) < 0) {
         return -1;
@@ -1604,10 +1612,7 @@ viter_emit_slot_fallback(MJMethod *m, const MJVirtualIterLoop *vl,
     _PyJitRef old1 = _PyMethodJit_BeLoadHome(&be, vl->dst1_slot);
     _PyMethodJit_BeStoreHome(&be, vl->dst1_slot, e1);
     _PyMethodJit_BeClose(&be, old1);
-    _PyMethodCfg_SetJump(be.m, jit_block_id(be.bid), jit_block_id(hc->body_bid));
-    _PyMethodCfg_SetFastDrainAfter(m, jit_block_id(be.bid), 1);
-    _PyMethodCfg_SetTermLoc(m, jit_block_id(be.bid),
-                            mj_make_drain_loc(m, hc->w, vl->body_start_w));
+    viter_finish_slot_step_jump(m, &be, hc->body_bid, hc->w, vl->body_start_w);
     return m->failed ? -1 : slot_step_bid;
 }
 

@@ -27,6 +27,7 @@ HAS_JIT = (
 
 ROOT = Path(test_tools.basepath)
 GEN_OPS_H = ROOT / "Python" / "jit" / "generated" / "generated_jit_ops.h"
+INTERNAL_H = ROOT / "Python" / "jit" / "method" / "internal.h"
 SINK_H = ROOT / "Python" / "jit" / "method" / "lower" / "sink.h"
 LOWER_H = ROOT / "Python" / "jit" / "method" / "lower" / "lower.h"
 LOWER_DIR = ROOT / "Python" / "jit" / "method" / "lower"
@@ -174,11 +175,12 @@ class TestTypedBuildersAndTplSlotAdoption(unittest.TestCase):
     and JitTplSlot newtype across lower/ and ebb.c."""
 
     def test_adapters_and_newtype_defined_in_sink_h(self):
-        if not SINK_H.exists():
+        if not SINK_H.exists() or not INTERNAL_H.exists():
             self.skipTest("source tree not available")
+        internal_txt = INTERNAL_H.read_text()
         sink_txt = SINK_H.read_text()
-        self.assertIn("typedef struct {\n    uint16_t idx;\n} JitTplSlot;", sink_txt)
-        self.assertIn("static_assert(sizeof(JitTplSlot) == sizeof(uint16_t)", sink_txt)
+        self.assertIn("typedef struct {\n    uint16_t idx;\n} JitTplSlot;", internal_txt)
+        self.assertIn("static_assert(sizeof(JitTplSlot) == sizeof(uint16_t)", internal_txt)
         for sym in (
             "mj_emit_node(",
             "mj_emit_checked_node(",

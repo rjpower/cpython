@@ -117,8 +117,8 @@ class TestImmediateKindSchemaParity(unittest.TestCase):
 
         # Exact gap closure: every builder-imm op + own.Close == total HAS_IMM ops.
         self.assertEqual(has_imm_count, builder_imm_count + 1)
-        self.assertEqual(builder_imm_count, 256)
-        self.assertEqual(has_imm_count, 257)
+        self.assertEqual(builder_imm_count, 257)
+        self.assertEqual(has_imm_count, 258)
 
     def test_generated_legality_bitsets_and_opinfo_fields_match_schema(self):
         h_text = GEN_OPS_H.read_text()

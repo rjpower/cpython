@@ -1210,8 +1210,7 @@ class ReentryClassTests(unittest.TestCase):
         self.assertEqual(flushes(out["trace"]), [], out["trace"])
         full = out["full"]
         self.assertNotIn("own.RetireFixed", full)
-        self.assertRegex(full, r"thread\.Load Thread\.eval_breaker %0\n"
-                               r"(.*core\.Const #512\n)?.*arith\.And")
+        self.assertRegex(full, r"own\.DrainFence \[at w")
 
     def test_an_inlined_return_stores_its_frame_and_tests_the_queue(self):
         # A materialized callee's retirement drains per-slot finalizers

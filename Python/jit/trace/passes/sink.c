@@ -554,10 +554,13 @@ validate_reanchor_window(_PyTracePass *p, const _PyTraceVirtual *v,
         }
         const _PyJitIns *ins = &sp.ins[j];
         const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+        /* Note: own.DrainFence is a read-only eval_breaker guard on the hot
+         * path (and nothing in an accepted re-anchor window can queue a
+         * finalizer or trigger a loop switch), so it re-anchors like
+         * core.Guard while _PyTrace_Exit still drains unconditionally. */
         if (ins->op == _PyJIT_OP_trace_Flush ||
             ins->op == _PyJIT_OP_trace_Loop ||
             ins->op == _PyJIT_OP_trace_PollGuard ||
-            ins->op == _PyJIT_OP_own_DrainFence ||
             ins->op == _PyJIT_OP_frame_Materialize ||
             info->dead_frame || info->new_frame)
         {

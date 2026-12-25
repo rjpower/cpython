@@ -298,6 +298,12 @@ mj_verify_dom_honesty(MJMethod *m, const MJPassCtx *ctx)
                 ((ctx->valid_an & MJ_AN_DOM_IDOM) ? MJ_DOM_F_IDOM : 0) |
                 (((ctx->valid_an & MJ_AN_DOM_LOOPS) || dt->loop_hdr != NULL)
                  ? MJ_DOM_F_LOOPS : 0);
+    /* Avoid mj_dom_build_impl()'s loops-only fast-exit shortcut when checking a
+     * cached structural+loops tree whose summaries were invalidated on an
+     * acyclic CFG (where dom_flags shrank from MJ_DOM_F_FULL to MJ_DOM_F_LOOPS). */
+    if (flags == MJ_DOM_F_LOOPS) {
+        flags |= MJ_DOM_F_IDOM;
+    }
     uint8_t saved_susp = m->budget.suspended;
     m->budget.suspended = 1;
     int built = _PyMethodOpt_DomBuild(m, &check_dt, flags);
@@ -308,6 +314,9 @@ mj_verify_dom_honesty(MJMethod *m, const MJPassCtx *ctx)
         return;
     }
     assert(built == 1);
+    if (ctx->valid_an & MJ_AN_DOM_LOOPS) {
+        assert(check_dt.nloops == dt->nloops);
+    }
     uint32_t nb = dt->nb;
     assert(check_dt.nb == nb);
     assert(check_dt.nrpo == dt->nrpo);

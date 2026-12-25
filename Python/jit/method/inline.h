@@ -235,8 +235,8 @@ static inline int16_t
 inl_alloc_tpl(MJInlineCtx *ic)
 {
     uint16_t s = (*ic->next_tpl_slot)++;
-    if ((uint32_t)s + 1u > ic->m->max_tpl_slots) {
-        ic->m->max_tpl_slots = (uint32_t)s + 1u;
+    if ((uint32_t)s + 1u > ic->m->plan.max_tpl_slots) {
+        ic->m->plan.max_tpl_slots = (uint32_t)s + 1u;
     }
     return (int16_t)s;
 }

@@ -1792,7 +1792,7 @@ mj_licm_scan_block_chains(MJMethod *m, uint32_t bi, uint64_t lws,
         if (cidx < 0) {
             if (!discover_new ||
                 *nchains >= MJ_LICM_MAX_CHAINS ||
-                m->max_tpl_slots + (uint32_t)(*nchains) + 4u > MJ_EBB_MAX_TPL)
+                m->plan.max_tpl_slots + (uint32_t)(*nchains) + 4u > MJ_EBB_MAX_TPL)
             {
                 continue;
             }
@@ -1931,7 +1931,7 @@ static int
 mj_licm_is_pure_release_block(const MJMethod *m, const uint8_t *in_loop,
                               uint32_t nb, int32_t bid)
 {
-    if (bid < 0 || (uint32_t)bid >= m->nblocks) {
+    if (bid < 0 || (uint32_t)bid >= _PyMethodCfg_NumBlocks(m)) {
         return 0;
     }
     JitBlockId id = jit_block_id(bid);
@@ -2420,7 +2420,7 @@ mj_licm_scan_loop_chains(MJMethod *m, const MJLicmLoopInfo *li,
                          MJLicmChain *chains, int *nchains,
                          MJLicmUse *cuses, int *ncuses)
 {
-    if (!li->loop_can_tpl || m->max_tpl_slots >= 60) {
+    if (!li->loop_can_tpl || m->plan.max_tpl_slots >= 60) {
         return;
     }
     /* Pass 1: discover invariant expressions in unconditional per-iteration blocks. */
@@ -3158,7 +3158,7 @@ mj_licm_scan_mv2d(const MJMethod *m, const MJLicmLoopInfo *li,
 {
     *plan = (MJLicmMv2dPlan){0};
     if (!li->loop_can_tpl || li->in_loop == NULL || hoist_lease ||
-        (lmh & MJ_HEAP_PYTHON) != 0 || m->max_tpl_slots >= MJ_EBB_MAX_TPL - 6)
+        (lmh & MJ_HEAP_PYTHON) != 0 || m->plan.max_tpl_slots >= MJ_EBB_MAX_TPL - 6)
     {
         return;
     }
@@ -3193,7 +3193,7 @@ mj_licm_scan_mv2d(const MJMethod *m, const MJLicmLoopInfo *li,
             }
             mi = plan->nmvs++;
             uint8_t contig = (mv_slot >= 0 && mv_slot < 64 &&
-                              m->mv2d_contig_hint[mv_slot] == 1) ? 1 : 0;
+                              m->plan.mv2d_contig_hint[mv_slot] == 1) ? 1 : 0;
             plan->mvs[mi] = (MJLicmMv2d){
                 .mv_slot = (int16_t)mv_slot,
                 .fmt_kind = fmt_kind,
@@ -3265,12 +3265,12 @@ mj_licm_scan_mv2d(const MJMethod *m, const MJLicmLoopInfo *li,
         }
         if (mi < 0 && !slot_conflict && !u.is_write &&
             plan->nmvs < MJ_LICM_MAX_MV2D && mv_slot >= 0 && mv_slot < 64 &&
-            (m->mv2d_fmt_hint[mv_slot] != 0 ||
+            (m->plan.mv2d_fmt_hint[mv_slot] != 0 ||
              (hf != NULL && mj_licm_slot_proves_field_layout(
                   hf, NULL, mv_slot, _PyJIT_FIELD_MemoryView_buf))))
         {
             mi = plan->nmvs++;
-            uint8_t contig = (m->mv2d_contig_hint[mv_slot] == 1) ? 1 : 0;
+            uint8_t contig = (m->plan.mv2d_contig_hint[mv_slot] == 1) ? 1 : 0;
             plan->mvs[mi] = (MJLicmMv2d){
                 .mv_slot = (int16_t)mv_slot,
                 .fmt_kind = fmt_kind,
@@ -3320,7 +3320,7 @@ mj_licm_scan_mv2d(const MJMethod *m, const MJLicmLoopInfo *li,
             }
         }
         need_tpl += (uint32_t)plan->nrows;
-        if (m->max_tpl_slots + need_tpl + 4u <= MJ_EBB_MAX_TPL) {
+        if (m->plan.max_tpl_slots + need_tpl + 4u <= MJ_EBB_MAX_TPL) {
             break;
         }
         int drop_mi = --plan->nmvs;
@@ -3579,8 +3579,8 @@ mj_licm_emit_mv2d_preheader(MJMethod *m, MJBlockEmit *be,
         _PyJitRef s1 = _PyMethodJit_BeEmitOp(
             be, _PyJIT_OP_mem_Load64, _PyJIT_REP_I64, 0, 8, &strides, 1);
 
-        mv->sh1_tpl = (int16_t)m->max_tpl_slots++;
-        m->cache_tpl_mask |= (1ULL << (uint32_t)mv->sh1_tpl);
+        mv->sh1_tpl = (int16_t)m->plan.max_tpl_slots++;
+        m->plan.cache_tpl_mask |= (1ULL << (uint32_t)mv->sh1_tpl);
         _PyMethodJit_BeStoreTpl(be, jit_tpl_slot((uint16_t)mv->sh1_tpl), sh1);
         if (mv->contig_guard) {
             _PyJitRef c_ok = _PyMethodJit_BeEmitBinop(
@@ -3591,19 +3591,19 @@ mj_licm_emit_mv2d_preheader(MJMethod *m, MJBlockEmit *be,
             }
         }
         else {
-            mv->s1_tpl = (int16_t)m->max_tpl_slots++;
-            m->cache_tpl_mask |= (1ULL << (uint32_t)mv->s1_tpl);
+            mv->s1_tpl = (int16_t)m->plan.max_tpl_slots++;
+            m->plan.cache_tpl_mask |= (1ULL << (uint32_t)mv->s1_tpl);
             _PyMethodJit_BeStoreTpl(be, jit_tpl_slot((uint16_t)mv->s1_tpl), s1);
         }
         if (mv->need_full_meta) {
-            mv->buf_tpl = (int16_t)m->max_tpl_slots++;
-            m->cache_tpl_mask |= (1ULL << (uint32_t)mv->buf_tpl);
+            mv->buf_tpl = (int16_t)m->plan.max_tpl_slots++;
+            m->plan.cache_tpl_mask |= (1ULL << (uint32_t)mv->buf_tpl);
             _PyMethodJit_BeStoreTpl(be, jit_tpl_slot((uint16_t)mv->buf_tpl), buf);
-            mv->sh0_tpl = (int16_t)m->max_tpl_slots++;
-            m->cache_tpl_mask |= (1ULL << (uint32_t)mv->sh0_tpl);
+            mv->sh0_tpl = (int16_t)m->plan.max_tpl_slots++;
+            m->plan.cache_tpl_mask |= (1ULL << (uint32_t)mv->sh0_tpl);
             _PyMethodJit_BeStoreTpl(be, jit_tpl_slot((uint16_t)mv->sh0_tpl), sh0);
-            mv->s0_tpl = (int16_t)m->max_tpl_slots++;
-            m->cache_tpl_mask |= (1ULL << (uint32_t)mv->s0_tpl);
+            mv->s0_tpl = (int16_t)m->plan.max_tpl_slots++;
+            m->plan.cache_tpl_mask |= (1ULL << (uint32_t)mv->s0_tpl);
             _PyMethodJit_BeStoreTpl(be, jit_tpl_slot((uint16_t)mv->s0_tpl), s0);
         }
 
@@ -3636,8 +3636,8 @@ mj_licm_emit_mv2d_preheader(MJMethod *m, MJBlockEmit *be,
                 be, _PyJIT_OP_arith_Mul, _PyJIT_REP_I64, ridx, s0);
             _PyJitRef rptr = _PyMethodJit_BeEmitBinop(
                 be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, buf, roff);
-            row->row_ptr_tpl = (int16_t)m->max_tpl_slots++;
-            m->cache_tpl_mask |= (1ULL << (uint32_t)row->row_ptr_tpl);
+            row->row_ptr_tpl = (int16_t)m->plan.max_tpl_slots++;
+            m->plan.cache_tpl_mask |= (1ULL << (uint32_t)row->row_ptr_tpl);
             _PyMethodJit_BeStoreTpl(be, jit_tpl_slot((uint16_t)row->row_ptr_tpl), rptr);
         }
     }
@@ -4059,13 +4059,13 @@ mj_licm_emit_preheader(MJMethod *m, const MJLicmLoopInfo *li, uint64_t lws,
         emitted[i] = _PyJIT_NO_REF;
     }
     for (int ci = 0; ci < *nchains; ci++) {
-        uint16_t tsl = (uint16_t)m->max_tpl_slots++;
+        uint16_t tsl = (uint16_t)m->plan.max_tpl_slots++;
         chains[ci].tpl_slot = tsl;
         _PyJitRef val = mj_licm_emit_dag_node(
             cbe_ptr, dag, chains[ci].node_idx, emitted, num_guarded_ref);
         assert(_PyJitIR_Span(_PyMethodCfg_BlockIR(m, jit_block_id(cbe_ptr->bid))).ins[val].own !=
                _PyJIT_OWN_OWNED);
-        m->cache_tpl_mask |= (1ULL << (uint32_t)tsl);
+        m->plan.cache_tpl_mask |= (1ULL << (uint32_t)tsl);
         _PyMethodJit_BeStoreTpl(cbe_ptr, jit_tpl_slot((uint16_t)(tsl)), val);
     }
     if (m->failed) {
@@ -4168,7 +4168,6 @@ mj_licm_rewrite_and_wire_loop(MJMethod *m, const MJLicmLoopInfo *li,
     if (_PyMethodCfg_SealPending(m) < 0) {
         return -1;
     }
-    mj_cfg_bump_epoch(m);
     if (licm_ph_of_hdr != NULL) {
         licm_ph_of_hdr[h] = ph_bid;
     }
@@ -4194,7 +4193,7 @@ mj_licm_loop_is_disjoint(const MJMethod *m, const MJDomTree *dt,
         if (bi >= nb || claimed[bi]) {
             return 0;
         }
-        if (m->nblocks > nb) {
+        if (_PyMethodCfg_NumBlocks(m) > nb) {
             MJEdgeIter eit = mj_edge_iter_init(m, jit_block_id((int32_t)bi));
             int32_t dst;
             while (mj_edge_next(&eit, &dst, NULL)) {
@@ -4209,7 +4208,7 @@ mj_licm_loop_is_disjoint(const MJMethod *m, const MJDomTree *dt,
         if (p >= nb || claimed[p]) {
             return 0;
         }
-        if (m->nblocks > nb) {
+        if (_PyMethodCfg_NumBlocks(m) > nb) {
             int saw_want_tgt = 0;
             MJEdgeIter eit = mj_edge_iter_init(m, jit_block_id((int32_t)p));
             int32_t dst;

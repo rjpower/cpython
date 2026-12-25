@@ -30,7 +30,7 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-/* Strong 4-byte value handle for a block index in MJMethod.blocks[].
+/* Strong 4-byte value handle for a block index in MJCfgStore.blocks[].
  * Prevents silent mixing of block IDs, bytecode word indices, and SSA refs. */
 typedef struct {
     int32_t v;
@@ -875,7 +875,9 @@ typedef struct {
     uint16_t dom_builds_left;
     uint8_t  exhausted;
     uint8_t  suspended; /* nonzero during debug-only self-checks */
-} MJCompileBudget;
+} MJMethodBudget;
+
+typedef MJMethodBudget MJCompileBudget;
 
 typedef struct {
     uint32_t nb;
@@ -913,73 +915,28 @@ typedef struct {
     uint32_t nloops;
 } MJDomTree;
 
-/* Explicit active region metadata for virtual iterators (MJ_REGION_VITER) and
- * 2D Py_buffer leases (MJ_REGION_LEASE). Populated by mj_cfg_sync_regions and
- * preserved across CFG mutations by mj_cfg_* so passes cannot accidentally
- * exit an active region without materialization or lease release. */
-typedef enum {
-    MJ_REGION_VITER = 0,
-    MJ_REGION_LEASE = 1,
-} MJRegionKind;
+/* Opaque CFG storage owned by passes/{cfg,dom,verify}.c (concrete layout in
+ * private method/cfg_impl.h: blocks[], nblocks, blocks_cap, cfg_epoch, and
+ * MJRegionTable). */
+typedef struct MJCfgStore MJCfgStore;
 
-enum {
-    MJ_REGION_TABLE_CAP = 32,
-    MJ_REGION_TRAMP_CAP = 32,
-};
-
-typedef struct {
-    MJRegionKind kind;
-    uint8_t  bit;          /* bit index in block_viter_mask or block_lease_mask */
-    int16_t  parent;       /* enclosing region index in regions.items[], or -1 */
-    int32_t  entry_bid;    /* viter: header_bid; lease: BufferLeaseAcquire2D block */
-    int32_t  done_bid;     /* viter: done_bid; lease: primary release block or -1 */
-    uint32_t data;         /* viter: vid; lease: acquire_bid */
-    int32_t  tramp_orig[MJ_REGION_TRAMP_CAP];
-    int32_t  tramp_bid[MJ_REGION_TRAMP_CAP];
-    uint32_t tramp_sealed_mask[MJ_REGION_TRAMP_CAP];
-    uint8_t  ntramps;
-} MJRegion;
-
-typedef struct {
-    MJRegion  items[MJ_REGION_TABLE_CAP];
-    uint32_t  nregions;
-    uint32_t  nleases;
-    uint32_t *block_viter_mask;        /* [block_cap]: active viter bitmask */
-    uint32_t *block_lease_mask;        /* [block_cap]: active lease bitmask */
-    uint8_t  *block_is_viter_boundary; /* [block_cap]: viter boundary flag */
-    uint8_t  *block_is_lease_boundary; /* [block_cap]: acquire/release block flag */
-    uint32_t  block_cap;
-    uint8_t   synced;
-    uint8_t   viter_seal_pending;
-    uint8_t   lease_seal_pending;
-} MJRegionTable;
-
-/* Opaque epoch-checked analysis cache owned by MJMethod (concrete layout
- * lives in private method/pass_impl.h, owned by passes/{pass,dom}.c). */
+/* Opaque epoch-checked analysis cache owned by passes/{pass,dom}.c (concrete
+ * layout in private method/pass_impl.h). */
 typedef struct MJAnalysisCache MJAnalysisCache;
 
-struct MJMethod {
-    PyCodeObject *code;
-    _PyCodeExec *exec;
-    _PyJitUnit *unit;
-    const _PyIRWord *words;
-    uint32_t nwords;
+/* Structured region descriptors: planned zero-alloc virtual-iterator loops,
+ * pure try/except elision handlers, and nested Mode-1 materialization chains. */
+typedef struct {
+    MJVirtualIterLoop viters[MJ_MAX_VITER_LOOPS];
+    int               nviter_loops;
+    MJTryHandlerInfo *try_handlers;
+    uint16_t          ntry_handlers;
+    MJMatChain       *mat_chains;
+} MJMethodRegions;
 
-    _PyJitZone zone;
-    MJWordInfo *winfo;
-
-    MJBlock *blocks;
-    uint32_t nblocks;
-    uint32_t blocks_cap;
-
-    /* Monotonic CFG mutation counter, epoch-checked analysis cache, explicit
-     * viter/lease region table, and aggregate compile-work budget. */
-    uint32_t cfg_epoch;
-    MJAnalysisCache *an_cache;
-    MJRegionTable regions;
-    MJCompileBudget budget;
-    MJKeepalive keepalive;
-
+/* Planning, specialization hints, watched dict cells, ABI eligibility, and
+ * codegen layout state shared across plan.c, expand.c, passes/, and codegen.c. */
+typedef struct {
     /* Max cross-block template value slots used by any word */
     uint32_t max_tpl_slots;
     /* Total Jump.Warm sites */
@@ -989,68 +946,50 @@ struct MJMethod {
     /* Conservative bitmask of local slots [0..63] read anywhere in m->words */
     uint64_t local_read_mask;
     /* 1 when total lowered Unpack elements exceed MJ_UNPACK_INLINE_BUDGET */
-    uint8_t compact_unpack;
-
-    /* Populated by codegen.c for observability dumps */
-    uint8_t *reachable;
-    uint32_t frame_size;
-
-    /* Set by plan.c when at least one feedback entry has executed. */
-    uint8_t has_profile;
-    /* Compilation tier (MJ_TIER_BASELINE or MJ_TIER_OPT) */
-    uint8_t tier;
-
-    /* Compile-time globals/builtins dict snapshot from triggering frame
-     * (borrowed for compile duration) and acquired watch cells. */
-    PyObject *compile_globals;
-    PyObject *compile_builtins;
-    MJDictCell *globals_cell;
-    MJDictCell *builtins_cell;
-    MJMatChain *mat_chains;
-
-    /* Lazily-computed forward may-be-written masks for inline RetireFixed */
-    uint64_t *local_may_write;
-    uint8_t *discard_may_write;
-    int8_t local_may_write_done;
-
-    /* Hot read-only and mutable locals pinned in callee-saved registers */
-    int npinned_locals;
-    uint16_t pinned_slot[MJ_MAX_PINNED_LOCALS];
-    uint8_t pinned_reg[MJ_MAX_PINNED_LOCALS];
-    uint8_t pinned_is_mut[MJ_MAX_PINNED_LOCALS];
-
+    uint8_t  compact_unpack;
+    /* Set by plan.c when at least one feedback entry has executed */
+    uint8_t  has_profile;
     /* Demand-driven saved type_epoch tpl_slot + 1 (0 = unused) */
     uint16_t epoch_tpl_slot_plus1;
     /* Bitmask of tpl_slots holding purely borrowed / reconstructible caches
-     * (epoch cache, LICM hoisted pointers/scalars).  These never hold owned
+     * (epoch cache, LICM hoisted pointers/scalars). These never hold owned
      * references, PEA virtual objects, or inlined vframe state, so they do
      * not block observer-fence transitions to the interpreter. */
     uint64_t cache_tpl_mask;
-    /* Planned zero-alloc virtual iterator loops (enumerate, zip, slice). */
-    MJVirtualIterLoop viters[MJ_MAX_VITER_LOOPS];
-    int nviter_loops;
+
+    /* Compile-time globals/builtins dict snapshot from triggering frame
+     * (borrowed for compile duration) and acquired watch cells. */
+    PyObject   *compile_globals;
+    PyObject   *compile_builtins;
+    MJDictCell *globals_cell;
+    MJDictCell *builtins_cell;
+
+    /* Lazily-computed forward may-be-written masks for inline RetireFixed */
+    uint64_t *local_may_write;
+    uint8_t  *discard_may_write;
+    int8_t    local_may_write_done;
+
     /* Compile-time 2D memoryview scalar-format & contiguous-inner-stride hints
      * sampled from evaluating->slots[0..63] (always runtime-guarded). */
-    uint8_t mv2d_fmt_hint[64];
-    uint8_t mv2d_contig_hint[64];
+    uint8_t            mv2d_fmt_hint[64];
+    uint8_t            mv2d_contig_hint[64];
     /* Compile-time METH_VALUE PyMethodDef* hints sampled from
      * evaluating->slots[0..63] (always runtime-guarded by type and ml). */
     const PyMethodDef *cfunc_ml_hint[64];
 
-    uint32_t pea_tuples_sunk;
-    uint32_t dead_stores_elided;
-    uint32_t const_guards_folded;
-    uint32_t sunk_temp_copies;
-    uint32_t rc_ops_elided;
-    uint8_t record_annotations;
-    /* Compilation-scoped provenance table shared by every block's _PyJitIR. */
-    JitLocTable *loctab;
+    /* Shared Return.Empty completion tails cached during expansion (expand.c).
+     * Zero-initialized by MJMethod setup (*_plus1 == 0 means unset). */
+    int32_t shared_ret_deliver_bid_plus1;
+    int32_t shared_ret_funcobj_bid_plus1;
+    int16_t shared_ret_deliver_p0;
+    int16_t shared_ret_deliver_p1;
+    uint8_t enable_shared_ret_tails;
 
     /* Fast native call/ret ABI (fast_entry & fast_entry_tuple2) */
-    uint8_t can_fast_entry;
-    uint8_t can_fast_tuple2;
-    uint8_t has_fast_entry;
-    uint8_t has_fast_tuple2;
+    uint8_t  can_fast_entry;
+    uint8_t  can_fast_tuple2;
+    uint8_t  has_fast_entry;
+    uint8_t  has_fast_tuple2;
     uint32_t fast_saved_mask;
     uint32_t fast_mode_off;
 
@@ -1064,26 +1003,57 @@ struct MJMethod {
     uint8_t leaf_argc;
     uint8_t leaf_nslots;
 
-    /* Pure try/except handlers eligible for exception elision (plan.c) */
-    MJTryHandlerInfo *try_handlers;
-    uint16_t ntry_handlers;
+    /* Populated by codegen.c for observability dumps and frame layout */
+    uint8_t *reachable;
+    uint32_t frame_size;
 
-    /* Shared Return.Empty completion tails cached during expansion (expand.c).
-     * Zero-initialized by MJMethod setup (*_plus1 == 0 means unset). */
-    int32_t shared_ret_deliver_bid_plus1;
-    int32_t shared_ret_funcobj_bid_plus1;
-    int16_t shared_ret_deliver_p0;
-    int16_t shared_ret_deliver_p1;
-    uint8_t enable_shared_ret_tails;
+    /* Hot read-only and mutable locals pinned in callee-saved registers */
+    int      npinned_locals;
+    uint16_t pinned_slot[MJ_MAX_PINNED_LOCALS];
+    uint8_t  pinned_reg[MJ_MAX_PINNED_LOCALS];
+    uint8_t  pinned_is_mut[MJ_MAX_PINNED_LOCALS];
+} MJMethodPlan;
 
-    int failed;
+/* Optimization telemetry counters and annotation recording toggle. */
+typedef struct {
+    uint32_t pea_tuples_sunk;
+    uint32_t dead_stores_elided;
+    uint32_t const_guards_folded;
+    uint32_t sunk_temp_copies;
+    uint32_t rc_ops_elided;
+    uint8_t  record_annotations;
+} MJMethodStats;
+
+struct MJMethod {
+    /* Compilation input, word plan, provenance, and scratch arena */
+    PyCodeObject    *code;
+    _PyCodeExec     *exec;
+    _PyJitUnit      *unit;
+    const _PyIRWord *words;
+    uint32_t         nwords;
+    _PyJitZone       zone;
+    JitLocTable     *loctab;
+    MJWordInfo      *winfo;
+
+    /* Sealed CFG storage (cfg_impl.h) and analysis cache (pass_impl.h) */
+    MJCfgStore      *cfg;
+    MJAnalysisCache *an_cache;
+
+    /* Cohesive compilation facets */
+    MJMethodRegions  regions;
+    MJMethodPlan     plan;
+    MJMethodStats    stats;
+    MJMethodBudget   budget;
+    MJKeepalive      keepalive;
+
+    uint8_t          tier;
+    int              failed;
 };
 
-static inline void
-mj_cfg_bump_epoch(MJMethod *m)
-{
-    m->cfg_epoch++;
-}
+/* Forward declarations for inline freshness & budget helpers below. */
+extern int _PyMethodCfg_Init(MJMethod *m);
+extern uint32_t _PyMethodCfg_NumBlocks(const MJMethod *m);
+extern uint32_t _PyMethodCfg_Epoch(const MJMethod *m);
 
 /* Verify that an epoch-stamped MJDomTree handle still matches its owning
  * MJMethod's live cfg_epoch and block count (no-op in release builds). */
@@ -1093,8 +1063,8 @@ mj_dom_assert_fresh(const MJDomTree *dt)
 #if !defined(NDEBUG) || defined(Py_DEBUG)
     assert(dt != NULL);
     if (dt->owner != NULL) {
-        assert(dt->cfg_epoch == dt->owner->cfg_epoch);
-        assert(dt->nb == dt->owner->nblocks);
+        assert(dt->cfg_epoch == _PyMethodCfg_Epoch(dt->owner));
+        assert(dt->nb == _PyMethodCfg_NumBlocks(dt->owner));
     }
 #else
     (void)dt;
@@ -1184,7 +1154,7 @@ mj_budget_take_dom_build(MJMethod *m)
         return 0;
     }
     b->dom_builds_left--;
-    return mj_work(m, (uint64_t)m->nblocks * 4u + 1u);
+    return mj_work(m, (uint64_t)_PyMethodCfg_NumBlocks(m) * 4u + 1u);
 }
 
 /* Intra-EBB value, fact, unbox, and object-field forwarding state
@@ -1783,9 +1753,11 @@ extern JitBlockId _PyMethodCfg_SealExitForMasks(MJMethod *m,
 extern JitBlockId _PyMethodCfg_SealRegionExit(MJMethod *m, JitBlockId from_bid,
                                               JitBlockId target_bid);
 extern int _PyMethodCfg_SealPending(MJMethod *m);
+extern int _PyMethodCfg_HasPendingSeals(const MJMethod *m);
+extern const uint32_t *_PyMethodCfg_ViterMaskTable(const MJMethod *m,
+                                                   uint32_t *out_cap);
 
 /* Block lifecycle */
-extern uint32_t _PyMethodCfg_NumBlocks(const MJMethod *m);
 extern JitBlockId _PyMethodCfg_AddBlock(MJMethod *m, int32_t py_word,
                                         uint8_t is_cold);
 extern JitBlockId _PyMethodCfg_AddBlockFrom(MJMethod *m, int32_t py_word,

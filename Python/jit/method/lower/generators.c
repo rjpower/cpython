@@ -48,8 +48,8 @@ _PyMethodLower_ExpandForIterGen(MJMethod *m, uint32_t w)
     if (miss_bid < 0 || cont_bid < 0 || err_bid < 0) {
         return -1;
     }
-    if (m->max_tpl_slots < 1) {
-        m->max_tpl_slots = 1;
+    if (m->plan.max_tpl_slots < 1) {
+        m->plan.max_tpl_slots = 1;
     }
 
     MJBlockEmit be;
@@ -127,8 +127,8 @@ _PyMethodLower_ExpandSendGen(MJMethod *m, uint32_t w)
     if (miss_bid < 0 || cont_bid < 0 || err_bid < 0) {
         return -1;
     }
-    if (m->max_tpl_slots < 1) {
-        m->max_tpl_slots = 1;
+    if (m->plan.max_tpl_slots < 1) {
+        m->plan.max_tpl_slots = 1;
     }
 
     MJBlockEmit be;
@@ -997,8 +997,8 @@ _PyMethodSpecial_ExpandSharedYieldGroup(MJMethod *m, const uint32_t *ywords,
                            + (ctx.all_same_state ? 0u : 1u);
     ctx.rslot_tpl = 2;
     ctx.state_tpl = ctx.all_same_rslot ? 2 : 3;
-    if (m->max_tpl_slots < need_tpl) {
-        m->max_tpl_slots = need_tpl;
+    if (m->plan.max_tpl_slots < need_tpl) {
+        m->plan.max_tpl_slots = need_tpl;
     }
 
     ctx.dispatch_bid = _PyMethodCfg_AddBlock(m, -1, 0).v;
@@ -1054,8 +1054,8 @@ _PyMethodLower_ExpandYield(MJMethod *m, uint32_t w)
 
 #if !defined(Py_GIL_DISABLED) && !defined(Py_TRACE_REFS) && !defined(WITH_DTRACE)
     if (!_PyMethodCfg_IsCold(m, jit_block_id(entry_bid))) {
-        if (m->max_tpl_slots < 1) {
-            m->max_tpl_slots = 1;
+        if (m->plan.max_tpl_slots < 1) {
+            m->plan.max_tpl_slots = 1;
         }
         int is_coro = (m->code->co_flags & CO_COROUTINE) != 0;
         int32_t cold_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
@@ -1640,8 +1640,8 @@ _PyMethodLower_ExpandReturnGenerator(MJMethod *m, uint32_t w)
      * slots to avoid multi-KB I-cache bloat on template generator expressions. */
     if (!_PyMethodCfg_IsCold(m, jit_block_id(entry_bid)) && is_empty &&
         nfixed <= max_fixed && n_nonconst <= max_nonconst) {
-        if (m->max_tpl_slots < 4) {
-            m->max_tpl_slots = 4;
+        if (m->plan.max_tpl_slots < 4) {
+            m->plan.max_tpl_slots = 4;
         }
         int32_t cold_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
         int32_t clear_bid = _PyMethodCfg_AddBlock(m, -1, 0).v;

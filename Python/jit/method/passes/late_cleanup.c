@@ -313,7 +313,7 @@ mj_late_fold_eb_guards(MJMethod *m, JitBlockId bid, JitRewriter *rw)
         if (mj_late_match_eb_guard(m, bid, ir, sp, k, &mask, &tgt)) {
             if (prev_k >= 0 && (mask & ~prev_mask) == 0) {
                 _PyJitRw_Erase(rw, k);
-                m->const_guards_folded++;
+                m->stats.const_guards_folded++;
                 _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_CONST_GUARD_FOLD);
                 changed = 1;
                 continue;
@@ -322,7 +322,7 @@ mj_late_fold_eb_guards(MJMethod *m, JitBlockId bid, JitRewriter *rw)
                 (prev_mask & ~mask) == 0)
             {
                 _PyJitRw_Erase(rw, (uint32_t)prev_k);
-                m->const_guards_folded++;
+                m->stats.const_guards_folded++;
                 _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_CONST_GUARD_FOLD);
                 changed = 1;
             }
@@ -503,7 +503,7 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
 {
     const MJDomTree *dt = _PyMethodAn_DomIfValid(ctx, MJ_AN_DOM_STRUCT);
     const uint8_t *reach = (dt != NULL) ? dt->reach : NULL;
-    if (m->nblocks == 0) {
+    if (_PyMethodCfg_NumBlocks(m) == 0) {
         return MJ_PASS_UNCHANGED;
     }
 
@@ -512,7 +512,7 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
     uint8_t proven_stk[256];
     _PyJitRef cse_stk[256];
 
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+    for (uint32_t bi = 0; bi < _PyMethodCfg_NumBlocks(m); bi++) {
         JitBlockId bid = jit_block_id((int32_t)bi);
         if ((reach != NULL && !reach[bi]) || _PyMethodCfg_IsCold(m, bid)) {
             continue;
@@ -547,7 +547,7 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
                     const _PyJitIns *ci = &sp.ins[cond];
                     if (ci->op == _PyJIT_OP_core_Const && ci->imm != 0) {
                         _PyJitRw_Erase(rw, k);
-                        m->const_guards_folded++;
+                        m->stats.const_guards_folded++;
                         _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_CONST_GUARD_FOLD);
                         bchg = 1;
                         guards_chg = 1;
@@ -654,7 +654,7 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
             any_ir = 1;
         }
     }
-    if (mj_late_propagate_branch_slot_facts(m, reach, m->nblocks)) {
+    if (mj_late_propagate_branch_slot_facts(m, reach, _PyMethodCfg_NumBlocks(m))) {
         any_ir = 1;
     }
     if (!any_ir && !any_cfg) {

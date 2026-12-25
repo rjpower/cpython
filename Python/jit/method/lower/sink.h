@@ -31,7 +31,7 @@ mj_store_tpl(MJBlockEmit *be, JitTplSlot slot, _PyJitRef val)
 
 /* Bounds-checked tpl_slot range allocator: allocates `count` contiguous
  * template slots iff `*next_slot + count <= MJ_EBB_MAX_TPL`, updating
- * `m->max_tpl_slots` and writing the base handle to `*out_base`.
+ * `m->plan.max_tpl_slots` and writing the base handle to `*out_base`.
  * Returns 1 on success, 0 on overflow (leaving `*next_slot` unchanged). */
 static inline int
 special_try_alloc_tpl(MJMethod *m, uint16_t *next_slot, uint16_t count,
@@ -42,8 +42,8 @@ special_try_alloc_tpl(MJMethod *m, uint16_t *next_slot, uint16_t count,
     }
     uint16_t base = *next_slot;
     *next_slot = (uint16_t)(base + count);
-    if (*next_slot > m->max_tpl_slots) {
-        m->max_tpl_slots = *next_slot;
+    if (*next_slot > m->plan.max_tpl_slots) {
+        m->plan.max_tpl_slots = *next_slot;
     }
     if (out_base != NULL) {
         *out_base = JIT_TPL_SLOT(base);

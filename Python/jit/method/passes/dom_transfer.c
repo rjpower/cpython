@@ -143,7 +143,7 @@ mj_dom_step_guard(MJMethod *mm, MJDomBlockState *st, JitRewriter *rw, uint32_t k
         mj_dom_arith_guard_check(st, cond, 0, 0, &from_in)) {
         if (rewrite) {
             _PyJitRw_Erase(rw, k);
-            mm->const_guards_folded++;
+            mm->stats.const_guards_folded++;
             _PyMethodCfg_OrAnnotFlags(mm, st->bid, MJ_ANNOT_F_CONST_GUARD_FOLD);
             *changed = 1;
             if (from_in) {
@@ -179,16 +179,16 @@ mj_dom_step_guard(MJMethod *mm, MJDomBlockState *st, JitRewriter *rw, uint32_t k
                 can_emit = 0;
             }
             else if (*st->epoch_slot_io < 0) {
-                if (mm->max_tpl_slots >= MJ_EBB_MAX_TPL) {
+                if (mm->plan.max_tpl_slots >= MJ_EBB_MAX_TPL) {
                     can_emit = 0;
                 }
                 else {
-                    *st->epoch_slot_io = (int16_t)mm->max_tpl_slots++;
+                    *st->epoch_slot_io = (int16_t)mm->plan.max_tpl_slots++;
                 }
             }
         }
-        else if (mm->epoch_tpl_slot_plus1 == 0 &&
-                 mm->max_tpl_slots >= MJ_EBB_MAX_TPL)
+        else if (mm->plan.epoch_tpl_slot_plus1 == 0 &&
+                 mm->plan.max_tpl_slots >= MJ_EBB_MAX_TPL)
         {
             can_emit = 0;
         }
@@ -588,16 +588,16 @@ mj_dom_try_fold_init_load(MJDomBlockState *st, JitRewriter *rw, uint32_t k,
              mj_dom_is_cur_frame_funcobj(sp, base))
     {
         if (ins->field == _PyJIT_FIELD_Function_globals &&
-            st->cur.globals_checked && st->m->compile_globals != NULL)
+            st->cur.globals_checked && st->m->plan.compile_globals != NULL)
         {
-            cval = (int64_t)(uintptr_t)st->m->compile_globals;
+            cval = (int64_t)(uintptr_t)st->m->plan.compile_globals;
             fold_const = 1;
             fold_from_in = st->in_gchk;
         }
         else if (ins->field == _PyJIT_FIELD_Function_builtins &&
-                 st->cur.builtins_checked && st->m->compile_builtins != NULL)
+                 st->cur.builtins_checked && st->m->plan.compile_builtins != NULL)
         {
-            cval = (int64_t)(uintptr_t)st->m->compile_builtins;
+            cval = (int64_t)(uintptr_t)st->m->plan.compile_builtins;
             fold_const = 1;
             fold_from_in = st->in_bchk;
         }
@@ -1395,35 +1395,35 @@ _PyMethodOpt_DomEmitFactGuards(MJBlockEmit *be, const MJDomFacts *f, int32_t bai
     MJMethod *m = be->m;
     _PyJitRef frame = _PyMethodJit_BeFrame(be);
 
-    if (f->globals_checked && m->compile_globals != NULL) {
+    if (f->globals_checked && m->plan.compile_globals != NULL) {
         _PyJitRef fn = _PyMethodJit_BeLoadFieldCached(
             be, frame, JIT_FIELD(Frame_funcobj), _PyJIT_REP_PTR, -1);
         _PyJitRef g = _PyMethodJit_BeLoadFieldCached(
             be, fn, JIT_FIELD(Function_globals), _PyJIT_REP_PTR, -1);
         _PyJitRef want = _PyMethodJit_BeConst(
-            be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)m->compile_globals);
+            be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)m->plan.compile_globals);
         _PyJitRef ok = _PyMethodJit_BeEmitBinop(
             be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, g, want);
         if (_PyMethodJit_BeEmitGuard(be, ok, bail_bid) < 0) {
             return -1;
         }
     }
-    if (f->builtins_checked && m->compile_builtins != NULL) {
+    if (f->builtins_checked && m->plan.compile_builtins != NULL) {
         _PyJitRef fn = _PyMethodJit_BeLoadFieldCached(
             be, frame, JIT_FIELD(Frame_funcobj), _PyJIT_REP_PTR, -1);
         _PyJitRef b = _PyMethodJit_BeLoadFieldCached(
             be, fn, JIT_FIELD(Function_builtins), _PyJIT_REP_PTR, -1);
         _PyJitRef want = _PyMethodJit_BeConst(
-            be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)m->compile_builtins);
+            be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)m->plan.compile_builtins);
         _PyJitRef ok = _PyMethodJit_BeEmitBinop(
             be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, b, want);
         if (_PyMethodJit_BeEmitGuard(be, ok, bail_bid) < 0) {
             return -1;
         }
     }
-    if (f->globals_valid_ok && m->globals_cell != NULL) {
+    if (f->globals_valid_ok && m->plan.globals_cell != NULL) {
         _PyJitRef p = _PyMethodJit_BeConst(
-            be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->globals_cell->valid);
+            be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->plan.globals_cell->valid);
         _PyJitRef v = _PyMethodJit_BeEmitOp(
             be, _PyJIT_OP_mem_Load8, _PyJIT_REP_I64, _PyJIT_FIELD_COUNT, 0, &p, 1);
         _PyJitRef ok = _PyMethodJit_BeEmitBinop(
@@ -1433,9 +1433,9 @@ _PyMethodOpt_DomEmitFactGuards(MJBlockEmit *be, const MJDomFacts *f, int32_t bai
             return -1;
         }
     }
-    if (f->builtins_valid_ok && m->builtins_cell != NULL) {
+    if (f->builtins_valid_ok && m->plan.builtins_cell != NULL) {
         _PyJitRef p = _PyMethodJit_BeConst(
-            be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->builtins_cell->valid);
+            be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->plan.builtins_cell->valid);
         _PyJitRef v = _PyMethodJit_BeEmitOp(
             be, _PyJIT_OP_mem_Load8, _PyJIT_REP_I64, _PyJIT_FIELD_COUNT, 0, &p, 1);
         _PyJitRef ok = _PyMethodJit_BeEmitBinop(

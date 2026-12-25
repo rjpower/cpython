@@ -406,8 +406,8 @@ mv2d_scalar_fmt_hint(const MJMethod *m, uint32_t build_w,
 {
     int nfixed = _PyCode_IRFixed(m->code);
     if (obj_is_local) {
-        if (obj_slot >= 0 && obj_slot < 64 && m->mv2d_fmt_hint[obj_slot] != 0) {
-            return (int)m->mv2d_fmt_hint[obj_slot];
+        if (obj_slot >= 0 && obj_slot < 64 && m->plan.mv2d_fmt_hint[obj_slot] != 0) {
+            return (int)m->plan.mv2d_fmt_hint[obj_slot];
         }
         return _PyJIT_BUF_FMT_ANY;
     }
@@ -432,9 +432,9 @@ mv2d_scalar_fmt_hint(const MJMethod *m, uint32_t build_w,
             if ((int)IR_A(pw) == obj_slot) {
                 int lslot = (int)IR_B(pw);
                 if (lslot >= 0 && lslot < nfixed && lslot < 64 &&
-                    m->mv2d_fmt_hint[lslot] != 0)
+                    m->plan.mv2d_fmt_hint[lslot] != 0)
                 {
-                    return (int)m->mv2d_fmt_hint[lslot];
+                    return (int)m->plan.mv2d_fmt_hint[lslot];
                 }
                 return _PyJIT_BUF_FMT_ANY;
             }
@@ -873,7 +873,7 @@ _PyMethodSpecial_ExpandBufferLeaseWindow(MJMethod *m, uint32_t start_w)
 
     /* Lease-active region starts at win_b0. Pre-allocate interior entry blocks
      * so intervening template words resolve TargetWordBlock cleanly. */
-    uint32_t win_b0 = m->nblocks;
+    uint32_t win_b0 = _PyMethodCfg_NumBlocks(m);
     int32_t first_store_bid = _PyMethodCfg_AddBlock(m, -1, 0).v;
     if (first_store_bid < 0) {
         return -1;
@@ -985,7 +985,7 @@ _PyMethodSpecial_ExpandBufferLeaseWindow(MJMethod *m, uint32_t start_w)
         u += ulen;
     }
 
-    uint32_t win_b1 = m->nblocks;
+    uint32_t win_b1 = _PyMethodCfg_NumBlocks(m);
     /* Every own.Close inside the lease window operates only on slots guarded
      * above to hold NULL or an inline scalar, so it can never drain/reenter. */
     for (uint32_t bi = win_b0; bi < win_b1; bi++) {

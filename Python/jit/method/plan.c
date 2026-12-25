@@ -513,7 +513,7 @@ static int
 word_is_untouched_cold_generic(const MJMethod *m, uint32_t w, int handler)
 {
     const _PyJitTpl *t = template_of(handler);
-    if (!m->has_profile || t == NULL || t->ncands == 0) {
+    if (!m->plan.has_profile || t == NULL || t->ncands == 0) {
         return 0;
     }
     return word_fb_status(m, w, adaptive_counter_warmup().value_and_backoff) == 1;
@@ -584,7 +584,7 @@ _PyMethodPlan_CanLowerWord(const MJMethod *m, uint32_t w)
                 if (!can_lower_generic_handler(m, w, handler)) {
                     return 0;
                 }
-                if (m->has_profile &&
+                if (m->plan.has_profile &&
                     word_fb_status(m, w, adaptive_counter_warmup().value_and_backoff) == 1) {
                     return 0;
                 }
@@ -643,10 +643,10 @@ plan_resolve_watched_global(MJMethod *m, uint32_t name_idx,
     if (hash == -1) {
         return 0;
     }
-    if (m->compile_globals == NULL || !PyDict_CheckExact(m->compile_globals)) {
+    if (m->plan.compile_globals == NULL || !PyDict_CheckExact(m->plan.compile_globals)) {
         return 0;
     }
-    PyDictObject *gd = (PyDictObject *)m->compile_globals;
+    PyDictObject *gd = (PyDictObject *)m->plan.compile_globals;
     PyDictKeysObject *gk = FT_ATOMIC_LOAD_PTR_ACQUIRE(gd->ma_keys);
     if (gk == NULL || !DK_IS_UNICODE(gk)) {
         return 0;
@@ -660,10 +660,10 @@ plan_resolve_watched_global(MJMethod *m, uint32_t name_idx,
     }
     uint8_t is_builtin = 0;
     if (rc == 0) {
-        if (m->compile_builtins == NULL || !PyDict_CheckExact(m->compile_builtins)) {
+        if (m->plan.compile_builtins == NULL || !PyDict_CheckExact(m->plan.compile_builtins)) {
             return 0;
         }
-        PyDictObject *bd = (PyDictObject *)m->compile_builtins;
+        PyDictObject *bd = (PyDictObject *)m->plan.compile_builtins;
         PyDictKeysObject *bk = FT_ATOMIC_LOAD_PTR_ACQUIRE(bd->ma_keys);
         if (bk == NULL || !DK_IS_UNICODE(bk)) {
             return 0;
@@ -684,24 +684,24 @@ plan_resolve_watched_global(MJMethod *m, uint32_t name_idx,
         return 0;
     }
     PyInterpreterState *interp = _PyInterpreterState_GET();
-    if (m->globals_cell == NULL) {
-        m->globals_cell = _PyMethodJit_AcquireDictCell(interp, m->compile_globals);
-        if (m->globals_cell == NULL) {
+    if (m->plan.globals_cell == NULL) {
+        m->plan.globals_cell = _PyMethodJit_AcquireDictCell(interp, m->plan.compile_globals);
+        if (m->plan.globals_cell == NULL) {
             return 0;
         }
     }
-    if (_PyMethodJit_DictCellAddKey(m->globals_cell, hash) < 0) {
+    if (_PyMethodJit_DictCellAddKey(m->plan.globals_cell, hash) < 0) {
         return 0;
     }
     if (is_builtin) {
-        if (m->builtins_cell == NULL) {
-            m->builtins_cell = _PyMethodJit_AcquireDictCell(
-                interp, m->compile_builtins);
-            if (m->builtins_cell == NULL) {
+        if (m->plan.builtins_cell == NULL) {
+            m->plan.builtins_cell = _PyMethodJit_AcquireDictCell(
+                interp, m->plan.compile_builtins);
+            if (m->plan.builtins_cell == NULL) {
                 return 0;
             }
         }
-        if (_PyMethodJit_DictCellAddKey(m->builtins_cell, hash) < 0) {
+        if (_PyMethodJit_DictCellAddKey(m->plan.builtins_cell, hash) < 0) {
             return 0;
         }
     }
@@ -744,7 +744,7 @@ plan_try_handlers(MJMethod *m, uint8_t *word_cold)
 {
     if (m->tier == MJ_TIER_BASELINE || m->code == NULL ||
         m->code->_co_ir == NULL || m->exec == NULL ||
-        m->compile_globals == NULL || !PyDict_CheckExact(m->compile_globals))
+        m->plan.compile_globals == NULL || !PyDict_CheckExact(m->plan.compile_globals))
     {
         return;
     }
@@ -803,8 +803,8 @@ plan_try_handlers(MJMethod *m, uint8_t *word_cold)
             &m->zone, (size_t)nfound * sizeof(MJTryHandlerInfo));
         if (arr != NULL) {
             memcpy(arr, found, (size_t)nfound * sizeof(MJTryHandlerInfo));
-            m->try_handlers = arr;
-            m->ntry_handlers = nfound;
+            m->regions.try_handlers = arr;
+            m->regions.ntry_handlers = nfound;
         }
     }
 }
@@ -997,14 +997,14 @@ can_join_ebb(const MJMethod *m, uint32_t cur_w, uint32_t next_w)
         !mj_viter_role_is_none(m->winfo[cur_w].viter_role)) {
         return 0;
     }
-    if (m->can_fast_tuple2 &&
+    if (m->plan.can_fast_tuple2 &&
         (m->winfo[next_w].tuple2_ret_w != UINT32_MAX ||
          m->winfo[next_w].is_tuple2_const_ret ||
          m->winfo[next_w].is_tuple2_unpack_ret)) {
         return 0;
     }
     uint16_t nh = m->winfo[next_w].handler;
-    if (m->can_leaf_entry && nh == ROP_HANDLER_Return_Empty) {
+    if (m->plan.can_leaf_entry && nh == ROP_HANDLER_Return_Empty) {
         return 0;
     }
     if (_PyMethodPlan_SpecialHandler(nh) != MJ_SPECIAL_NONE ||
@@ -1043,7 +1043,7 @@ plan_ebb_groups(MJMethod *m)
             !mj_viter_role_is_none(m->winfo[w].viter_role)) {
             continue;
         }
-        if (m->can_fast_tuple2 &&
+        if (m->plan.can_fast_tuple2 &&
             (m->winfo[w].tuple2_ret_w != UINT32_MAX ||
              m->winfo[w].is_tuple2_const_ret ||
              m->winfo[w].is_tuple2_unpack_ret)) {
@@ -1107,7 +1107,7 @@ handler_falls_through(uint16_t h)
 static void
 plan_mark_cold_blocks(MJMethod *m, uint8_t *word_cold)
 {
-    assert(m->has_profile);
+    assert(m->plan.has_profile);
     uint32_t nwords = m->nwords;
     const _PyIRWord *words = m->words;
     uint32_t bb_start_buf[128], bb_end_buf[128], bb_last_w_buf[128];
@@ -1287,8 +1287,8 @@ is_tuple2_tail_call_handler(int h)
 static void
 plan_fast_entry(MJMethod *m)
 {
-    m->can_fast_entry = 0;
-    m->can_fast_tuple2 = 0;
+    m->plan.can_fast_entry = 0;
+    m->plan.can_fast_tuple2 = 0;
     if (m->tier != MJ_TIER_OPT || m->exec == NULL || m->code == NULL ||
         m->nwords < 2 || m->nwords > MJ_FAST_ENTRY_MAX_WORDS) {
         return;
@@ -1330,7 +1330,7 @@ plan_fast_entry(MJMethod *m)
     if (nlowered_ret == 0) {
         return;
     }
-    m->can_fast_entry = 1;
+    m->plan.can_fast_entry = 1;
 
     /* Check whether this function produces or forwards 2-tuples:
      *   Case 1: Build.Tuple(2) immediately followed by Return.Empty
@@ -1425,7 +1425,7 @@ plan_fast_entry(MJMethod *m)
         w += len;
     }
     if (ncase1 >= 1 || ncase3 >= 1) {
-        m->can_fast_tuple2 = 1;
+        m->plan.can_fast_tuple2 = 1;
         /* Share any Return.Empty body gate onto its paired Build.Tuple(2) head
          * so diverting Return.Empty (e.g. sys.monitoring PY_RETURN) intercepts
          * fast_entry_tuple2 before it skips Build.Tuple(2). */
@@ -1455,15 +1455,15 @@ plan_fast_entry(MJMethod *m)
 static void
 plan_leaf_entry(MJMethod *m)
 {
-    m->can_leaf_entry = 0;
-    m->has_leaf_entry = 0;
-    m->leaf_is_recursive = 0;
-    m->leaf_calls_other = 0;
-    m->leaf_uses_funcobj = 0;
-    m->leaf_argc = 0;
-    m->leaf_nslots = 0;
+    m->plan.can_leaf_entry = 0;
+    m->plan.has_leaf_entry = 0;
+    m->plan.leaf_is_recursive = 0;
+    m->plan.leaf_calls_other = 0;
+    m->plan.leaf_uses_funcobj = 0;
+    m->plan.leaf_argc = 0;
+    m->plan.leaf_nslots = 0;
 #if !defined(Py_GIL_DISABLED) && !defined(__EMSCRIPTEN__)
-    if (!m->can_fast_entry || m->tier != MJ_TIER_OPT ||
+    if (!m->plan.can_fast_entry || m->tier != MJ_TIER_OPT ||
         m->exec == NULL || m->code == NULL) {
         return;
     }
@@ -1490,9 +1490,9 @@ plan_leaf_entry(MJMethod *m)
         !m->winfo[2].is_head || !m->winfo[2].lowered) {
         return;
     }
-    m->can_leaf_entry = 1;
-    m->leaf_argc = (uint8_t)co->co_argcount;
-    m->leaf_nslots = (uint8_t)nslots;
+    m->plan.can_leaf_entry = 1;
+    m->plan.leaf_argc = (uint8_t)co->co_argcount;
+    m->plan.leaf_nslots = (uint8_t)nslots;
 #else
     (void)m;
 #endif
@@ -2395,7 +2395,7 @@ plan_virtual_iters(MJMethod *m)
 {
 #if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
     if (m->tier != MJ_TIER_OPT || m->code == NULL || m->exec == NULL ||
-        m->compile_globals == NULL || !PyDict_CheckExact(m->compile_globals))
+        m->plan.compile_globals == NULL || !PyDict_CheckExact(m->plan.compile_globals))
     {
         return;
     }
@@ -2431,7 +2431,7 @@ plan_virtual_iters(MJMethod *m)
         u += ulen;
     }
 
-    for (uint32_t for_w = 0; for_w < nwords && m->nviter_loops < MJ_MAX_VITER_LOOPS; ) {
+    for (uint32_t for_w = 0; for_w < nwords && m->regions.nviter_loops < MJ_MAX_VITER_LOOPS; ) {
         uint32_t flen = (uint32_t)_PyIR_WordLength(words[for_w]);
         if (flen == 0) {
             flen = 1;
@@ -2538,8 +2538,8 @@ plan_virtual_iters(MJMethod *m)
         }
 
         if (viter_validate_loop(m, &cand)) {
-            int vid = m->nviter_loops++;
-            m->viters[vid] = cand;
+            int vid = m->regions.nviter_loops++;
+            m->regions.viters[vid] = cand;
             m->winfo[cand.prologue_w].viter_role = MJ_VITER_ROLE_PROLOGUE_HEAD;
             m->winfo[cand.prologue_w].viter_id = (int16_t)vid;
             m->winfo[cand.prologue_w].miss_generic = 0;
@@ -2618,7 +2618,7 @@ _PyMethodPlan_Build(MJMethod *m)
      * execution + rejoin_bits.  Disable pruning once an interpret-repair
      * compile is requested so multi-arm dispatch and multi-phase functions
      * lower all reachable arms in one compile. */
-    m->has_profile = 0;
+    m->plan.has_profile = 0;
     if (m->exec != NULL) {
         PyInterpreterState *interp = _PyInterpreterState_GET();
         if (interp->ceval.jit_config.jit == _PyJIT_ON &&
@@ -2628,7 +2628,7 @@ _PyMethodPlan_Build(MJMethod *m)
             for (uint32_t w = 0; w < nwords; ) {
                 uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
                 if (word_has_touched_fb(m, w, warmup)) {
-                    m->has_profile = 1;
+                    m->plan.has_profile = 1;
                     break;
                 }
                 w += len;
@@ -2659,7 +2659,7 @@ _PyMethodPlan_Build(MJMethod *m)
 
     uint8_t word_cold_buf[128];
     uint8_t *word_cold = NULL;
-    if (m->has_profile && nwords > 0) {
+    if (m->plan.has_profile && nwords > 0) {
         if (nwords <= 128) {
             memset(word_cold_buf, 0, nwords);
             word_cold = word_cold_buf;
@@ -2716,7 +2716,7 @@ _PyMethodPlan_Build(MJMethod *m)
      * words inside virtual-iter loops (they use inline eval_breaker branches so
      * side exits can materialize virtual iterators before interpreter reentry).
      * Effort selection and pass gating must count total loops as
-     * (m->nsites + (uint32_t)m->nviter_loops) so pure virtual-iterator loops
+     * (m->plan.nsites + (uint32_t)m->regions.nviter_loops) so pure virtual-iterator loops
      * are never misclassified as loop-free. */
     if (m->tier != MJ_TIER_BASELINE) {
         for (uint32_t w = 0; w < nwords; w++) {
@@ -2727,15 +2727,15 @@ _PyMethodPlan_Build(MJMethod *m)
                 continue;
             }
             int in_viter = 0;
-            for (int vid = 0; vid < m->nviter_loops; vid++) {
-                const MJVirtualIterLoop *vl = &m->viters[vid];
+            for (int vid = 0; vid < m->regions.nviter_loops; vid++) {
+                const MJVirtualIterLoop *vl = &m->regions.viters[vid];
                 if (w >= vl->for_w && w < vl->done_w) {
                     in_viter = 1;
                     break;
                 }
             }
             if (!in_viter) {
-                m->winfo[w].site_idx = m->nsites++;
+                m->winfo[w].site_idx = m->plan.nsites++;
             }
         }
     }
@@ -2770,16 +2770,16 @@ _PyMethodPlan_Build(MJMethod *m)
 int
 _PyMethodPlan_EnsureLocalMayWrite(MJMethod *m)
 {
-    if (m->local_may_write_done != 0) {
-        return m->local_may_write_done > 0;
+    if (m->plan.local_may_write_done != 0) {
+        return m->plan.local_may_write_done > 0;
     }
     if (m->tier == MJ_TIER_BASELINE) {
-        m->local_may_write_done = -1;
+        m->plan.local_may_write_done = -1;
         return 0;
     }
     if (m->exec == NULL || m->exec->const_first == 0 ||
         m->exec->const_first > 64 || m->nwords == 0) {
-        m->local_may_write_done = -1;
+        m->plan.local_may_write_done = -1;
         return 0;
     }
 
@@ -2796,7 +2796,7 @@ _PyMethodPlan_EnsureLocalMayWrite(MJMethod *m)
     uint8_t *reach = _PyJitZone_Alloc(&m->zone, (size_t)nwords);
     if (in_mask == NULL || in_disc == NULL || gen_mask == NULL ||
         gen_disc == NULL || reach == NULL) {
-        m->local_may_write_done = -1;
+        m->plan.local_may_write_done = -1;
         return 0;
     }
 
@@ -2884,7 +2884,7 @@ _PyMethodPlan_EnsureLocalMayWrite(MJMethod *m)
         }
     }
     if (changed) {
-        m->local_may_write_done = -1;
+        m->plan.local_may_write_done = -1;
         return 0;
     }
     /* Conservatively mark unreachable words as all-written. */
@@ -2894,9 +2894,9 @@ _PyMethodPlan_EnsureLocalMayWrite(MJMethod *m)
             in_disc[w] = 1;
         }
     }
-    m->local_may_write = in_mask;
-    m->discard_may_write = in_disc;
-    m->local_may_write_done = 1;
+    m->plan.local_may_write = in_mask;
+    m->plan.discard_may_write = in_disc;
+    m->plan.local_may_write_done = 1;
     return 1;
 }
 

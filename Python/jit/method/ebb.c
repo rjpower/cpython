@@ -1314,7 +1314,7 @@ _PyMethodJit_BeEmitGuard(MJBlockEmit *be, _PyJitRef cond, int32_t target_bid)
     JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
     if (cond < sp.n && sp.ins[cond].op == _PyJIT_OP_core_Const &&
         sp.ins[cond].imm != 0) {
-        be->m->const_guards_folded++;
+        be->m->stats.const_guards_folded++;
         _PyMethodCfg_OrAnnotFlags(be->m, jit_block_id(be->bid),
                                   MJ_ANNOT_F_CONST_GUARD_FOLD);
         return 0;

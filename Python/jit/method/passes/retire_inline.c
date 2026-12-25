@@ -253,8 +253,8 @@ mj_try_inline_retire_block(MJMethod *m, const MJDomTree *dt,
         : (hwm > 0 ? ((1ULL << hwm) - 1ULL) : 0ULL);
     uint8_t disc_may_write = 1;
     if (hwm > 0 && _PyMethodPlan_EnsureLocalMayWrite(m)) {
-        may_write &= m->local_may_write[pw];
-        disc_may_write = m->discard_may_write[pw];
+        may_write &= m->plan.local_may_write[pw];
+        disc_may_write = m->plan.discard_may_write[pw];
     }
     int can_use_dom_unc = (_PyMethodCfg_NoExtEntry(m, bid) || !dt->is_must_ext[bi]);
     MJDomFacts empty_f = {0};

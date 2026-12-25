@@ -129,8 +129,8 @@ switch_classify_dict_guard(const MJMethod *m, const _PyJitIR *ir,
             lhs < cond && sp.ins[lhs].op == _PyJIT_OP_tpl_Load &&
             sp.ins[lhs].imm >= 0 && sp.ins[lhs].imm < MJ_EBB_MAX_TPL)
         {
-            if (m->compile_globals != NULL &&
-                (uintptr_t)imm == (uintptr_t)m->compile_globals)
+            if (m->plan.compile_globals != NULL &&
+                (uintptr_t)imm == (uintptr_t)m->plan.compile_globals)
             {
                 *uses_globals = 1;
                 if (*globals_tpl < 0) {
@@ -138,8 +138,8 @@ switch_classify_dict_guard(const MJMethod *m, const _PyJitIR *ir,
                 }
                 return 1;
             }
-            if (m->compile_builtins != NULL &&
-                (uintptr_t)imm == (uintptr_t)m->compile_builtins)
+            if (m->plan.compile_builtins != NULL &&
+                (uintptr_t)imm == (uintptr_t)m->plan.compile_builtins)
             {
                 *uses_builtins = 1;
                 if (*builtins_tpl < 0) {
@@ -306,7 +306,7 @@ switch_match_temp_clear(const MJMethod *m, uint32_t clr_bid,
                         const uint32_t *pred_cnt, const uint8_t *is_must_ext,
                         int16_t t1, int16_t t2, int32_t *out_target)
 {
-    if (clr_bid >= m->nblocks) {
+    if (clr_bid >= _PyMethodCfg_NumBlocks(m)) {
         return 0;
     }
     JitBlockId cid = jit_block_id((int32_t)clr_bid);
@@ -396,7 +396,7 @@ switch_match_temp_step(const MJMethod *m, uint32_t bid, int nfixed,
         return 0;
     }
     uint32_t cmp_bid = (uint32_t)bl_s0;
-    if (cmp_bid >= m->nblocks || cmp_bid == bid) {
+    if (cmp_bid >= _PyMethodCfg_NumBlocks(m) || cmp_bid == bid) {
         return 0;
     }
 
@@ -427,7 +427,7 @@ switch_match_temp_step(const MJMethod *m, uint32_t bid, int nfixed,
                 return 0;
             }
             int32_t gt = _PyMethodCfg_GuardTarget(m, bl_id, ins->snap).v;
-            if (gt >= 0 && (uint32_t)gt < m->nblocks) {
+            if (gt >= 0 && (uint32_t)gt < _PyMethodCfg_NumBlocks(m)) {
                 JitBlockId gid = jit_block_id(gt);
                 if (_PyMethodCfg_IsCold(m, gid) &&
                     _PyMethodCfg_TermKind(m, gid) == MJ_TERM_JUMP &&
@@ -705,7 +705,7 @@ switch_emit_dict_guards(MJBlockEmit *be, int need_globals, int need_builtins,
     _PyJitRef funcobj = _PyJIT_NO_REF;
 
     if (need_globals) {
-        if (m->compile_globals == NULL || m->globals_cell == NULL) {
+        if (m->plan.compile_globals == NULL || m->plan.globals_cell == NULL) {
             return -1;
         }
         _PyJitRef gdict;
@@ -723,7 +723,7 @@ switch_emit_dict_guards(MJBlockEmit *be, int need_globals, int need_builtins,
         _PyJitRef eq_a[2] = {
             gdict,
             _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                 (int64_t)(uintptr_t)m->compile_globals)
+                                 (int64_t)(uintptr_t)m->plan.compile_globals)
         };
         _PyJitRef gok = _PyMethodJit_BeEmitOp(
             be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, 0, 0, eq_a, 2);
@@ -731,7 +731,7 @@ switch_emit_dict_guards(MJBlockEmit *be, int need_globals, int need_builtins,
             return -1;
         }
         _PyJitRef vptr = _PyMethodJit_BeConst(
-            be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->globals_cell->valid);
+            be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->plan.globals_cell->valid);
         _PyJitRef vbyte = _PyMethodJit_BeEmitOp(
             be, _PyJIT_OP_mem_Load8, _PyJIT_REP_I64, 0, 0, &vptr, 1);
         _PyJitRef ne_a[2] = {
@@ -745,7 +745,7 @@ switch_emit_dict_guards(MJBlockEmit *be, int need_globals, int need_builtins,
     }
 
     if (need_builtins) {
-        if (m->compile_builtins == NULL || m->builtins_cell == NULL) {
+        if (m->plan.compile_builtins == NULL || m->plan.builtins_cell == NULL) {
             return -1;
         }
         _PyJitRef bdict;
@@ -765,7 +765,7 @@ switch_emit_dict_guards(MJBlockEmit *be, int need_globals, int need_builtins,
         _PyJitRef eq_a[2] = {
             bdict,
             _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                 (int64_t)(uintptr_t)m->compile_builtins)
+                                 (int64_t)(uintptr_t)m->plan.compile_builtins)
         };
         _PyJitRef bok = _PyMethodJit_BeEmitOp(
             be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, 0, 0, eq_a, 2);
@@ -773,7 +773,7 @@ switch_emit_dict_guards(MJBlockEmit *be, int need_globals, int need_builtins,
             return -1;
         }
         _PyJitRef vptr = _PyMethodJit_BeConst(
-            be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->builtins_cell->valid);
+            be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->plan.builtins_cell->valid);
         _PyJitRef vbyte = _PyMethodJit_BeEmitOp(
             be, _PyJIT_OP_mem_Load8, _PyJIT_REP_I64, 0, 0, &vptr, 1);
         _PyJitRef ne_a[2] = {
@@ -833,8 +833,8 @@ switch_transform_chain(MJMethod *m, const MJSwitchStep *steps, int nsteps,
     if (ncases < MJ_SWITCH_MIN_CASES) {
         return 0;
     }
-    if ((need_globals && (m->compile_globals == NULL || m->globals_cell == NULL)) ||
-        (need_builtins && (m->compile_builtins == NULL || m->builtins_cell == NULL)))
+    if ((need_globals && (m->plan.compile_globals == NULL || m->plan.globals_cell == NULL)) ||
+        (need_builtins && (m->plan.compile_builtins == NULL || m->plan.builtins_cell == NULL)))
     {
         return 0;
     }
@@ -1055,8 +1055,8 @@ _PyMethodPass_FormSwitches(MJMethod *m, MJPassCtx *ctx)
         }
         return m->failed ? -1 : MJ_PASS_UNCHANGED;
     }
-    uint32_t nb = m->nblocks;
-    if (nb < MJ_SWITCH_MIN_CASES || m->max_tpl_slots >= MJ_EBB_MAX_TPL) {
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
+    if (nb < MJ_SWITCH_MIN_CASES || m->plan.max_tpl_slots >= MJ_EBB_MAX_TPL) {
         return MJ_PASS_UNCHANGED;
     }
     int nfixed = _PyCode_IRFixed(m->code);
@@ -1187,10 +1187,10 @@ _PyMethodPass_FormSwitches(MJMethod *m, MJPassCtx *ctx)
             continue;
         }
         if (!xi_tpl_allocated) {
-            if (m->max_tpl_slots >= MJ_EBB_MAX_TPL) {
+            if (m->plan.max_tpl_slots >= MJ_EBB_MAX_TPL) {
                 break;
             }
-            xi_tpl = (uint16_t)m->max_tpl_slots++;
+            xi_tpl = (uint16_t)m->plan.max_tpl_slots++;
             xi_tpl_allocated = 1;
         }
         int trc = switch_transform_chain(m, steps, nsteps, pred_cnt, xi_tpl);

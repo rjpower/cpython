@@ -81,8 +81,8 @@ _PyMethodSpecial_ExpandBinaryGeneric(MJMethod *m, uint32_t w, int is_add, int32_
     if (next_bid < 0 || result_bid < 0 || failed_bid < 0) {
         return -1;
     }
-    if (m->max_tpl_slots < 1) {
-        m->max_tpl_slots = 1;
+    if (m->plan.max_tpl_slots < 1) {
+        m->plan.max_tpl_slots = 1;
     }
 
     MJBlockEmit be;
@@ -285,8 +285,8 @@ _PyMethodSpecial_ExpandUnaryNegFast(MJMethod *m, uint32_t w,
         slots_bid < 0 || result_bid < 0 || failed_bid < 0) {
         return -1;
     }
-    if (m->max_tpl_slots < 1) {
-        m->max_tpl_slots = 1;
+    if (m->plan.max_tpl_slots < 1) {
+        m->plan.max_tpl_slots = 1;
     }
 
     MJBlockEmit be;

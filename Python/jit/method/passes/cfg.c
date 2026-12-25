@@ -6,7 +6,7 @@
  *
  * All pass-layer writes to succ[], guard_targets[], entry_block, no_ext_entry,
  * and block terminators route through _PyMethodCfg_* / mj_cfg_* here so
- * m->cfg_epoch, target bounds, MJRegion membership, and viter/lease exit
+ * m->cfg->cfg_epoch, target bounds, MJRegion membership, and viter/lease exit
  * sealing stay synchronized by construction.
  *
  * _PyMethodCfg_ComputeReachable and _PyMethodCfg_CollectExtEntries define the
@@ -33,15 +33,15 @@
 static inline MJBlock *
 mj_cfg_blk_mut(MJMethod *m, JitBlockId bid)
 {
-    assert(m != NULL && bid.v >= 0 && (uint32_t)bid.v < m->nblocks);
-    return &m->blocks[bid.v];
+    assert(m != NULL && bid.v >= 0 && (uint32_t)bid.v < m->cfg->nblocks);
+    return &m->cfg->blocks[bid.v];
 }
 
 static inline const MJBlock *
 mj_cfg_blk(const MJMethod *m, JitBlockId bid)
 {
-    assert(m != NULL && bid.v >= 0 && (uint32_t)bid.v < m->nblocks);
-    return &m->blocks[bid.v];
+    assert(m != NULL && bid.v >= 0 && (uint32_t)bid.v < m->cfg->nblocks);
+    return &m->cfg->blocks[bid.v];
 }
 
 static inline int
@@ -62,7 +62,7 @@ mj_initial_blocks_cap(const MJMethod *m)
     if (m->exec != NULL && m->exec->jit_est_blocks > 0) {
         uint32_t base = (uint32_t)m->exec->jit_est_blocks;
         /* Reserve ~15% headroom above the pre-expansion estimate so typical
-         * compilations complete without growing m->blocks during expansion. */
+         * compilations complete without growing m->cfg->blocks during expansion. */
         est = base + (base >> 3) + 16u;
     }
     else {
@@ -86,19 +86,19 @@ mj_cfg_alloc_block_raw(MJMethod *m, int32_t py_word, uint8_t is_cold)
         return -1;
     }
     if (!m->budget.suspended && m->budget.max_blocks != 0 &&
-        m->nblocks >= m->budget.max_blocks)
+        m->cfg->nblocks >= m->budget.max_blocks)
     {
         m->budget.exhausted = 1;
         m->failed = 1;
         return -1;
     }
-    if (m->nblocks == m->blocks_cap) {
+    if (m->cfg->nblocks == m->cfg->blocks_cap) {
         uint32_t want;
-        if (m->blocks_cap == 0) {
+        if (m->cfg->blocks_cap == 0) {
             want = mj_initial_blocks_cap(m);
         }
-        else if (m->blocks_cap <= UINT32_MAX / 2u) {
-            want = m->blocks_cap * 2u;
+        else if (m->cfg->blocks_cap <= UINT32_MAX / 2u) {
+            want = m->cfg->blocks_cap * 2u;
         }
         else {
             m->failed = 1;
@@ -111,18 +111,18 @@ mj_cfg_alloc_block_raw(MJMethod *m, int32_t py_word, uint8_t is_cold)
         }
         /* Each newly live MJBlock is zeroed immediately below, so leave unused
          * tail capacity uninitialized to avoid touching pages unnecessarily. */
-        MJBlock *more = _PyJitZone_GrowRaw(&m->zone, m->blocks,
-                                           (size_t)m->blocks_cap * sizeof(MJBlock),
+        MJBlock *more = _PyJitZone_GrowRaw(&m->zone, m->cfg->blocks,
+                                           (size_t)m->cfg->blocks_cap * sizeof(MJBlock),
                                            want_n * sizeof(MJBlock));
         if (more == NULL) {
             m->failed = 1;
             return -1;
         }
-        m->blocks = more;
-        m->blocks_cap = want;
+        m->cfg->blocks = more;
+        m->cfg->blocks_cap = want;
     }
-    uint32_t id = m->nblocks++;
-    MJBlock *b = &m->blocks[id];
+    uint32_t id = m->cfg->nblocks++;
+    MJBlock *b = &m->cfg->blocks[id];
     memset(b, 0, sizeof(*b));
     b->id = id;
     b->py_word = py_word;
@@ -149,10 +149,60 @@ mj_cfg_alloc_block_raw(MJMethod *m, int32_t py_word, uint8_t is_cold)
 static void mj_cfg_on_edge_written(MJMethod *m, int32_t from_bid,
                                    int32_t *target_io);
 
+int
+_PyMethodCfg_Init(MJMethod *m)
+{
+    MJCfgStore *cfg = _PyJitZone_Alloc(&m->zone, sizeof(MJCfgStore));
+    if (cfg == NULL) {
+        m->failed = 1;
+        return -1;
+    }
+    m->cfg = cfg;
+    return 0;
+}
+
 uint32_t
 _PyMethodCfg_NumBlocks(const MJMethod *m)
 {
-    return m->nblocks;
+    return (m != NULL && m->cfg != NULL) ? m->cfg->nblocks : 0u;
+}
+
+uint32_t
+_PyMethodCfg_Epoch(const MJMethod *m)
+{
+    return (m != NULL && m->cfg != NULL) ? m->cfg->cfg_epoch : 0u;
+}
+
+void
+_PyMethodCfg_BumpEpoch(MJMethod *m)
+{
+    assert(m != NULL && m->cfg != NULL);
+    mj_cfg_bump_epoch(m);
+}
+
+int
+_PyMethodCfg_HasPendingSeals(const MJMethod *m)
+{
+    if (m == NULL || m->cfg == NULL) {
+        return 0;
+    }
+    return m->cfg->regions.viter_seal_pending ||
+           m->cfg->regions.lease_seal_pending;
+}
+
+const uint32_t *
+_PyMethodCfg_ViterMaskTable(const MJMethod *m, uint32_t *out_cap)
+{
+    if (m == NULL || m->cfg == NULL || !m->cfg->regions.synced) {
+        if (out_cap != NULL) {
+            *out_cap = 0u;
+        }
+        return NULL;
+    }
+    if (out_cap != NULL) {
+        *out_cap = m->cfg->regions.block_cap;
+    }
+    return m->cfg->regions.block_viter_mask;
 }
 
 const _PyJitIR *
@@ -542,7 +592,7 @@ _PyMethodCfg_ViterDivertBid(const MJMethod *m, JitBlockId bid)
 void
 _PyMethodCfg_SetViterDivert(MJMethod *m, JitBlockId bid, JitBlockId divert_bid)
 {
-    assert(divert_bid.v >= 0 && (uint32_t)divert_bid.v < m->nblocks);
+    assert(divert_bid.v >= 0 && (uint32_t)divert_bid.v < m->cfg->nblocks);
     int32_t tgt = divert_bid.v;
     mj_cfg_on_edge_written(m, bid.v, &tgt);
     MJBlock *b = mj_cfg_blk_mut(m, bid);
@@ -654,7 +704,7 @@ _PyMethodCfg_FastT2Bid(const MJMethod *m, JitBlockId bid)
 void
 _PyMethodCfg_SetFastT2Bid(MJMethod *m, JitBlockId bid, JitBlockId target)
 {
-    assert(target.v == -1 || (target.v >= 0 && (uint32_t)target.v < m->nblocks));
+    assert(target.v == -1 || (target.v >= 0 && (uint32_t)target.v < m->cfg->nblocks));
     int32_t tgt = target.v;
     mj_cfg_on_edge_written(m, bid.v, &tgt);
     MJBlock *b = mj_cfg_blk_mut(m, bid);
@@ -759,11 +809,11 @@ _PyMethodCfg_AddGuard(MJMethod *m, JitBlockId bid, JitBlockId target)
     if (m->failed) {
         return -1;
     }
-    assert(bid.v >= 0 && (uint32_t)bid.v < m->nblocks);
-    assert(target.v == -1 || (target.v >= 0 && (uint32_t)target.v < m->nblocks));
+    assert(bid.v >= 0 && (uint32_t)bid.v < m->cfg->nblocks);
+    assert(target.v == -1 || (target.v >= 0 && (uint32_t)target.v < m->cfg->nblocks));
     int32_t tgt = target.v;
     mj_cfg_on_edge_written(m, bid.v, &tgt);
-    MJBlock *b = &m->blocks[bid.v];
+    MJBlock *b = &m->cfg->blocks[bid.v];
     if (b->nguards >= MJ_MAX_BLOCK_GUARDS) {
         m->failed = 1;
         return -1;
@@ -930,11 +980,11 @@ _PyMethodCfg_SuccIter(const MJMethod *m, JitBlockId bid)
     MJSuccIter it;
     it.pos = 0;
     it.idx = -1;
-    if (m == NULL || bid.v < 0 || (uint32_t)bid.v >= m->nblocks) {
+    if (m == NULL || bid.v < 0 || (uint32_t)bid.v >= m->cfg->nblocks) {
         it.nsucc = 0;
         return it;
     }
-    const MJBlock *b = &m->blocks[bid.v];
+    const MJBlock *b = &m->cfg->blocks[bid.v];
     int n = mj_cfg_block_nsucc_raw(b);
     it.nsucc = n;
     for (int i = 0; i < n; i++) {
@@ -952,13 +1002,13 @@ _PyMethodCfg_EdgeIter(const MJMethod *m, JitBlockId bid, uint8_t kinds)
     it.kinds = kinds;
     it.kind = 0u;
     it.idx = 0u;
-    if (m == NULL || bid.v < 0 || (uint32_t)bid.v >= m->nblocks || kinds == 0u) {
+    if (m == NULL || bid.v < 0 || (uint32_t)bid.v >= m->cfg->nblocks || kinds == 0u) {
         it.nsucc = 0u;
         it.nguards = 0u;
         it.phase = 3u;
         return it;
     }
-    const MJBlock *b = &m->blocks[bid.v];
+    const MJBlock *b = &m->cfg->blocks[bid.v];
     it.nsucc = (kinds & MJ_EDGE_SUCC) ? (uint16_t)mj_cfg_block_nsucc_raw(b) : 0u;
     for (uint16_t i = 0; i < it.nsucc; i++) {
         it.succ[i] = b->succ[i];
@@ -1230,21 +1280,21 @@ mj_cfg_block_is_lease_acquire(const MJBlock *b)
 static int
 mj_cfg_block_retires_viter(const MJMethod *m, int32_t bid, int vid)
 {
-    if (bid < 0 || (uint32_t)bid >= m->nblocks ||
-        vid < 0 || vid >= m->nviter_loops)
+    if (bid < 0 || (uint32_t)bid >= m->cfg->nblocks ||
+        vid < 0 || vid >= m->regions.nviter_loops)
     {
         return 0;
     }
-    const MJBlock *b = &m->blocks[bid];
+    const MJBlock *b = &m->cfg->blocks[bid];
     return b->py_word >= 0 && (uint32_t)b->py_word < m->nwords &&
            m->winfo[b->py_word].handler == ROP_HANDLER_IterClose_Retire &&
-           (int)IR_A(m->words[b->py_word]) == m->viters[vid].it_slot;
+           (int)IR_A(m->words[b->py_word]) == m->regions.viters[vid].it_slot;
 }
 
 static int
 mj_cfg_ensure_region_cap(MJMethod *m, uint32_t need)
 {
-    MJRegionTable *rt = &m->regions;
+    MJRegionTable *rt = &m->cfg->regions;
     if (need <= rt->block_cap) {
         return 0;
     }
@@ -1281,12 +1331,12 @@ mj_cfg_ensure_region_cap(MJMethod *m, uint32_t need)
 static uint32_t
 mj_cfg_block_out_viter_mask(const MJMethod *m, int32_t bid)
 {
-    if (!m->regions.synced || bid < 0 ||
-        (uint32_t)bid >= m->regions.block_cap)
+    if (!m->cfg->regions.synced || bid < 0 ||
+        (uint32_t)bid >= m->cfg->regions.block_cap)
     {
         return 0u;
     }
-    uint32_t vm = m->regions.block_viter_mask[bid];
+    uint32_t vm = m->cfg->regions.block_viter_mask[bid];
     if (vm == 0u) {
         return 0u;
     }
@@ -1322,7 +1372,7 @@ mj_reg_viter_bfs_cb(const MJBlockEdge *edge, void *vctx)
     if (tgt == ctx->vl->header_bid || tgt == ctx->vl->done_bid) {
         return;
     }
-    const MJBlock *tb = &ctx->m->blocks[tgt];
+    const MJBlock *tb = &ctx->m->cfg->blocks[tgt];
     if (tb->viter_mat_id == ctx->vid || mj_cfg_is_interp_exit_term(tb->term)) {
         return;
     }
@@ -1336,9 +1386,9 @@ mj_reg_viter_bfs_cb(const MJBlockEdge *edge, void *vctx)
 static void
 mj_reg_cache_viter_tramps(const MJMethod *m, MJRegion *reg, int vid)
 {
-    uint32_t nb = m->nblocks;
+    uint32_t nb = m->cfg->nblocks;
     for (uint32_t bi = 0; bi < nb; bi++) {
-        const MJBlock *tb = &m->blocks[bi];
+        const MJBlock *tb = &m->cfg->blocks[bi];
         if (tb->viter_mat_id != vid || tb->nguards == 0 ||
             tb->term != MJ_TERM_JUMP)
         {
@@ -1347,7 +1397,7 @@ mj_reg_cache_viter_tramps(const MJMethod *m, MJRegion *reg, int vid)
         uint32_t smask = 1u << vid;
         int32_t cur = tb->guard_targets[0];
         for (int hop = 0; hop < 16 && cur >= 0 && (uint32_t)cur < nb; hop++) {
-            const MJBlock *cb = &m->blocks[cur];
+            const MJBlock *cb = &m->cfg->blocks[cur];
             if (cb->viter_mat_id >= 0 && cb->viter_mat_id < MJ_MAX_VITER_LOOPS &&
                 cb->nguards > 0 && cb->term == MJ_TERM_JUMP)
             {
@@ -1358,7 +1408,7 @@ mj_reg_cache_viter_tramps(const MJMethod *m, MJRegion *reg, int vid)
             break;
         }
         if (cur >= 0 && (uint32_t)cur < nb &&
-            mj_cfg_is_interp_exit_term(m->blocks[cur].term) &&
+            mj_cfg_is_interp_exit_term(m->cfg->blocks[cur].term) &&
             reg->ntramps < MJ_REGION_TRAMP_CAP)
         {
             uint8_t idx = reg->ntramps++;
@@ -1389,7 +1439,7 @@ mj_reg_lease_bfs_cb(const MJBlockEdge *edge, void *vctx)
         return;
     }
     if (ctx->is_lease_boundary[tgt]) {
-        const MJBlock *tb = &ctx->m->blocks[tgt];
+        const MJBlock *tb = &ctx->m->cfg->blocks[tgt];
         if (mj_cfg_block_has_lease_release(tb)) {
             if (ctx->reg->done_bid < 0) {
                 ctx->reg->done_bid = tgt;
@@ -1424,9 +1474,9 @@ mj_reg_lease_bfs_cb(const MJBlockEdge *edge, void *vctx)
 static void
 mj_reg_sync_viters(MJMethod *m, uint32_t nb, uint32_t *bfs_q)
 {
-    MJRegionTable *rt = &m->regions;
-    for (int vid = 0; vid < m->nviter_loops; vid++) {
-        const MJVirtualIterLoop *vl = &m->viters[vid];
+    MJRegionTable *rt = &m->cfg->regions;
+    for (int vid = 0; vid < m->regions.nviter_loops; vid++) {
+        const MJVirtualIterLoop *vl = &m->regions.viters[vid];
         if (!vl->expanded || vl->body_entry_bid < 0) {
             continue;
         }
@@ -1454,7 +1504,7 @@ mj_reg_sync_viters(MJMethod *m, uint32_t nb, uint32_t *bfs_q)
             rt->block_is_viter_boundary[vl->done_bid] = 1;
         }
         for (uint32_t bi = 0; bi < nb; bi++) {
-            const MJBlock *b = &m->blocks[bi];
+            const MJBlock *b = &m->cfg->blocks[bi];
             if (b->viter_mat_id == vid || b->viter_hdr_id == vid ||
                 mj_cfg_block_retires_viter(m, (int32_t)bi, vid))
             {
@@ -1466,28 +1516,28 @@ mj_reg_sync_viters(MJMethod *m, uint32_t nb, uint32_t *bfs_q)
         if ((uint32_t)vl->body_entry_bid < nb &&
             vl->body_entry_bid != vl->header_bid &&
             vl->body_entry_bid != vl->done_bid &&
-            m->blocks[vl->body_entry_bid].viter_mat_id != vid &&
-            !mj_cfg_is_interp_exit_term(m->blocks[vl->body_entry_bid].term))
+            m->cfg->blocks[vl->body_entry_bid].viter_mat_id != vid &&
+            !mj_cfg_is_interp_exit_term(m->cfg->blocks[vl->body_entry_bid].term))
         {
             rt->block_viter_mask[vl->body_entry_bid] |= bit;
             bfs_q[qt++] = (uint32_t)vl->body_entry_bid;
         }
         if (vl->step_bid >= 0 && (uint32_t)vl->step_bid < nb &&
             vl->step_bid != vl->header_bid && vl->step_bid != vl->done_bid &&
-            m->blocks[vl->step_bid].viter_mat_id != vid &&
-            !mj_cfg_is_interp_exit_term(m->blocks[vl->step_bid].term) &&
+            m->cfg->blocks[vl->step_bid].viter_mat_id != vid &&
+            !mj_cfg_is_interp_exit_term(m->cfg->blocks[vl->step_bid].term) &&
             (rt->block_viter_mask[vl->step_bid] & bit) == 0u)
         {
             rt->block_viter_mask[vl->step_bid] |= bit;
             bfs_q[qt++] = (uint32_t)vl->step_bid;
         }
         if (vl->header_bid >= 0 && (uint32_t)vl->header_bid < nb) {
-            const MJBlock *hb = &m->blocks[vl->header_bid];
+            const MJBlock *hb = &m->cfg->blocks[vl->header_bid];
             if (hb->has_body_gate && hb->has_viter_divert) {
                 int32_t db = hb->viter_divert_bid;
                 if (db >= 0 && (uint32_t)db < nb &&
-                    m->blocks[db].viter_mat_id != vid &&
-                    !mj_cfg_is_interp_exit_term(m->blocks[db].term) &&
+                    m->cfg->blocks[db].viter_mat_id != vid &&
+                    !mj_cfg_is_interp_exit_term(m->cfg->blocks[db].term) &&
                     (rt->block_viter_mask[db] & bit) == 0u)
                 {
                     rt->block_viter_mask[db] |= bit;
@@ -1506,7 +1556,7 @@ mj_reg_sync_viters(MJMethod *m, uint32_t nb, uint32_t *bfs_q)
         };
         while (qh < qt) {
             uint32_t bi = bfs_q[qh++];
-            const MJBlock *b = &m->blocks[bi];
+            const MJBlock *b = &m->cfg->blocks[bi];
             if (mj_cfg_is_interp_exit_term(b->term) ||
                 mj_cfg_block_retires_viter(m, (int32_t)bi, vid))
             {
@@ -1524,16 +1574,16 @@ mj_reg_sync_viters(MJMethod *m, uint32_t nb, uint32_t *bfs_q)
 static void
 mj_reg_sync_leases(MJMethod *m, uint32_t nb, uint32_t *bfs_q)
 {
-    MJRegionTable *rt = &m->regions;
+    MJRegionTable *rt = &m->cfg->regions;
     for (uint32_t bi = 0; bi < nb; bi++) {
-        if (mj_cfg_block_has_lease_release(&m->blocks[bi]) ||
-            mj_cfg_block_is_lease_acquire(&m->blocks[bi]))
+        if (mj_cfg_block_has_lease_release(&m->cfg->blocks[bi]) ||
+            mj_cfg_block_is_lease_acquire(&m->cfg->blocks[bi]))
         {
             rt->block_is_lease_boundary[bi] = 1;
         }
     }
     for (uint32_t bi = 0; bi < nb; bi++) {
-        const MJBlock *b = &m->blocks[bi];
+        const MJBlock *b = &m->cfg->blocks[bi];
         if (!mj_cfg_block_is_lease_acquire(b)) {
             continue;
         }
@@ -1579,8 +1629,8 @@ mj_reg_sync_leases(MJMethod *m, uint32_t nb, uint32_t *bfs_q)
 int
 _PyMethodCfg_SyncRegions(MJMethod *m)
 {
-    uint32_t nb = m->nblocks;
-    MJRegionTable *rt = &m->regions;
+    uint32_t nb = m->cfg->nblocks;
+    MJRegionTable *rt = &m->cfg->regions;
     rt->nregions = 0;
     rt->nleases = 0;
     rt->viter_seal_pending = 0;
@@ -1602,7 +1652,7 @@ _PyMethodCfg_SyncRegions(MJMethod *m)
         m->failed = 1;
         return -1;
     }
-    if (m->nviter_loops > 0) {
+    if (m->regions.nviter_loops > 0) {
         mj_reg_sync_viters(m, nb, bfs_q);
     }
     mj_reg_sync_leases(m, nb, bfs_q);
@@ -1635,34 +1685,34 @@ _PyMethodCfg_SyncRegions(MJMethod *m)
 uint32_t
 _PyMethodCfg_BlockViterMask(const MJMethod *m, JitBlockId bid)
 {
-    if (!m->regions.synced || bid.v < 0 ||
-        (uint32_t)bid.v >= m->regions.block_cap)
+    if (!m->cfg->regions.synced || bid.v < 0 ||
+        (uint32_t)bid.v >= m->cfg->regions.block_cap)
     {
         return 0u;
     }
-    return m->regions.block_viter_mask[bid.v];
+    return m->cfg->regions.block_viter_mask[bid.v];
 }
 
 uint32_t
 _PyMethodCfg_BlockLeaseMask(const MJMethod *m, JitBlockId bid)
 {
-    if (!m->regions.synced || bid.v < 0 ||
-        (uint32_t)bid.v >= m->regions.block_cap)
+    if (!m->cfg->regions.synced || bid.v < 0 ||
+        (uint32_t)bid.v >= m->cfg->regions.block_cap)
     {
         return 0u;
     }
-    return m->regions.block_lease_mask[bid.v];
+    return m->cfg->regions.block_lease_mask[bid.v];
 }
 
 uint32_t
 _PyMethodCfg_HeaderOwnViterMask(const MJMethod *m, JitBlockId bid)
 {
-    if (m->nviter_loops <= 0 || bid.v < 0) {
+    if (m->regions.nviter_loops <= 0 || bid.v < 0) {
         return 0u;
     }
     uint32_t mask = 0u;
-    for (int vid = 0; vid < m->nviter_loops; vid++) {
-        const MJVirtualIterLoop *vl = &m->viters[vid];
+    for (int vid = 0; vid < m->regions.nviter_loops; vid++) {
+        const MJVirtualIterLoop *vl = &m->regions.viters[vid];
         if (vl->expanded && vl->header_bid == bid.v) {
             mask |= (1u << vid);
         }
@@ -1673,27 +1723,27 @@ _PyMethodCfg_HeaderOwnViterMask(const MJMethod *m, JitBlockId bid)
 int
 _PyMethodCfg_IsRegionBoundary(const MJMethod *m, JitBlockId bid)
 {
-    if (bid.v < 0 || (uint32_t)bid.v >= m->nblocks) {
+    if (bid.v < 0 || (uint32_t)bid.v >= m->cfg->nblocks) {
         return 0;
     }
-    if (m->regions.synced && (uint32_t)bid.v < m->regions.block_cap) {
-        if (m->regions.block_is_viter_boundary[bid.v] ||
-            m->regions.block_is_lease_boundary[bid.v])
+    if (m->cfg->regions.synced && (uint32_t)bid.v < m->cfg->regions.block_cap) {
+        if (m->cfg->regions.block_is_viter_boundary[bid.v] ||
+            m->cfg->regions.block_is_lease_boundary[bid.v])
         {
             return 1;
         }
         return 0;
     }
-    /* Fallback before OptimizeCFG syncs m->regions. */
-    const MJBlock *b = &m->blocks[bid.v];
+    /* Fallback before OptimizeCFG syncs m->cfg->regions. */
+    const MJBlock *b = &m->cfg->blocks[bid.v];
     if (b->viter_mat_id >= 0 || b->viter_hdr_id >= 0 ||
         mj_cfg_block_is_lease_acquire(b) ||
         mj_cfg_block_has_lease_release(b))
     {
         return 1;
     }
-    for (int vid = 0; vid < m->nviter_loops; vid++) {
-        const MJVirtualIterLoop *vl = &m->viters[vid];
+    for (int vid = 0; vid < m->regions.nviter_loops; vid++) {
+        const MJVirtualIterLoop *vl = &m->regions.viters[vid];
         if (!vl->expanded) {
             continue;
         }
@@ -1710,35 +1760,35 @@ _PyMethodCfg_IsRegionBoundary(const MJMethod *m, JitBlockId bid)
 void
 _PyMethodCfg_MarkLeaseBoundary(MJMethod *m, JitBlockId bid)
 {
-    if (bid.v < 0 || (uint32_t)bid.v >= m->nblocks || !m->regions.synced) {
+    if (bid.v < 0 || (uint32_t)bid.v >= m->cfg->nblocks || !m->cfg->regions.synced) {
         return;
     }
     if (mj_cfg_ensure_region_cap(m, (uint32_t)bid.v + 1u) < 0) {
         return;
     }
-    m->regions.block_is_lease_boundary[bid.v] = 1;
-    m->regions.block_lease_mask[bid.v] = 0u;
+    m->cfg->regions.block_is_lease_boundary[bid.v] = 1;
+    m->cfg->regions.block_lease_mask[bid.v] = 0u;
 }
 
 void
 _PyMethodCfg_SetBlockRegions(MJMethod *m, JitBlockId bid,
                              uint32_t viter_mask, uint32_t lease_mask)
 {
-    if (bid.v < 0 || (uint32_t)bid.v >= m->nblocks || !m->regions.synced) {
+    if (bid.v < 0 || (uint32_t)bid.v >= m->cfg->nblocks || !m->cfg->regions.synced) {
         return;
     }
     if (mj_cfg_ensure_region_cap(m, (uint32_t)bid.v + 1u) < 0) {
         return;
     }
-    m->regions.block_viter_mask[bid.v] = viter_mask;
-    m->regions.block_lease_mask[bid.v] = lease_mask;
+    m->cfg->regions.block_viter_mask[bid.v] = viter_mask;
+    m->cfg->regions.block_lease_mask[bid.v] = lease_mask;
 }
 
 static int32_t
 mj_cfg_find_cached_viter_tramp(const MJMethod *m, int32_t exit_bid,
                                uint32_t need_vmask)
 {
-    const MJRegionTable *rt = &m->regions;
+    const MJRegionTable *rt = &m->cfg->regions;
     for (uint32_t i = 0; i < rt->nregions; i++) {
         const MJRegion *reg = &rt->items[i];
         if (reg->kind != MJ_REGION_VITER ||
@@ -1764,7 +1814,7 @@ mj_cfg_find_lease_region(MJMethod *m, uint32_t lease_mask)
         return NULL;
     }
     uint8_t bit = (uint8_t)__builtin_ctz(lease_mask);
-    MJRegionTable *rt = &m->regions;
+    MJRegionTable *rt = &m->cfg->regions;
     for (uint32_t i = 0; i < rt->nregions; i++) {
         if (rt->items[i].kind == MJ_REGION_LEASE && rt->items[i].bit == bit) {
             return &rt->items[i];
@@ -1781,7 +1831,7 @@ mj_cfg_find_cached_lease_tramp(const MJMethod *m, int32_t orig_tgt,
         return -1;
     }
     uint8_t bit = (uint8_t)__builtin_ctz(lease_mask);
-    const MJRegionTable *rt = &m->regions;
+    const MJRegionTable *rt = &m->cfg->regions;
     for (uint32_t i = 0; i < rt->nregions; i++) {
         const MJRegion *reg = &rt->items[i];
         if (reg->kind != MJ_REGION_LEASE || reg->bit != bit) {
@@ -1827,25 +1877,25 @@ JitBlockId
 _PyMethodCfg_SealExitForMasks(MJMethod *m, JitBlockId target_bid,
                               uint32_t viter_mask, uint32_t lease_mask)
 {
-    if (target_bid.v < 0 || (uint32_t)target_bid.v >= m->nblocks ||
-        !m->regions.synced)
+    if (target_bid.v < 0 || (uint32_t)target_bid.v >= m->cfg->nblocks ||
+        !m->cfg->regions.synced)
     {
         return target_bid;
     }
     int32_t sealed = target_bid.v;
-    if (viter_mask != 0u && mj_cfg_is_interp_exit_term(m->blocks[sealed].term)) {
+    if (viter_mask != 0u && mj_cfg_is_interp_exit_term(m->cfg->blocks[sealed].term)) {
         int32_t vt = mj_cfg_find_cached_viter_tramp(m, sealed, viter_mask);
         if (vt >= 0) {
             sealed = vt;
         }
         else {
-            m->regions.viter_seal_pending = 1;
+            m->cfg->regions.viter_seal_pending = 1;
         }
     }
     if (lease_mask != 0u) {
         uint32_t tgt_lm = _PyMethodCfg_BlockLeaseMask(m, jit_block_id(sealed));
-        int tgt_is_rel = ((uint32_t)sealed < m->regions.block_cap &&
-                          m->regions.block_is_lease_boundary[sealed]);
+        int tgt_is_rel = ((uint32_t)sealed < m->cfg->regions.block_cap &&
+                          m->cfg->regions.block_is_lease_boundary[sealed]);
         if ((tgt_lm & lease_mask) != lease_mask && !tgt_is_rel) {
             int32_t lt = mj_cfg_find_cached_lease_tramp(m, sealed, lease_mask);
             if (lt >= 0) {
@@ -1864,7 +1914,7 @@ JitBlockId
 _PyMethodCfg_SealRegionExit(MJMethod *m, JitBlockId from_bid,
                             JitBlockId target_bid)
 {
-    if (from_bid.v < 0 || (uint32_t)from_bid.v >= m->nblocks || !m->regions.synced) {
+    if (from_bid.v < 0 || (uint32_t)from_bid.v >= m->cfg->nblocks || !m->cfg->regions.synced) {
         return target_bid;
     }
     uint32_t vm = mj_cfg_block_out_viter_mask(m, from_bid.v);
@@ -1888,10 +1938,10 @@ mj_cfg_filter_viter_stop(const MJMethod *m, uint32_t vm, int32_t tgt)
     while (rem != 0u) {
         int vid = __builtin_ctz(rem);
         rem &= rem - 1u;
-        if (vid < m->nviter_loops && m->viters[vid].expanded) {
-            const MJVirtualIterLoop *vl = &m->viters[vid];
+        if (vid < m->regions.nviter_loops && m->regions.viters[vid].expanded) {
+            const MJVirtualIterLoop *vl = &m->regions.viters[vid];
             if (tgt == vl->header_bid || tgt == vl->done_bid ||
-                m->blocks[tgt].viter_mat_id == vid)
+                m->cfg->blocks[tgt].viter_mat_id == vid)
             {
                 continue;
             }
@@ -1906,8 +1956,8 @@ mj_reg_prop_edge_cb(const MJBlockEdge *edge, void *vctx)
 {
     MJRegPropCtx *pc = (MJRegPropCtx *)vctx;
     int32_t tgt = edge->target;
-    if (tgt < 0 || (uint32_t)tgt >= pc->m->nblocks ||
-        (uint32_t)tgt >= pc->m->regions.block_cap)
+    if (tgt < 0 || (uint32_t)tgt >= pc->m->cfg->nblocks ||
+        (uint32_t)tgt >= pc->m->cfg->regions.block_cap)
     {
         return;
     }
@@ -1915,18 +1965,18 @@ mj_reg_prop_edge_cb(const MJBlockEdge *edge, void *vctx)
     if (active == 0u) {
         return;
     }
-    if (mj_cfg_is_interp_exit_term(pc->m->blocks[tgt].term)) {
-        pc->m->regions.viter_seal_pending = 1;
+    if (mj_cfg_is_interp_exit_term(pc->m->cfg->blocks[tgt].term)) {
+        pc->m->cfg->regions.viter_seal_pending = 1;
         return;
     }
-    uint32_t old_m = pc->m->regions.block_viter_mask[tgt];
+    uint32_t old_m = pc->m->cfg->regions.block_viter_mask[tgt];
     if ((old_m & active) != active) {
-        pc->m->regions.block_viter_mask[tgt] = old_m | active;
+        pc->m->cfg->regions.block_viter_mask[tgt] = old_m | active;
         if (*pc->qt < pc->wk_cap) {
             pc->wk[(*pc->qt)++] = (uint32_t)tgt;
         }
         else {
-            pc->m->regions.viter_seal_pending = 1;
+            pc->m->cfg->regions.viter_seal_pending = 1;
         }
     }
 }
@@ -1934,16 +1984,16 @@ mj_reg_prop_edge_cb(const MJBlockEdge *edge, void *vctx)
 static void
 mj_cfg_propagate_viter_mask(MJMethod *m, int32_t start_bid, uint32_t add_vm)
 {
-    if (!m->regions.synced || start_bid < 0 ||
-        (uint32_t)start_bid >= m->regions.block_cap)
+    if (!m->cfg->regions.synced || start_bid < 0 ||
+        (uint32_t)start_bid >= m->cfg->regions.block_cap)
     {
         return;
     }
-    uint32_t old_m = m->regions.block_viter_mask[start_bid];
+    uint32_t old_m = m->cfg->regions.block_viter_mask[start_bid];
     if ((old_m & add_vm) == add_vm) {
         return;
     }
-    m->regions.block_viter_mask[start_bid] = old_m | add_vm;
+    m->cfg->regions.block_viter_mask[start_bid] = old_m | add_vm;
 
     uint32_t wk_stack[128];
     uint32_t qh = 0, qt = 0;
@@ -1957,9 +2007,9 @@ mj_cfg_propagate_viter_mask(MJMethod *m, int32_t start_bid, uint32_t add_vm)
     };
     while (qh < qt) {
         uint32_t u = wk_stack[qh++];
-        const MJBlock *ub = &m->blocks[u];
+        const MJBlock *ub = &m->cfg->blocks[u];
         if (ub->has_body_gate && !ub->has_viter_divert) {
-            m->regions.viter_seal_pending = 1;
+            m->cfg->regions.viter_seal_pending = 1;
         }
         uint32_t out_vm = mj_cfg_block_out_viter_mask(m, (int32_t)u);
         if (out_vm == 0u || mj_cfg_is_interp_exit_term(ub->term)) {
@@ -1972,37 +2022,37 @@ mj_cfg_propagate_viter_mask(MJMethod *m, int32_t start_bid, uint32_t add_vm)
 }
 
 /* Check an edge written by a non-allocating mj_cfg_set_* mutator. Uses cached
- * trampolines in O(1) without growing m->blocks, propagates active viter masks
+ * trampolines in O(1) without growing m->cfg->blocks, propagates active viter masks
  * to non-boundary targets, and flags *_seal_pending for any uncached exit. */
 static void
 mj_cfg_on_edge_written(MJMethod *m, int32_t from_bid, int32_t *target_io)
 {
-    if (!m->regions.synced || from_bid < 0 ||
-        (uint32_t)from_bid >= m->nblocks ||
-        (uint32_t)from_bid >= m->regions.block_cap)
+    if (!m->cfg->regions.synced || from_bid < 0 ||
+        (uint32_t)from_bid >= m->cfg->nblocks ||
+        (uint32_t)from_bid >= m->cfg->regions.block_cap)
     {
         return;
     }
     int32_t tgt = *target_io;
-    if (tgt < 0 || (uint32_t)tgt >= m->nblocks) {
+    if (tgt < 0 || (uint32_t)tgt >= m->cfg->nblocks) {
         return;
     }
     uint32_t vm = mj_cfg_block_out_viter_mask(m, from_bid);
     if (vm != 0u) {
         uint32_t active = mj_cfg_filter_viter_stop(m, vm, tgt);
         if (active != 0u) {
-            if (mj_cfg_is_interp_exit_term(m->blocks[tgt].term)) {
+            if (mj_cfg_is_interp_exit_term(m->cfg->blocks[tgt].term)) {
                 int32_t vt = mj_cfg_find_cached_viter_tramp(m, tgt, active);
                 if (vt >= 0) {
                     tgt = vt;
                     *target_io = vt;
                 }
                 else {
-                    m->regions.viter_seal_pending = 1;
+                    m->cfg->regions.viter_seal_pending = 1;
                 }
             }
-            else if ((uint32_t)tgt < m->regions.block_cap &&
-                     (m->regions.block_viter_mask[tgt] & active) != active)
+            else if ((uint32_t)tgt < m->cfg->regions.block_cap &&
+                     (m->cfg->regions.block_viter_mask[tgt] & active) != active)
             {
                 mj_cfg_propagate_viter_mask(m, tgt, active);
             }
@@ -2011,15 +2061,15 @@ mj_cfg_on_edge_written(MJMethod *m, int32_t from_bid, int32_t *target_io)
     uint32_t lm = _PyMethodCfg_BlockLeaseMask(m, jit_block_id(from_bid));
     if (lm != 0u) {
         uint32_t tgt_lm = _PyMethodCfg_BlockLeaseMask(m, jit_block_id(tgt));
-        int tgt_is_rel = ((uint32_t)tgt < m->regions.block_cap &&
-                          m->regions.block_is_lease_boundary[tgt]);
+        int tgt_is_rel = ((uint32_t)tgt < m->cfg->regions.block_cap &&
+                          m->cfg->regions.block_is_lease_boundary[tgt]);
         if ((tgt_lm & lm) != lm && !tgt_is_rel) {
             int32_t lt = mj_cfg_find_cached_lease_tramp(m, tgt, lm);
             if (lt >= 0) {
                 *target_io = lt;
             }
             else {
-                m->regions.lease_seal_pending = 1;
+                m->cfg->regions.lease_seal_pending = 1;
             }
         }
     }
@@ -2028,16 +2078,16 @@ mj_cfg_on_edge_written(MJMethod *m, int32_t from_bid, int32_t *target_io)
 static int
 mj_cfg_flush_pending_leases(MJMethod *m)
 {
-    uint32_t nb = m->nblocks;
+    uint32_t nb = m->cfg->nblocks;
     for (uint32_t bi = 0; bi < nb; bi++) {
         uint32_t lm = _PyMethodCfg_BlockLeaseMask(m, jit_block_id((int32_t)bi));
         if (lm == 0u) {
             continue;
         }
         uint32_t vm = mj_cfg_block_out_viter_mask(m, (int32_t)bi);
-        uint16_t ng = m->blocks[bi].nguards;
+        uint16_t ng = m->cfg->blocks[bi].nguards;
         for (uint16_t g = 0; g < ng; g++) {
-            int32_t tgt = m->blocks[bi].guard_targets[g];
+            int32_t tgt = m->cfg->blocks[bi].guard_targets[g];
             if (tgt < 0) {
                 continue;
             }
@@ -2047,13 +2097,13 @@ mj_cfg_flush_pending_leases(MJMethod *m)
                 return -1;
             }
             if (sealed != tgt) {
-                m->blocks[bi].guard_targets[g] = sealed;
+                m->cfg->blocks[bi].guard_targets[g] = sealed;
                 mj_cfg_bump_epoch(m);
             }
         }
-        int nsucc = mj_cfg_block_nsucc_raw(&m->blocks[bi]);
+        int nsucc = mj_cfg_block_nsucc_raw(&m->cfg->blocks[bi]);
         for (int si = 0; si < nsucc; si++) {
-            int32_t tgt = m->blocks[bi].succ[si];
+            int32_t tgt = m->cfg->blocks[bi].succ[si];
             if (tgt < 0) {
                 continue;
             }
@@ -2063,29 +2113,29 @@ mj_cfg_flush_pending_leases(MJMethod *m)
                 return -1;
             }
             if (sealed != tgt) {
-                m->blocks[bi].succ[si] = sealed;
+                m->cfg->blocks[bi].succ[si] = sealed;
                 mj_cfg_bump_epoch(m);
             }
         }
     }
-    m->regions.lease_seal_pending = 0;
+    m->cfg->regions.lease_seal_pending = 0;
     return 0;
 }
 
 int
 _PyMethodCfg_SealPending(MJMethod *m)
 {
-    if (!m->regions.synced) {
+    if (!m->cfg->regions.synced) {
         return 0;
     }
-    if (m->regions.lease_seal_pending) {
+    if (m->cfg->regions.lease_seal_pending) {
         if (mj_cfg_flush_pending_leases(m) < 0) {
             return -1;
         }
     }
-    if (m->regions.viter_seal_pending) {
-        m->regions.viter_seal_pending = 0;
-        if (m->nviter_loops > 0) {
+    if (m->cfg->regions.viter_seal_pending) {
+        m->cfg->regions.viter_seal_pending = 0;
+        if (m->regions.nviter_loops > 0) {
             if (_PyMethodSpecial_FinalizeVirtualIters(m) < 0 || m->failed) {
                 return -1;
             }
@@ -2123,14 +2173,14 @@ _PyMethodCfg_AddBlockInRegion(MJMethod *m, int32_t py_word, uint8_t is_cold,
     if (bid < 0) {
         return JIT_BLOCK_NONE;
     }
-    if (m->regions.synced) {
-        if (mj_cfg_ensure_region_cap(m, m->nblocks) < 0) {
+    if (m->cfg->regions.synced) {
+        if (mj_cfg_ensure_region_cap(m, m->cfg->nblocks) < 0) {
             return JIT_BLOCK_NONE;
         }
-        m->regions.block_viter_mask[bid] = viter_mask;
-        m->regions.block_lease_mask[bid] = lease_mask;
-        m->regions.block_is_viter_boundary[bid] = 0;
-        m->regions.block_is_lease_boundary[bid] = 0;
+        m->cfg->regions.block_viter_mask[bid] = viter_mask;
+        m->cfg->regions.block_lease_mask[bid] = lease_mask;
+        m->cfg->regions.block_is_viter_boundary[bid] = 0;
+        m->cfg->regions.block_is_lease_boundary[bid] = 0;
     }
     mj_cfg_bump_epoch(m);
     return jit_block_id(bid);
@@ -2187,20 +2237,20 @@ int
 _PyMethodCfg_InheritNewBlocks(MJMethod *m, uint32_t nb_before,
                               JitBlockId parent_bid)
 {
-    if (m->nblocks <= nb_before) {
+    if (m->cfg->nblocks <= nb_before) {
         return 0;
     }
-    if (m->regions.synced) {
-        if (mj_cfg_ensure_region_cap(m, m->nblocks) < 0) {
+    if (m->cfg->regions.synced) {
+        if (mj_cfg_ensure_region_cap(m, m->cfg->nblocks) < 0) {
             return -1;
         }
         uint32_t vm = _PyMethodCfg_BlockViterMask(m, parent_bid);
         uint32_t lm = _PyMethodCfg_BlockLeaseMask(m, parent_bid);
-        for (uint32_t bi = nb_before; bi < m->nblocks; bi++) {
-            m->regions.block_viter_mask[bi] = vm;
-            m->regions.block_lease_mask[bi] = lm;
-            m->regions.block_is_viter_boundary[bi] = 0;
-            m->regions.block_is_lease_boundary[bi] = 0;
+        for (uint32_t bi = nb_before; bi < m->cfg->nblocks; bi++) {
+            m->cfg->regions.block_viter_mask[bi] = vm;
+            m->cfg->regions.block_lease_mask[bi] = lm;
+            m->cfg->regions.block_is_viter_boundary[bi] = 0;
+            m->cfg->regions.block_is_lease_boundary[bi] = 0;
         }
     }
     mj_cfg_bump_epoch(m);
@@ -2238,12 +2288,12 @@ _PyMethodCfg_MoveBodyTo(MJMethod *m, JitBlockId src_bid, JitBlockId dst_bid)
 void
 _PyMethodCfg_SetSucc(MJMethod *m, JitBlockId bid, int idx, JitBlockId target)
 {
-    assert(bid.v >= 0 && (uint32_t)bid.v < m->nblocks);
+    assert(bid.v >= 0 && (uint32_t)bid.v < m->cfg->nblocks);
     assert(idx >= 0 && idx < MJ_MAX_CASES);
-    assert(target.v == -1 || (target.v >= 0 && (uint32_t)target.v < m->nblocks));
+    assert(target.v == -1 || (target.v >= 0 && (uint32_t)target.v < m->cfg->nblocks));
     int32_t tgt = target.v;
     mj_cfg_on_edge_written(m, bid.v, &tgt);
-    MJBlock *b = &m->blocks[bid.v];
+    MJBlock *b = &m->cfg->blocks[bid.v];
     if (b->succ[idx] != tgt) {
         b->succ[idx] = tgt;
         mj_cfg_bump_epoch(m);
@@ -2253,11 +2303,11 @@ _PyMethodCfg_SetSucc(MJMethod *m, JitBlockId bid, int idx, JitBlockId target)
 void
 _PyMethodCfg_SetJump(MJMethod *m, JitBlockId bid, JitBlockId target)
 {
-    assert(bid.v >= 0 && (uint32_t)bid.v < m->nblocks);
-    assert(target.v == -1 || (target.v >= 0 && (uint32_t)target.v < m->nblocks));
+    assert(bid.v >= 0 && (uint32_t)bid.v < m->cfg->nblocks);
+    assert(target.v == -1 || (target.v >= 0 && (uint32_t)target.v < m->cfg->nblocks));
     int32_t tgt = target.v;
     mj_cfg_on_edge_written(m, bid.v, &tgt);
-    MJBlock *b = &m->blocks[bid.v];
+    MJBlock *b = &m->cfg->blocks[bid.v];
     int changed = (b->term != MJ_TERM_JUMP || b->succ[0] != tgt ||
                    b->fast_drain_after != 0 || b->term_loc != JIT_LOC_NONE);
     for (int i = 1; i < MJ_MAX_CASES; i++) {
@@ -2279,14 +2329,14 @@ void
 _PyMethodCfg_SetBranch(MJMethod *m, JitBlockId bid, _PyJitRef cond,
                        JitBlockId t_bid, JitBlockId f_bid)
 {
-    assert(bid.v >= 0 && (uint32_t)bid.v < m->nblocks);
-    assert(t_bid.v == -1 || (t_bid.v >= 0 && (uint32_t)t_bid.v < m->nblocks));
-    assert(f_bid.v == -1 || (f_bid.v >= 0 && (uint32_t)f_bid.v < m->nblocks));
+    assert(bid.v >= 0 && (uint32_t)bid.v < m->cfg->nblocks);
+    assert(t_bid.v == -1 || (t_bid.v >= 0 && (uint32_t)t_bid.v < m->cfg->nblocks));
+    assert(f_bid.v == -1 || (f_bid.v >= 0 && (uint32_t)f_bid.v < m->cfg->nblocks));
     int32_t tb = t_bid.v;
     int32_t fb = f_bid.v;
     mj_cfg_on_edge_written(m, bid.v, &tb);
     mj_cfg_on_edge_written(m, bid.v, &fb);
-    MJBlock *b = &m->blocks[bid.v];
+    MJBlock *b = &m->cfg->blocks[bid.v];
     b->term = MJ_TERM_BRANCH;
     b->fast_drain_after = 0;
     b->term_loc = JIT_LOC_NONE;
@@ -2301,11 +2351,11 @@ void
 _PyMethodCfg_SetJumpWarm(MJMethod *m, JitBlockId bid, JitBlockId target,
                          uint32_t word, uint32_t target_w, uint32_t site_idx)
 {
-    assert(bid.v >= 0 && (uint32_t)bid.v < m->nblocks);
-    assert(target.v == -1 || (target.v >= 0 && (uint32_t)target.v < m->nblocks));
+    assert(bid.v >= 0 && (uint32_t)bid.v < m->cfg->nblocks);
+    assert(target.v == -1 || (target.v >= 0 && (uint32_t)target.v < m->cfg->nblocks));
     int32_t tgt = target.v;
     mj_cfg_on_edge_written(m, bid.v, &tgt);
-    MJBlock *b = &m->blocks[bid.v];
+    MJBlock *b = &m->cfg->blocks[bid.v];
     b->term = MJ_TERM_JUMP_WARM;
     b->fast_drain_after = 0;
     b->term_loc = JIT_LOC_NONE;
@@ -2325,10 +2375,10 @@ _PyMethodCfg_SetCases(MJMethod *m, JitBlockId bid, uint16_t call_op,
                       const int16_t *payload_slots,
                       const int16_t *second_slots)
 {
-    assert(bid.v >= 0 && (uint32_t)bid.v < m->nblocks);
+    assert(bid.v >= 0 && (uint32_t)bid.v < m->cfg->nblocks);
     assert(ncases >= 1 && ncases <= MJ_MAX_CASES);
     assert(call_nargs <= _PyJIT_MAX_ARGS + 1);
-    MJBlock *b = &m->blocks[bid.v];
+    MJBlock *b = &m->cfg->blocks[bid.v];
     b->term = MJ_TERM_CASES;
     b->fast_drain_after = 0;
     b->term_loc = JIT_LOC_NONE;
@@ -2342,7 +2392,7 @@ _PyMethodCfg_SetCases(MJMethod *m, JitBlockId bid, uint16_t call_op,
     }
     for (uint8_t i = 0; i < ncases; i++) {
         int32_t s = succs[i];
-        assert(s == -1 || (s >= 0 && (uint32_t)s < m->nblocks));
+        assert(s == -1 || (s >= 0 && (uint32_t)s < m->cfg->nblocks));
         mj_cfg_on_edge_written(m, bid.v, &s);
         b->succ[i] = s;
         b->u.cases.payload_slot[i] = payload_slots ? payload_slots[i] : -1;
@@ -2369,11 +2419,11 @@ void
 _PyMethodCfg_SetTakeArgs(MJMethod *m, JitBlockId bid, JitBlockId target,
                          const MJTermTakeArgs *spec)
 {
-    assert(bid.v >= 0 && (uint32_t)bid.v < m->nblocks);
-    assert(target.v == -1 || (target.v >= 0 && (uint32_t)target.v < m->nblocks));
+    assert(bid.v >= 0 && (uint32_t)bid.v < m->cfg->nblocks);
+    assert(target.v == -1 || (target.v >= 0 && (uint32_t)target.v < m->cfg->nblocks));
     int32_t tgt = target.v;
     mj_cfg_on_edge_written(m, bid.v, &tgt);
-    MJBlock *b = &m->blocks[bid.v];
+    MJBlock *b = &m->cfg->blocks[bid.v];
     b->term = MJ_TERM_TAKE_ARGS;
     b->fast_drain_after = 0;
     b->term_loc = JIT_LOC_NONE;
@@ -2387,11 +2437,11 @@ void
 _PyMethodCfg_SetSpendArgs(MJMethod *m, JitBlockId bid, JitBlockId target,
                           uint32_t word, int64_t kept_slot)
 {
-    assert(bid.v >= 0 && (uint32_t)bid.v < m->nblocks);
-    assert(target.v == -1 || (target.v >= 0 && (uint32_t)target.v < m->nblocks));
+    assert(bid.v >= 0 && (uint32_t)bid.v < m->cfg->nblocks);
+    assert(target.v == -1 || (target.v >= 0 && (uint32_t)target.v < m->cfg->nblocks));
     int32_t tgt = target.v;
     mj_cfg_on_edge_written(m, bid.v, &tgt);
-    MJBlock *b = &m->blocks[bid.v];
+    MJBlock *b = &m->cfg->blocks[bid.v];
     b->term = MJ_TERM_SPEND_ARGS;
     b->fast_drain_after = 0;
     b->term_loc = JIT_LOC_NONE;
@@ -2407,14 +2457,14 @@ _PyMethodCfg_SetAllocInit(MJMethod *m, JitBlockId bid,
                           JitBlockId ok_bid, JitBlockId err_bid,
                           const MJTermAllocInit *spec)
 {
-    assert(bid.v >= 0 && (uint32_t)bid.v < m->nblocks);
-    assert(ok_bid.v == -1 || (ok_bid.v >= 0 && (uint32_t)ok_bid.v < m->nblocks));
-    assert(err_bid.v == -1 || (err_bid.v >= 0 && (uint32_t)err_bid.v < m->nblocks));
+    assert(bid.v >= 0 && (uint32_t)bid.v < m->cfg->nblocks);
+    assert(ok_bid.v == -1 || (ok_bid.v >= 0 && (uint32_t)ok_bid.v < m->cfg->nblocks));
+    assert(err_bid.v == -1 || (err_bid.v >= 0 && (uint32_t)err_bid.v < m->cfg->nblocks));
     int32_t ok = ok_bid.v;
     int32_t err = err_bid.v;
     mj_cfg_on_edge_written(m, bid.v, &ok);
     mj_cfg_on_edge_written(m, bid.v, &err);
-    MJBlock *b = &m->blocks[bid.v];
+    MJBlock *b = &m->cfg->blocks[bid.v];
     b->term = MJ_TERM_ALLOC_INIT;
     b->fast_drain_after = 0;
     b->term_loc = JIT_LOC_NONE;
@@ -2607,7 +2657,7 @@ _PyMethodCfg_SetGuardTarget(MJMethod *m, JitBlockId bid, uint16_t gidx,
 {
     MJBlock *b = mj_cfg_blk_mut(m, bid);
     assert(gidx < b->nguards);
-    assert(target.v == -1 || (target.v >= 0 && (uint32_t)target.v < m->nblocks));
+    assert(target.v == -1 || (target.v >= 0 && (uint32_t)target.v < m->cfg->nblocks));
     int32_t tgt = target.v;
     mj_cfg_on_edge_written(m, bid.v, &tgt);
     if (b->guard_targets[gidx] != tgt) {
@@ -2756,14 +2806,14 @@ _PyMethodCfg_RemapEdges(MJMethod *m, JitBlockId bid,
                         int32_t (*map_fn)(int32_t target, void *ctx),
                         void *ctx)
 {
-    assert(bid.v >= 0 && (uint32_t)bid.v < m->nblocks);
+    assert(bid.v >= 0 && (uint32_t)bid.v < m->cfg->nblocks);
     MJCfgRemapWrapCtx wc = {
         .m = m,
         .bid = bid.v,
         .map_fn = map_fn,
         .ctx = ctx,
     };
-    int changed = mj_cfg_block_remap_edges(&m->blocks[bid.v],
+    int changed = mj_cfg_block_remap_edges(&m->cfg->blocks[bid.v],
                                            mj_cfg_remap_wrap_cb, &wc);
     if (changed) {
         mj_cfg_bump_epoch(m);
@@ -2787,8 +2837,8 @@ int
 _PyMethodCfg_RedirectEdge(MJMethod *m, JitBlockId bid,
                           JitBlockId old_t, JitBlockId new_t)
 {
-    assert(bid.v >= 0 && (uint32_t)bid.v < m->nblocks);
-    assert(new_t.v == -1 || (new_t.v >= 0 && (uint32_t)new_t.v < m->nblocks));
+    assert(bid.v >= 0 && (uint32_t)bid.v < m->cfg->nblocks);
+    assert(new_t.v == -1 || (new_t.v >= 0 && (uint32_t)new_t.v < m->cfg->nblocks));
     MJRedirectCtx rc = { .old_target = old_t.v, .new_target = new_t.v };
     return _PyMethodCfg_RemapEdges(m, bid, mj_redirect_map_cb, &rc);
 }
@@ -2797,7 +2847,7 @@ void
 _PyMethodCfg_SetEntry(MJMethod *m, uint32_t word, JitBlockId bid)
 {
     assert(word < m->nwords);
-    assert(bid.v == -1 || (bid.v >= 0 && (uint32_t)bid.v < m->nblocks));
+    assert(bid.v == -1 || (bid.v >= 0 && (uint32_t)bid.v < m->cfg->nblocks));
     if (m->winfo[word].entry_block != bid.v) {
         m->winfo[word].entry_block = bid.v;
         mj_cfg_bump_epoch(m);
@@ -2807,8 +2857,8 @@ _PyMethodCfg_SetEntry(MJMethod *m, uint32_t word, JitBlockId bid)
 int
 _PyMethodCfg_RedirectEntries(MJMethod *m, JitBlockId old_bid, JitBlockId new_bid)
 {
-    assert(old_bid.v >= 0 && (uint32_t)old_bid.v < m->nblocks);
-    assert(new_bid.v == -1 || (new_bid.v >= 0 && (uint32_t)new_bid.v < m->nblocks));
+    assert(old_bid.v >= 0 && (uint32_t)old_bid.v < m->cfg->nblocks);
+    assert(new_bid.v == -1 || (new_bid.v >= 0 && (uint32_t)new_bid.v < m->cfg->nblocks));
     if (old_bid.v == new_bid.v) {
         return 0;
     }
@@ -2831,9 +2881,9 @@ _PyMethodCfg_RedirectEntries(MJMethod *m, JitBlockId old_bid, JitBlockId new_bid
 int
 _PyMethodCfg_MarkNoExtEntry(MJMethod *m, JitBlockId bid)
 {
-    assert(bid.v >= 0 && (uint32_t)bid.v < m->nblocks);
-    if (!m->blocks[bid.v].no_ext_entry) {
-        m->blocks[bid.v].no_ext_entry = 1;
+    assert(bid.v >= 0 && (uint32_t)bid.v < m->cfg->nblocks);
+    if (!m->cfg->blocks[bid.v].no_ext_entry) {
+        m->cfg->blocks[bid.v].no_ext_entry = 1;
         mj_cfg_bump_epoch(m);
         return 1;
     }
@@ -2877,7 +2927,7 @@ mj_is_empty_jump(const MJMethod *m, int32_t bid)
     if (bid < 0) {
         return 0;
     }
-    const MJBlock *b = &m->blocks[bid];
+    const MJBlock *b = &m->cfg->blocks[bid];
     return !b->has_body_gate && b->nguards == 0 &&
            b->has_fast_ret == 0 &&
            !_PyMethodCfg_HasAuxEdges(m, jit_block_id(bid)) &&
@@ -2892,12 +2942,12 @@ mj_resolve_empty(const MJMethod *m, int32_t bid)
 {
     int32_t slow = bid, fast = bid;
     while (mj_is_empty_jump(m, fast)) {
-        fast = m->blocks[fast].succ[0];
+        fast = m->cfg->blocks[fast].succ[0];
         if (!mj_is_empty_jump(m, fast)) {
             return fast;
         }
-        fast = m->blocks[fast].succ[0];
-        slow = m->blocks[slow].succ[0];
+        fast = m->cfg->blocks[fast].succ[0];
+        slow = m->cfg->blocks[slow].succ[0];
         if (fast == slow) {
             return bid;
         }
@@ -2922,14 +2972,14 @@ mj_thread_empty_jumps(MJMethod *m)
             int32_t eb = m->winfo[w].entry_block;
             int32_t resolved = mj_resolve_empty(m, eb);
             if (resolved != eb &&
-                (!m->blocks[eb].no_ext_entry || m->blocks[resolved].no_ext_entry))
+                (!m->cfg->blocks[eb].no_ext_entry || m->cfg->blocks[resolved].no_ext_entry))
             {
                 _PyMethodCfg_SetEntry(m, w, jit_block_id(resolved));
                 changed = 1;
             }
         }
     }
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+    for (uint32_t bi = 0; bi < m->cfg->nblocks; bi++) {
         if (_PyMethodCfg_RemapEdges(m, jit_block_id((int32_t)bi),
                                     mj_thread_map_cb, m))
         {
@@ -2967,7 +3017,7 @@ mj_dedup_map_cb(int32_t target, void *vctx)
 static int
 mj_block_is_dedup_exit(const MJMethod *m, uint32_t bi)
 {
-    const MJBlock *b = &m->blocks[bi];
+    const MJBlock *b = &m->cfg->blocks[bi];
     JitBlockId bid = jit_block_id((int32_t)bi);
     if (_PyJitIR_NIns(b->ir) != 0 || b->has_body_gate ||
         b->has_fast_ret != 0 || _PyMethodCfg_HasAuxEdges(m, bid) ||
@@ -2987,14 +3037,14 @@ mj_block_is_dedup_exit(const MJMethod *m, uint32_t bi)
 static int
 mj_dedup_empty_exits(MJMethod *m)
 {
-    uint32_t nb = m->nblocks;
+    uint32_t nb = m->cfg->nblocks;
     uint32_t ncand = 0;
     uint32_t nredir = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (!mj_block_is_dedup_exit(m, bi)) {
             continue;
         }
-        if (m->blocks[bi].term == MJ_TERM_EXIT_REDIRECT) {
+        if (m->cfg->blocks[bi].term == MJ_TERM_EXIT_REDIRECT) {
             nredir++;
         }
         else {
@@ -3036,7 +3086,7 @@ mj_dedup_empty_exits(MJMethod *m)
         if (!mj_block_is_dedup_exit(m, bi)) {
             continue;
         }
-        const MJBlock *b = &m->blocks[bi];
+        const MJBlock *b = &m->cfg->blocks[bi];
         if (b->term == MJ_TERM_EXIT_REDIRECT) {
             if (canon_redirect < 0) {
                 canon_redirect = (int32_t)bi;
@@ -3054,7 +3104,7 @@ mj_dedup_empty_exits(MJMethod *m)
                     ht[slot] = (int32_t)bi;
                     break;
                 }
-                const MJBlock *p = &m->blocks[prev];
+                const MJBlock *p = &m->cfg->blocks[prev];
                 if (p->term == b->term) {
                     int same = (b->term == MJ_TERM_EXIT_RAISE)
                         ? (p->u.exit_raise.word == b->u.exit_raise.word &&
@@ -3126,19 +3176,19 @@ _PyMethodCfg_WordIsExtEntry(const MJMethod *m, uint32_t w)
         return 0;
     }
     int32_t eb = wi->entry_block;
-    if (eb < 0 || (uint32_t)eb >= m->nblocks) {
+    if (eb < 0 || (uint32_t)eb >= m->cfg->nblocks) {
         return 0;
     }
-    return w == 0 || !m->blocks[eb].no_ext_entry;
+    return w == 0 || !m->cfg->blocks[eb].no_ext_entry;
 }
 
 int32_t
 _PyMethodCfg_EntryWordOfBlock(const MJMethod *m, JitBlockId bid)
 {
-    if (bid.v < 0 || (uint32_t)bid.v >= m->nblocks) {
+    if (bid.v < 0 || (uint32_t)bid.v >= m->cfg->nblocks) {
         return -1;
     }
-    const MJBlock *b = &m->blocks[bid.v];
+    const MJBlock *b = &m->cfg->blocks[bid.v];
     if (b->py_word >= 0 && (uint32_t)b->py_word < m->nwords) {
         uint32_t w = (uint32_t)b->py_word;
         if (m->winfo[w].is_head && m->winfo[w].lowered &&
@@ -3149,9 +3199,9 @@ _PyMethodCfg_EntryWordOfBlock(const MJMethod *m, JitBlockId bid)
         }
     }
     if (b->py_word < 0 && b->term == MJ_TERM_JUMP &&
-        b->succ[0] >= 0 && (uint32_t)b->succ[0] < m->nblocks)
+        b->succ[0] >= 0 && (uint32_t)b->succ[0] < m->cfg->nblocks)
     {
-        int32_t sw = m->blocks[b->succ[0]].py_word;
+        int32_t sw = m->cfg->blocks[b->succ[0]].py_word;
         if (sw >= 0 && (uint32_t)sw < m->nwords &&
             m->winfo[sw].is_head && m->winfo[sw].lowered &&
             m->winfo[sw].ebb_head == (uint32_t)sw &&
@@ -3174,17 +3224,17 @@ _PyMethodCfg_EntryWordOfBlock(const MJMethod *m, JitBlockId bid)
 MJEntryKind
 _PyMethodCfg_EntryKind(const MJMethod *m, JitBlockId bid)
 {
-    if (bid.v < 0 || (uint32_t)bid.v >= m->nblocks) {
+    if (bid.v < 0 || (uint32_t)bid.v >= m->cfg->nblocks) {
         return MJ_ENTRY_INTERNAL;
     }
     int32_t w = _PyMethodCfg_EntryWordOfBlock(m, bid);
     if (w < 0 || !_PyMethodCfg_WordIsExtEntry(m, (uint32_t)w)) {
         return MJ_ENTRY_INTERNAL;
     }
-    const MJBlock *b = &m->blocks[bid.v];
+    const MJBlock *b = &m->cfg->blocks[bid.v];
     if (b->is_cold && b->py_word < 0 && b->term == MJ_TERM_JUMP &&
-        b->succ[0] >= 0 && (uint32_t)b->succ[0] < m->nblocks &&
-        m->blocks[b->succ[0]].no_ext_entry)
+        b->succ[0] >= 0 && (uint32_t)b->succ[0] < m->cfg->nblocks &&
+        m->cfg->blocks[b->succ[0]].no_ext_entry)
     {
         return MJ_ENTRY_GUARDED_EXTERNAL;
     }
@@ -3368,7 +3418,7 @@ _PyMethodCfg_TransitionBegin(const MJMethod *m, JitBlockId from_bid,
                              uint32_t origin_cw, uint32_t resume_cw,
                              MJTransitionKind kind, MJTransition *out)
 {
-    if (from_bid.v < 0 || (uint32_t)from_bid.v >= m->nblocks) {
+    if (from_bid.v < 0 || (uint32_t)from_bid.v >= m->cfg->nblocks) {
         return -1;
     }
     out->from_bid = from_bid.v;
@@ -3412,7 +3462,7 @@ _PyMethodCfg_TransitionFinish(MJBlockEmit *be, MJTransition *tr)
         }
         if ((tr->obligations & MJ_TR_OBL_INLINE_DRAIN) != 0) {
             return _PyMethodCfg_EmitInlineDrainIR(
-                m, m->blocks[be->bid].ir, tr->origin_cw, tr->resume_cw);
+                m, m->cfg->blocks[be->bid].ir, tr->origin_cw, tr->resume_cw);
         }
         JitBlockId interp_bid = _PyMethodCfg_GetInterpretBlock(m, tr->resume_cw);
         JitBlockId drain_bid = _PyMethodCfg_AddBlockInRegion(
@@ -3426,7 +3476,7 @@ _PyMethodCfg_TransitionFinish(MJBlockEmit *be, MJTransition *tr)
             return -1;
         }
         if (_PyMethodCfg_EmitInlineDrainIR(
-                m, m->blocks[drain_bid.v].ir, tr->origin_cw, tr->resume_cw) < 0)
+                m, m->cfg->blocks[drain_bid.v].ir, tr->origin_cw, tr->resume_cw) < 0)
         {
             return -1;
         }
@@ -3473,7 +3523,7 @@ mj_reach_edge_cb(const MJBlockEdge *edge, void *vctx)
         return;
     }
     uint32_t s = (uint32_t)edge->target;
-    if (s >= rc->m->nblocks) {
+    if (s >= rc->m->cfg->nblocks) {
         return;
     }
     if (rc->view == MJ_REACH_HOT) {
@@ -3482,7 +3532,7 @@ mj_reach_edge_cb(const MJBlockEdge *edge, void *vctx)
         {
             return;
         }
-        if (rc->m->blocks[s].is_cold) {
+        if (rc->m->cfg->blocks[s].is_cold) {
             return;
         }
     }
@@ -3496,7 +3546,7 @@ void
 _PyMethodCfg_ComputeReachable(const MJMethod *m, MJReachView view,
                               uint8_t *out_reach, uint32_t *bfs_q)
 {
-    uint32_t nb = m->nblocks;
+    uint32_t nb = m->cfg->nblocks;
     memset(out_reach, 0, (size_t)nb);
     uint32_t qh = 0, qt = 0;
     for (uint32_t w = 0; w < m->nwords; w++) {
@@ -3504,7 +3554,7 @@ _PyMethodCfg_ComputeReachable(const MJMethod *m, MJReachView view,
             continue;
         }
         uint32_t eb = (uint32_t)m->winfo[w].entry_block;
-        if (view == MJ_REACH_HOT && m->blocks[eb].is_cold) {
+        if (view == MJ_REACH_HOT && m->cfg->blocks[eb].is_cold) {
             continue;
         }
         if (!out_reach[eb]) {
@@ -3544,8 +3594,8 @@ _PyMethodPass_FoldTplJumps(MJMethod *m, MJPassCtx *ctx)
 {
     (void)ctx;
     int changed = 0;
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-        MJBlock *p = &m->blocks[bi];
+    for (uint32_t bi = 0; bi < m->cfg->nblocks; bi++) {
+        MJBlock *p = &m->cfg->blocks[bi];
         if (p->has_body_gate || p->nguards != 0 || p->term != MJ_TERM_JUMP) {
             continue;
         }
@@ -3555,7 +3605,7 @@ _PyMethodPass_FoldTplJumps(MJMethod *m, MJPassCtx *ctx)
         {
             continue;
         }
-        const MJBlock *t = &m->blocks[tbid];
+        const MJBlock *t = &m->cfg->blocks[tbid];
         JitInsSpan tsp = _PyJitIR_Span(t->ir);
         if (t->has_body_gate || tsp.n == 0 || tsp.n > 64) {
             continue;

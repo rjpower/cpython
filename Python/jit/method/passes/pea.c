@@ -666,8 +666,8 @@ mj_pea_emit_vobj_teardown(MJMethod *m, _PyJitIR *nir, int nslots, uint8_t mask,
 void
 _PyMethodJit_HoistBodyGate(MJMethod *m, uint32_t src_bid, int32_t host_bid)
 {
-    if (host_bid < 0 || src_bid >= m->nblocks ||
-        (uint32_t)host_bid >= m->nblocks || src_bid == (uint32_t)host_bid) {
+    if (host_bid < 0 || src_bid >= _PyMethodCfg_NumBlocks(m) ||
+        (uint32_t)host_bid >= _PyMethodCfg_NumBlocks(m) || src_bid == (uint32_t)host_bid) {
         return;
     }
     JitBlockId sbid = jit_block_id((int32_t)src_bid);
@@ -698,7 +698,7 @@ _PyMethodJit_HoistBodyGate(MJMethod *m, uint32_t src_bid, int32_t host_bid)
 static int32_t
 mj_pea_find_internal_gate_host(const MJMethod *m, uint32_t prod_bid)
 {
-    uint32_t nb = m->nblocks;
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
     uint32_t q[128];
     int qh = 0, qt = 0;
     q[qt++] = prod_bid;
@@ -754,7 +754,7 @@ mj_pea_find_gate_and_raise(MJPeaCtx *ctx)
     }
     int32_t cur = (int32_t)ctx->prod_bid;
     int32_t plh = (dt->loop_hdr != NULL) ? dt->loop_hdr[ctx->prod_bid] : -1;
-    while (cur >= 0 && (uint32_t)cur < m->nblocks) {
+    while (cur >= 0 && (uint32_t)cur < _PyMethodCfg_NumBlocks(m)) {
         JitBlockId cbid = jit_block_id(cur);
         int32_t cpw = _PyMethodCfg_PyWord(m, cbid);
         if (!have_rw && cpw >= 0) {
@@ -860,7 +860,7 @@ static int
 mj_pea_cold_tgt_exits_ctx(const MJMethod *m, int32_t gt, const MJPeaCtx *ctx,
                           int allow_hot_outside)
 {
-    if (gt < 0 || (uint32_t)gt >= m->nblocks) return 0;
+    if (gt < 0 || (uint32_t)gt >= _PyMethodCfg_NumBlocks(m)) return 0;
     if (!_PyMethodCfg_IsCold(m, jit_block_id(gt))) return 0;
     uint32_t q[24];
     int qh = 0, qt = 0;
@@ -878,7 +878,7 @@ mj_pea_cold_tgt_exits_ctx(const MJMethod *m, int32_t gt, const MJPeaCtx *ctx,
         MJEdgeIter eit = mj_edge_iter_init(m, ubid);
         int32_t tgt;
         while (mj_edge_next(&eit, &tgt, NULL)) {
-            if ((uint32_t)tgt >= m->nblocks) return 0;
+            if ((uint32_t)tgt >= _PyMethodCfg_NumBlocks(m)) return 0;
             if (!_PyMethodCfg_IsCold(m, jit_block_id(tgt))) {
                 if (!allow_hot_outside) return 0;
                 if (ctx != NULL) {
@@ -919,13 +919,13 @@ static int32_t
 mj_pea_resolve_cold_exit_tgt(const MJMethod *m, int32_t gt)
 {
     if (mj_pea_cold_tgt_exits_ctx(m, gt, NULL, 0)) return gt;
-    if (gt < 0 || (uint32_t)gt >= m->nblocks) return -1;
+    if (gt < 0 || (uint32_t)gt >= _PyMethodCfg_NumBlocks(m)) return -1;
     JitBlockId gbid = jit_block_id(gt);
     uint16_t ng = _PyMethodCfg_NumGuards(m, gbid);
     if (_PyMethodCfg_IsCold(m, gbid) &&
         _PyMethodCfg_TermKind(m, gbid) == MJ_TERM_JUMP && ng > 0) {
         int32_t miss_bid = _PyMethodCfg_GuardTarget(m, gbid, 0).v;
-        if (miss_bid >= 0 && (uint32_t)miss_bid < m->nblocks &&
+        if (miss_bid >= 0 && (uint32_t)miss_bid < _PyMethodCfg_NumBlocks(m) &&
             _PyMethodCfg_IsCold(m, jit_block_id(miss_bid)) &&
             (_PyMethodCfg_TermKind(m, jit_block_id(miss_bid)) == MJ_TERM_EXIT_MISS ||
              _PyMethodCfg_TermKind(m, jit_block_id(miss_bid)) == MJ_TERM_EXIT_INTERPRET)) {
@@ -947,7 +947,7 @@ static int
 mj_pea_cold_rejoin_is_dead(const MJPeaCtx *ctx, uint32_t bid)
 {
     MJMethod *m = ctx->m;
-    uint32_t nb = m->nblocks;
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
     if (!mj_work(m, (uint64_t)nb + 1u)) {
         return 0;
     }
@@ -1044,7 +1044,7 @@ mj_pea_is_retire_only_block(const MJMethod *m, int32_t gt,
     }
     int32_t cur = gt;
     for (int hop = 0; hop < 8; hop++) {
-        if (cur < 0 || (uint32_t)cur >= m->nblocks) return 0;
+        if (cur < 0 || (uint32_t)cur >= _PyMethodCfg_NumBlocks(m)) return 0;
         JitBlockId gbid = jit_block_id(cur);
         MJTermKind gtk = _PyMethodCfg_TermKind(m, gbid);
         if (!_PyMethodCfg_IsCold(m, gbid) ||
@@ -1142,7 +1142,7 @@ mj_pea_retire_tgt_drain_info(const MJMethod *m, int32_t orig_tgt,
     int saw_drain = 0;
     uint64_t cleared = 0;
     for (int hop = 0; hop < 8; hop++) {
-        if (cur < 0 || (uint32_t)cur >= m->nblocks) {
+        if (cur < 0 || (uint32_t)cur >= _PyMethodCfg_NumBlocks(m)) {
             return;
         }
         JitBlockId obid = jit_block_id(cur);
@@ -1210,7 +1210,7 @@ mj_pea_emit_close_only_stub(MJMethod *m, int n, uint8_t live_mask,
     uint64_t cleared_mask = 0;
     mj_pea_retire_tgt_drain_info(m, orig_tgt, &has_drain, &has_retire,
                                  &retire_live, &retire_hwm, &cleared_mask);
-    int32_t ppw = (parent_bid >= 0 && (uint32_t)parent_bid < m->nblocks)
+    int32_t ppw = (parent_bid >= 0 && (uint32_t)parent_bid < _PyMethodCfg_NumBlocks(m))
         ? _PyMethodCfg_PyWord(m, jit_block_id(parent_bid)) : -1;
     uint32_t parent_cw = (ppw >= 0 && (uint32_t)ppw < m->nwords)
         ? (uint32_t)ppw : UINT32_MAX;
@@ -1299,7 +1299,7 @@ mj_pea_find_close_next_word(const MJMethod *m, JitBlockId bid, uint32_t k,
                 return 0;
             }
             JitBlockId s0 = _PyMethodCfg_Succ(m, bid, 0);
-            if (!jit_block_is_valid(s0) || (uint32_t)s0.v >= m->nblocks) {
+            if (!jit_block_is_valid(s0) || (uint32_t)s0.v >= _PyMethodCfg_NumBlocks(m)) {
                 return 0;
             }
             int32_t spw = _PyMethodCfg_PyWord(m, s0);
@@ -1387,8 +1387,8 @@ mj_pea_make_oom_mat_desc(MJMethod *m, const MJMatDesc *orig_md)
             oom_ch->npost_closes = 0;
             oom_ch->pub_dst_slot = 0;
             oom_ch->pub_val_off = 0;
-            oom_ch->next = m->mat_chains;
-            m->mat_chains = oom_ch;
+            oom_ch->next = m->regions.mat_chains;
+            m->regions.mat_chains = oom_ch;
             oom_md->callee_exec = (const _PyCodeExec *)(const void *)oom_ch;
         }
     }
@@ -1471,7 +1471,7 @@ static int
 mj_pea_hot_reaches_avoid(MJMethod *m, uint32_t src_bid, uint32_t dst_bid,
                          int32_t avoid_bid)
 {
-    uint32_t nb = m->nblocks;
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
     if (src_bid >= nb || dst_bid >= nb ||
         _PyMethodCfg_IsCold(m, jit_block_id((int32_t)src_bid)) ||
         (int32_t)src_bid == avoid_bid) {
@@ -1523,7 +1523,7 @@ static int
 mj_pea_loop_exit_host_ok(const MJPeaCtx *ctx, uint32_t bid, uint32_t host_bid)
 {
     const MJMethod *m = ctx->m;
-    uint32_t nb = m->nblocks;
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
     JitBlockId hbid = jit_block_id((int32_t)host_bid);
     if (!_PyMethodCfg_HasBodyGate(m, hbid) || _PyMethodCfg_PyWord(m, hbid) < 0) {
         return 0;
@@ -2038,9 +2038,9 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, JitBlockId bid,
             ntargets = 1;
         }
         else {
-            int s0_cold = (s0 >= 0 && (uint32_t)s0 < m->nblocks &&
+            int s0_cold = (s0 >= 0 && (uint32_t)s0 < _PyMethodCfg_NumBlocks(m) &&
                            _PyMethodCfg_IsCold(m, jit_block_id(s0)));
-            int s1_cold = (s1 >= 0 && (uint32_t)s1 < m->nblocks &&
+            int s1_cold = (s1 >= 0 && (uint32_t)s1 < _PyMethodCfg_NumBlocks(m) &&
                            _PyMethodCfg_IsCold(m, jit_block_id(s1)));
             if (s0_cold != s1_cold) {
                 int32_t cold_s = s0_cold ? s0 : s1;
@@ -2107,7 +2107,7 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, JitBlockId bid,
                  mj_pea_find_any_tpl_alias(out_st, psl) >= 0)) {
                 return 0;
             }
-            if (s1 >= 0 && (uint32_t)s1 < m->nblocks &&
+            if (s1 >= 0 && (uint32_t)s1 < _PyMethodCfg_NumBlocks(m) &&
                 !_PyMethodCfg_IsCold(m, jit_block_id(s1))) {
                 /* Hot miss path: keep both arms in-region without cloning. */
                 targets[0] = s0;
@@ -2283,7 +2283,7 @@ static int32_t
 mj_pea_find_clone_gate_host(const MJPeaCtx *ctx, uint32_t bid)
 {
     const MJMethod *m = ctx->m;
-    uint32_t nb = m->nblocks;
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
     if (_PyMethodCfg_PyWord(m, jit_block_id((int32_t)bid)) < 0) {
         return -1;
     }
@@ -2503,7 +2503,7 @@ static int
 mj_pea_verify_dead_spills(const MJPeaCtx *ctx)
 {
     MJMethod *m = ctx->m;
-    uint32_t nb = m->nblocks;
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
     uint64_t *spill_in = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint64_t));
     uint8_t *in_q = _PyJitZone_Alloc(&m->zone, (size_t)nb);
     uint32_t *wq = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
@@ -2613,7 +2613,7 @@ mj_pea_exit_tpl_target_ok(const MJMethod *m, const MJPeaCtx *ctx,
             if (etc->ncases == 2 && etc->call_op == _PyJIT_OP_call_CValue1) {
                 int32_t cur = _PyMethodCfg_Succ(m, ebid, 1).v;
                 for (int hops = 0; hops < 4 && cur >= 0 &&
-                     (uint32_t)cur < m->nblocks &&
+                     (uint32_t)cur < _PyMethodCfg_NumBlocks(m) &&
                      _PyMethodCfg_IsCold(m, jit_block_id(cur));
                      hops++) {
                     JitBlockId cbid = jit_block_id(cur);
@@ -2634,7 +2634,7 @@ mj_pea_exit_tpl_target_ok(const MJMethod *m, const MJPeaCtx *ctx,
         int32_t cur = ge->exit_tgt;
         int saw_load = 0;
         for (int hops = 0; hops < 4 && cur >= 0 &&
-             (uint32_t)cur < m->nblocks &&
+             (uint32_t)cur < _PyMethodCfg_NumBlocks(m) &&
              _PyMethodCfg_IsCold(m, jit_block_id(cur));
              hops++)
         {
@@ -2755,7 +2755,7 @@ static int
 mj_pea_verify_region(MJPeaCtx *ctx)
 {
     const MJMethod *m = ctx->m;
-    uint32_t nb = m->nblocks;
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
     if (ctx->nclones > 0) {
         for (int j = 0; j < ctx->nblks; j++) {
             const MJPeaBlk *rb = &ctx->blks[j];
@@ -2909,7 +2909,7 @@ mj_pea_verify_region(MJPeaCtx *ctx)
     }
     if (ctx->nexits > 0 || njw > 0 || has_any_cg) {
         uint32_t need = (uint32_t)ctx->n + (ctx->kind == MJ_PEA_KIND_LIST ? 2u : 1u);
-        if (m->max_tpl_slots + need > MJ_EBB_MAX_TPL) return 0;
+        if (m->plan.max_tpl_slots + need > MJ_EBB_MAX_TPL) return 0;
         for (int ei = 0; ei < ctx->nexits; ei++) {
             const MJPeaExit *ge = &ctx->exits[ei];
             if (ge->close_only || ge->loc_kind != MJ_PEA_LOC_TPL) continue;
@@ -3056,7 +3056,7 @@ mj_pea_apply_clone(MJPeaCtx *ctx)
                 continue;
             }
             int has_hot_pred = 0;
-            for (uint32_t bi = 0; bi < m->nblocks && !has_hot_pred; bi++) {
+            for (uint32_t bi = 0; bi < _PyMethodCfg_NumBlocks(m) && !has_hot_pred; bi++) {
                 JitBlockId pbid = jit_block_id((int32_t)bi);
                 if (_PyMethodCfg_IsCold(m, pbid) || bi == obid) continue;
                 if (mj_block_targets(m, pbid, (int32_t)obid, MJ_EDGE_ALL)) {
@@ -4232,7 +4232,7 @@ mj_pea_step_guard_or_other(MJPeaStep *st, uint32_t k)
         if (ins->snap == _PyJIT_NO_SNAP ||
             ins->snap >= _PyMethodCfg_NumGuards(ctx->m, st->bid)) return 0;
         int32_t gt = _PyMethodCfg_GuardTarget(ctx->m, st->bid, ins->snap).v;
-        if (gt >= 0 && (uint32_t)gt < ctx->m->nblocks &&
+        if (gt >= 0 && (uint32_t)gt < _PyMethodCfg_NumBlocks(ctx->m) &&
             !_PyMethodCfg_IsCold(ctx->m, jit_block_id(gt))) {
             if (st->primary_in_ssa) return 0;
             if (st->record_exits) {
@@ -5318,7 +5318,7 @@ mj_pea_tuple_parse_init(MJPeaCtx *ctx, uint32_t prod_bid)
         _PyMethodCfg_IsCold(m, jit_block_id(init_bid)) ||
         t_slot < 0 || t_slot >= 64 || ctx->pred_count[init_bid] != 1 ||
         ctx->is_entry_blk[init_bid] ||
-        m->max_tpl_slots + (uint32_t)n > MJ_EBB_MAX_TPL) {
+        m->plan.max_tpl_slots + (uint32_t)n > MJ_EBB_MAX_TPL) {
         return 0;
     }
 
@@ -6044,7 +6044,7 @@ mj_pea_list_parse_init(MJPeaCtx *ctx, uint32_t prod_bid)
         return 0;
     }
     MJMethod *m = ctx->m;
-    if (m->max_tpl_slots + (uint32_t)ctx->n + 2 > MJ_EBB_MAX_TPL) return 0;
+    if (m->plan.max_tpl_slots + (uint32_t)ctx->n + 2 > MJ_EBB_MAX_TPL) return 0;
 
     JitBlockId ibid = jit_block_id((int32_t)ctx->init_bid);
     const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, ibid);
@@ -6399,7 +6399,7 @@ mj_pea_resolve_const_type(const MJMethod *m, const MJDomTree *dt,
                           int *out_k, uint8_t *out_is_slots)
 {
     int32_t cur = (int32_t)prod_bid;
-    for (int hop = 0; hop < 8 && cur >= 0 && (uint32_t)cur < m->nblocks; hop++) {
+    for (int hop = 0; hop < 8 && cur >= 0 && (uint32_t)cur < _PyMethodCfg_NumBlocks(m); hop++) {
         const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, jit_block_id(cur));
         JitInsSpan sp = _PyJitIR_Span(ir);
         for (int32_t k = (int32_t)sp.n - 1; k >= 0; k--) {
@@ -6445,7 +6445,7 @@ mj_pea_find_enclosing_loop_hdr(MJMethod *m, const MJDomTree *dt,
 {
     int32_t best = -1;
     int32_t best_rpo = -1;
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+    for (uint32_t bi = 0; bi < _PyMethodCfg_NumBlocks(m); bi++) {
         JitBlockId bbid = jit_block_id((int32_t)bi);
         if (_PyMethodCfg_IsCold(m, bbid) || !dt->reach[bi]) {
             continue;
@@ -6455,7 +6455,7 @@ mj_pea_find_enclosing_loop_hdr(MJMethod *m, const MJDomTree *dt,
             continue;
         }
         int32_t h = _PyMethodCfg_Succ(m, bbid, 0).v;
-        if (h < 0 || (uint32_t)h >= m->nblocks ||
+        if (h < 0 || (uint32_t)h >= _PyMethodCfg_NumBlocks(m) ||
             _PyMethodCfg_IsCold(m, jit_block_id(h))) {
             continue;
         }
@@ -6565,7 +6565,7 @@ mj_pea_inst_parse_init(MJPeaCtx *ctx, uint32_t prod_bid)
             is_slots = 1;
         }
     }
-    if (tp == NULL || m->max_tpl_slots + (uint32_t)k_slots + 3 > MJ_EBB_MAX_TPL) {
+    if (tp == NULL || m->plan.max_tpl_slots + (uint32_t)k_slots + 3 > MJ_EBB_MAX_TPL) {
         return 0;
     }
 
@@ -6806,7 +6806,7 @@ mj_pea_inst_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *attr_tpl,
                     os1 >= 0 && _PyMethodCfg_IsCold(m, jit_block_id(os1))) {
                     int32_t cur = os1;
                     for (int hops = 0; hops < 4 && cur >= 0 &&
-                         (uint32_t)cur < m->nblocks &&
+                         (uint32_t)cur < _PyMethodCfg_NumBlocks(m) &&
                          _PyMethodCfg_IsCold(m, jit_block_id(cur));
                          hops++) {
                         JitBlockId cbid = jit_block_id(cur);
@@ -6918,7 +6918,7 @@ mj_pea_commit(MJPeaCtx *ctx)
     MJMethod *m = ctx->m;
     uint16_t slot_tpl[MJ_PEA_MAX_ATTRS];
     for (int i = 0; i < ctx->n; i++) {
-        slot_tpl[i] = (uint16_t)(m->max_tpl_slots++);
+        slot_tpl[i] = (uint16_t)(m->plan.max_tpl_slots++);
     }
     int has_any_cg = 0;
     for (int i = 0; i < ctx->nblks; i++) {
@@ -6928,9 +6928,9 @@ mj_pea_commit(MJPeaCtx *ctx)
         }
     }
     uint16_t mat_slot = (ctx->kind != MJ_PEA_KIND_TUPLE || ctx->nexits > 0 || has_any_cg)
-        ? (uint16_t)(m->max_tpl_slots++) : 0;
+        ? (uint16_t)(m->plan.max_tpl_slots++) : 0;
     if (ctx->kind == MJ_PEA_KIND_INST) {
-        ctx->cls_tpl = (uint16_t)(m->max_tpl_slots++);
+        ctx->cls_tpl = (uint16_t)(m->plan.max_tpl_slots++);
     }
     uint8_t transferred_mask = (ctx->kind == MJ_PEA_KIND_TUPLE)
         ? mj_pea_tuple_transferred_mask(ctx) : 0;
@@ -6959,8 +6959,7 @@ mj_pea_commit(MJPeaCtx *ctx)
         ? mj_pea_list_emit_cold_mat(ctx, slot_tpl, mat_slot)
         : mj_pea_inst_emit_cold_mat(ctx, slot_tpl, mat_slot);
     if (rc < 0) return -1;
-    m->pea_tuples_sunk++;
-    mj_cfg_bump_epoch(m);
+    m->stats.pea_tuples_sunk++;
     return 1;
 }
 
@@ -6999,7 +6998,7 @@ mj_pea_is_cand_block(const MJMethod *m, MJPeaKind kind, uint32_t bi)
 static int
 mj_pea_has_cand(const MJMethod *m, MJPeaKind kind)
 {
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+    for (uint32_t bi = 0; bi < _PyMethodCfg_NumBlocks(m); bi++) {
         if (mj_pea_is_cand_block(m, kind, bi)) {
             return 1;
         }
@@ -7161,7 +7160,7 @@ mj_pea_run_pass(MJMethod *m, MJPassCtx *ctx, int nfixed, MJPeaKind kind,
         if (dt == NULL) {
             break;
         }
-        uint32_t nb = m->nblocks;
+        uint32_t nb = _PyMethodCfg_NumBlocks(m);
         uint32_t *pred_count = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
         uint8_t *is_entry_blk = _PyJitZone_Alloc(&m->zone, (size_t)nb);
         if (pred_count == NULL || is_entry_blk == NULL) return -1;
@@ -7275,7 +7274,7 @@ mj_pea_find_valcmp_slow_exit(MJMethod *m, uint32_t bi, uint32_t *out_word,
 {
     JitBlockId bid = jit_block_id((int32_t)bi);
     int32_t err_bid = _PyMethodCfg_Succ(m, bid, 2).v;
-    if (err_bid < 0 || (uint32_t)err_bid >= m->nblocks ||
+    if (err_bid < 0 || (uint32_t)err_bid >= _PyMethodCfg_NumBlocks(m) ||
         !_PyMethodCfg_IsCold(m, jit_block_id(err_bid))) {
         return 0;
     }
@@ -7292,7 +7291,7 @@ mj_pea_find_valcmp_slow_exit(MJMethod *m, uint32_t bi, uint32_t *out_word,
         /* Check every hot predecessor of `bi` is at the same py_word `w` with
          * no frame-slot writes or closes (e.g. FbHeader.counter tick block). */
         int found_hot_pred = 0;
-        for (uint32_t pi = 0; pi < m->nblocks; pi++) {
+        for (uint32_t pi = 0; pi < _PyMethodCfg_NumBlocks(m); pi++) {
             JitBlockId pbid = jit_block_id((int32_t)pi);
             if (_PyMethodCfg_IsCold(m, pbid) ||
                 !mj_block_targets(m, pbid, (int32_t)bi, MJ_EDGE_ALL)) {
@@ -7332,7 +7331,7 @@ mj_pea_find_valcmp_slow_exit(MJMethod *m, uint32_t bi, uint32_t *out_word,
         }
         int found_hot_pred = 0;
         int32_t found_mat = -1;
-        for (uint32_t pi = 0; pi < m->nblocks; pi++) {
+        for (uint32_t pi = 0; pi < _PyMethodCfg_NumBlocks(m); pi++) {
             JitBlockId pbid = jit_block_id((int32_t)pi);
             if (_PyMethodCfg_IsCold(m, pbid) ||
                 !mj_block_targets(m, pbid, (int32_t)bi, MJ_EDGE_ALL)) {
@@ -7359,7 +7358,7 @@ mj_pea_find_valcmp_slow_exit(MJMethod *m, uint32_t bi, uint32_t *out_word,
             int32_t pred_mat = -1;
             for (uint16_t g = 0; g < png; g++) {
                 int32_t gt = _PyMethodCfg_GuardTarget(m, pbid, g).v;
-                if (gt < 0 || (uint32_t)gt >= m->nblocks) continue;
+                if (gt < 0 || (uint32_t)gt >= _PyMethodCfg_NumBlocks(m)) continue;
                 JitBlockId gbid = jit_block_id(gt);
                 if (!_PyMethodCfg_IsCold(m, gbid)) continue;
                 MJTermKind gtk = _PyMethodCfg_TermKind(m, gbid);
@@ -7372,7 +7371,7 @@ mj_pea_find_valcmp_slow_exit(MJMethod *m, uint32_t bi, uint32_t *out_word,
                 }
                 if (gtk == MJ_TERM_JUMP && _PyMethodCfg_NumGuards(m, gbid) == 1) {
                     int32_t gt2 = _PyMethodCfg_GuardTarget(m, gbid, 0).v;
-                    if (gt2 >= 0 && (uint32_t)gt2 < m->nblocks &&
+                    if (gt2 >= 0 && (uint32_t)gt2 < _PyMethodCfg_NumBlocks(m) &&
                         _PyMethodCfg_IsCold(m, jit_block_id(gt2)) &&
                         _PyMethodCfg_TermKind(m, jit_block_id(gt2)) == MJ_TERM_MATERIALIZE &&
                         mj_pea_mat_desc_compatible_for_nonraise(
@@ -7409,7 +7408,7 @@ mj_pea_lower_scalar_compare_cases(MJMethod *m)
                   Py_NE == 3 && Py_GT == 4 && Py_GE == 5,
                   "ValueCompareTruth relation enum matches Py_LT..Py_GE");
     int changed = 0;
-    uint32_t orig_nb = m->nblocks;
+    uint32_t orig_nb = _PyMethodCfg_NumBlocks(m);
     for (uint32_t bi = 0; bi < orig_nb; bi++) {
         JitBlockId bid = jit_block_id((int32_t)bi);
         if (_PyMethodCfg_IsCold(m, bid) ||
@@ -7584,7 +7583,7 @@ _PyMethodPass_Pea(MJMethod *m, MJPassCtx *ctx)
     /* Scan for PEA candidates BEFORE paying for dominator/idom construction:
      * methods with zero alloc candidates skip domtree work altogether. */
     const MJCandScan *cs = _PyMethodAn_CandScan(ctx);
-    if (!cs->has_pea_cand || m->code == NULL || m->nblocks < 2) {
+    if (!cs->has_pea_cand || m->code == NULL || _PyMethodCfg_NumBlocks(m) < 2) {
         return 0;
     }
     int any_sunk = 0;
@@ -7708,7 +7707,7 @@ lower_post_pea_alloc_tuple(MJMethod *m, uint32_t bi)
 #else
     int is_gc_pop = 1;
 #endif
-    uint32_t nb_before_pop = m->nblocks;
+    uint32_t nb_before_pop = _PyMethodCfg_NumBlocks(m);
     if (_PyMethodSpecial_EmitFreelistOrMiHeapPop(
             m, py_w, MJ_FRAME_LIVE, &be, fl_off,
             (int)_Py_MIMALLOC_HEAP_GC, alloc_bytes, is_gc_pop,
@@ -7827,7 +7826,7 @@ mj_emit_tuple_track_and_count_to(MJMethod *m, MJBlockEmit *be, uint32_t py_w,
 #else
     (void)m; (void)py_w;
 #endif
-    uint32_t nb_before_gc = m->nblocks;
+    uint32_t nb_before_gc = _PyMethodCfg_NumBlocks(m);
     if (_PyMethodSpecial_EmitGcTrackFreshTo(be, tv, tv_slot, cont_bid) < 0 ||
         _PyMethodCfg_InheritNewBlocks(m, nb_before_gc, jit_block_id(be->bid)) < 0)
     {
@@ -8082,7 +8081,7 @@ lower_post_pea_tuple_track(MJMethod *m, uint32_t bi)
         }
         nspills++;
     }
-    if (m->max_tpl_slots + nspills + 1 > MJ_EBB_MAX_TPL ||
+    if (m->plan.max_tpl_slots + nspills + 1 > MJ_EBB_MAX_TPL ||
         (uint32_t)k_track + nspills + 24 >= _PyJIT_MAX_INS) {
         return 0;
     }
@@ -8097,10 +8096,10 @@ lower_post_pea_tuple_track(MJMethod *m, uint32_t bi)
     _PyJitIR *cont_ir = _PyMethodCfg_BlockIRMut(m, cont_bid);
     (void)_PyMethodCfg_MarkNoExtEntry(m, cont_bid);
 
-    uint16_t tv_slot = (uint16_t)(m->max_tpl_slots++);
+    uint16_t tv_slot = (uint16_t)(m->plan.max_tpl_slots++);
     for (uint32_t r = 0; r < (uint32_t)k_track; r++) {
         if (!live[r] || _PyJitOp_IsBlockPrelude(sp.ins[r].op)) continue;
-        spill_slot[r] = (int16_t)(m->max_tpl_slots++);
+        spill_slot[r] = (int16_t)(m->plan.max_tpl_slots++);
     }
 
     MJBlockEmit cbe;
@@ -8168,12 +8167,12 @@ _PyMethodPass_LowerTuple(MJMethod *m, MJPassCtx *ctx)
 {
     const MJCandScan *cs = _PyMethodAn_CandScan(ctx);
     if ((!cs->has_alloc_tuple && !cs->has_tuple_track) ||
-        !mj_can_inline_freelist_alloc() || m->nblocks == 0) {
+        !mj_can_inline_freelist_alloc() || _PyMethodCfg_NumBlocks(m) == 0) {
         return 0;
     }
     int changed = 0;
-    uint32_t limit = m->nblocks * 8 + 128;
-    for (uint32_t bi = 0; bi < m->nblocks && bi < limit; bi++) {
+    uint32_t limit = _PyMethodCfg_NumBlocks(m) * 8 + 128;
+    for (uint32_t bi = 0; bi < _PyMethodCfg_NumBlocks(m) && bi < limit; bi++) {
         if (!mj_work(m, 1u)) {
             return MJ_PASS_BUDGET;
         }
@@ -8188,9 +8187,6 @@ _PyMethodPass_LowerTuple(MJMethod *m, MJPassCtx *ctx)
         }
         if (m->budget.exhausted) return MJ_PASS_BUDGET;
         if (r2 < 0) return -1;
-    }
-    if (changed) {
-        mj_cfg_bump_epoch(m);
     }
     return changed ? (MJ_PASS_CHANGED_IR | MJ_PASS_CHANGED_CFG)
                    : MJ_PASS_UNCHANGED;

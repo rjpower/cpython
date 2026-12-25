@@ -133,8 +133,8 @@ mj_mark_term_uses(MJBlock *b, uint32_t *uses, uint32_t nins)
 void
 _PyMethodOpt_DceBlock(MJMethod *m, JitBlockId bid)
 {
-    assert(bid.v >= 0 && (uint32_t)bid.v < m->nblocks);
-    MJBlock *b = &m->blocks[bid.v];
+    assert(bid.v >= 0 && (uint32_t)bid.v < m->cfg->nblocks);
+    MJBlock *b = &m->cfg->blocks[bid.v];
     b->ir_dirty = 1;
     const _PyJitIR *ir = b->ir;
     JitInsSpan sp = _PyJitIR_Span(ir);
@@ -332,7 +332,7 @@ mj_dom_mark_must_ext(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
         if (!reach[bi]) {
             continue;
         }
-        const MJBlock *b = &m->blocks[bi];
+        const MJBlock *b = &m->cfg->blocks[bi];
         if (is_cold[bi]) {
             int32_t succs[MJ_MAX_CASES];
             int ns = 0;
@@ -413,7 +413,7 @@ mj_dom_build_hot_succs(MJMethod *m, const MJDomTree *dt,
             continue;
         }
         int32_t tmp[MJ_DOM_MAX_HOT_SUCCS];
-        int ns = mj_dom_block_hot_succs(m, &m->blocks[bi], dt->reach, nb,
+        int ns = mj_dom_block_hot_succs(m, &m->cfg->blocks[bi], dt->reach, nb,
                                         is_cold, tmp, NULL, structural_loops);
         if (ns > 0) {
             if (total + (uint32_t)ns > cap) {
@@ -612,7 +612,7 @@ static void
 mj_dom_summarize_block_slow(const MJMethod *m, MJDomTree *dt, uint32_t bi,
                             MJSlotSet local_set, uint8_t *sum_done)
 {
-    const MJBlock *b = &m->blocks[bi];
+    const MJBlock *b = &m->cfg->blocks[bi];
     const _PyJitIR *ir = b->ir;
     JitInsSpan sp = _PyJitIR_Span(ir);
     MJSlotSet ws = mj_slotset_empty();
@@ -723,8 +723,8 @@ mj_dom_loop_cold_effects(const MJMethod *m, MJDomTree *dt, uint32_t h,
     int has_sum = (dt->blk_writes_slot != NULL);
     while (cqh < cqt) {
         uint32_t cb = cold_q[cqh++];
-        if (m->blocks[cb].py_word >= 0 &&
-            m->winfo[m->blocks[cb].py_word].entry_block == (int32_t)cb) {
+        if (m->cfg->blocks[cb].py_word >= 0 &&
+            m->winfo[m->cfg->blocks[cb].py_word].entry_block == (int32_t)cb) {
             ok = 0;
             break;
         }
@@ -1034,7 +1034,7 @@ mj_dom_build_all_preds(MJMethod *m, const MJDomTree *dt,
             has_ap[u] = 0;
             continue;
         }
-        const MJBlock *b = &m->blocks[u];
+        const MJBlock *b = &m->cfg->blocks[u];
         uint8_t flag = 0;
         int32_t succs[MJ_MAX_CASES];
         int ns = 0;
@@ -1069,7 +1069,7 @@ mj_dom_build_all_preds(MJMethod *m, const MJDomTree *dt,
         if (!has_ap[u]) {
             continue;
         }
-        const MJBlock *b = &m->blocks[u];
+        const MJBlock *b = &m->cfg->blocks[u];
         int32_t succs[MJ_MAX_CASES];
         int ns = 0;
         _PyMethodCfg_BlockSuccs(m, jit_block_id((int32_t)u), succs, &ns);
@@ -1179,8 +1179,8 @@ mj_dom_analyze_cold_rejoin_one(MJMethod *m, MJDomTree *dt, uint32_t bi,
                 cold_q[cqt++] = p;
             }
         }
-        else if (mj_dom_first_guard_k_for_target(&m->blocks[p], (int32_t)bi) <
-                 _PyJitIR_NIns(m->blocks[p].ir))
+        else if (mj_dom_first_guard_k_for_target(&m->cfg->blocks[p], (int32_t)bi) <
+                 _PyJitIR_NIns(m->cfg->blocks[p].ir))
         {
             int dup = 0;
             for (int hi = 0; hi < nhgp; hi++) {
@@ -1246,7 +1246,7 @@ mj_dom_analyze_cold_rejoin_one(MJMethod *m, MJDomTree *dt, uint32_t bi,
     }
     MJSlotSet kill_slots = mj_slotset_empty();
     uint8_t kill_heap = 0;
-    const MJBlock *db = &m->blocks[d];
+    const MJBlock *db = &m->cfg->blocks[d];
     uint32_t db_nins = _PyJitIR_NIns(db->ir);
     uint32_t min_d_guard_k = db_nins;
     for (int hi = 0; hi < nhgp; hi++) {
@@ -1446,14 +1446,14 @@ mj_dom_compute_cold_rejoins(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
 static int
 mj_dom_build_impl(MJMethod *m, MJDomTree *dt, int flags, int structural_loops)
 {
-    uint32_t nb = m->nblocks;
+    uint32_t nb = m->cfg->nblocks;
     /* Zero only the header/pointer fields; loop_writes_slot[0..nloops-1] and
      * loop_may_mutate_heap[0..nloops-1] are initialized when loops are found. */
     memset(dt, 0, offsetof(MJDomTree, loop_writes_slot));
     dt->nloops = 0;
     dt->nb = nb;
     dt->root = nb;
-    dt->cfg_epoch = m->cfg_epoch;
+    dt->cfg_epoch = m->cfg->cfg_epoch;
 #if !defined(NDEBUG) || defined(Py_DEBUG)
     dt->owner = m;
 #endif
@@ -1464,7 +1464,7 @@ mj_dom_build_impl(MJMethod *m, MJDomTree *dt, int flags, int structural_loops)
     int loops_only = (flags == MJ_DOM_F_LOOPS);
     int has_hot_back_id = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
-        const MJBlock *b = &m->blocks[bi];
+        const MJBlock *b = &m->cfg->blocks[bi];
         if (b->is_cold) {
             continue;
         }
@@ -1475,7 +1475,7 @@ mj_dom_build_impl(MJMethod *m, MJDomTree *dt, int flags, int structural_loops)
             _PyMethodCfg_BlockSuccs(m, jit_block_id((int32_t)bi), raw, &nr);
             for (int i = 0; i < nr; i++) {
                 int32_t s = raw[i];
-                if (s >= 0 && !m->blocks[s].is_cold && (uint32_t)s <= bi) {
+                if (s >= 0 && !m->cfg->blocks[s].is_cold && (uint32_t)s <= bi) {
                     has_hot_back_id = 1;
                     break;
                 }
@@ -1483,7 +1483,7 @@ mj_dom_build_impl(MJMethod *m, MJDomTree *dt, int flags, int structural_loops)
             if (!has_hot_back_id) {
                 for (uint16_t g = 0; g < b->nguards; g++) {
                     int32_t gt = b->guard_targets[g];
-                    if (gt >= 0 && !m->blocks[gt].is_cold && (uint32_t)gt <= bi) {
+                    if (gt >= 0 && !m->cfg->blocks[gt].is_cold && (uint32_t)gt <= bi) {
                         has_hot_back_id = 1;
                         break;
                     }
@@ -1496,7 +1496,7 @@ mj_dom_build_impl(MJMethod *m, MJDomTree *dt, int flags, int structural_loops)
     }
     if (nhot_raw < 3 ||
         (loops_only && !has_hot_back_id &&
-         !(structural_loops && (m->nsites > 0 || m->nviter_loops > 0))))
+         !(structural_loops && (m->plan.nsites > 0 || m->regions.nviter_loops > 0))))
     {
         return 0;
     }
@@ -1537,7 +1537,7 @@ mj_dom_build_impl(MJMethod *m, MJDomTree *dt, int flags, int structural_loops)
     memset(dt->is_jw_hdr, 0, (size_t)nb);
     uint32_t nhot = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
-        const MJBlock *b = &m->blocks[bi];
+        const MJBlock *b = &m->cfg->blocks[bi];
         uint8_t c = b->is_cold;
         is_cold[bi] = c;
         if (!dt->reach[bi]) {
@@ -1567,13 +1567,13 @@ mj_dom_build_impl(MJMethod *m, MJDomTree *dt, int flags, int structural_loops)
                 dt->is_must_ext[bi] = 1;
                 dt->is_must_ext[b->succ[0]] = 1;
                 if (teb >= 0 && (uint32_t)teb < nb && dt->reach[teb] &&
-                    !m->blocks[teb].no_ext_entry)
+                    !m->cfg->blocks[teb].no_ext_entry)
                 {
                     dt->is_must_ext[teb] = 1;
                 }
             }
             else {
-                if (!m->blocks[b->succ[0]].is_cold) {
+                if (!m->cfg->blocks[b->succ[0]].is_cold) {
                     dt->is_jw_hdr[b->succ[0]] = 1;
                 }
                 /* If LICM already installed a preheader as winfo[tw].entry_block
@@ -1581,7 +1581,7 @@ mj_dom_build_impl(MJMethod *m, MJDomTree *dt, int flags, int structural_loops)
                  * so post-LICM dom_opt filters its facts to guardable ones and
                  * entry_adapters wraps it before folding any preheader guards. */
                 if (teb >= 0 && (uint32_t)teb < nb && dt->reach[teb] &&
-                    !m->blocks[teb].is_cold && !m->blocks[teb].no_ext_entry)
+                    !m->cfg->blocks[teb].is_cold && !m->cfg->blocks[teb].no_ext_entry)
                 {
                     dt->is_jw_hdr[teb] = 1;
                 }
@@ -1714,14 +1714,14 @@ uint64_t
 _PyMethodOpt_CfgFingerprint(const MJMethod *m)
 {
     uint64_t h = 0xcbf29ce484222325ULL;
-    h = mj_dom_fp_mix(h, m->nblocks);
+    h = mj_dom_fp_mix(h, m->cfg->nblocks);
     for (uint32_t w = 0; w < m->nwords; w++) {
         if (m->winfo[w].is_head && m->winfo[w].lowered) {
             h = mj_dom_fp_mix(h, (uint64_t)(uint32_t)m->winfo[w].entry_block);
         }
     }
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-        const MJBlock *b = &m->blocks[bi];
+    for (uint32_t bi = 0; bi < m->cfg->nblocks; bi++) {
+        const MJBlock *b = &m->cfg->blocks[bi];
         h = mj_dom_fp_mix(h, ((uint64_t)b->term << 24) |
                              ((uint64_t)b->is_cold << 16) |
                              ((uint64_t)b->no_ext_entry << 8) |
@@ -1811,7 +1811,7 @@ mj_dom_refresh_summaries(MJMethod *m, MJDomTree *dt, int flags)
     }
     uint8_t *is_cold = ep;
     for (uint32_t bi = 0; bi < nb; bi++) {
-        is_cold[bi] = m->blocks[bi].is_cold;
+        is_cold[bi] = m->cfg->blocks[bi].is_cold;
     }
     uint8_t *scratch = slab + ((sum_bytes + (size_t)nb + 7u) & ~(size_t)7u);
 
@@ -1907,11 +1907,11 @@ int
 _PyMethodAn_TryCopyReach(const MJMethod *m, uint8_t *out_reach)
 {
     const MJAnalysisCache *ac = m->an_cache;
-    if (ac != NULL && ac->dom_valid && ac->dom_epoch == m->cfg_epoch &&
-        ac->dt.nb == m->nblocks && ac->dt.reach != NULL &&
+    if (ac != NULL && ac->dom_valid && ac->dom_epoch == m->cfg->cfg_epoch &&
+        ac->dt.nb == m->cfg->nblocks && ac->dt.reach != NULL &&
         ac->dt.reach != out_reach)
     {
-        memcpy(out_reach, ac->dt.reach, (size_t)m->nblocks);
+        memcpy(out_reach, ac->dt.reach, (size_t)m->cfg->nblocks);
         return 1;
     }
     return 0;
@@ -1964,7 +1964,7 @@ _PyMethodAn_DomEnsure(MJMethod *m, uint16_t need, uint16_t *valid_an_io,
     int flags = ((need & MJ_AN_DOM_IDOM) ? MJ_DOM_F_IDOM : 0) |
                 ((need & MJ_AN_DOM_LOOPS) ? MJ_DOM_F_LOOPS : 0) |
                 ((need & MJ_AN_DOM_SUMMARY) ? MJ_DOM_F_FULL : 0);
-    if (ac->dom_declined && ac->dom_epoch == m->cfg_epoch &&
+    if (ac->dom_declined && ac->dom_epoch == m->cfg->cfg_epoch &&
         (flags & ~ac->dom_declined_flags) == 0)
     {
         if (valid_an_io != NULL) {
@@ -1973,7 +1973,7 @@ _PyMethodAn_DomEnsure(MJMethod *m, uint16_t need, uint16_t *valid_an_io,
         return 0;
     }
     int need_non_idom = flags & ~MJ_DOM_F_IDOM;
-    if (ac->dom_valid && ac->dom_epoch == m->cfg_epoch &&
+    if (ac->dom_valid && ac->dom_epoch == m->cfg->cfg_epoch &&
         (ac->dom_flags & need_non_idom) == need_non_idom)
     {
         if ((flags & MJ_DOM_F_IDOM) && !ac->dom_has_idom) {
@@ -1997,7 +1997,7 @@ _PyMethodAn_DomEnsure(MJMethod *m, uint16_t need, uint16_t *valid_an_io,
         }
 #if !defined(NDEBUG) || defined(Py_DEBUG)
         assert(ac->dom_cfg_fp == _PyMethodOpt_CfgFingerprint(m));
-        assert(ac->dt.cfg_epoch == m->cfg_epoch && ac->dt.owner == m);
+        assert(ac->dt.cfg_epoch == m->cfg->cfg_epoch && ac->dt.owner == m);
 #endif
         if (valid_an_io != NULL) {
             *valid_an_io = (uint16_t)((*valid_an_io & ~(uint16_t)MJ_AN_DOM_ALL) |
@@ -2008,7 +2008,7 @@ _PyMethodAn_DomEnsure(MJMethod *m, uint16_t need, uint16_t *valid_an_io,
     }
 
     int build_flags = flags;
-    if (ac->dom_valid && ac->dom_epoch == m->cfg_epoch) {
+    if (ac->dom_valid && ac->dom_epoch == m->cfg->cfg_epoch) {
         build_flags |= ac->dom_flags;
         /* Fast summary-only refresh when structural CFG, IDOM, and loop
          * headers are already cached and only instruction-sensitive summaries
@@ -2025,7 +2025,7 @@ _PyMethodAn_DomEnsure(MJMethod *m, uint16_t need, uint16_t *valid_an_io,
                 ac->dom_declined = 0;
 #if !defined(NDEBUG) || defined(Py_DEBUG)
                 assert(ac->dom_cfg_fp == _PyMethodOpt_CfgFingerprint(m));
-                assert(ac->dt.cfg_epoch == m->cfg_epoch && ac->dt.owner == m);
+                assert(ac->dt.cfg_epoch == m->cfg->cfg_epoch && ac->dt.owner == m);
 #endif
                 if (valid_an_io != NULL) {
                     *valid_an_io = (uint16_t)((*valid_an_io & ~(uint16_t)MJ_AN_DOM_ALL) |
@@ -2050,7 +2050,7 @@ _PyMethodAn_DomEnsure(MJMethod *m, uint16_t need, uint16_t *valid_an_io,
     if (built <= 0) {
         if (built == 0) {
             ac->dom_declined = 1;
-            ac->dom_epoch = m->cfg_epoch;
+            ac->dom_epoch = m->cfg->cfg_epoch;
             ac->dom_declined_flags = build_flags;
         }
         if (valid_an_io != NULL) {
@@ -2060,12 +2060,12 @@ _PyMethodAn_DomEnsure(MJMethod *m, uint16_t need, uint16_t *valid_an_io,
     }
     ac->dom_valid = 1;
     ac->dom_declined = 0;
-    ac->dom_epoch = m->cfg_epoch;
+    ac->dom_epoch = m->cfg->cfg_epoch;
     ac->dom_flags = build_flags;
     ac->dom_has_idom = (ac->dt.idom[ac->dt.root] >= 0) ? 1 : 0;
 #if !defined(NDEBUG) || defined(Py_DEBUG)
     ac->dom_cfg_fp = _PyMethodOpt_CfgFingerprint(m);
-    assert(ac->dt.cfg_epoch == m->cfg_epoch && ac->dt.owner == m);
+    assert(ac->dt.cfg_epoch == m->cfg->cfg_epoch && ac->dt.owner == m);
 #endif
     if (valid_an_io != NULL) {
         *valid_an_io = (uint16_t)((*valid_an_io & ~(uint16_t)MJ_AN_DOM_ALL) |
@@ -2081,10 +2081,10 @@ _PyMethodAn_DomEnsure(MJMethod *m, uint16_t need, uint16_t *valid_an_io,
 void
 _PyMethodJit_AnnotateLoops(MJMethod *m)
 {
-    uint32_t nb = m->nblocks;
+    uint32_t nb = m->cfg->nblocks;
     for (uint32_t bi = 0; bi < nb; bi++) {
-        m->blocks[bi].loop_depth = 0;
-        m->blocks[bi].loop_id = -1;
+        m->cfg->blocks[bi].loop_depth = 0;
+        m->cfg->blocks[bi].loop_id = -1;
     }
     MJDomTree dt;
     if (mj_dom_build_impl(m, &dt, MJ_DOM_F_LOOPS, 1) <= 0 || dt.nloops == 0) {
@@ -2095,9 +2095,9 @@ _PyMethodJit_AnnotateLoops(MJMethod *m)
     if (dt.nloops == 1) {
         for (uint32_t ri = 1; ri < dt.nrpo; ri++) {
             uint32_t bi = dt.rpo_order[ri];
-            if (dt.loop_hdr[bi] >= 0 && !m->blocks[bi].is_cold) {
-                m->blocks[bi].loop_depth = 1;
-                m->blocks[bi].loop_id = 0;
+            if (dt.loop_hdr[bi] >= 0 && !m->cfg->blocks[bi].is_cold) {
+                m->cfg->blocks[bi].loop_depth = 1;
+                m->cfg->blocks[bi].loop_id = 0;
             }
         }
         return;
@@ -2139,21 +2139,21 @@ _PyMethodJit_AnnotateLoops(MJMethod *m)
         }
         /* Visiting headers in RPO guarantees outer headers come before inner
          * headers, so overwriting loop_id assigns the innermost natural loop. */
-        if (!m->blocks[h].is_cold) {
-            if (m->blocks[h].loop_depth < 255) {
-                m->blocks[h].loop_depth++;
+        if (!m->cfg->blocks[h].is_cold) {
+            if (m->cfg->blocks[h].loop_depth < 255) {
+                m->cfg->blocks[h].loop_depth++;
             }
-            m->blocks[h].loop_id = lid;
+            m->cfg->blocks[h].loop_id = lid;
         }
         in_this[h] = 0;
         for (uint32_t qi = 0; qi < qt; qi++) {
             uint32_t bi = wk[qi];
             in_this[bi] = 0;
-            if (!m->blocks[bi].is_cold) {
-                if (m->blocks[bi].loop_depth < 255) {
-                    m->blocks[bi].loop_depth++;
+            if (!m->cfg->blocks[bi].is_cold) {
+                if (m->cfg->blocks[bi].loop_depth < 255) {
+                    m->cfg->blocks[bi].loop_depth++;
                 }
-                m->blocks[bi].loop_id = lid;
+                m->cfg->blocks[bi].loop_id = lid;
             }
         }
     }
@@ -2195,8 +2195,8 @@ _PyMethodOpt_ComputeRoSlots(const MJMethod *m)
         ro &= ~_PyIR_WrittenHomeMask(&words[u], handler, nparams);
         u += wlen ? wlen : 1;
     }
-    for (uint32_t bi = 0; bi < m->nblocks && ro != 0; bi++) {
-        const MJBlock *b = &m->blocks[bi];
+    for (uint32_t bi = 0; bi < m->cfg->nblocks && ro != 0; bi++) {
+        const MJBlock *b = &m->cfg->blocks[bi];
         const _PyJitIR *ir = b->ir;
         JitInsSpan sp = _PyJitIR_Span(ir);
         int is_cold_retire = (b->is_cold &&
@@ -2378,14 +2378,14 @@ _PyMethodOpt_ParseGuardFact(const MJMethod *m, const _PyJitIR *ir,
             _PyJitRef ptr = _PyJitSpan_Operands(sp, &sp.ins[lhs])[0];
             if (ptr < lhs && sp.ins[ptr].op == _PyJIT_OP_core_Const) {
                 uintptr_t addr = (uintptr_t)sp.ins[ptr].imm;
-                if (m->globals_cell != NULL &&
-                    addr == (uintptr_t)&m->globals_cell->valid)
+                if (m->plan.globals_cell != NULL &&
+                    addr == (uintptr_t)&m->plan.globals_cell->valid)
                 {
                     out->kind = MJ_GFACT_GLOBALS_VALID;
                     return 1;
                 }
-                if (m->builtins_cell != NULL &&
-                    addr == (uintptr_t)&m->builtins_cell->valid)
+                if (m->plan.builtins_cell != NULL &&
+                    addr == (uintptr_t)&m->plan.builtins_cell->valid)
                 {
                     out->kind = MJ_GFACT_BUILTINS_VALID;
                     return 1;
@@ -2454,8 +2454,8 @@ _PyMethodOpt_ParseGuardFact(const MJMethod *m, const _PyJitIR *ir,
                     }
                     return 0;
                 case _PyJIT_FIELD_Function_globals:
-                    if (m->compile_globals != NULL &&
-                        (uintptr_t)imm == (uintptr_t)m->compile_globals &&
+                    if (m->plan.compile_globals != NULL &&
+                        (uintptr_t)imm == (uintptr_t)m->plan.compile_globals &&
                         sp.ins[base].op == _PyJIT_OP_frame_LoadHdr &&
                         sp.ins[base].field == _PyJIT_FIELD_Frame_funcobj &&
                         sp.ins[base].nargs == 1)
@@ -2468,8 +2468,8 @@ _PyMethodOpt_ParseGuardFact(const MJMethod *m, const _PyJitIR *ir,
                     }
                     return 0;
                 case _PyJIT_FIELD_Function_builtins:
-                    if (m->compile_builtins != NULL &&
-                        (uintptr_t)imm == (uintptr_t)m->compile_builtins &&
+                    if (m->plan.compile_builtins != NULL &&
+                        (uintptr_t)imm == (uintptr_t)m->plan.compile_builtins &&
                         sp.ins[base].op == _PyJIT_OP_frame_LoadHdr &&
                         sp.ins[base].field == _PyJIT_FIELD_Frame_funcobj &&
                         sp.ins[base].nargs == 1)

@@ -1,12 +1,13 @@
 /*
- * Private concrete layout of MJBlock and low-level CFG edge/reference macros
- * shared exclusively by the Method-JIT CFG kernel owners: passes/cfg.c,
- * passes/dom.c, and passes/verify.c.
+ * Private concrete layouts of MJBlock, MJRegionTable, and MJCfgStore plus
+ * low-level CFG edge/reference macros shared exclusively by the Method-JIT
+ * CFG kernel owners: passes/cfg.c, passes/dom.c, and passes/verify.c.
  *
- * Every other Method-JIT translation unit sees MJBlock as an incomplete opaque
- * type and queries or mutates blocks solely through _PyMethodCfg_* in
- * internal.h and pull iterators in cfg_iter.h, enforcing cfg_epoch, region
- * sealing, and auxiliary-edge synchronization at compile time.
+ * Every other Method-JIT translation unit sees MJBlock and MJCfgStore as
+ * incomplete opaque types and queries or mutates blocks, epochs, and active
+ * regions solely through _PyMethodCfg_* in internal.h and pull iterators in
+ * cfg_iter.h, enforcing cfg_epoch, region sealing, and auxiliary-edge
+ * synchronization at compile time.
  */
 
 #ifndef Py_JIT_METHOD_CFG_IMPL_H
@@ -152,8 +153,66 @@ mj_block_term_refs(MJBlock *b, _PyJitRef **out)
     return n;
 }
 
-/* Kernel-internal helper in passes/cfg.c (not exposed to passes). */
+/* Explicit active region metadata for virtual iterators (MJ_REGION_VITER) and
+ * 2D Py_buffer leases (MJ_REGION_LEASE). Populated by _PyMethodCfg_SyncRegions
+ * and preserved across CFG mutations by _PyMethodCfg_* so passes cannot exit
+ * an active region without materialization or lease release. */
+typedef enum {
+    MJ_REGION_VITER = 0,
+    MJ_REGION_LEASE = 1,
+} MJRegionKind;
+
+enum {
+    MJ_REGION_TABLE_CAP = 32,
+    MJ_REGION_TRAMP_CAP = 32,
+};
+
+typedef struct {
+    MJRegionKind kind;
+    uint8_t  bit;          /* bit index in block_viter_mask or block_lease_mask */
+    int16_t  parent;       /* enclosing region index in regions.items[], or -1 */
+    int32_t  entry_bid;    /* viter: header_bid; lease: BufferLeaseAcquire2D block */
+    int32_t  done_bid;     /* viter: done_bid; lease: primary release block or -1 */
+    uint32_t data;         /* viter: vid; lease: acquire_bid */
+    int32_t  tramp_orig[MJ_REGION_TRAMP_CAP];
+    int32_t  tramp_bid[MJ_REGION_TRAMP_CAP];
+    uint32_t tramp_sealed_mask[MJ_REGION_TRAMP_CAP];
+    uint8_t  ntramps;
+} MJRegion;
+
+typedef struct {
+    MJRegion  items[MJ_REGION_TABLE_CAP];
+    uint32_t  nregions;
+    uint32_t  nleases;
+    uint32_t *block_viter_mask;        /* [block_cap]: active viter bitmask */
+    uint32_t *block_lease_mask;        /* [block_cap]: active lease bitmask */
+    uint8_t  *block_is_viter_boundary; /* [block_cap]: viter boundary flag */
+    uint8_t  *block_is_lease_boundary; /* [block_cap]: acquire/release block flag */
+    uint32_t  block_cap;
+    uint8_t   synced;
+    uint8_t   viter_seal_pending;
+    uint8_t   lease_seal_pending;
+} MJRegionTable;
+
+/* Sealed CFG storage owned by MJMethod (allocated in m->zone by
+ * _PyMethodCfg_Init). Only passes/{cfg,dom,verify}.c see this layout. */
+struct MJCfgStore {
+    MJBlock      *blocks;
+    uint32_t      nblocks;
+    uint32_t      blocks_cap;
+    uint32_t      cfg_epoch;
+    MJRegionTable regions;
+};
+
+static inline void
+mj_cfg_bump_epoch(MJMethod *m)
+{
+    m->cfg->cfg_epoch++;
+}
+
+/* Kernel-internal helpers in passes/cfg.c (not exposed to passes). */
 extern void _PyMethodCfg_ResetBlockTerm(MJBlock *b, MJTermKind term);
+extern void _PyMethodCfg_BumpEpoch(MJMethod *m);
 
 #endif  /* _PY_JIT_SUPPORTED */
 #endif /* !Py_JIT_METHOD_CFG_IMPL_H */

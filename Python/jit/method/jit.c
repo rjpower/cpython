@@ -1445,15 +1445,15 @@ fail:
 static int
 alloc_osr_sites(MJMethod *m)
 {
-    if (m->nsites == 0) {
+    if (m->plan.nsites == 0) {
         return 0;
     }
     if (m->unit->sites != NULL) {
-        assert(m->unit->nsites == m->nsites);
+        assert(m->unit->nsites == m->plan.nsites);
         return 0;
     }
     PyInterpreterState *interp = _PyInterpreterState_GET();
-    m->unit->sites = PyMem_RawCalloc(m->nsites, sizeof(m->unit->sites[0]));
+    m->unit->sites = PyMem_RawCalloc(m->plan.nsites, sizeof(m->unit->sites[0]));
     if (m->unit->sites == NULL) {
         return -1;
     }
@@ -1473,7 +1473,7 @@ alloc_osr_sites(MJMethod *m)
         m->unit->sites[idx].slot = slot;
         m->unit->nsites++;
     }
-    assert(m->unit->nsites == m->nsites);
+    assert(m->unit->nsites == m->plan.nsites);
     return 0;
 }
 
@@ -1709,8 +1709,8 @@ mj_dump_method(const PyInterpreterState *interp, const MJMethod *m,
         }
     }
     uint32_t nreach = 0, nhot_blk = 0, ncold_blk = 0;
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-        if (m->reachable != NULL && !m->reachable[bi]) {
+    for (uint32_t bi = 0; bi < _PyMethodCfg_NumBlocks(m); bi++) {
+        if (m->plan.reachable != NULL && !m->plan.reachable[bi]) {
             continue;
         }
         nreach++;
@@ -1724,8 +1724,8 @@ mj_dump_method(const PyInterpreterState *interp, const MJMethod *m,
     JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_SUMMARY,
                  "[method-jit] %C words=%u lowered=%u/%u blocks=%u(%u/%u) hot=%u cold=%u miss_copies=%u sites=%u pea_tuples=%u tier=%u leaf=%u effort=%s est_blocks=%u exp_blocks=%u compile_ms=%.3f total_compile_ms=%.3f\n",
                  m->code, m->nwords, nlowered, nheads, nreach, nhot_blk, ncold_blk,
-                 m->unit->hot_bytes, m->unit->cold_bytes, m->unit->miss_copies, m->nsites,
-                 m->pea_tuples_sunk, (unsigned)m->tier, (unsigned)m->has_leaf_entry,
+                 m->unit->hot_bytes, m->unit->cold_bytes, m->unit->miss_copies, m->plan.nsites,
+                 m->stats.pea_tuples_sunk, (unsigned)m->tier, (unsigned)m->plan.has_leaf_entry,
                  mj_effort_name(m->tier, effort), est_blocks, expanded_blocks,
                  (double)compile_ns / 1e6, (double)total_compile_ns / 1e6);
 
@@ -1735,14 +1735,14 @@ mj_dump_method(const PyInterpreterState *interp, const MJMethod *m,
                  (const void *)(m->unit->code.start + m->unit->code.size),
                  (const void *)m->unit->cold_code.start,
                  (const void *)(m->unit->cold_code.start + m->unit->cold_code.size),
-                 m->frame_size, m->max_tpl_slots);
+                 m->plan.frame_size, m->plan.max_tpl_slots);
     if (!_PyJitLog_ChannelOn(interp, _PyJIT_LOG_METHOD_CFG)) {
         return;
     }
     int dump_ir = _PyJitLog_ChannelOn(interp, _PyJIT_LOG_METHOD_IR);
     FILE *sink = _PyJitLog_Sink(interp);
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-        if (m->reachable != NULL && !m->reachable[bi]) {
+    for (uint32_t bi = 0; bi < _PyMethodCfg_NumBlocks(m); bi++) {
+        if (m->plan.reachable != NULL && !m->plan.reachable[bi]) {
             continue;
         }
         JitBlockId bid = jit_block_id((int32_t)bi);
@@ -1816,16 +1816,16 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
             m.tier = MJ_TIER_OPT;
         }
         if (_PyJitAnnot_Enabled()) {
-            m.record_annotations = 1;
+            m.stats.record_annotations = 1;
         }
         if (evaluating != NULL && _PyFrame_GetGlobals(evaluating) != NULL &&
             PyDict_CheckExact(_PyFrame_GetGlobals(evaluating))) {
-            m.compile_globals = _PyFrame_GetGlobals(evaluating);
+            m.plan.compile_globals = _PyFrame_GetGlobals(evaluating);
             if (evaluating->f_funcobj != NULL &&
                 PyFunction_Check(evaluating->f_funcobj)) {
                 PyObject *b = ((PyFunctionObject *)evaluating->f_funcobj)->func_builtins;
                 if (b != NULL && PyDict_CheckExact(b)) {
-                    m.compile_builtins = b;
+                    m.plan.compile_builtins = b;
                 }
             }
         }
@@ -1848,15 +1848,15 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
                     if (cf->m_ml != NULL && cf->m_ml->ml_meth != NULL &&
                         (_PyCFunction_GET_RAW_FLAGS(o) & METH_VALUE) != 0)
                     {
-                        m.cfunc_ml_hint[sl] = cf->m_ml;
+                        m.plan.cfunc_ml_hint[sl] = cf->m_ml;
                     }
                 }
                 int fmt = _PyJitIntrinsic_ClassifyMemViewFormat(o, 2);
                 if (fmt != _PyJIT_BUF_FMT_ANY) {
                     const Py_buffer *view = &((const PyMemoryViewObject *)o)->view;
                     uint8_t hint = (uint8_t)fmt;
-                    m.mv2d_fmt_hint[sl] = hint;
-                    m.mv2d_contig_hint[sl] =
+                    m.plan.mv2d_fmt_hint[sl] = hint;
+                    m.plan.mv2d_contig_hint[sl] =
                         (view->strides[1] == view->itemsize) ? 1 : 0;
                 }
             }
@@ -1875,10 +1875,10 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
         else {
             _PyJitZone_Init(&m.zone);
         }
-        int want_macros = m.record_annotations ||
+        int want_macros = m.stats.record_annotations ||
             _PyJitLog_ChannelOn(interp, _PyJIT_LOG_METHOD_IR);
         m.loctab = _PyJitLocTable_New(&m.zone, code, want_macros);
-        if (m.loctab == NULL) {
+        if (m.loctab == NULL || _PyMethodCfg_Init(&m) < 0) {
             goto attempt_done;
         }
 
@@ -1887,7 +1887,7 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
             goto attempt_done;
         }
         if (force_no_leaf) {
-            m.can_leaf_entry = 0;
+            m.plan.can_leaf_entry = 0;
         }
         if (alloc_osr_sites(&m) < 0) {
             goto attempt_done;
@@ -1896,21 +1896,21 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
             m.winfo[wi].inlined_call = 0;
         }
         if (_PyMethodJit_ExpandMethod(&m) < 0 || m.failed) {
-            last_expanded_blocks = m.nblocks;
+            last_expanded_blocks = _PyMethodCfg_NumBlocks(&m);
             if (m.budget.exhausted) {
                 rc = MJ_PASS_BUDGET;
             }
             goto attempt_done;
         }
-        last_expanded_blocks = m.nblocks;
-        uint32_t total_loops = m.nsites + (uint32_t)m.nviter_loops;
+        last_expanded_blocks = _PyMethodCfg_NumBlocks(&m);
+        uint32_t total_loops = m.plan.nsites + (uint32_t)m.regions.nviter_loops;
         last_effort = (m.tier == MJ_TIER_BASELINE)
             ? _PyJIT_EFFORT_COMPACT
-            : _PyJitPolicy_SelectEffort(interp, exec, m.nblocks, total_loops);
+            : _PyJitPolicy_SelectEffort(interp, exec, _PyMethodCfg_NumBlocks(&m), total_loops);
         unit->effort = (uint8_t)last_effort;
         unit->burst_downgraded =
             (m.tier == MJ_TIER_OPT &&
-             _PyJitPolicy_IsBurstDowngraded(interp, exec, m.nblocks,
+             _PyJitPolicy_IsBurstDowngraded(interp, exec, _PyMethodCfg_NumBlocks(&m),
                                             total_loops, last_effort))
             ? 1u : 0u;
         annotate_osr_site_inline_flags(&m);
@@ -1950,14 +1950,14 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
                 JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_SUMMARY,
                              "[method-jit] %C aborted: budget exhausted "
                              "(words=%u blocks=%u)\n",
-                             m.code, m.nwords, m.nblocks);
+                             m.code, m.nwords, _PyMethodCfg_NumBlocks(&m));
             }
         }
 
     attempt_done:
-        mj_free_mat_chains(m.mat_chains);
-        _PyMethodJit_ReleaseDictCell(m.globals_cell);
-        _PyMethodJit_ReleaseDictCell(m.builtins_cell);
+        mj_free_mat_chains(m.regions.mat_chains);
+        _PyMethodJit_ReleaseDictCell(m.plan.globals_cell);
+        _PyMethodJit_ReleaseDictCell(m.plan.builtins_cell);
         if (borrowed_zone) {
             _PyJitZone_Reset(&m.zone);
             ws->scratch_zone = m.zone;
@@ -1967,7 +1967,7 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
             _PyJitZone_Fini(&m.zone);
         }
         if (rc == 0 || rc == MJ_PASS_BUDGET || m.budget.exhausted ||
-            !m.leaf_self_rejected || force_no_leaf)
+            !m.plan.leaf_self_rejected || force_no_leaf)
         {
             break;
         }

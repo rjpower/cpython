@@ -92,7 +92,7 @@ static int
 mj_unpack_dsts_may_be_pinned(const MJMethod *m, uint32_t w, int n)
 {
     const _PyIRWord *head = &m->words[w];
-    uint64_t rmask = m->local_read_mask;
+    uint64_t rmask = m->plan.local_read_mask;
     for (int k = 0; k < n; k++) {
         int slot = _PyIR_SpanElement(head, ROP_HANDLER_Unpack_Generic, k);
         if (slot < 64 && (rmask & (1ULL << slot)) != 0) {
@@ -117,7 +117,7 @@ be_emit_unpack_compact(MJBlockEmit *be, uint32_t w, int src_slot,
     int disturb = mj_unpack_dsts_may_be_pinned(m, w, n);
     int run_count = 1;
     uint32_t run_end_w = w + (uint32_t)_PyIR_WordLength(m->words[w]);
-    if (m->compact_unpack && src_local && !_PyMethodCfg_IsCold(be->m, jit_block_id(be->bid))) {
+    if (m->plan.compact_unpack && src_local && !_PyMethodCfg_IsCold(be->m, jit_block_id(be->bid))) {
         int32_t host_bid = be->bid;
         while (run_count < MJ_UNPACK_COMPACT_MAX_RUN && run_end_w < m->nwords) {
             uint32_t u = run_end_w;
@@ -172,8 +172,8 @@ be_emit_unpack_compact(MJBlockEmit *be, uint32_t w, int src_slot,
         if (ok_bid < 0 || run_chk_bid < 0 || run_redir_bid < 0) {
             return -1;
         }
-        if (m->max_tpl_slots < 1) {
-            m->max_tpl_slots = 1;
+        if (m->plan.max_tpl_slots < 1) {
+            m->plan.max_tpl_slots = 1;
         }
     }
 
@@ -247,7 +247,7 @@ static int
 unpack_allow_inline_tuple2_recycle(const MJMethod *m, int32_t bid)
 {
     int has_jump_pred = 0;
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+    for (uint32_t bi = 0; bi < _PyMethodCfg_NumBlocks(m); bi++) {
         JitBlockId b_id = jit_block_id((int32_t)bi);
         int is_pred = 0;
         int nsucc = _PyMethodCfg_TermNSucc(m, b_id);
@@ -283,7 +283,7 @@ unpack_allow_inline_tuple2_recycle(const MJMethod *m, int32_t bid)
     if (!has_jump_pred) {
         return 1;
     }
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+    for (uint32_t bi = 0; bi < _PyMethodCfg_NumBlocks(m); bi++) {
         JitBlockId b_id = jit_block_id((int32_t)bi);
         if (_PyMethodCfg_TermKind(m, b_id) == MJ_TERM_CASES &&
             _PyMethodCfg_TermCases(m, b_id)->call_op == _PyJIT_OP_obj_AllocTuple) {
@@ -393,7 +393,7 @@ try_fuse_foriter_seq_unpack2(MJMethod *m, uint32_t w, int src_slot,
         return 0;
     }
     int32_t step_bid = _PyMethodCfg_Succ(m, jit_block_id(w0_bid), 0).v;
-    if (step_bid < 0 || (uint32_t)step_bid >= m->nblocks ||
+    if (step_bid < 0 || (uint32_t)step_bid >= _PyMethodCfg_NumBlocks(m) ||
         _PyMethodCfg_TermKind(m, jit_block_id(step_bid)) != MJ_TERM_JUMP ||
         _PyMethodCfg_Succ(m, jit_block_id(step_bid), 0).v != bid)
     {
@@ -406,7 +406,7 @@ try_fuse_foriter_seq_unpack2(MJMethod *m, uint32_t w, int src_slot,
         }
         u += ulen ? ulen : 1;
     }
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+    for (uint32_t bi = 0; bi < _PyMethodCfg_NumBlocks(m); bi++) {
         JitBlockId b_id = jit_block_id((int32_t)bi);
         int nsucc = _PyMethodCfg_TermNSucc(m, b_id);
         for (int s = 0; s < nsucc; s++) {
@@ -523,7 +523,7 @@ _PyMethodSpecial_ExpandUnpackSeq(MJMethod *m, uint32_t w, int is_list)
         return -1;
     }
 
-    if ((m->compact_unpack || n > MJ_UNPACK_SINGLE_INLINE_MAX) &&
+    if ((m->plan.compact_unpack || n > MJ_UNPACK_SINGLE_INLINE_MAX) &&
         mj_unpack_all_dsts_local(m, w, n))
     {
         MJBlockEmit be;
@@ -621,7 +621,7 @@ _PyMethodSpecial_ExpandUnpackGeneric(MJMethod *m, uint32_t w, int32_t entry_bid,
         return -1;
     }
 
-    if ((m->compact_unpack || n > MJ_UNPACK_SINGLE_INLINE_MAX) &&
+    if ((m->plan.compact_unpack || n > MJ_UNPACK_SINGLE_INLINE_MAX) &&
         mj_unpack_all_dsts_local(m, w, n))
     {
         MJBlockEmit be;
@@ -635,8 +635,8 @@ _PyMethodSpecial_ExpandUnpackGeneric(MJMethod *m, uint32_t w, int32_t entry_bid,
     if (items_bid < 0 || staged_bid < 0 || failed_bid < 0) {
         return -1;
     }
-    if (m->max_tpl_slots < 1) {
-        m->max_tpl_slots = 1;
+    if (m->plan.max_tpl_slots < 1) {
+        m->plan.max_tpl_slots = 1;
     }
 
     _PyFbHeader *fb = _PyIR_InstrFeedback(m->code, m->exec, &m->words[w]);

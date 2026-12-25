@@ -1544,7 +1544,7 @@ int
 _PyMethodPass_ElideRc(MJMethod *m, MJPassCtx *ctx)
 {
     (void)ctx;
-    uint32_t orig_nb = m->nblocks;
+    uint32_t orig_nb = _PyMethodCfg_NumBlocks(m);
     if (orig_nb == 0 || m->code == NULL) {
         return 0;
     }
@@ -1658,7 +1658,7 @@ _PyMethodPass_ElideRc(MJMethod *m, MJPassCtx *ctx)
         _PyMethodJit_VerifyIR(m, MJ_VERIFY_RC, NULL);
     }
     return any_changed
-        ? ((m->nblocks != orig_nb || any_fixup)
+        ? ((_PyMethodCfg_NumBlocks(m) != orig_nb || any_fixup)
                ? (MJ_PASS_CHANGED_IR | MJ_PASS_CHANGED_CFG)
                : MJ_PASS_CHANGED_IR)
         : MJ_PASS_UNCHANGED;
@@ -2215,7 +2215,7 @@ mj_reg_commit(MJDomRegCtx *rc, uint32_t dup_k, uint32_t st_k, _PyJitRef src_ref,
             if (cold_tgt < 0) {
                 return -1;
             }
-            _PyMethodOpt_RedirectColdEdgesTo(m, m->nblocks,
+            _PyMethodOpt_RedirectColdEdgesTo(m, _PyMethodCfg_NumBlocks(m),
                                              (int32_t)rb->bid, cold_tgt);
             if (_PyMethodCfg_RedirectEntries(m, jit_block_id((int32_t)rb->bid),
                                              jit_block_id(cold_tgt))) {
@@ -2569,8 +2569,8 @@ mj_rc_prune_dead_tpl_stores(MJMethod *m, const uint8_t *reach, uint32_t reach_nb
     }
     _PyMethodJit_ComputeTplLiveness(m, reach, live_in, live_out);
     uint64_t pinned_mask = 0;
-    if (m->epoch_tpl_slot_plus1 != 0) {
-        uint16_t es = (uint16_t)(m->epoch_tpl_slot_plus1 - 1u);
+    if (m->plan.epoch_tpl_slot_plus1 != 0) {
+        uint16_t es = (uint16_t)(m->plan.epoch_tpl_slot_plus1 - 1u);
         if (es < 64u) {
             pinned_mask |= (1ULL << es);
         }
@@ -2628,7 +2628,7 @@ mj_rc_prune_dead_tpl_stores(MJMethod *m, const uint8_t *reach, uint32_t reach_nb
 static int
 mj_elide_dom_region_temps(MJMethod *m, MJPassCtx *ctx, int nfixed)
 {
-    uint32_t orig_nb = m->nblocks;
+    uint32_t orig_nb = _PyMethodCfg_NumBlocks(m);
     const MJDomTree *dt = _PyMethodAn_Dom(ctx, MJ_AN_DOM_STRUCT | MJ_AN_DOM_IDOM);
     if (dt == NULL) {
         if (m->budget.exhausted) {
@@ -2664,7 +2664,7 @@ mj_elide_dom_region_temps(MJMethod *m, MJPassCtx *ctx, int nfixed)
             }
             if (res > 0) {
                 changed = 1;
-                if (dt->cfg_epoch != m->cfg_epoch) {
+                if (dt->cfg_epoch != _PyMethodCfg_Epoch(m)) {
                     dt = _PyMethodAn_Dom(ctx, MJ_AN_DOM_STRUCT | MJ_AN_DOM_IDOM);
                     if (dt == NULL) {
                         if (m->budget.exhausted) {
@@ -2734,8 +2734,8 @@ mj_is_close_only_slot_load(const MJMethod *m, JitBlockId bid, uint32_t ld_k,
 static uint8_t *
 mj_alloc_reach(MJMethod *m)
 {
-    uint8_t *reach = _PyJitZone_Alloc(&m->zone, (size_t)m->nblocks);
-    uint32_t *bfs_q = _PyJitZone_Alloc(&m->zone, (size_t)m->nblocks * sizeof(uint32_t));
+    uint8_t *reach = _PyJitZone_Alloc(&m->zone, (size_t)_PyMethodCfg_NumBlocks(m));
+    uint32_t *bfs_q = _PyJitZone_Alloc(&m->zone, (size_t)_PyMethodCfg_NumBlocks(m) * sizeof(uint32_t));
     if (reach == NULL || bfs_q == NULL) {
         return NULL;
     }
@@ -2816,7 +2816,7 @@ static JIT_MUST_USE JitConvergence mj_compute_frame_liveness(
     MJMethod *m, const uint8_t *reach, uint32_t reach_nb, int nfixed,
     uint64_t *live_val_in, uint64_t *live_val_out, uint32_t live_nb)
 {
-    uint32_t nb = m->nblocks;
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
     assert(reach_nb >= nb);
     assert(live_nb >= nb);
     if (reach_nb < nb || live_nb < nb) {
@@ -2946,7 +2946,7 @@ static int
 mj_elide_dead_local_moves(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                           int nfixed)
 {
-    uint32_t orig_nb = m->nblocks;
+    uint32_t orig_nb = _PyMethodCfg_NumBlocks(m);
     assert(reach_nb == orig_nb);
     if (nfixed <= 0 || reach_nb < orig_nb) {
         return 0;
@@ -3085,9 +3085,9 @@ mj_elide_dead_local_moves(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                 if (!liveness_ready) {
                     liveness_ready = 1;
                     /* Earlier Case A guard fixups may have appended cold blocks
-                     * to m, growing m->nblocks past orig_nb. Size liveness and
-                     * reachability arrays to the current m->nblocks. */
-                    uint32_t cur_nb = m->nblocks;
+                     * to m, growing _PyMethodCfg_NumBlocks(m) past orig_nb. Size liveness and
+                     * reachability arrays to the current _PyMethodCfg_NumBlocks(m). */
+                    uint32_t cur_nb = _PyMethodCfg_NumBlocks(m);
                     const uint8_t *live_reach = reach;
                     uint32_t live_reach_nb = reach_nb;
                     if (cur_nb != reach_nb) {
@@ -3184,8 +3184,8 @@ static int
 mj_has_any_hot_dup(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                    int nfixed, int *out_has_temp_dup)
 {
-    assert(reach_nb == m->nblocks);
-    uint32_t nb = reach_nb < m->nblocks ? reach_nb : m->nblocks;
+    assert(reach_nb == _PyMethodCfg_NumBlocks(m));
+    uint32_t nb = reach_nb < _PyMethodCfg_NumBlocks(m) ? reach_nb : _PyMethodCfg_NumBlocks(m);
     int any = 0;
     int has_temp = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
@@ -3221,15 +3221,15 @@ mj_has_any_hot_dup(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
 int
 _PyMethodPass_Stage2Temps(MJMethod *m, MJPassCtx *ctx)
 {
-    if (m->code == NULL || m->nblocks < 2) {
+    if (m->code == NULL || _PyMethodCfg_NumBlocks(m) < 2) {
         return 0;
     }
     const MJDomTree *shared_dt = _PyMethodAn_DomIfValid(ctx, MJ_AN_DOM_STRUCT);
     if (shared_dt != NULL) {
-        assert(shared_dt->nb == m->nblocks);
+        assert(shared_dt->nb == _PyMethodCfg_NumBlocks(m));
     }
-    uint32_t orig_nb = m->nblocks;
-    uint32_t orig_epoch = m->cfg_epoch;
+    uint32_t orig_nb = _PyMethodCfg_NumBlocks(m);
+    uint32_t orig_epoch = _PyMethodCfg_Epoch(m);
     uint32_t reach_nb = orig_nb;
     uint8_t *reach = (shared_dt != NULL) ? shared_dt->reach : mj_alloc_reach(m);
     if (reach == NULL) {
@@ -3250,9 +3250,9 @@ _PyMethodPass_Stage2Temps(MJMethod *m, MJPassCtx *ctx)
         if (reg_changed < 0) {
             return -1;
         }
-        if (reg_changed || reach_nb != m->nblocks) {
+        if (reg_changed || reach_nb != _PyMethodCfg_NumBlocks(m)) {
             reach = mj_alloc_reach(m);
-            reach_nb = m->nblocks;
+            reach_nb = _PyMethodCfg_NumBlocks(m);
         }
     }
     if (reach != NULL && mj_has_any_hot_dup(m, reach, reach_nb, nfixed, NULL)) {
@@ -3264,7 +3264,7 @@ _PyMethodPass_Stage2Temps(MJMethod *m, MJPassCtx *ctx)
     if (!reg_changed && !move_changed) {
         return MJ_PASS_UNCHANGED;
     }
-    return (m->nblocks != orig_nb || reg_changed || m->cfg_epoch != orig_epoch)
+    return (_PyMethodCfg_NumBlocks(m) != orig_nb || reg_changed || _PyMethodCfg_Epoch(m) != orig_epoch)
         ? (MJ_PASS_CHANGED_IR | MJ_PASS_CHANGED_CFG)
         : MJ_PASS_CHANGED_IR;
 }
@@ -3650,7 +3650,7 @@ mj_rc_transfer_unc_block(MJMethod *m, JitBlockId bid, const MJRcUncState *in_st,
                     _PyJitRw_Replace(rw, (_PyJitRef)k, v);
                     _PyJitRw_Erase(rw, k);
                     _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_RC_ELIDED);
-                    m->rc_ops_elided++;
+                    m->stats.rc_ops_elided++;
                     w.changed = 1;
                     if (w.runc[v] && w.rfrom[v]) {
                         w.used_in = 1;
@@ -3670,7 +3670,7 @@ mj_rc_transfer_unc_block(MJMethod *m, JitBlockId bid, const MJRcUncState *in_st,
                     }
                     _PyJitRw_Erase(rw, k);
                     _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_RC_ELIDED);
-                    m->rc_ops_elided++;
+                    m->stats.rc_ops_elided++;
                     w.changed = 1;
                     if (w.runc[v] && w.rfrom[v]) {
                         w.used_in = 1;
@@ -4017,7 +4017,7 @@ mj_rc_post_ref_uncounted(MJBlockSlotMasks masks, const _PyJitIR *ir,
 int
 _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
 {
-    uint32_t orig_nb = m->nblocks;
+    uint32_t orig_nb = _PyMethodCfg_NumBlocks(m);
     if (orig_nb == 0 || m->code == NULL) {
         return MJ_PASS_UNCHANGED;
     }
@@ -4121,7 +4121,7 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
                     _PyJitRw_Replace(rw, (_PyJitRef)k, v);
                     _PyJitRw_Erase(rw, k);
                     _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_RC_ELIDED);
-                    m->rc_ops_elided++;
+                    m->stats.rc_ops_elided++;
                     bchg = 1;
                 }
             }
@@ -4136,7 +4136,7 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
                     }
                     _PyJitRw_Erase(rw, k);
                     _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_RC_ELIDED);
-                    m->rc_ops_elided++;
+                    m->stats.rc_ops_elided++;
                     bchg = 1;
                 }
             }
@@ -4155,19 +4155,19 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
                     }
                     if (mj_try_cancel_intra_dup(m, bid, k, nfixed, pf, &fl)) {
                         _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_RC_ELIDED);
-                        m->rc_ops_elided++;
+                        m->stats.rc_ops_elided++;
                         bchg = 1;
                         p_chg = 1;
                     }
                     else if (mj_try_cancel_tpl_transfer(m, bid, k, &fl)) {
                         _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_RC_ELIDED);
-                        m->rc_ops_elided += 2;
+                        m->stats.rc_ops_elided += 2;
                         bchg = 1;
                         p_chg = 1;
                     }
                     else if (mj_try_cancel_tpl_temp_dup(m, bid, k, pf, &fl)) {
                         _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_RC_ELIDED);
-                        m->rc_ops_elided++;
+                        m->stats.rc_ops_elided++;
                         bchg = 1;
                         p_chg = 1;
                     }
@@ -4197,7 +4197,7 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
     if (!any_changed && !cfg_changed) {
         return MJ_PASS_UNCHANGED;
     }
-    return (m->nblocks != orig_nb || cfg_changed)
+    return (_PyMethodCfg_NumBlocks(m) != orig_nb || cfg_changed)
         ? (MJ_PASS_CHANGED_IR | MJ_PASS_CHANGED_CFG)
         : MJ_PASS_CHANGED_IR;
 }

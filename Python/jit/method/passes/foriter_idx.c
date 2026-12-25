@@ -25,12 +25,12 @@ mj_foriter_rewrite_step(MJMethod *m, JitBlockId hdr_bid, JitBlockId step_bid,
     const _PyJitIR *old_ir = _PyMethodCfg_BlockIR(m, step_bid);
     uint32_t hdr_n = _PyJitIR_NIns(hdr_ir);
     uint32_t old_n = _PyJitIR_NIns(old_ir);
-    if (m->max_tpl_slots >= MJ_EBB_MAX_TPL ||
+    if (m->plan.max_tpl_slots >= MJ_EBB_MAX_TPL ||
         hdr_n + 1 >= _PyJIT_MAX_INS ||
         old_n + 3 >= _PyJIT_MAX_INS) {
         return 0;
     }
-    uint16_t t_tagged = (uint16_t)m->max_tpl_slots++;
+    uint16_t t_tagged = (uint16_t)m->plan.max_tpl_slots++;
     _PyJitIns ts = {
         .op = _PyJIT_OP_tpl_Store,
         .rep = _PyJIT_REP_NONE,
@@ -203,8 +203,8 @@ _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
 {
     const MJDomTree *dt = _PyMethodAn_DomIfValid(ctx, MJ_AN_DOM_STRUCT);
     int rc = MJ_PASS_UNCHANGED;
-    uint32_t nb = m->nblocks;
-    if (nb < 2 || m->max_tpl_slots >= MJ_EBB_MAX_TPL || !m->exec->jit_has_loop) {
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
+    if (nb < 2 || m->plan.max_tpl_slots >= MJ_EBB_MAX_TPL || !m->exec->jit_has_loop) {
         return rc;
     }
     uint32_t pc_s[256];

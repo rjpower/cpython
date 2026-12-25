@@ -1919,8 +1919,8 @@ wc_apply_cached_analysis(WordCtx *wc, const TplAnalyzeEntry *ce,
             }
         }
         wc->next_slot = (uint16_t)(base_slot + fv->nslots);
-        if (wc->next_slot > wc->m->max_tpl_slots) {
-            wc->m->max_tpl_slots = wc->next_slot;
+        if (wc->next_slot > wc->m->plan.max_tpl_slots) {
+            wc->m->plan.max_tpl_slots = wc->next_slot;
         }
         for (int i = 0; i < fv->ndyn_consts; i++) {
             const TplDynConst *dc = &fv->dyn_consts[i];
@@ -2140,10 +2140,10 @@ void
 _PyMethodJit_ComputeTplLiveness(MJMethod *m, const uint8_t *reachable,
                                 uint64_t *tpl_live_in, uint64_t *tpl_live_out)
 {
-    uint32_t nb = m->nblocks;
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
     memset(tpl_live_in, 0, (size_t)nb * sizeof(uint64_t));
     memset(tpl_live_out, 0, (size_t)nb * sizeof(uint64_t));
-    if (m->max_tpl_slots == 0 || nb == 0) {
+    if (m->plan.max_tpl_slots == 0 || nb == 0) {
         return;
     }
 

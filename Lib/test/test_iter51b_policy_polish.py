@@ -14,7 +14,7 @@ Covers:
    - In healthy Band 0, a genuinely giant (>= 400 IR words, 2to3.generate_tokens
      pattern) function still starts at COMPACT and promotes after sustained
      steady-state volume.
-   - Under Band 1+ storm pressure, a 250-330 IR word function still starts at
+   - Under Band 1+ storm pressure, a 320-399 IR word function still starts at
      COMPACT.
 3. Non-numeric multi-side low-trip Trace-JIT retirement & side gating:
    - A multi-side (nsides >= 2) non-numeric branching loop running at ~3 iters
@@ -355,7 +355,7 @@ class TestIter51BPolicyPolish(unittest.TestCase):
         # - A genuinely giant (>= 420 IR words, 2to3.generate_tokens pattern)
         #   must still start at COMPACT on compile #1.
         # Under Band 1+ storm pressure:
-        # - A 250-330 IR word hot loop still starts at COMPACT.
+        # - A 320-399 IR word hot loop still starts at COMPACT.
         src = """
         import _testinternalcapi as t
 
@@ -403,7 +403,7 @@ class TestIter51BPolicyPolish(unittest.TestCase):
         giant_eff = u_giant["effort"] if u_giant else None
         giant_cmp = u_giant["compiles"] if u_giant else 0
 
-        # Now enter Band >= 1 and compile another 250-330 word loop: must start COMPACT.
+        # Now enter Band >= 1 and compile a 320-399 word loop: must start COMPACT.
         def make_filler(idx):
             lines = [f"def filler_{idx}(n, d):"]
             lines.append("    acc = 0")
@@ -424,11 +424,12 @@ class TestIter51BPolicyPolish(unittest.TestCase):
                 break
         sb_storm = t.jit_stats()["spend_band"]
 
-        storm_med = make_loop_fn("storm_med", 30)
+        storm_med = make_loop_fn("storm_med", 35)
+        seq_storm = list(range(35))
         r_storm = 0
         u_storm = None
         for _ in range(3000):
-            r_storm += storm_med(seq_med, 1)
+            r_storm += storm_med(seq_storm, 1)
             u_storm = t.jit_unit(storm_med.__code__)
             if u_storm is not None:
                 break
@@ -473,7 +474,7 @@ class TestIter51BPolicyPolish(unittest.TestCase):
         self.assertEqual(giant_cmp, 1)
 
         self.assertGreaterEqual(sb_storm, 1)
-        self.assertGreaterEqual(storm_nw, 240)
+        self.assertGreaterEqual(storm_nw, 320)
         self.assertLess(storm_nw, 400)
         self.assertEqual(
             storm_eff, "compact",

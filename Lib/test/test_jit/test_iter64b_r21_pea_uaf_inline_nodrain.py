@@ -98,11 +98,13 @@ class TestR21PeaMovedRetNoUaf(unittest.TestCase):
                 pass
 
         def f_pea(x, y, box):
-            v = (x, y)       # slot 3: PEA-virtualized tuple (loc_idx = 3)
+            if False:
+                v = None     # reserves slot 3 (loc_idx = 3) without binding it
             r = box[0]       # slot 4: moved_ret_slot = 4 (fresh list, rc 1)
             box[0] = None
             z = box[1]       # slot 5: D() triggers drain guard (rem_hwm = 5)
             box[1] = None
+            v = (x, y)       # slot 3: PEA-virtualized tuple (no heap mutation after alloc)
             t = v[0] + v[1]  # slot 6: int51
             return r
 

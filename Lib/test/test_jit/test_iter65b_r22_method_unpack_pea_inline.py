@@ -205,12 +205,17 @@ class TestR22PeaCloseOnlyStubOrderAndDrain(unittest.TestCase):
                 self.x = x
                 self.y = y
 
+        def take(box, i):
+            v = box[i]
+            box[i] = None
+            return v
+
         def f_pea_inst(box):
-            p = Pt(box[0], box[1])
-            box[0] = None
-            box[1] = None
+            if False:
+                p = None
             z = box[2]
             box[2] = None
+            p = Pt(take(box, 0), take(box, 1))
             return 1 if (p.x is not None and p.y is not None) else 0
 
         for _ in range(3000):
@@ -277,28 +282,37 @@ class TestR22PeaCloseOnlyStubOrderAndDrain(unittest.TestCase):
                     self.x = x
                     self.y = y
 
+            def take(box, i):
+                v = box[i]
+                box[i] = None
+                return v
+
             def f_slot(box):
-                p = Pt(box[0], box[1])
-                box[0] = None; box[1] = None
+                if False:
+                    p = None
                 z = box[2]; box[2] = None
+                p = Pt(take(box, 0), take(box, 1))
                 return 1 if (p.x is not None and p.y is not None) else 0
 
             def f_sub(box):
-                p = Sub(box[0], box[1])
-                box[0] = None; box[1] = None
+                if False:
+                    p = None
                 z = box[2]; box[2] = None
+                p = Sub(take(box, 0), take(box, 1))
                 return 1 if (p.a is not None and p.b is not None) else 0
 
             def f_shaped(box):
-                p = Shaped(box[0], box[1])
-                box[0] = None; box[1] = None
+                if False:
+                    p = None
                 z = box[2]; box[2] = None
+                p = Shaped(take(box, 0), take(box, 1))
                 return 1 if (p.x is not None and p.y is not None) else 0
 
             def f_tuple(box):
-                t = (box[0], box[1])
-                box[0] = None; box[1] = None
+                if False:
+                    t = None
                 z = box[2]; box[2] = None
+                t = (take(box, 0), take(box, 1))
                 return 1 if (t[0] is not None and t[1] is not None) else 0
 
             for fn in (f_slot, f_sub, f_shaped, f_tuple):

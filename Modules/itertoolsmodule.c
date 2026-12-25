@@ -4197,27 +4197,21 @@ zip_longest_item(ziplongestobject *lz, Py_ssize_t i)
     _PyStatusValue step = _PyValue_IterNext(it);
     _PyObject_DecRefDraining(it);
     if (step.status == PYGEN_NEXT) {
+        /* Drain queued finalizers from iterator i before advancing iterator i+1,
+         * matching upstream synchronous Py_DECREF semantics. */
+        _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
         return step;
     }
-    if (step.status == PYGEN_ERROR) {
+    lz->numactive -= 1;
+    if (lz->numactive <= 0 || step.status == PYGEN_ERROR) {
         lz->numactive = 0;
         return step;
     }
     /* Re-read ittuple[i] in case a re-entrant __del__ inside _PyValue_IterNext
-     * already exhausted and cleared this slot (and decremented numactive). */
+     * already exhausted and cleared this slot. */
     PyValue old_it = _PyTuple_CAST(lz->ittuple)->ob_item[i];
-    if (!PyValue_IsNull(old_it)) {
-        lz->numactive -= 1;
-        if (lz->numactive <= 0) {
-            lz->numactive = 0;
-            return step;
-        }
-        _PyTuple_CAST(lz->ittuple)->ob_item[i] = PyValue_NULL;
-        _PyValue_XCloseDraining(old_it);
-    }
-    else if (lz->numactive <= 0) {
-        return step;
-    }
+    _PyTuple_CAST(lz->ittuple)->ob_item[i] = PyValue_NULL;
+    _PyValue_XCloseDraining(old_it);
     /* Drain queued finalizers from the exhausted iterator before advancing
      * subsequent iterators. */
     _PyFinalizerQueue_DrainPending(_PyThreadState_GET());

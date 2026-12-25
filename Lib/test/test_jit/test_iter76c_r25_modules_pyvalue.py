@@ -2,7 +2,7 @@
 
 - Opus R25-03 (itertools): pin borrowed iterators across _PyValue_IterStep /
   _PyValue_IterNext in batched, pairwise, cycle, islice, chain, and zip_longest
-  (plus avoid double numactive decrement on reentrant exhaustion).
+  (preserving upstream zip_longest reentrant exhaustion semantics).
 - Neon R25-02: itertools.accumulate (and zip_longest) tp_iternext uses
   _PyValue_IterNextThunkExit (no return-value leak or dropped StopIteration.value).
 - Opus R25-10 / Neon R25-03: _json encoder_call uses _PyValue_FromObjectResult

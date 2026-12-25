@@ -15,6 +15,8 @@
 #include "pycore_ceval.h"           // _PY_FINALIZERS_PENDING_BIT
 #include "pycore_freelist_state.h"  // struct _Py_freelists
 #include "pycore_jit_memory.h"
+#define PYJIT_ALLOW_IR_IMPL 1
+#include "ir_impl.h"
 #include "jit_target.h"
 #include "pycore_pythonrun.h"       // _PyOS_STACK_MARGIN_BYTES
 #include "pycore_runtime.h"         // _PyRuntime

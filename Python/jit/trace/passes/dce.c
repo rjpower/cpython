@@ -18,24 +18,28 @@
 int
 _PyTracePass_Dce(_PyTracePass *p)
 {
-    const _PyJitIR *ir = p->ir;
-    uint8_t *dead = _PyJitZone_Alloc(ir->zone, p->n + 1);
+    const _PyJitIR *ir = _PyTracePass_IR(p);
+    JitInsSpan sp = _PyTracePass_Span(p);
+    JitRewriter *rw = _PyTracePass_Rw(p);
+    _PyTraceOptStats *stats = _PyTracePass_Stats(p);
+    uint8_t *dead = _PyJitZone_Alloc(_PyJitIR_Zone(ir), sp.n + 1);
     if (dead == NULL) {
         return -1;
     }
     uint32_t ndead = 0;
-    if (_PyJitIR_MarkDead(ir, NULL, NULL, NULL, NULL, p->erased, dead, &ndead) < 0) {
+    if (_PyJitIR_MarkDead(ir, NULL, NULL, NULL, NULL,
+                          _PyJitRw_ErasedMask(rw), dead, &ndead) < 0) {
         return -1;
     }
-    _PyTrace_Work.steps += p->n;
+    _PyTrace_Work.steps += sp.n;
     if (ndead == 0) {
         return 0;
     }
     _PyTracePass_ForInsBackward(p, k) {
         if (dead[k]) {
-            _PyTraceRw_Erase(p, k);
-            p->stats->dead++;
-            p->stats->dead_loads += _PyJitOp_IsHeapLoad(ir->ins[k].op);
+            _PyJitRw_Erase(rw, k);
+            stats->dead++;
+            stats->dead_loads += _PyJitOp_IsHeapLoad(sp.ins[k].op);
         }
     }
     return 0;

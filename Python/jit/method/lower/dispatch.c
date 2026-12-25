@@ -94,10 +94,10 @@ _PyMethodSpecial_ResolveConstOrHintWord(const MJInlineSite *site,
                                         int *out_from_hint,
                                         int *out_hint_builtin)
 {
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
-    if (ref < ir->nins && ir->ins[ref].op == _PyJIT_OP_core_Const &&
-        ir->ins[ref].rep == _PyJIT_REP_WORD) {
-        *out_word = ir->ins[ref].imm;
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
+    if (ref < sp.n && sp.ins[ref].op == _PyJIT_OP_core_Const &&
+        sp.ins[ref].rep == _PyJIT_REP_WORD) {
+        *out_word = sp.ins[ref].imm;
         *out_from_hint = 0;
         *out_hint_builtin = 0;
         return 1;

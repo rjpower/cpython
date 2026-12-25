@@ -16,6 +16,8 @@
 #include "pycore_interpframe.h"
 #include "pycore_jit_trace.h"       // _PyTrace_Hot, _PyTRACE_RESUME, _PyTRACE_ENTRY_OFFSET
 #include "pycore_tstate.h"
+#define PYJIT_ALLOW_IR_IMPL 1
+#include "ir_impl.h"
 #include "jit_method_target.h"
 #include "jit_osr.h"
 #include "jit_target.h"

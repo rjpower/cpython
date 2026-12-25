@@ -170,5 +170,7 @@ extern void _PyTrace_RecordRetiredSummary(_PyTraceManager *mgr,
 extern void _PyTrace_DumpSummary(FILE *out, const _PyTraceManager *mgr);
 extern void _PyTrace_FreeRetiredSummary(_PyTraceManager *mgr);
 
+#include "jit_pass_poison.h"
+
 #endif  /* _PY_JIT_SUPPORTED */
 #endif /* !Py_JIT_TRACE_MANAGER_H */

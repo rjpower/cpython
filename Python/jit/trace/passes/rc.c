@@ -52,10 +52,12 @@ is_owned_frame_slot_load(const _PyJitIns *ins)
 static int
 owned_slots_build(owned_slot_map *m, const _PyTracePass *p)
 {
-    const _PyJitIR *ir = p->ir;
+    const _PyJitIR *ir = _PyTracePass_IR(p);
+    JitInsSpan sp = _PyTracePass_Span(p);
+    _PyJitZone *zone = _PyJitIR_Zone(ir);
     uint32_t count = 0;
     _PyTracePass_ForIns(p, k) {
-        count += is_owned_frame_slot_load(&ir->ins[k]);
+        count += is_owned_frame_slot_load(&sp.ins[k]);
     }
     m->entries = NULL;
     m->positions = NULL;
@@ -67,8 +69,8 @@ owned_slots_build(owned_slot_map *m, const _PyTracePass *p)
     while (cap < count * 2) {
         cap *= 2;
     }
-    m->entries = _PyJitZone_Alloc(ir->zone, cap * sizeof(owned_slot_entry));
-    m->positions = _PyJitZone_Alloc(ir->zone, count * sizeof(uint32_t));
+    m->entries = _PyJitZone_Alloc(zone, cap * sizeof(owned_slot_entry));
+    m->positions = _PyJitZone_Alloc(zone, count * sizeof(uint32_t));
     if (m->entries == NULL || m->positions == NULL) {
         return -1;
     }
@@ -76,10 +78,10 @@ owned_slots_build(owned_slot_map *m, const _PyTracePass *p)
     m->cap = cap;
     /* Pass 1: count occurrences per (frame, slot). */
     _PyTracePass_ForIns(p, k) {
-        if (!is_owned_frame_slot_load(&ir->ins[k])) {
+        if (!is_owned_frame_slot_load(&sp.ins[k])) {
             continue;
         }
-        _PyJitV_frame_LoadSlot ld = _PyJitV_frame_LoadSlot_of(ir, k);
+        _PyJitV_frame_LoadSlot ld = _PyJitV_frame_LoadSlot_sp(sp, k);
         uint32_t h = owned_slot_hash(ld.frame, ld.slot) & (cap - 1);
         while (m->entries[h].used &&
                (m->entries[h].frame != ld.frame || m->entries[h].slot != ld.slot)) {
@@ -104,10 +106,10 @@ owned_slots_build(owned_slot_map *m, const _PyTracePass *p)
     }
     /* Pass 2: populate sorted positions per (frame, slot). */
     _PyTracePass_ForIns(p, k) {
-        if (!is_owned_frame_slot_load(&ir->ins[k])) {
+        if (!is_owned_frame_slot_load(&sp.ins[k])) {
             continue;
         }
-        _PyJitV_frame_LoadSlot ld = _PyJitV_frame_LoadSlot_of(ir, k);
+        _PyJitV_frame_LoadSlot ld = _PyJitV_frame_LoadSlot_sp(sp, k);
         uint32_t h = owned_slot_hash(ld.frame, ld.slot) & (cap - 1);
         while (m->entries[h].frame != ld.frame || m->entries[h].slot != ld.slot) {
             h = (h + 1) & (cap - 1);
@@ -165,13 +167,15 @@ owned_slot_taken(const owned_slot_map *m, _PyJitRef frame, int64_t slot,
 static int
 const_holds(const _PyTracePass *p, uint32_t from, uint32_t to)
 {
-    const _PyJitIR *ir = p->ir;
+    JitInsSpan sp = _PyTracePass_Span(p);
+    const JitRewriter *rw = _PyTracePass_RwConst(p);
+    uint32_t loop = _PyTracePass_Loop(p);
     uint32_t end = to;
-    if (p->loop != UINT32_MAX && from < p->loop && to >= p->loop) {
-        end = ir->nins;
+    if (loop != UINT32_MAX && from < loop && to >= loop) {
+        end = sp.n;
     }
     for (uint32_t j = from + 1; j < end; j++) {
-        if (!p->erased[j] && _PyJitOp_MayRelease(ir->ins[j].op)) {
+        if (!_PyJitRw_IsErased(rw, j) && _PyJitOp_MayRelease(sp.ins[j].op)) {
             return 0;
         }
     }
@@ -190,9 +194,12 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *reti
     /* RC borrow proofs depend on skip_home_keepers=1 (not _PyTracePass_Writes()'s
      * skip_home_keepers=0 table), paired with owned_slots for taken frame slots. */
     assert(writes->skip_home_keepers == 1);
-    const _PyJitIR *ir = p->ir;
+    const _PyJitIR *ir = _PyTracePass_IR(p);
+    JitInsSpan sp = _PyTracePass_Span(p);
+    const JitRewriter *rw = _PyTracePass_RwConst(p);
+    uint32_t loop = _PyTracePass_Loop(p);
     for (int depth = 0; depth < 16; depth++) {
-        const _PyJitIns *ins = &ir->ins[v];
+        const _PyJitIns *ins = &sp.ins[v];
         switch (ins->op) {
             case _PyJIT_OP_core_Frame:
             case _PyJIT_OP_trace_Arg:
@@ -205,18 +212,18 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *reti
                 }
                 return const_holds(p, from, to);
             case _PyJIT_OP_val_AsObject:
-                v = _PyJitV_val_AsObject_in(ir, ins).v;
+                v = _PyJitV_val_AsObject_sp(sp, v).v;
                 continue;
             case _PyJIT_OP_val_FromObject:
-                v = _PyJitV_val_FromObject_in(ir, ins).o;
+                v = _PyJitV_val_FromObject_sp(sp, v).o;
                 continue;
             case _PyJIT_OP_obj_AddressAt:
-                v = _PyJitV_obj_AddressAt_in(ir, ins).obj;
+                v = _PyJitV_obj_AddressAt_sp(sp, v).obj;
                 continue;
         }
         if (_PyJit_Ops[ins->op].new_frame) {
             return retired_at[v] >= to &&
-                   (p->loop == UINT32_MAX || (v < p->loop) == (to < p->loop));
+                   (loop == UINT32_MAX || (v < loop) == (to < loop));
         }
         if (ins->rep == _PyJIT_REP_WORD && (ins->own == _PyJIT_OWN_UNCOUNTED ||
                                               _PyJitFacts_Uncounted(_PyTracePass_Facts(p),
@@ -227,7 +234,7 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *reti
             /* A cancelled/replaced owner (e.g. an erased own.Dup rewritten to
              * its source) no longer holds a count of its own; continue walking
              * the replacement's keeper chain instead. */
-            _PyJitRef resolved = _PyTraceRw_Resolve(p, v);
+            _PyJitRef resolved = _PyJitRw_Resolve(rw, v);
             if (resolved != v) {
                 v = resolved;
                 continue;
@@ -247,18 +254,18 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *reti
             return 0;
         }
         if (ma.kind == _PyJIT_MEMKIND_RAW &&
-            ma.base < ir->nins && ir->ins[ma.base].op == _PyJIT_OP_core_Slot) {
+            ma.base < sp.n && sp.ins[ma.base].op == _PyJIT_OP_core_Slot) {
             return 1;
         }
         if (ins->op == _PyJIT_OP_frame_LoadSlot && ins->nargs == 1) {
             _PyTraceAccess a = _PyJitIR_Access(ir, v);
-            if (owned_slot_taken(owned_slots, a.obj, a.at, v, to, p->loop)) {
+            if (owned_slot_taken(owned_slots, a.obj, a.at, v, to, loop)) {
                 return 0;
             }
         }
         uint32_t start = v < from ? v : from;
-        if (_PyTraceWrites_MemBetween(writes, &ma, v, start, to, p->loop,
-                                      p->erased) != UINT32_MAX) {
+        if (_PyTraceWrites_MemBetween(writes, &ma, v, start, to, loop,
+                                      _PyJitRw_ErasedMask(rw)) != UINT32_MAX) {
             return 0;
         }
         v = ma.base;
@@ -278,9 +285,11 @@ static int
 cancel_pair(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *moves,
             const uint32_t *retired_at, const owned_slot_map *owned_slots, uint32_t dup)
 {
-    const _PyJitIR *ir = p->ir;
-    _PyJitRef s = _PyTraceRw_Resolve(p, _PyJitV_own_Dup_of(ir, dup).value);
-    const _PyJitIns *src = &ir->ins[s];
+    JitInsSpan sp = _PyTracePass_Span(p);
+    JitRewriter *rw = _PyTracePass_Rw(p);
+    uint32_t loop = _PyTracePass_Loop(p);
+    _PyJitRef s = _PyJitRw_Resolve(rw, _PyJitV_own_Dup_sp(sp, dup).value);
+    const _PyJitIns *src = &sp.ins[s];
     if (src->rep != _PyJIT_REP_WORD ||
         (src->own != _PyJIT_OWN_BORROWED && src->own != _PyJIT_OWN_OWNED)) {
         return 0;
@@ -293,7 +302,7 @@ cancel_pair(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *moves
         if (u.ins <= dup || !u.takes) {
             continue;
         }
-        if (ir->ins[u.ins].op != _PyJIT_OP_own_Close ||
+        if (sp.ins[u.ins].op != _PyJIT_OP_own_Close ||
             (close != UINT32_MAX && close != u.ins)) {
             return 0;
         }
@@ -314,11 +323,11 @@ cancel_pair(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *moves
         if (u.ins > close ||
             u.role == _PyTRACE_USE_PAYLOAD || u.role == _PyTRACE_USE_CAPTURE ||
             (u.role == _PyTRACE_USE_COMMITTED && src->own == _PyJIT_OWN_OWNED) ||
-            (u.role == _PyTRACE_USE_HOME && ir->ins[u.ins].op == _PyJIT_OP_trace_Flush)) {
+            (u.role == _PyTRACE_USE_HOME && sp.ins[u.ins].op == _PyJIT_OP_trace_Flush)) {
             return 0;
         }
     }
-    if (p->loop != UINT32_MAX && dup < p->loop && close > p->loop) {
+    if (loop != UINT32_MAX && dup < loop && close > loop) {
         return 0;
     }
     /* A retirement or a binder in between may close or move an owner that a
@@ -329,9 +338,9 @@ cancel_pair(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *moves
     if (!borrow_holds(p, writes, retired_at, owned_slots, s, dup, close)) {
         return 0;
     }
-    _PyTraceRw_Erase(p, dup);
-    _PyTraceRw_Erase(p, close);
-    _PyTraceRw_Replace(p, (_PyJitRef)dup, s);
+    _PyJitRw_Erase(rw, dup);
+    _PyJitRw_Erase(rw, close);
+    _PyJitRw_Replace(rw, (_PyJitRef)dup, s);
     return 1;
 }
 
@@ -346,13 +355,15 @@ cancel_uncounted_dup(_PyTracePass *p, const _PyJitFacts *facts,
                      const uint32_t *retired_at, const owned_slot_map *owned_slots,
                      uint32_t dup)
 {
-    const _PyJitIR *ir = p->ir;
+    JitInsSpan sp = _PyTracePass_Span(p);
+    JitRewriter *rw = _PyTracePass_Rw(p);
+    uint32_t loop = _PyTracePass_Loop(p);
     uint32_t u_from = _PyJitFacts_UncountedFrom(facts, (_PyJitRef)dup);
-    if (u_from >= ir->nins) {
+    if (u_from >= sp.n) {
         return 0;
     }
-    _PyJitRef s = _PyTraceRw_Resolve(p, _PyJitV_own_Dup_of(ir, dup).value);
-    const _PyJitIns *src = &ir->ins[s];
+    _PyJitRef s = _PyJitRw_Resolve(rw, _PyJitV_own_Dup_sp(sp, dup).value);
+    const _PyJitIns *src = &sp.ins[s];
     if (src->rep != _PyJIT_REP_WORD ||
         (src->own != _PyJIT_OWN_BORROWED && src->own != _PyJIT_OWN_OWNED)) {
         return 0;
@@ -368,15 +379,15 @@ cancel_uncounted_dup(_PyTracePass *p, const _PyJitFacts *facts,
         if (u.takes ||
             u.role == _PyTRACE_USE_PAYLOAD || u.role == _PyTRACE_USE_CAPTURE ||
             u.role == _PyTRACE_USE_COMMITTED ||
-            ir->ins[u.ins].op == _PyJIT_OP_trace_Flush ||
-            ir->ins[u.ins].op == _PyJIT_OP_core_Phi) {
+            sp.ins[u.ins].op == _PyJIT_OP_trace_Flush ||
+            sp.ins[u.ins].op == _PyJIT_OP_core_Phi) {
             return 0;
         }
         if (u.ins > last_use) {
             last_use = u.ins;
         }
     }
-    if (p->loop != UINT32_MAX && (dup < p->loop) != (last_use < p->loop)) {
+    if (loop != UINT32_MAX && (dup < loop) != (last_use < loop)) {
         return 0;
     }
     if (src->own == _PyJIT_OWN_OWNED && moves[last_use] != moves[dup]) {
@@ -385,15 +396,18 @@ cancel_uncounted_dup(_PyTracePass *p, const _PyJitFacts *facts,
     if (!borrow_holds(p, writes, retired_at, owned_slots, s, dup, last_use)) {
         return 0;
     }
-    _PyTraceRw_Erase(p, dup);
-    _PyTraceRw_Replace(p, (_PyJitRef)dup, s);
+    _PyJitRw_Erase(rw, dup);
+    _PyJitRw_Replace(rw, (_PyJitRef)dup, s);
     return 1;
 }
 
 int
 _PyTracePass_Refcount(_PyTracePass *p)
 {
-    const _PyJitIR *ir = p->ir;
+    const _PyJitIR *ir = _PyTracePass_IR(p);
+    JitInsSpan sp = _PyTracePass_Span(p);
+    JitRewriter *rw = _PyTracePass_Rw(p);
+    _PyTraceOptStats *stats = _PyTracePass_Stats(p);
     const _PyTraceRoots *roots = _PyTracePass_Roots(p);
     const _PyJitFacts *facts = _PyTracePass_Facts(p);
     if (roots == NULL || facts == NULL || _PyTracePass_DefUse(p) == NULL) {
@@ -412,51 +426,52 @@ _PyTracePass_Refcount(_PyTracePass *p)
         return -1;
     }
     assert(writes_rc.skip_home_keepers == 1);
-    assert(!(p->built & _PyTRACE_AN_WRITES));
+    assert(!_PyTracePass_HasAnalysis(p, _PyTRACE_AN_WRITES));
     _PyTracePass_ForIns(p, k) {
-        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitIns *ins = &sp.ins[k];
         if (ins->op == _PyJIT_OP_core_Phi && ins->rep == _PyJIT_REP_WORD) {
-            _PyJitV_core_Phi phi = _PyJitV_core_Phi_in(ir, ins);
+            _PyJitV_core_Phi phi = _PyJitV_core_Phi_sp(sp, k);
             if (phi.entry == phi.back && _PyJitFacts_Uncounted(facts, phi.entry, k)) {
-                _PyTraceRw_Erase(p, k);
-                _PyTraceRw_Replace(p, (_PyJitRef)k, phi.entry);
+                _PyJitRw_Erase(rw, k);
+                _PyJitRw_Replace(rw, (_PyJitRef)k, phi.entry);
             }
             continue;
         }
         if (!_PyJitOp_IsRc(ins->op)) {
             continue;
         }
-        _PyJitRef v = _PyTraceRw_Resolve(p, ins->op == _PyJIT_OP_own_Dup
-                                           ? _PyJitV_own_Dup_in(ir, ins).value
-                                           : _PyJitV_own_Close_in(ir, ins).value);
+        _PyJitRef v = _PyJitRw_Resolve(rw, ins->op == _PyJIT_OP_own_Dup
+                                           ? _PyJitV_own_Dup_sp(sp, k).value
+                                           : _PyJitV_own_Close_sp(sp, k).value);
         if (_PyJitFacts_Uncounted(facts, v, k)) {
-            _PyTraceRw_Erase(p, k);
+            _PyJitRw_Erase(rw, k);
             if (ins->op == _PyJIT_OP_own_Dup) {
-                _PyTraceRw_Replace(p, (_PyJitRef)k, v);
-                p->stats->dups++;
+                _PyJitRw_Replace(rw, (_PyJitRef)k, v);
+                stats->dups++;
             }
             else {
-                p->stats->closes++;
+                stats->closes++;
             }
         }
     }
     /* moves[k]: the retirements and binders before k;
      * retired_at[f]: the earliest dead_frame op retiring pushed frame f */
-    uint32_t *moves = _PyJitZone_Alloc(ir->zone, (ir->nins + 1) * sizeof(uint32_t));
-    uint32_t *retired_at = _PyJitZone_Alloc(ir->zone, (ir->nins + 1) * sizeof(uint32_t));
+    _PyJitZone *zone = _PyJitIR_Zone(ir);
+    uint32_t *moves = _PyJitZone_Alloc(zone, (sp.n + 1) * sizeof(uint32_t));
+    uint32_t *retired_at = _PyJitZone_Alloc(zone, (sp.n + 1) * sizeof(uint32_t));
     if (moves == NULL || retired_at == NULL) {
         return -1;
     }
-    memset(retired_at, 0xFF, (ir->nins + 1) * sizeof(uint32_t));
+    memset(retired_at, 0xFF, (sp.n + 1) * sizeof(uint32_t));
     uint32_t nmoves = 0;
     _PyTracePass_ForIns(p, k) {
-        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitIns *ins = &sp.ins[k];
         const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
         moves[k] = nmoves;
         nmoves += info->dead_frame || _PyJitOp_TransfersCallHomes(ins->op);
         if (info->dead_frame) {
-            _PyJitRef f = _PyJitIR_Operands(ir, ins)[info->dead_frame - 1];
-            if (f < ir->nins && retired_at[f] == UINT32_MAX) {
+            _PyJitRef f = _PyJitSpan_Operands(sp, ins)[info->dead_frame - 1];
+            if (f < sp.n && retired_at[f] == UINT32_MAX) {
                 retired_at[f] = k;
             }
         }
@@ -465,27 +480,27 @@ _PyTracePass_Refcount(_PyTracePass *p)
      * once if any pair cancelled so newly erased own.Close instructions can
      * unblock enclosing trace.Const-keeper pairs. */
     for (int pass = 0; pass < 2; pass++) {
-        uint32_t before_pairs = p->stats->pairs;
-        uint32_t before_dups = p->stats->dups;
+        uint32_t before_pairs = stats->pairs;
+        uint32_t before_dups = stats->dups;
         _PyTracePass_ForIns(p, k) {
-            if (p->erased[k] || ir->ins[k].op != _PyJIT_OP_own_Dup) {
+            if (_PyJitRw_IsErased(rw, k) || sp.ins[k].op != _PyJIT_OP_own_Dup) {
                 continue;
             }
             if (cancel_pair(p, &writes_rc, moves, retired_at, &owned_slots, k)) {
-                p->stats->pairs++;
+                stats->pairs++;
             }
             else if (cancel_uncounted_dup(p, facts, &writes_rc, moves, retired_at,
                                           &owned_slots, k)) {
-                p->stats->dups++;
+                stats->dups++;
             }
         }
-        if (p->stats->pairs == before_pairs && p->stats->dups == before_dups) {
+        if (stats->pairs == before_pairs && stats->dups == before_dups) {
             break;
         }
     }
     /* Confirm RC never populated or mixed in _PyTracePass_Writes()'s
      * skip_home_keepers = 0 cache. */
-    assert(!(p->built & _PyTRACE_AN_WRITES));
+    assert(!_PyTracePass_HasAnalysis(p, _PyTRACE_AN_WRITES));
     return 0;
 }
 

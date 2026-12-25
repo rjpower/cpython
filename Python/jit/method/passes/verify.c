@@ -15,7 +15,8 @@
 
 #include "Python.h"
 #include "jit_facts.h"
-#include "jit_ir.h"
+#define PYJIT_ALLOW_IR_IMPL 1
+#include "ir_impl.h"
 #include "jit_log.h"
 #include "pycore_ceval.h"
 #include "pycore_ir_outcomes.h"
@@ -2190,10 +2191,13 @@ mj_verify_ref_only_closed(const MJBlock *b, uint32_t def_k)
             }
         }
     }
-    _PyJitRef *trefs[_PyJIT_MAX_ARGS + 2];
-    int nt = mj_block_term_refs((MJBlock *)b, trefs);
-    for (int ti = 0; ti < nt; ti++) {
-        if (*trefs[ti] == (_PyJitRef)def_k) {
+    MJTermUseIter tit = {0};
+#define MJ_TERM_EMIT_VAL(slot) (tit.refs[tit.count++] = (slot))
+    MJ_TERM_VISIT_REFS(b, MJ_TERM_EMIT_VAL);
+#undef MJ_TERM_EMIT_VAL
+    _PyJitRef tr;
+    while (mj_term_use_next(&tit, &tr)) {
+        if (tr == (_PyJitRef)def_k) {
             return 0;
         }
     }
@@ -4103,10 +4107,12 @@ mj_v66_check_term_snaps_and_leaks(const MJMethod *m, const MJBlock *b,
     uint32_t nins = ir->nins;
 
     /* 4. Account for terminator uses & ownership transfers. */
-    _PyJitRef *trefs[MJ_MAX_TERM_REFS];
-    int nt = mj_block_term_refs((MJBlock *)b, trefs);
-    for (int i = 0; i < nt; i++) {
-        _PyJitRef r = *trefs[i];
+    MJTermUseIter tit = {0};
+#define MJ_TERM_EMIT_VAL(slot) (tit.refs[tit.count++] = (slot))
+    MJ_TERM_VISIT_REFS(b, MJ_TERM_EMIT_VAL);
+#undef MJ_TERM_EMIT_VAL
+    _PyJitRef r;
+    while (mj_term_use_next(&tit, &r)) {
         if (r < nins && owner_of[r] != _PyJIT_NO_REF) {
             _PyJitRef o = owner_of[r];
             MJ_VERIFY_CHECK(state[o] != 2,

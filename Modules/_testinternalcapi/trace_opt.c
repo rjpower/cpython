@@ -24,22 +24,25 @@
 static _PyJitIR *
 replay(const _PyJitIR *ir, unsigned passes, _PyTraceOptStats *stats)
 {
-    _PyJitIR *out = _PyJitIR_New(ir->zone, ir->kernel);
-    _PyJitRef *to = _PyJitZone_Alloc(ir->zone, (ir->nins + 1) * sizeof(_PyJitRef));
-    uint16_t *snap_to = _PyJitZone_Alloc(ir->zone, (ir->nsnaps + 1) * sizeof(uint16_t));
+    _PyJitZone *zone = _PyJitIR_Zone(ir);
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    uint32_t nsnaps = _PyJitIR_NSnaps(ir);
+    _PyJitIR *out = _PyJitIR_New(zone, _PyJitIR_IsKernel(ir));
+    _PyJitRef *to = _PyJitZone_Alloc(zone, (sp.n + 1) * sizeof(_PyJitRef));
+    uint16_t *snap_to = _PyJitZone_Alloc(zone, (nsnaps + 1) * sizeof(uint16_t));
     _PyTraceEmitter *em = out == NULL ? NULL : _PyTraceEmit_New(out, passes);
     if (to == NULL || snap_to == NULL || em == NULL) {
         goto fail;
     }
-    memset(snap_to, 0xFF, (ir->nsnaps + 1) * sizeof(uint16_t));
+    memset(snap_to, 0xFF, (nsnaps + 1) * sizeof(uint16_t));
     if (_PyJitIR_CopyFrames(out, ir) < 0) {
         goto fail;
     }
-    out->loctab = ir->loctab;
-    out->opt = ir->opt;
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        _PyJitIns proto = ir->ins[k];
-        const _PyJitRef *args = _PyJitIR_Operands(ir, &proto);
+    _PyJitIR_SetLocTab(out, _PyJitIR_LocTab(ir));
+    _PyJitIR_SetOpt(out, _PyJitIR_Opt(ir));
+    for (uint32_t k = 0; k < sp.n; k++) {
+        _PyJitIns proto = sp.ins[k];
+        const _PyJitRef *args = _PyJitSpan_Operands(sp, &proto);
         _PyJitRef nargs[_PyJIT_MAX_ARGS + 2];
         for (int i = 0; i < proto.nargs; i++) {
             int back = proto.op == _PyJIT_OP_core_Phi && i == 1;
@@ -51,48 +54,56 @@ replay(const _PyJitIR *ir, unsigned passes, _PyTraceOptStats *stats)
         if (proto.snap != _PyJIT_NO_SNAP) {
             uint16_t s = proto.snap;
             if (snap_to[s] == _PyJIT_NO_SNAP) {
-                const _PyJitSnap *snap = &ir->snaps[s];
+                const _PyJitSnap *snap = _PyJitIR_Snap(ir, s);
+                const _PyJitSnapFrame *in_frames = _PyJitIR_SnapFrames(ir, s);
+                const _PyJitHome *in_homes = _PyJitIR_SnapHomes(ir, s);
+                JitReleaseList in_rel = _PyJitIR_SnapReleases(ir, s);
                 _PyJitSnapFrame frames[_PyTrace_MAX_DEPTH + 1];
                 _PyJitHome homes[256];
-                _PyJitRef releases[256];
-                if (snap->nhomes > 256 || snap->nreleases > 256 ||
+                _PyJitRef pre_rel[256];
+                _PyJitRef post_rel[256];
+                if (snap->nhomes > 256 || in_rel.npre > 256 || in_rel.npost > 256 ||
                     snap->nframes > Py_ARRAY_LENGTH(frames)) {
                     goto fail;
                 }
                 for (uint32_t i = 0; i < snap->nframes; i++) {
-                    frames[i] = ir->frames[snap->frames + i];
+                    frames[i] = in_frames[i];
                     frames[i].frame = to[frames[i].frame];
                 }
+                JitInsSpan out_sp = _PyJitIR_Span(out);
                 for (uint32_t h = 0; h < snap->nhomes; h++) {
-                    homes[h] = ir->homes[snap->homes + h];
+                    homes[h] = in_homes[h];
                     homes[h].value = to[homes[h].value];
                     /* A counted home of an owner stays counted */
                     if (homes[h].restore != _PyJIT_RESTORE_KEEP &&
-                        homes[h].value < out->nins &&
+                        homes[h].value < out_sp.n &&
                         !(homes[h].restore == _PyJIT_RESTORE_DUP &&
-                          out->ins[homes[h].value].own == _PyJIT_OWN_OWNED)) {
+                          out_sp.ins[homes[h].value].own == _PyJIT_OWN_OWNED)) {
                         homes[h].restore = _PyJitIR_RestoreOf(out, homes[h].value);
                     }
                 }
-                for (uint32_t r = 0; r < snap->nreleases; r++) {
-                    releases[r] = to[ir->releases[snap->releases + r]];
+                for (uint32_t r = 0; r < in_rel.npre; r++) {
+                    pre_rel[r] = to[in_rel.pre[r]];
                 }
-                snap_to[s] = _PyJitIR_Snapshot(out, snap->kind, snap->word,
+                for (uint32_t r = 0; r < in_rel.npost; r++) {
+                    post_rel[r] = to[in_rel.post[r]];
+                }
+                JitReleaseList rel = {pre_rel, in_rel.npre, post_rel, in_rel.npost};
+                snap_to[s] = _PyJitIR_SnapshotEx(out, snap->kind, snap->word,
                                                  snap->raise_entry, frames, snap->nframes,
-                                                 homes, snap->nhomes,
-                                                 releases, snap->nreleases);
+                                                 homes, snap->nhomes, rel);
             }
             proto.snap = snap_to[s];
         }
-        out->loc = ir->locs != NULL ? ir->locs[k] : 0;
+        _PyJitIR_SetCurLoc(out, _PyJitIR_InsLoc(ir, k));
         to[k] = _PyTraceEmit(em, &proto, nargs);
         if (to[k] == _PyJIT_NO_REF) {
             goto fail;
         }
     }
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        if (ir->ins[k].op == _PyJIT_OP_core_Phi) {
-            _PyJitIR_SetPhiBack(out, to[k], to[_PyJitV_core_Phi_of(ir, k).back]);
+    for (uint32_t k = 0; k < sp.n; k++) {
+        if (sp.ins[k].op == _PyJIT_OP_core_Phi) {
+            _PyJitIR_SetPhiBack(out, to[k], to[_PyJitV_core_Phi_sp(sp, k).back]);
         }
     }
     *stats = em->stats;
@@ -117,11 +128,11 @@ refs_tuple(const _PyJitRef *refs, uint32_t n)
 }
 
 static PyObject *
-describe_ins(const _PyJitIR *ir, uint32_t k)
+describe_ins(JitInsSpan sp, uint32_t k)
 {
-    const _PyJitIns *ins = &ir->ins[k];
+    const _PyJitIns *ins = &sp.ins[k];
     int field_op = _PyJitOp_IsFieldOp(ins->op);
-    PyObject *args = refs_tuple(_PyJitIR_Operands(ir, ins), ins->nargs);
+    PyObject *args = refs_tuple(_PyJitSpan_Operands(sp, ins), ins->nargs);
     if (args == NULL) {
         return NULL;
     }
@@ -136,15 +147,33 @@ describe_ins(const _PyJitIR *ir, uint32_t k)
 }
 
 static PyObject *
+releases_tuple(JitReleaseList rel)
+{
+    uint32_t total = rel.npre + rel.npost;
+    PyObject *t = PyTuple_New(total);
+    for (uint32_t i = 0; t != NULL && i < total; i++) {
+        _PyJitRef r = i < rel.npre ? rel.pre[i] : rel.post[i - rel.npre];
+        PyObject *v = PyLong_FromLong(r == _PyJIT_NO_REF ? -1 : (long)r);
+        if (v == NULL) {
+            Py_CLEAR(t);
+            break;
+        }
+        PyTuple_SET_ITEM(t, i, v);
+    }
+    return t;
+}
+
+static PyObject *
 describe_snap(const _PyJitIR *ir, uint32_t i)
 {
-    const _PyJitSnap *s = &ir->snaps[i];
+    const _PyJitSnap *s = _PyJitIR_Snap(ir, (uint16_t)i);
+    const _PyJitHome *shomes = _PyJitIR_SnapHomes(ir, (uint16_t)i);
     PyObject *homes = PyTuple_New(s->nhomes);
     if (homes == NULL) {
         return NULL;
     }
     for (uint32_t h = 0; h < s->nhomes; h++) {
-        const _PyJitHome *home = &ir->homes[s->homes + h];
+        const _PyJitHome *home = &shomes[h];
         PyObject *t = Py_BuildValue("(iiis)", home->slot, home->value, home->frame,
                                     _PyTestCapi_TraceRestores[home->restore]);
         if (t == NULL) {
@@ -153,7 +182,7 @@ describe_snap(const _PyJitIR *ir, uint32_t i)
         }
         PyTuple_SET_ITEM(homes, h, t);
     }
-    PyObject *releases = refs_tuple(&ir->releases[s->releases], s->nreleases);
+    PyObject *releases = releases_tuple(_PyJitIR_SnapReleases(ir, (uint16_t)i));
     if (releases == NULL) {
         Py_DECREF(homes);
         return NULL;
@@ -220,28 +249,32 @@ verify_text(const _PyJitIR *ir)
 static int
 describe(const _PyJitIR *ir, PyObject **pins, PyObject **psnaps, PyObject **pelided)
 {
-    PyObject *ins = PyList_New(ir->nins);
-    PyObject *snaps = PyList_New(ir->nsnaps);
-    PyObject *elided = PyList_New(ir->nelided);
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    uint32_t nsnaps = _PyJitIR_NSnaps(ir);
+    uint32_t nelided = 0;
+    const _PyTraceElided *elided_arr = _PyJitIR_Elided(ir, &nelided);
+    PyObject *ins = PyList_New(sp.n);
+    PyObject *snaps = PyList_New(nsnaps);
+    PyObject *elided = PyList_New(nelided);
     if (ins == NULL || snaps == NULL || elided == NULL) {
         goto fail;
     }
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        PyObject *d = describe_ins(ir, k);
+    for (uint32_t k = 0; k < sp.n; k++) {
+        PyObject *d = describe_ins(sp, k);
         if (d == NULL) {
             goto fail;
         }
         PyList_SET_ITEM(ins, k, d);
     }
-    for (uint32_t i = 0; i < ir->nsnaps; i++) {
+    for (uint32_t i = 0; i < nsnaps; i++) {
         PyObject *d = describe_snap(ir, i);
         if (d == NULL) {
             goto fail;
         }
         PyList_SET_ITEM(snaps, i, d);
     }
-    for (uint32_t i = 0; i < ir->nelided; i++) {
-        const _PyTraceElided *e = &ir->elided[i];
+    for (uint32_t i = 0; i < nelided; i++) {
+        const _PyTraceElided *e = &elided_arr[i];
         PyObject *t = Py_BuildValue("(IIi)", e->at, (unsigned)e->cond, (int)e->want);
         if (t == NULL) {
             goto fail;
@@ -677,7 +710,7 @@ trace_view(PyObject *module, PyObject *args)
         _PyJitZone_Fini(&zone);
         return NULL;
     }
-    if (k >= ir->nins) {
+    if (k >= _PyJitIR_NIns(ir)) {
         PyErr_SetString(PyExc_IndexError, "no such instruction");
     }
     else {

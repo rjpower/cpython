@@ -17,6 +17,8 @@
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_lock.h"            // PyMutex
 #include "pycore_value.h"           // Py_INT_BASE, Py_OWNED_MASK, Py_DOUBLE_OFFSET
+#define PYJIT_ALLOW_IR_IMPL 1
+#include "ir_impl.h"
 #include "jit_target.h"
 
 #ifdef _PY_JIT_SUPPORTED

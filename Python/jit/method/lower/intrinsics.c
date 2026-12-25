@@ -757,10 +757,10 @@ static int
 resolve_call_arg_const_word(const MJInlineSite *site, const MJBlockEmit *be,
                             _PyJitRef ref, int slot, int64_t *out_word)
 {
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
-    if (ref < ir->nins && ir->ins[ref].op == _PyJIT_OP_core_Const &&
-        ir->ins[ref].rep == _PyJIT_REP_WORD) {
-        *out_word = ir->ins[ref].imm;
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
+    if (ref < sp.n && sp.ins[ref].op == _PyJIT_OP_core_Const &&
+        sp.ins[ref].rep == _PyJIT_REP_WORD) {
+        *out_word = sp.ins[ref].imm;
         return 1;
     }
     if (site->ic != NULL) {
@@ -1266,9 +1266,9 @@ emit_intrinsic_getattr(const MJIntrinsicCtx *ctx)
     int name_slot = _PyIR_CallOperand(wp, 1);
     int def_slot = (ctx->arg_n == 3) ? _PyIR_CallOperand(wp, 2) : -1;
     _PyJitRef name_ref = ctx->args[3];
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
-    int name_is_const = (name_ref < ir->nins &&
-                         ir->ins[name_ref].op == _PyJIT_OP_core_Const);
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
+    int name_is_const = (name_ref < sp.n &&
+                         sp.ins[name_ref].op == _PyJIT_OP_core_Const);
     int64_t name_word = 0;
     PyObject *name = NULL;
     int has_const_name = resolve_call_arg_cacheable_name(
@@ -1499,9 +1499,9 @@ emit_intrinsic_hasattr(const MJIntrinsicCtx *ctx)
     int obj_slot = _PyIR_CallOperand(wp, 0);
     int name_slot = _PyIR_CallOperand(wp, 1);
     _PyJitRef name_ref = ctx->args[3];
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
-    int name_is_const = (name_ref < ir->nins &&
-                         ir->ins[name_ref].op == _PyJIT_OP_core_Const);
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
+    int name_is_const = (name_ref < sp.n &&
+                         sp.ins[name_ref].op == _PyJIT_OP_core_Const);
     int64_t name_word = 0;
     PyObject *name = NULL;
     int has_const_name = resolve_call_arg_cacheable_name(
@@ -1712,13 +1712,13 @@ emit_inline_float_or_int_to_int51(const MJInlineSite *site, MJBlockEmit *be,
                                   int32_t fail_bid)
 {
     MJMethod *m = site->m;
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
 
     /* Fast path when x is already known to be an inline int51. */
     int known_int = (be->ebb != NULL &&
                      (_PyMethodJit_EbbFlags(be->ebb, x) & MJ_FACT_INT) != 0);
-    if (!known_int && x < ir->nins && ir->ins[x].op == _PyJIT_OP_core_Const) {
-        PyValueBorrow cv = {(uint64_t)ir->ins[x].imm};
+    if (!known_int && x < sp.n && sp.ins[x].op == _PyJIT_OP_core_Const) {
+        PyValueBorrow cv = {(uint64_t)sp.ins[x].imm};
         if (PyValue_IsInlineInt(cv)) {
             known_int = 1;
         }

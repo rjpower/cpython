@@ -20,6 +20,8 @@
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_object.h"          // _PyNone_Type
 #include "pycore_value.h"           // PyValue_*
+#define PYJIT_ALLOW_IR_IMPL 1
+#include "ir_impl.h"
 #include "jit_simplify.h"
 
 #ifdef _PY_JIT_SUPPORTED

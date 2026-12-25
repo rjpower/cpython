@@ -11,11 +11,11 @@
  */
 
 #include "Python.h"
-#include "manager.h"
 #include "pycore_initconfig.h"      // _PyStatus_NO_MEMORY()
 #include "pycore_interpframe.h"     // _PyFrame_Exec()
 #include "pycore_jit.h"             // _PyJIT_OFF, _PyJit_ThreadsMayRun()
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
+#include "manager.h"
 #include "jit_log.h"                // _PyJitLog_ChannelOn(), _PyJitLog_Sink()
 #include "jit_osr.h"                // _PyJit_SyncCallSites()
 #include "jit_target.h"             // _PyJitTarget_LinkOsrSite()

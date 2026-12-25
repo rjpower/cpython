@@ -494,10 +494,11 @@ typedef enum {
 static inline int
 _PyJitCodegen_ConstImm32(const _PyJitCodegen *c, _PyJitRef v, int32_t *out)
 {
-    if (c->ir->ins[v].op != _PyJIT_OP_core_Const) {
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    if (sp.ins[v].op != _PyJIT_OP_core_Const) {
         return 0;
     }
-    int64_t imm = _PyJitV_core_Const_of(c->ir, v).value;
+    int64_t imm = _PyJitV_core_Const_sp(sp, v).value;
     if (imm != (int32_t)imm) {
         return 0;
     }
@@ -510,8 +511,9 @@ _PyJitCodegen_ConstImm32(const _PyJitCodegen *c, _PyJitRef v, int32_t *out)
 static inline uint32_t
 _PyJitCodegen_NextNonConst(const _PyJitIR *ir, uint32_t p)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     uint32_t j = p + 1;
-    while (j < ir->nins && ir->ins[j].op == _PyJIT_OP_core_Const) {
+    while (j < sp.n && sp.ins[j].op == _PyJIT_OP_core_Const) {
         j++;
     }
     return j;
@@ -539,16 +541,17 @@ static inline int
 _PyJitCodegen_CanFuseSameBool(const _PyJitCodegen *c, _PyJitRef k)
 {
     const _PyJitIR *ir = c->ir;
-    if (c->uses == NULL || c->uses[k] != 1 || c->end[k] >= ir->nins) {
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    if (c->uses == NULL || c->uses[k] != 1 || c->end[k] >= sp.n) {
         return 0;
     }
     uint32_t nxt = _PyJitCodegen_NextNonConst(ir, k);
-    if (nxt != c->end[k] || nxt >= ir->nins ||
+    if (nxt != c->end[k] || nxt >= sp.n ||
         _PyJitCodegen_HasHoldBetween(c, k, nxt))
     {
         return 0;
     }
-    return _PyJitSimplify_MatchBoolConstCmp(ir, &ir->ins[nxt], k, NULL);
+    return _PyJitSimplify_MatchBoolConstCmp(ir, &sp.ins[nxt], k, NULL);
 }
 
 static inline int
@@ -559,10 +562,10 @@ _PyJitCodegen_CanFuseColdGuard(const _PyJitCodegen *c, _PyJitRef k)
     {
         return 0;
     }
-    const _PyJitIR *ir = c->ir;
-    return (uint32_t)k + 1 < ir->nins &&
-           ir->ins[k + 1].op == _PyJIT_OP_core_Guard &&
-           _PyJitV_core_Guard_of(ir, k + 1).cond == k;
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    return (uint32_t)k + 1 < sp.n &&
+           sp.ins[k + 1].op == _PyJIT_OP_core_Guard &&
+           _PyJitV_core_Guard_sp(sp, k + 1).cond == k;
 }
 
 extern _PyJitCmpOp _PyJitCodegen_ReverseCmp(_PyJitCmpOp op);
@@ -609,7 +612,7 @@ static inline int
 _PyJitCodegen_Uncounted(const _PyJitCodegen *c, _PyJitRef v)
 {
     return c->has_facts ? _PyJitFacts_Uncounted(&c->facts, v, c->at)
-                        : (c->ir->ins[v].rep != _PyJIT_REP_WORD);
+                        : (_PyJitIR_Span(c->ir).ins[v].rep != _PyJIT_REP_WORD);
 }
 
 /* Shared close-lowering decision for own.Close across trace backends.
@@ -684,10 +687,10 @@ _PyJitCodegen_CanFuseCmp(const _PyJitCodegen *c, uint32_t k)
     if (!c->linear_fuse) {
         return 0;
     }
-    const _PyJitIR *ir = c->ir;
-    return c->uses != NULL && c->uses[k] == 1 && k + 1 < ir->nins &&
-           ir->ins[k + 1].op == _PyJIT_OP_core_Guard &&
-           _PyJitV_core_Guard_of(ir, k + 1).cond == k;
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    return c->uses != NULL && c->uses[k] == 1 && k + 1 < sp.n &&
+           sp.ins[k + 1].op == _PyJIT_OP_core_Guard &&
+           _PyJitV_core_Guard_sp(sp, k + 1).cond == k;
 }
 
 /* Match arith.SameBool(bool_ref, 0/1) or arith.{Eq,Ne}(bool_ref, 0/1). */
@@ -742,7 +745,7 @@ _PyJitCodegen_HasResult(const _PyJitIns *ins)
 static inline int
 _PyJitCodegen_Class(const _PyJitIR *ir, _PyJitRef v)
 {
-    return ir->ins[v].rep == _PyJIT_REP_F64 ? _PyJIT_FPR : _PyJIT_GPR;
+    return _PyJitIR_Span(ir).ins[v].rep == _PyJIT_REP_F64 ? _PyJIT_FPR : _PyJIT_GPR;
 }
 
 static inline _PyJitLoc

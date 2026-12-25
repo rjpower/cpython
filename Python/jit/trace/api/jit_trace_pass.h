@@ -6,7 +6,7 @@
  * dominates every later one. Emit-time rules run on each instruction as a
  * builder appends it (passes/fold.c, passes/mem.c); whole-trace passes run
  * in registry order on the finished trace (passes/pass.c), query analyses
- * rather than scanning, and queue edits via _PyTraceRw_* for one compaction
+ * rather than scanning, and queue edits via JitRewriter (_PyJitRw_*) for one compaction
  * commit. Every pass stays O(n log n) by walking only through
  * _PyTracePass_ForIns() and _PyTraceUses, with O(1) or O(log n) analysis
  * queries tracked by _PyTrace_Work (enforced by test_trace_passes.py).
@@ -26,6 +26,7 @@ extern "C" {
 #include "jit_facts.h"              // _PyJitFacts (FACTS)
 #include "jit_ir.h"
 #include "jit_pipeline.h"           // _PyJitPassMeta
+#include "jit_rewrite.h"            // JitRewriter, _PyJitRw_*
 #include "jit_simplify.h"           // _PyJitFold_*
 
 /* ---- Analyses ---- */
@@ -170,39 +171,22 @@ PyAPI_FUNC(uint32_t) _PyTraceWrites_MemBetween(const _PyTraceWrites *w,
 
 /* ---- Whole-trace passes, rewriter, and driver ---- */
 
-/* What a whole-trace pass works on: the trace, read-only while the pass
- * runs; the rewriter's edits, in side tables until the driver commits
- * them; and the analyses, built on first request */
-typedef struct _PyTracePass {
-    const _PyJitIR *ir;
-    uint32_t n;
-    uint32_t loop;              // trace.Loop, or UINT32_MAX
-    unsigned mask;              // the optional passes that run
-    _PyTraceOptStats *stats;
-    /* The rewriter (Python/jit/trace/passes/rewrite.c) */
-    _PyJitRef *subst;         // what each value became (Replace), else itself
-    uint8_t *erased;
-    uint16_t *snap_of;          // each instruction's snapshot after ShareSnap
-    /* By value: a list of the values whose uses are its own (itself, and
-     * those Replace() made it), from members[v] through members_next to
-     * members_tail[v] */
-    _PyJitRef *members, *members_next, *members_tail;
-    void *inserts;              // InsertBefore's instructions
-    uint32_t ninserts, inserts_cap;
-    void *snap_edits;           // EditSnap's derived snapshot edits
-    uint32_t nsnap_edits, snap_edits_cap;
-    _PyJitIR *replacement;      // optional full-IR replacement (e.g. passes/unroll.c)
-    int edited;
-    /* Why the pass failed: a memory failure, or the verifier's message */
-    char *why;
-    size_t whysize;
-    /* The analyses */
-    unsigned built;
-    _PyTraceRoots roots;
-    _PyJitFacts facts;
-    _PyTraceDefUse uses;
-    _PyTraceWrites writes;
-} _PyTracePass;
+/* Opaque whole-trace pass context; concrete layout lives in private
+ * trace/pass_impl.h (owned by passes/pass.c). Passes query read-only state
+ * and lazy analyses via _PyTracePass_* and record all IR edits through the
+ * unified JitRewriter (_PyJitRw_*). */
+typedef struct _PyTracePass _PyTracePass;
+
+/* Read-only pass state and unified rewriter handle */
+PyAPI_FUNC(const _PyJitIR *) _PyTracePass_IR(const _PyTracePass *p);
+PyAPI_FUNC(JitInsSpan) _PyTracePass_Span(const _PyTracePass *p);
+PyAPI_FUNC(uint32_t) _PyTracePass_NIns(const _PyTracePass *p);
+PyAPI_FUNC(uint32_t) _PyTracePass_Loop(const _PyTracePass *p);
+PyAPI_FUNC(unsigned) _PyTracePass_Mask(const _PyTracePass *p);
+PyAPI_FUNC(_PyTraceOptStats *) _PyTracePass_Stats(_PyTracePass *p);
+PyAPI_FUNC(JitRewriter *) _PyTracePass_Rw(_PyTracePass *p);
+PyAPI_FUNC(const JitRewriter *) _PyTracePass_RwConst(const _PyTracePass *p);
+PyAPI_FUNC(int) _PyTracePass_HasAnalysis(const _PyTracePass *p, unsigned bit);
 
 /* The analyses, built on first request: NULL on memory failure */
 PyAPI_FUNC(const _PyTraceRoots *) _PyTracePass_Roots(_PyTracePass *p);
@@ -213,9 +197,11 @@ PyAPI_FUNC(const _PyTraceDefUse *) _PyTracePass_DefUse(_PyTracePass *p);
 /* A pass steps over the trace's instructions only with these, which count
  * each step: for (k = 0; k < n; k++) and for (k = n; k-- > 0;) */
 #define _PyTracePass_ForIns(p, k) \
-    for (uint32_t k = 0; k < (p)->n && (_PyTrace_Work.steps++, 1); k++)
+    for (uint32_t k = 0, _pj_n_##k = _PyTracePass_NIns(p); \
+         k < _pj_n_##k && (_PyTrace_Work.steps++, 1); k++)
 #define _PyTracePass_ForInsBackward(p, k) \
-    for (uint32_t k = (p)->n; k-- > 0 && (_PyTrace_Work.steps++, 1);)
+    for (uint32_t k = _PyTracePass_NIns(p); \
+         k-- > 0 && (_PyTrace_Work.steps++, 1);)
 
 /* The uses of value v and of every value replaced by it, in trace order
  * for each, skipping erased instructions (_PyTracePass_DefUse() first) */
@@ -227,47 +213,6 @@ typedef struct {
 
 PyAPI_FUNC(void) _PyTracePass_UsesOf(_PyTracePass *p, _PyTraceUsesOf *it, _PyJitRef v);
 PyAPI_FUNC(int) _PyTracePass_NextUse(_PyTraceUsesOf *it, _PyTraceUseOf *u);
-
-/* The rewriter.  Replace(old, new): every use of old is a use of new (new
- * is defined before old's first use).  Erase(k): k goes; its uses of other
- * values stop counting.  ShareSnap(k, s): k exits through snapshot s.
- * InsertBefore(k, proto, args): a new instruction placed before k at the
- * commit, whose value (numbered after the trace's) the pass may use in
- * later inserts and in Replace; NO_REF on memory failure or past the size
- * limit.  Resolve(v): what v became.  Edits keep USES consistent (an
- * inserted value has no uses until the commit) and invalidate nothing
- * until the commit; passes give WRITES p->erased as its removed marks. */
-PyAPI_FUNC(void) _PyTraceRw_Replace(_PyTracePass *p, _PyJitRef old, _PyJitRef new_value);
-PyAPI_FUNC(void) _PyTraceRw_Erase(_PyTracePass *p, uint32_t k);
-PyAPI_FUNC(void) _PyTraceRw_ShareSnap(_PyTracePass *p, uint32_t k, uint16_t snap);
-PyAPI_FUNC(uint16_t) _PyTraceRw_EditSnap(_PyTracePass *p, uint16_t base_snap,
-                                         const JitReleaseEdit *edit);
-PyAPI_FUNC(_PyJitRef) _PyTraceRw_InsertBefore(_PyTracePass *p, uint32_t k,
-                                                const _PyJitIns *proto,
-                                                const _PyJitRef *args);
-
-static inline _PyJitRef
-_PyTraceRw_Resolve(const _PyTracePass *p, _PyJitRef v)
-{
-    while (v < p->n && p->subst[v] != v) {
-        v = p->subst[v];
-    }
-    return v;
-}
-
-static inline int
-_PyTraceRw_Erased(const _PyTracePass *p, uint32_t k)
-{
-    return k < p->n && p->erased[k];
-}
-
-/* Start a pass over *ir: 0, or -1 on memory failure */
-PyAPI_FUNC(int) _PyTracePass_Begin(_PyTracePass *p, const _PyJitIR *ir, unsigned mask,
-                                   _PyTraceOptStats *stats);
-/* The trace with the pass's edits applied: a new trace, or NULL on memory
- * failure.  Removed instructions go, values are replaced, releases of
- * replaced values and unused snapshots go, elided-guard records follow. */
-PyAPI_FUNC(_PyJitIR *) _PyTraceRw_Commit(_PyTracePass *p);
 
 /* The passes (jit.md 6.8), by mask bit; mandatory steps have none */
 enum {
@@ -539,6 +484,8 @@ extern int _PyTraceMem_Note(_PyTraceEmitter *em, _PyJitRef k);
 /* Before the analyses add store k: its keeper, the borrowed load of the
  * same access that the field still holds, if the trace knows one */
 extern void _PyTraceMem_OldValue(_PyTraceEmitter *em, _PyJitRef k);
+
+#include "jit_pass_poison.h"
 
 #ifdef __cplusplus
 }

@@ -42,6 +42,7 @@ retire_carry(compiler *c, int lev)
 {
     carry_level *cl = &c->lp.carry.lv[lev];
     PyCodeObject *code = _PyTraceState_LevelCode(c, lev);
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
     for (int slot = 0; slot < cl->nslots; slot++) {
         cl->written[slot] = (uint8_t)_PyTraceState_LevelWritten(c, lev, slot);
         _PyJitRef h = _PyTraceState_LevelHome(c, lev, slot);
@@ -49,7 +50,7 @@ retire_carry(compiler *c, int lev)
             continue;
         }
         cl->cleared[slot] = !cl->read_first[slot] && slot >= _PyCode_IRFixed(code);
-        cl->back_rep[slot] = c->ir->ins[h].rep;
+        cl->back_rep[slot] = sp.ins[h].rep;
     }
 }
 
@@ -100,6 +101,7 @@ _PyTraceCarry_Analyze(compiler *c)
     }
     carry_result *carry = &c->lp.carry;
     carry_level *root = &carry->lv[0];
+    JitInsSpan sp = _PyJitIR_Span(ir);
     for (int slot = 0; slot < root->nslots; slot++) {
         root->written[slot] = (uint8_t)_PyTraceState_RootWritten(c, slot);
         root->flushed_nonzero[slot] = (uint8_t)_PyTraceState_RootFlushedNonZero(c, slot);
@@ -114,7 +116,7 @@ _PyTraceCarry_Analyze(compiler *c)
            it) */
         root->cleared[slot] = c->lp.side
             ? !root->read_first[slot] && slot >= _PyCode_IRFixed(c->act.code)
-            : is_const(c, h) && ir->ins[h].rep == _PyJIT_REP_WORD && const_value(c, h) == 0;
+            : is_const(c, h) && sp.ins[h].rep == _PyJIT_REP_WORD && const_value(c, h) == 0;
         /* A loop home written before it is read has no logged tag: its entry
            is guarded with the kind of the value the iteration leaves there,
            so that the phi has one kind round the loop.  A side trace has no
@@ -123,10 +125,10 @@ _PyTraceCarry_Analyze(compiler *c)
         if (!c->lp.side && root->tag[slot] == 0) {
             root->tag[slot] = kind_tag(home_kind(c, h));
         }
-        root->back_rep[slot] = ir->ins[h].rep;
+        root->back_rep[slot] = sp.ins[h].rep;
     }
     carry->flushes = _PyTraceState_Flushes(c) > 0;
-    carry->length = ir->nins;
+    carry->length = sp.n;
     return 0;
 }
 

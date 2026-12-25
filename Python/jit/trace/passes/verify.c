@@ -13,6 +13,8 @@
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_ir.h"              // _PyIR_CallSlotOperands()
+#define PYJIT_ALLOW_IR_IMPL 1
+#include "ir_impl.h"
 #include "jit_trace_pass.h"
 
 #ifdef _PY_JIT_SUPPORTED

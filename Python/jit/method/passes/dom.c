@@ -133,8 +133,9 @@ _PyMethodOpt_DceBlock(MJMethod *m, JitBlockId bid)
     assert(bid.v >= 0 && (uint32_t)bid.v < m->nblocks);
     MJBlock *b = &m->blocks[bid.v];
     b->ir_dirty = 1;
-    _PyJitIR *ir = b->ir;
-    uint32_t nins = ir->nins;
+    const _PyJitIR *ir = b->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    uint32_t nins = sp.n;
     if (nins == 0) {
         return;
     }
@@ -147,18 +148,19 @@ _PyMethodOpt_DceBlock(MJMethod *m, JitBlockId bid)
     for (uint32_t k = 0; k < nins; k++) {
         JitUseIter uit;
         JitUse u;
-        _PyJitUseIter_Init(&uit, ir, k);
+        _PyJitUseIter_Span(&uit, sp, k);
         while (_PyJitUseIter_Next(&uit, &u)) {
             if (u.value < nins) {
                 uses[u.value]++;
             }
         }
     }
+    JitRewriter *rw = NULL;
     for (int32_t k = (int32_t)nins - 1; k >= 0; k--) {
         if (uses[k] != 0) {
             continue;
         }
-        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitIns *ins = &sp.ins[k];
         const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
         if (info->lowering != _PyJIT_LOWER_MACHINE ||
             ins->rep == _PyJIT_REP_NONE ||
@@ -172,13 +174,23 @@ _PyMethodOpt_DceBlock(MJMethod *m, JitBlockId bid)
         }
         JitUseIter uit;
         JitUse u;
-        _PyJitUseIter_Init(&uit, ir, (uint32_t)k);
+        _PyJitUseIter_Span(&uit, sp, (uint32_t)k);
         while (_PyJitUseIter_Next(&uit, &u)) {
             if (u.value < nins && uses[u.value] > 0) {
                 uses[u.value]--;
             }
         }
-        mj_erase_ins(ir, (uint32_t)k);
+        if (rw == NULL) {
+            rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
+            if (rw == NULL) {
+                m->failed = 1;
+                return;
+            }
+        }
+        _PyJitRw_Erase(rw, (uint32_t)k);
+    }
+    if (rw != NULL && (_PyJitRw_Commit(rw) & JIT_CHANGE_ERROR)) {
+        m->failed = 1;
     }
 }
 
@@ -599,10 +611,11 @@ mj_dom_summarize_block_slow(const MJMethod *m, MJDomTree *dt, uint32_t bi,
 {
     const MJBlock *b = &m->blocks[bi];
     const _PyJitIR *ir = b->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     MJSlotSet ws = mj_slotset_empty();
     uint8_t mh = 0;
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        const _PyJitIns *ins = &ir->ins[k];
+    for (uint32_t k = 0; k < sp.n; k++) {
+        const _PyJitIns *ins = &sp.ins[k];
         int sl = -1;
         if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
             /* MJSlotSet tracks slots 0..127 and saturates conservatively for >=128. */
@@ -1072,11 +1085,11 @@ mj_dom_first_guard_k_for_target(const MJBlock *b, int32_t target)
         }
     }
     if (!any) {
-        return b->ir->nins;
+        return _PyJitIR_NIns(b->ir);
     }
-    const _PyJitIR *ir = b->ir;
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        uint16_t snap = ir->ins[k].snap;
+    JitInsSpan sp = _PyJitIR_Span(b->ir);
+    for (uint32_t k = 0; k < sp.n; k++) {
+        uint16_t snap = sp.ins[k].snap;
         if (snap != _PyJIT_NO_SNAP && snap < b->nguards &&
             b->guard_targets[snap] == target)
         {
@@ -1149,7 +1162,7 @@ mj_dom_analyze_cold_rejoin_one(MJMethod *m, MJDomTree *dt, uint32_t bi,
             }
         }
         else if (mj_dom_first_guard_k_for_target(&m->blocks[p], (int32_t)bi) <
-                 m->blocks[p].ir->nins)
+                 _PyJitIR_NIns(m->blocks[p].ir))
         {
             int dup = 0;
             for (int hi = 0; hi < nhgp; hi++) {
@@ -1216,7 +1229,8 @@ mj_dom_analyze_cold_rejoin_one(MJMethod *m, MJDomTree *dt, uint32_t bi,
     MJSlotSet kill_slots = mj_slotset_empty();
     uint8_t kill_heap = 0;
     const MJBlock *db = &m->blocks[d];
-    uint32_t min_d_guard_k = db->ir->nins;
+    uint32_t db_nins = _PyJitIR_NIns(db->ir);
+    uint32_t min_d_guard_k = db_nins;
     for (int hi = 0; hi < nhgp; hi++) {
         uint32_t p = hgp[hi];
         if (!mj_dom_dominates(dt, (uint32_t)d, p)) {
@@ -1317,7 +1331,7 @@ mj_dom_analyze_cold_rejoin_one(MJMethod *m, MJDomTree *dt, uint32_t bi,
             }
         }
     }
-    int d_guard_enters = (min_d_guard_k < db->ir->nins);
+    int d_guard_enters = (min_d_guard_k < db_nins);
     if (d_guard_enters) {
         mj_dom_ensure_block_summary(m, dt, (uint32_t)d, local_set, sum_done);
         mj_slotset_union(&kill_slots, &dt->blk_writes_slot[d]);
@@ -1337,7 +1351,7 @@ mj_dom_analyze_cold_rejoin_one(MJMethod *m, MJDomTree *dt, uint32_t bi,
      * targeted by a guard in d = cold_rejoin_dom[bi] must satisfy
      * cold_rejoin_from_out[bi] == 0 && cold_rejoin_dom_k[bi] <= first_guard_k(d, x). */
     {
-        uint32_t nins_d = db->ir->nins;
+        uint32_t nins_d = db_nins;
         uint32_t gk_bi = mj_dom_first_guard_k_for_target(db, (int32_t)bi);
         if (gk_bi < nins_d) {
             assert(dt->cold_rejoin_from_out[bi] == 0);
@@ -2056,13 +2070,14 @@ _PyMethodOpt_ComputeRoSlots(const MJMethod *m)
     for (uint32_t bi = 0; bi < m->nblocks && ro != 0; bi++) {
         const MJBlock *b = &m->blocks[bi];
         const _PyJitIR *ir = b->ir;
+        JitInsSpan sp = _PyJitIR_Span(ir);
         int is_cold_retire = (b->is_cold &&
                               ((b->term == MJ_TERM_CASES &&
                                 b->u.cases.call_op == _PyJIT_OP_own_RetireFixed) ||
                                b->term == MJ_TERM_EXIT_RAISE));
         int seen_depart = 0;
-        for (uint32_t k = 0; k < ir->nins && ro != 0; k++) {
-            const _PyJitIns *ins = &ir->ins[k];
+        for (uint32_t k = 0; k < sp.n && ro != 0; k++) {
+            const _PyJitIns *ins = &sp.ins[k];
             if (ins->op == _PyJIT_OP_frame_MarkDeparture) {
                 seen_depart = 1;
                 continue;
@@ -2072,9 +2087,9 @@ _PyMethodOpt_ComputeRoSlots(const MJMethod *m)
             {
                 int precise = 1;
                 uint64_t kill = 0;
-                for (uint32_t u = k + 1; u < ir->nins && precise; u++) {
-                    const _PyJitIns *ui = &ir->ins[u];
-                    const _PyJitRef *ua = _PyJitIR_Operands(ir, ui);
+                for (uint32_t u = k + 1; u < sp.n && precise; u++) {
+                    const _PyJitIns *ui = &sp.ins[u];
+                    const _PyJitRef *ua = _PyJitSpan_Operands(sp, ui);
                     int uses_k = 0;
                     for (uint8_t ai = 0; ai < ui->nargs; ai++) {
                         if (ua[ai] == (_PyJitRef)k) {
@@ -2087,11 +2102,11 @@ _PyMethodOpt_ComputeRoSlots(const MJMethod *m)
                     }
                     if (ui->op == _PyJIT_OP_obj_AddressAt && ui->nargs == 2 &&
                         ua[0] == (_PyJitRef)k && ua[1] < u &&
-                        ir->ins[ua[1]].op == _PyJIT_OP_core_Const &&
-                        ir->ins[ua[1]].imm >= 0 &&
-                        (ir->ins[ua[1]].imm % (int64_t)sizeof(PyValue)) == 0)
+                        sp.ins[ua[1]].op == _PyJIT_OP_core_Const &&
+                        sp.ins[ua[1]].imm >= 0 &&
+                        (sp.ins[ua[1]].imm % (int64_t)sizeof(PyValue)) == 0)
                     {
-                        int64_t sl = ir->ins[ua[1]].imm / (int64_t)sizeof(PyValue);
+                        int64_t sl = sp.ins[ua[1]].imm / (int64_t)sizeof(PyValue);
                         if (sl < nparams) {
                             kill |= (1ULL << sl);
                         }
@@ -2122,8 +2137,8 @@ _PyMethodOpt_ComputeRoSlots(const MJMethod *m)
                 _PyJitOp_IsRawMem(ins->op) && _PyJitOp_IsStore(ins->op) &&
                 ins->nargs >= 1)
             {
-                _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
-                if (base < ir->nins && ir->ins[base].op == _PyJIT_OP_core_Frame) {
+                _PyJitRef base = _PyJitSpan_Operands(sp, ins)[0];
+                if (base < sp.n && sp.ins[base].op == _PyJIT_OP_core_Frame) {
                     ro = 0;
                     continue;
                 }
@@ -2137,8 +2152,8 @@ _PyMethodOpt_ComputeRoSlots(const MJMethod *m)
                     }
                 }
                 else if (ins->nargs >= 1 &&
-                         _PyJitIR_Operands(ir, ins)[0] < ir->nins &&
-                         ir->ins[_PyJitIR_Operands(ir, ins)[0]].op == _PyJIT_OP_core_Frame) {
+                         _PyJitSpan_Operands(sp, ins)[0] < sp.n &&
+                         sp.ins[_PyJitSpan_Operands(sp, ins)[0]].op == _PyJIT_OP_core_Frame) {
                     ro = 0;
                 }
             }
@@ -2148,19 +2163,20 @@ _PyMethodOpt_ComputeRoSlots(const MJMethod *m)
 }
 
 static int
-mj_dom_parse_field_const_guard(const _PyJitIR *ir, uint16_t cmp_op,
-                               _PyJitRef lhs, int64_t imm, MJGuardFact *out)
+mj_dom_parse_field_const_guard(const _PyJitIR *ir, JitInsSpan sp,
+                               uint16_t cmp_op, _PyJitRef lhs, int64_t imm,
+                               MJGuardFact *out)
 {
-    if (lhs >= ir->nins) {
+    if (lhs >= sp.n) {
         return 0;
     }
     uint64_t mask = 0;
     if ((cmp_op == _PyJIT_OP_arith_Eq || cmp_op == _PyJIT_OP_arith_Ne) &&
-        ir->ins[lhs].op == _PyJIT_OP_arith_And)
+        sp.ins[lhs].op == _PyJIT_OP_arith_And)
     {
         _PyJitRef inner = _PyJIT_NO_REF;
         int64_t mval = 0;
-        if (!_PyMethodOpt_DomExtractCmpConst(ir, &ir->ins[lhs], &inner, &mval) ||
+        if (!_PyMethodOpt_DomExtractCmpConst(ir, &sp.ins[lhs], &inner, &mval) ||
             mval == 0 || inner >= lhs)
         {
             return 0;
@@ -2168,26 +2184,26 @@ mj_dom_parse_field_const_guard(const _PyJitIR *ir, uint16_t cmp_op,
         mask = (uint64_t)mval;
         lhs = inner;
     }
-    const _PyJitIns *li = &ir->ins[lhs];
+    const _PyJitIns *li = &sp.ins[lhs];
     if (!_PyJitOp_IsFieldOp(li->op) || !_PyJitOp_IsLoad(li->op) ||
         li->nargs != 1 || li->imm >= 0 ||
         li->field >= _PyJIT_FIELD_COUNT)
     {
         return 0;
     }
-    _PyJitRef base = _PyJitIR_Operands(ir, li)[0];
+    _PyJitRef base = _PyJitSpan_Operands(sp, li)[0];
     if (base >= lhs) {
         return 0;
     }
     uint16_t base_field = _PyJIT_FIELD_COUNT;
     _PyJitRef obj_r = base;
-    if (_PyJitOp_IsFieldOp(ir->ins[base].op) && _PyJitOp_IsLoad(ir->ins[base].op) &&
-        ir->ins[base].nargs == 1 && ir->ins[base].imm < 0 &&
-        ir->ins[base].field < _PyJIT_FIELD_COUNT)
+    if (_PyJitOp_IsFieldOp(sp.ins[base].op) && _PyJitOp_IsLoad(sp.ins[base].op) &&
+        sp.ins[base].nargs == 1 && sp.ins[base].imm < 0 &&
+        sp.ins[base].field < _PyJIT_FIELD_COUNT)
     {
-        _PyJitRef b2 = _PyJitIR_Operands(ir, &ir->ins[base])[0];
+        _PyJitRef b2 = _PyJitSpan_Operands(sp, &sp.ins[base])[0];
         if (b2 < base) {
-            base_field = ir->ins[base].field;
+            base_field = sp.ins[base].field;
             obj_r = b2;
         }
     }
@@ -2206,6 +2222,7 @@ int
 _PyMethodOpt_ParseGuardFact(const MJMethod *m, const _PyJitIR *ir,
                             _PyJitRef cond, MJGuardFact *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     out->kind = MJ_GFACT_NONE;
     out->val_ref = _PyJIT_NO_REF;
     out->uval = 0;
@@ -2214,25 +2231,25 @@ _PyMethodOpt_ParseGuardFact(const MJMethod *m, const _PyJitIR *ir,
     out->base_field = _PyJIT_FIELD_COUNT;
     out->cmp_op = 0;
     out->field_rep = _PyJIT_REP_NONE;
-    if (cond >= ir->nins) {
+    if (cond >= sp.n) {
         return 0;
     }
-    const _PyJitIns *ci = &ir->ins[cond];
+    const _PyJitIns *ci = &sp.ins[cond];
     _PyJitRef lhs = _PyJIT_NO_REF;
     int64_t imm = 0;
     if (ci->op == _PyJIT_OP_arith_Ne) {
         if (!_PyMethodOpt_DomExtractCmpConst(ir, ci, &lhs, &imm) ||
-            lhs >= ir->nins)
+            lhs >= sp.n)
         {
             return 0;
         }
         if (imm == 0 &&
-            ir->ins[lhs].op == _PyJIT_OP_mem_Load8 &&
-            ir->ins[lhs].imm == 0 && ir->ins[lhs].nargs == 1)
+            sp.ins[lhs].op == _PyJIT_OP_mem_Load8 &&
+            sp.ins[lhs].imm == 0 && sp.ins[lhs].nargs == 1)
         {
-            _PyJitRef ptr = _PyJitIR_Operands(ir, &ir->ins[lhs])[0];
-            if (ptr < lhs && ir->ins[ptr].op == _PyJIT_OP_core_Const) {
-                uintptr_t addr = (uintptr_t)ir->ins[ptr].imm;
+            _PyJitRef ptr = _PyJitSpan_Operands(sp, &sp.ins[lhs])[0];
+            if (ptr < lhs && sp.ins[ptr].op == _PyJIT_OP_core_Const) {
+                uintptr_t addr = (uintptr_t)sp.ins[ptr].imm;
                 if (m->globals_cell != NULL &&
                     addr == (uintptr_t)&m->globals_cell->valid)
                 {
@@ -2248,31 +2265,31 @@ _PyMethodOpt_ParseGuardFact(const MJMethod *m, const _PyJitIR *ir,
             }
             return 0;
         }
-        return mj_dom_parse_field_const_guard(ir, _PyJIT_OP_arith_Ne,
+        return mj_dom_parse_field_const_guard(ir, sp, _PyJIT_OP_arith_Ne,
                                               lhs, imm, out);
     }
     if (ci->op == _PyJIT_OP_arith_LtU) {
         if (ci->nargs != 2) {
             return 0;
         }
-        const _PyJitRef *ca = _PyJitIR_Operands(ir, ci);
-        if (ca[0] >= ir->nins || ca[1] >= ir->nins ||
-            ir->ins[ca[1]].op != _PyJIT_OP_core_Const)
+        const _PyJitRef *ca = _PyJitSpan_Operands(sp, ci);
+        if (ca[0] >= sp.n || ca[1] >= sp.n ||
+            sp.ins[ca[1]].op != _PyJIT_OP_core_Const)
         {
             return 0;
         }
-        return mj_dom_parse_field_const_guard(ir, _PyJIT_OP_arith_LtU,
-                                              ca[0], ir->ins[ca[1]].imm, out);
+        return mj_dom_parse_field_const_guard(ir, sp, _PyJIT_OP_arith_LtU,
+                                              ca[0], sp.ins[ca[1]].imm, out);
     }
     if (ci->op != _PyJIT_OP_arith_Eq ||
         !_PyMethodOpt_DomExtractCmpConst(ir, ci, &lhs, &imm) ||
-        lhs >= ir->nins)
+        lhs >= sp.n)
     {
         return 0;
     }
-    const _PyJitIns *li = &ir->ins[lhs];
+    const _PyJitIns *li = &sp.ins[lhs];
     if (li->op == _PyJIT_OP_obj_LoadField && li->nargs == 1) {
-        _PyJitRef base = _PyJitIR_Operands(ir, li)[0];
+        _PyJitRef base = _PyJitSpan_Operands(sp, li)[0];
         if (base < lhs) {
             switch (li->field) {
                 case _PyJIT_FIELD_Object_type:
@@ -2285,11 +2302,11 @@ _PyMethodOpt_ParseGuardFact(const MJMethod *m, const _PyJitIR *ir,
                     return 0;
                 case _PyJIT_FIELD_Type_version:
                     if (imm > 0 && imm <= UINT32_MAX &&
-                        ir->ins[base].op == _PyJIT_OP_obj_LoadField &&
-                        ir->ins[base].field == _PyJIT_FIELD_Object_type &&
-                        ir->ins[base].nargs == 1)
+                        sp.ins[base].op == _PyJIT_OP_obj_LoadField &&
+                        sp.ins[base].field == _PyJIT_FIELD_Object_type &&
+                        sp.ins[base].nargs == 1)
                     {
-                        _PyJitRef obj_r = _PyJitIR_Operands(ir, &ir->ins[base])[0];
+                        _PyJitRef obj_r = _PyJitSpan_Operands(sp, &sp.ins[base])[0];
                         out->kind = MJ_GFACT_TYPE_VERSION;
                         out->val_ref = _PyMethodOpt_DomUnwrapAsObj(ir, obj_r);
                         out->uval = (uint64_t)(uint32_t)imm;
@@ -2298,10 +2315,10 @@ _PyMethodOpt_ParseGuardFact(const MJMethod *m, const _PyJitIR *ir,
                     return 0;
                 case _PyJIT_FIELD_InlineValues_shape:
                     if (imm != 0 &&
-                        ir->ins[base].op == _PyJIT_OP_obj_AddressAt &&
-                        ir->ins[base].nargs >= 1)
+                        sp.ins[base].op == _PyJIT_OP_obj_AddressAt &&
+                        sp.ins[base].nargs >= 1)
                     {
-                        _PyJitRef obj_r = _PyJitIR_Operands(ir, &ir->ins[base])[0];
+                        _PyJitRef obj_r = _PyJitSpan_Operands(sp, &sp.ins[base])[0];
                         out->kind = MJ_GFACT_SHAPE;
                         out->val_ref = _PyMethodOpt_DomUnwrapAsObj(ir, obj_r);
                         out->uval = (uint64_t)imm;
@@ -2311,12 +2328,12 @@ _PyMethodOpt_ParseGuardFact(const MJMethod *m, const _PyJitIR *ir,
                 case _PyJIT_FIELD_Function_globals:
                     if (m->compile_globals != NULL &&
                         (uintptr_t)imm == (uintptr_t)m->compile_globals &&
-                        ir->ins[base].op == _PyJIT_OP_frame_LoadHdr &&
-                        ir->ins[base].field == _PyJIT_FIELD_Frame_funcobj &&
-                        ir->ins[base].nargs == 1)
+                        sp.ins[base].op == _PyJIT_OP_frame_LoadHdr &&
+                        sp.ins[base].field == _PyJIT_FIELD_Frame_funcobj &&
+                        sp.ins[base].nargs == 1)
                     {
-                        _PyJitRef fr = _PyJitIR_Operands(ir, &ir->ins[base])[0];
-                        if (fr < base && ir->ins[fr].op == _PyJIT_OP_core_Frame) {
+                        _PyJitRef fr = _PyJitSpan_Operands(sp, &sp.ins[base])[0];
+                        if (fr < base && sp.ins[fr].op == _PyJIT_OP_core_Frame) {
                             out->kind = MJ_GFACT_GLOBALS_DICT;
                             return 1;
                         }
@@ -2325,12 +2342,12 @@ _PyMethodOpt_ParseGuardFact(const MJMethod *m, const _PyJitIR *ir,
                 case _PyJIT_FIELD_Function_builtins:
                     if (m->compile_builtins != NULL &&
                         (uintptr_t)imm == (uintptr_t)m->compile_builtins &&
-                        ir->ins[base].op == _PyJIT_OP_frame_LoadHdr &&
-                        ir->ins[base].field == _PyJIT_FIELD_Frame_funcobj &&
-                        ir->ins[base].nargs == 1)
+                        sp.ins[base].op == _PyJIT_OP_frame_LoadHdr &&
+                        sp.ins[base].field == _PyJIT_FIELD_Frame_funcobj &&
+                        sp.ins[base].nargs == 1)
                     {
-                        _PyJitRef fr = _PyJitIR_Operands(ir, &ir->ins[base])[0];
-                        if (fr < base && ir->ins[fr].op == _PyJIT_OP_core_Frame) {
+                        _PyJitRef fr = _PyJitSpan_Operands(sp, &sp.ins[base])[0];
+                        if (fr < base && sp.ins[fr].op == _PyJIT_OP_core_Frame) {
                             out->kind = MJ_GFACT_BUILTINS_DICT;
                             return 1;
                         }
@@ -2341,7 +2358,7 @@ _PyMethodOpt_ParseGuardFact(const MJMethod *m, const _PyJitIR *ir,
             }
         }
     }
-    return mj_dom_parse_field_const_guard(ir, _PyJIT_OP_arith_Eq,
+    return mj_dom_parse_field_const_guard(ir, sp, _PyJIT_OP_arith_Eq,
                                           lhs, imm, out);
 }
 

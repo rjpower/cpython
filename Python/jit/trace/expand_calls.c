@@ -13,6 +13,7 @@
 #include "pycore_ceval.h"           // _PY_EVAL_LOOP_SWITCH_BIT
 #include "pycore_dict.h"
 #include "pycore_finalizer_queue.h" // _PY_FINALIZERS_PENDING_BIT
+#include "pycore_interpframe.h"     // _PyFrame_NumSlotsForCodeObject()
 #include "pycore_pyhash.h"          // _Py_HashPointerInline()
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_typeobject.h"      // _Py_PRIMARY_SUPERS_DEPTH
@@ -328,7 +329,7 @@ _PyTraceExpand_GuardFinalizersEmpty(compiler *c, uint16_t snap)
     if (failed(c)) {
         return -1;
     }
-    uint8_t rep = c->ir->ins[breaker].rep;
+    uint8_t rep = _PyJitIR_Span(c->ir).ins[breaker].rep;
     _PyJitRef bit = konst(c, rep,
                           _PY_FINALIZERS_PENDING_BIT | _PY_EVAL_LOOP_SWITCH_BIT);
     _PyJitRef pending = emit_node(c, _PyJitB_arith_And(breaker, bit), _PyJIT_REP_NONE,
@@ -370,14 +371,14 @@ int
 _PyTraceExpand_GuardExactType(compiler *c, _PyJitRef v, const PyTypeObject *type)
 {
     int known = _PyJitFacts_Decide(_PyTraceEmit_Facts(c->em),
-                                   _PyJIT_FACT_EXACT, type, v, c->ir->nins);
+                                   _PyJIT_FACT_EXACT, type, v, _PyJitIR_NIns(c->ir));
     if (known == 1) {
         return 0;
     }
     if (known == 0) {
         return refuse(c, "operand fails required exact type %s", type->tp_name);
     }
-    if (c->w.effect || c->ir->ins[v].rep != _PyJIT_REP_WORD ||
+    if (c->w.effect || _PyJitIR_Span(c->ir).ins[v].rep != _PyJIT_REP_WORD ||
         !_PyJitType_HasImmutableClass(type))
     {
         return 0;
@@ -416,7 +417,7 @@ _PyTraceExpand_Require(compiler *c, int op, const _PyJitRef *args, int n)
         _PyJitRef v = args[info->requires[i].arg];
         int fact = info->requires[i].fact;
         int known = _PyJitFacts_Decide(_PyTraceEmit_Facts(c->em), fact,
-                                         info->requires[i].type, v, c->ir->nins);
+                                         info->requires[i].type, v, _PyJitIR_NIns(c->ir));
         if (known == 1) {
             continue;
         }
@@ -487,8 +488,9 @@ int
 _PyTraceExpand_Witness(compiler *c, const _PyJitTplOp *op, _PyJitRef r)
 {
     int need = _PyJit_Ops[op->op].nwitness;
-    if (need == 0 || r == _PyJIT_NO_REF || (uint32_t)r + 1 != c->ir->nins ||
-        c->ir->ins[r].op != op->op) {
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    if (need == 0 || r == _PyJIT_NO_REF || (uint32_t)r + 1 != sp.n ||
+        sp.ins[r].op != op->op) {
         /* No instruction of the row: nothing depends */
         return 0;
     }
@@ -577,8 +579,9 @@ try_expand_call_op(compiler *c, const _PyJitTplOp *op,
     {
         return 0;
     }
-    if (c->cstack_guard_ins > 0 && c->cstack_guard_ins <= c->ir->nins &&
-        c->ir->ins[c->cstack_guard_ins - 1].op == _PyJIT_OP_core_CStackOk)
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    if (c->cstack_guard_ins > 0 && c->cstack_guard_ins <= sp.n &&
+        sp.ins[c->cstack_guard_ins - 1].op == _PyJIT_OP_core_CStackOk)
     {
         c->w.val[op->dst] = konst(c, _PyJIT_REP_BOOL, 1);
         return failed(c) ? -1 : 1;
@@ -589,7 +592,8 @@ try_expand_call_op(compiler *c, const _PyJitTplOp *op,
     if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
         return -1;
     }
-    if (ok < c->ir->nins && c->ir->ins[ok].op == _PyJIT_OP_core_CStackOk) {
+    sp = _PyJitIR_Span(c->ir);
+    if (ok < sp.n && sp.ins[ok].op == _PyJIT_OP_core_CStackOk) {
         c->cstack_guard_ins = (uint32_t)ok + 1;
     }
     c->w.val[op->dst] = konst(c, _PyJIT_REP_BOOL, 1);
@@ -650,7 +654,7 @@ _PyTraceExpand_Op(compiler *c, const _PyJitTplOp *op)
             rep = op->rep;
         }
         else if (rep == _PyJIT_REP_ANY) {
-            rep = n ? c->ir->ins[args[0]].rep : _PyJIT_REP_I64;
+            rep = n ? _PyJitIR_Span(c->ir).ins[args[0]].rep : _PyJIT_REP_I64;
         }
         /* The rules that read only the operands answer an impure op before
          * its preparation (a flush, a snapshot): a test its operands' facts
@@ -665,7 +669,7 @@ _PyTraceExpand_Op(compiler *c, const _PyJitTplOp *op)
                 n >= 1 && !c->w.effect &&
                 !_PyJitFacts_Has(_PyTraceEmit_Facts(c->em), args[0],
                                  _PyJIT_FACT_BIT(_PyJIT_FACT_PRESENT),
-                                 c->ir->nins))
+                                 _PyJitIR_NIns(c->ir)))
             {
                 _PyJitRef pres = emit_pure(
                     c, _PyJIT_OP_val_Present, _PyJIT_REP_BOOL,
@@ -676,7 +680,8 @@ _PyTraceExpand_Op(compiler *c, const _PyJitTplOp *op)
             }
             _PyJitRef keeper;
             uint8_t own = _PyTraceExpand_OwnOf(c, op->dst, rep, &keeper);
-            if (own == _PyJIT_OWN_BORROWED && n && c->ir->ins[args[0]].rep == _PyJIT_REP_PTR) {
+            if (own == _PyJIT_OWN_BORROWED && n &&
+                _PyJitIR_Span(c->ir).ins[args[0]].rep == _PyJIT_REP_PTR) {
                 /* A pure row's borrowed word (val.FromObject) is the
                  * object's, which may be counted: its keeper is the pointer
                  * it views, so an own.Dup of it takes a count */
@@ -762,7 +767,8 @@ _PyTraceExpand_View(compiler *c, const _PyJitTplOp *op)
     if (r == _PyJIT_NO_REF) {
         return -1;
     }
-    if (!is_vframe(r) && op->rep == _PyJIT_REP_PTR && c->ir->ins[r].rep == _PyJIT_REP_WORD) {
+    if (!is_vframe(r) && op->rep == _PyJIT_REP_PTR &&
+        _PyJitIR_Span(c->ir).ins[r].rep == _PyJIT_REP_WORD) {
         /* A layout's view of an object's word is its pointer */
         int pos = _PyTraceExpand_RootOf(c, r);
         r = emit_node(c, _PyJitB_val_AsObject(r), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF,
@@ -822,8 +828,8 @@ _PyTraceExpand_FbLoad(compiler *c, const _PyJitTplOp *op)
         base = (const char *)(uintptr_t)const_value(c, c->w.val[a->index]);
     }
     else if (a->kind == _PyJIT_TPLARG_VALUE && c->w.val[a->index] != _PyJIT_NO_REF &&
-             !is_vframe(c->w.val[a->index]) && c->w.val[a->index] < c->ir->nins &&
-             c->ir->ins[c->w.val[a->index]].rep == _PyJIT_REP_PTR) {
+             !is_vframe(c->w.val[a->index]) && c->w.val[a->index] < _PyJitIR_NIns(c->ir) &&
+             _PyJitIR_Span(c->ir).ins[c->w.val[a->index]].rep == _PyJIT_REP_PTR) {
         /* A recipe that a row wrote to a slot: its field, loaded; a guarded
          * field is the word, borrowed while the recipe's guards hold */
         _PyJitRef slot = c->w.val[a->index];
@@ -910,15 +916,16 @@ trace_sink_emit_op(void *ctx, uint16_t op, uint8_t rep, uint16_t field,
             keeper = args[0];
         }
         else if (op == _PyJIT_OP_arith_Xor && nargs == 2) {
-            if (args[0] < c->ir->nins &&
-                c->ir->ins[args[0]].own == _PyJIT_OWN_BORROWED) {
+            JitInsSpan sp = _PyJitIR_Span(c->ir);
+            if (args[0] < sp.n &&
+                sp.ins[args[0]].own == _PyJIT_OWN_BORROWED) {
                 own = _PyJIT_OWN_BORROWED;
-                keeper = c->ir->ins[args[0]].keeper;
+                keeper = sp.ins[args[0]].keeper;
             }
-            else if (args[1] < c->ir->nins &&
-                     c->ir->ins[args[1]].own == _PyJIT_OWN_BORROWED) {
+            else if (args[1] < sp.n &&
+                     sp.ins[args[1]].own == _PyJIT_OWN_BORROWED) {
                 own = _PyJIT_OWN_BORROWED;
-                keeper = c->ir->ins[args[1]].keeper;
+                keeper = sp.ins[args[1]].keeper;
             }
         }
     }
@@ -958,7 +965,7 @@ static _PyJitRef
 trace_sink_emit_dup(void *ctx, _PyJitRef val)
 {
     compiler *c = (compiler *)ctx;
-    if (failed(c) || val == _PyJIT_NO_REF || val >= c->ir->nins) {
+    if (failed(c) || val == _PyJIT_NO_REF || val >= _PyJitIR_NIns(c->ir)) {
         return _PyJIT_NO_REF;
     }
     if (uncounted(c, val)) {
@@ -992,11 +999,12 @@ static void
 pending_consume_owned(compiler *c, _PyJitRef owned_val)
 {
     pending_remove(c, owned_val);
-    if (owned_val < c->ir->nins &&
-        c->ir->ins[owned_val].op == _PyJIT_OP_val_AsObject &&
-        c->ir->ins[owned_val].nargs == 1)
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    if (owned_val < sp.n &&
+        sp.ins[owned_val].op == _PyJIT_OP_val_AsObject &&
+        sp.ins[owned_val].nargs == 1)
     {
-        pending_remove(c, _PyJitIR_Operands(c->ir, &c->ir->ins[owned_val])[0]);
+        pending_remove(c, _PyJitSpan_Operands(sp, &sp.ins[owned_val])[0]);
     }
 }
 
@@ -1006,7 +1014,7 @@ trace_sink_emit_store_owned(void *ctx, _PyJitRef base_ptr, int64_t byte_off,
 {
     compiler *c = (compiler *)ctx;
     if (failed(c) || base_ptr == _PyJIT_NO_REF ||
-        owned_val == _PyJIT_NO_REF || owned_val >= c->ir->nins)
+        owned_val == _PyJIT_NO_REF || owned_val >= _PyJitIR_NIns(c->ir))
     {
         return;
     }
@@ -1021,7 +1029,7 @@ static int
 trace_sink_emit_close(void *ctx, _PyJitRef owned_val)
 {
     compiler *c = (compiler *)ctx;
-    if (failed(c) || owned_val == _PyJIT_NO_REF || owned_val >= c->ir->nins) {
+    if (failed(c) || owned_val == _PyJIT_NO_REF || owned_val >= _PyJitIR_NIns(c->ir)) {
         return -1;
     }
     if (uncounted(c, owned_val)) {
@@ -1101,7 +1109,7 @@ try_inline_int_call(compiler *c, const _PyJitRef *args, _PyJitRef *out_payload)
         return failed(c) ? -1 : 0;
     }
 
-    uint8_t xrep = c->ir->ins[x].rep;
+    uint8_t xrep = _PyJitIR_Span(c->ir).ins[x].rep;
     int is_int = 0;
     if (xrep == _PyJIT_REP_F64) {
         /* Raw double: convert directly via TruncDoubleToInt51 */
@@ -1237,11 +1245,11 @@ trace_guard_present(compiler *c, _PyJitRef val)
 static int
 trace_resolve_const_word(compiler *c, _PyJitRef ref, int64_t *out_word)
 {
-    const _PyJitIR *ir = c->ir;
-    for (int hops = 0; hops < 4 && ref < ir->nins; hops++) {
-        const _PyJitIns *ins = &ir->ins[ref];
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    for (int hops = 0; hops < 4 && ref < sp.n; hops++) {
+        const _PyJitIns *ins = &sp.ins[ref];
         if (ins->op == _PyJIT_OP_own_Dup && ins->nargs == 1) {
-            ref = _PyJitIR_Operands(ir, ins)[0];
+            ref = _PyJitSpan_Operands(sp, ins)[0];
             continue;
         }
         if (ins->op == _PyJIT_OP_core_Const && ins->rep == _PyJIT_REP_WORD) {
@@ -1250,7 +1258,7 @@ trace_resolve_const_word(compiler *c, _PyJitRef ref, int64_t *out_word)
         }
         if (ins->op == _PyJIT_OP_frame_LoadSlot &&
             ins->nargs == 1 && ins->imm >= 0 &&
-            _PyJitIR_Operands(ir, ins)[0] == c->act.frame &&
+            _PyJitSpan_Operands(sp, ins)[0] == c->act.frame &&
             c->act.code != NULL && c->act.code->_co_exec != NULL)
         {
             const _PyCodeExec *exec = c->act.code->_co_exec;
@@ -1268,29 +1276,29 @@ trace_resolve_const_word(compiler *c, _PyJitRef ref, int64_t *out_word)
             ins->field == _PyJIT_FIELD_Tuple_items &&
             ins->nargs == 1 && ins->imm >= 0)
         {
-            _PyJitRef tup_ref = _PyJitIR_Operands(ir, ins)[0];
-            if (tup_ref >= ir->nins) {
+            _PyJitRef tup_ref = _PyJitSpan_Operands(sp, ins)[0];
+            if (tup_ref >= sp.n) {
                 return 0;
             }
-            const _PyJitIns *tins = &ir->ins[tup_ref];
+            const _PyJitIns *tins = &sp.ins[tup_ref];
             if (tins->op != _PyJIT_OP_obj_LoadField ||
                 tins->field != _PyJIT_FIELD_Code_consts ||
                 tins->nargs != 1) {
                 return 0;
             }
-            _PyJitRef code_ref = _PyJitIR_Operands(ir, tins)[0];
-            if (code_ref >= ir->nins) {
+            _PyJitRef code_ref = _PyJitSpan_Operands(sp, tins)[0];
+            if (code_ref >= sp.n) {
                 return 0;
             }
             PyCodeObject *co = NULL;
-            const _PyJitIns *cins = &ir->ins[code_ref];
+            const _PyJitIns *cins = &sp.ins[code_ref];
             if (cins->op == _PyJIT_OP_core_Const) {
                 co = (PyCodeObject *)(uintptr_t)cins->imm;
             }
             else if (cins->op == _PyJIT_OP_frame_LoadHdr &&
                      cins->field == _PyJIT_FIELD_Frame_executable &&
                      cins->nargs == 1 &&
-                     _PyJitIR_Operands(ir, cins)[0] == c->act.frame) {
+                     _PyJitSpan_Operands(sp, cins)[0] == c->act.frame) {
                 co = c->act.code;
             }
             if (co != NULL && co->co_consts != NULL &&
@@ -1336,7 +1344,7 @@ trace_classify_dict_key(compiler *c, _PyJitRef dict_val, _PyJitRef key_val,
         return -1;
     }
     const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
-    uint32_t at = c->ir->nins;
+    uint32_t at = _PyJitIR_NIns(c->ir);
     if (_PyJitFacts_Decide(facts, _PyJIT_FACT_INLINE_INT, NULL,
                            key_val, at) == 1 ||
         kind_of(c, key_val) == _PyJIT_KIND_INT) {
@@ -1388,7 +1396,7 @@ static int
 trace_isinstance_x_kind(compiler *c, _PyJitRef x_val)
 {
     const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
-    uint32_t at = c->ir->nins;
+    uint32_t at = _PyJitIR_NIns(c->ir);
     if (_PyJitFacts_Decide(facts, _PyJIT_FACT_INLINE_NUMBER, NULL,
                            x_val, at) == 1) {
         return _PyJIT_ISINSTANCE_X_NONOBJ;
@@ -1422,12 +1430,12 @@ trace_isinstance_x_kind(compiler *c, _PyJitRef x_val)
 static int
 trace_dict_val_gc_state(compiler *c, _PyJitRef val_val)
 {
-    const _PyJitIR *ir = c->ir;
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
     _PyJitRef cur = val_val;
-    for (int hops = 0; hops < 4 && cur < ir->nins; hops++) {
-        const _PyJitIns *ins = &ir->ins[cur];
+    for (int hops = 0; hops < 4 && cur < sp.n; hops++) {
+        const _PyJitIns *ins = &sp.ins[cur];
         if (ins->op == _PyJIT_OP_own_Dup && ins->nargs == 1) {
-            cur = _PyJitIR_Operands(ir, ins)[0];
+            cur = _PyJitSpan_Operands(sp, ins)[0];
             continue;
         }
         if (ins->op == _PyJIT_OP_val_None ||
@@ -1437,7 +1445,7 @@ trace_dict_val_gc_state(compiler *c, _PyJitRef val_val)
         break;
     }
     const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
-    uint32_t at = ir->nins;
+    uint32_t at = sp.n;
     int64_t vword = 0;
     if (trace_resolve_const_word(c, val_val, &vword)) {
         PyValueBorrow vv = { (uintptr_t)vword };
@@ -1505,15 +1513,15 @@ trace_dict_val_gc_state(compiler *c, _PyJitRef val_val)
 static int
 trace_is_nonempty_build_map(compiler *c, _PyJitRef ref)
 {
-    const _PyJitIR *ir = c->ir;
-    for (int hops = 0; hops < 4 && ref < ir->nins; hops++) {
-        const _PyJitIns *ins = &ir->ins[ref];
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    for (int hops = 0; hops < 4 && ref < sp.n; hops++) {
+        const _PyJitIns *ins = &sp.ins[ref];
         if (ins->op == _PyJIT_OP_own_Dup && ins->nargs == 1) {
-            ref = _PyJitIR_Operands(ir, ins)[0];
+            ref = _PyJitSpan_Operands(sp, ins)[0];
             continue;
         }
         if (ins->op == _PyJIT_OP_obj_BuildMap && ins->nargs == 2) {
-            _PyJitRef cnt = _PyJitIR_Operands(ir, ins)[1];
+            _PyJitRef cnt = _PyJitSpan_Operands(sp, ins)[1];
             return is_const(c, cnt) && const_value(c, cnt) >= 2;
         }
         break;
@@ -1604,7 +1612,7 @@ trace_val_is_float(compiler *c, _PyJitRef v)
     }
     return _PyJitFacts_Decide(_PyTraceEmit_Facts(c->em),
                               _PyJIT_FACT_INLINE_FLOAT, NULL,
-                              v, c->ir->nins) == 1;
+                              v, _PyJitIR_NIns(c->ir)) == 1;
 }
 
 static int
@@ -1691,7 +1699,7 @@ trace_try_inline_indexed_step(compiler *c, _PyJitRef iter_v, _PyJitRef cur_v,
     int is_bytes = 0;
     int is_ascii = 0;
     const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
-    uint32_t at = c->ir->nins;
+    uint32_t at = _PyJitIR_NIns(c->ir);
     if (_PyJitFacts_Decide(facts, _PyJIT_FACT_EXACT, &PyBytes_Type,
                            iter_v, at) == 1) {
         is_bytes = 1;
@@ -1914,7 +1922,7 @@ trace_try_inline_buffer_setitem(compiler *c, PyTypeObject *ltp,
         if (failed(c)) {
             return -1;
         }
-        uint8_t vrep = c->ir->ins[ver].rep;
+        uint8_t vrep = _PyJitIR_Span(c->ir).ins[ver].rep;
         _PyJitRef tp_ok = emit_node(
             c, _PyJitB_arith_Eq(ver, konst(c, vrep, (int64_t)ltp->tp_version_tag)),
             _PyJIT_REP_BOOL, _PyJIT_OWN_NONE,
@@ -2017,7 +2025,7 @@ trace_classify_set_add_key(compiler *c, _PyJitRef key_val)
         return -1;
     }
     const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
-    uint32_t at = c->ir->nins;
+    uint32_t at = _PyJitIR_NIns(c->ir);
     if (_PyJitFacts_Decide(facts, _PyJIT_FACT_INLINE_INT, NULL,
                            key_val, at) == 1 ||
         kind_of(c, key_val) == _PyJIT_KIND_INT) {
@@ -2214,7 +2222,7 @@ trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
             }
             else {
                 const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
-                uint32_t at = c->ir->nins;
+                uint32_t at = _PyJitIR_NIns(c->ir);
                 if (_PyJitFacts_Decide(facts, _PyJIT_FACT_EXACT,
                                        &PyTuple_Type, cls_val, at) == 1) {
                     use_tuple2 = 1;

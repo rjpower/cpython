@@ -25,6 +25,8 @@
 #include "pycore_runtime.h"         // _PyRuntime
 #include "pycore_tstate.h"          // _PyThreadStateImpl
 #include "pycore_typeobject.h"      // _PyType_SlotIter()
+#define PYJIT_ALLOW_IR_IMPL 1
+#include "ir_impl.h"
 #include "jit_trace_target.h"
 #include "jit_facts.h"
 #include "jit_target.h"

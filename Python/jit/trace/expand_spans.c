@@ -66,7 +66,7 @@ take_slot(compiler *c, int slot)
         }
     }
     else {
-        if (!uncounted(c, r) && c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
+        if (!uncounted(c, r) && _PyJitIR_Span(c->ir).ins[r].own != _PyJIT_OWN_OWNED) {
             (void)refuse(c, "a take of a home the trace does not own");
             return _PyJIT_NO_REF;
         }
@@ -129,7 +129,7 @@ take_call_operand(compiler *c, int slot, int local)
         }
     }
     else {
-        if (!uncounted(c, r) && c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
+        if (!uncounted(c, r) && _PyJitIR_Span(c->ir).ins[r].own != _PyJIT_OWN_OWNED) {
             (void)refuse(c, "a take of a home the trace does not own");
             return _PyJIT_NO_REF;
         }
@@ -304,13 +304,14 @@ seq_owner_of_items(compiler *c, _PyJitRef items, int *is_list)
     if (items == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
-    const _PyJitIns *ins = &c->ir->ins[items];
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    const _PyJitIns *ins = &sp.ins[items];
     _PyJitRef base = _PyJIT_NO_REF;
     if (ins->op == _PyJIT_OP_obj_TupleItemsHeld) {
-        base = _PyJitV_obj_TupleItemsHeld_of(c->ir, items).v;
+        base = _PyJitV_obj_TupleItemsHeld_sp(sp, items).v;
     }
     else if (ins->op == _PyJIT_OP_obj_AddressAt) {
-        _PyJitV_obj_AddressAt av = _PyJitV_obj_AddressAt_of(c->ir, items);
+        _PyJitV_obj_AddressAt av = _PyJitV_obj_AddressAt_sp(sp, items);
         if (is_const(c, av.offset) &&
             const_value(c, av.offset) == (int64_t)offsetof(PyTupleObject, ob_item)) {
             base = av.obj;
@@ -318,11 +319,11 @@ seq_owner_of_items(compiler *c, _PyJitRef items, int *is_list)
     }
     else if (ins->op == _PyJIT_OP_obj_LoadField &&
              ins->field == _PyJIT_FIELD_List_items) {
-        base = _PyJitV_obj_LoadField_of(c->ir, items).obj;
+        base = _PyJitV_obj_LoadField_sp(sp, items).obj;
         *is_list = 1;
     }
-    if (base != _PyJIT_NO_REF && c->ir->ins[base].op == _PyJIT_OP_val_AsObject) {
-        base = _PyJitV_val_AsObject_of(c->ir, base).v;
+    if (base != _PyJIT_NO_REF && sp.ins[base].op == _PyJIT_OP_val_AsObject) {
+        base = _PyJitV_val_AsObject_sp(sp, base).v;
     }
     return base;
 }
@@ -338,14 +339,15 @@ list_unmodified_between(compiler *c, uint32_t from, uint32_t to)
     if (to <= from || to - from > 256) {
         return 0;
     }
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
     for (uint32_t k = from + 1; k < to; k++) {
-        uint16_t op = c->ir->ins[k].op;
+        uint16_t op = sp.ins[k].op;
         if (op == _PyJIT_OP_own_Dup ||
             op == _PyJIT_OP_core_Guard || op == _PyJIT_OP_trace_PollGuard) {
             continue;
         }
         if (op == _PyJIT_OP_own_Close) {
-            if (_PyJitClose_MayInvokeDealloc(&c->ir->ins[k])) {
+            if (_PyJitClose_MayInvokeDealloc(&sp.ins[k])) {
                 return 0;
             }
             continue;
@@ -371,20 +373,21 @@ old_pinned_by_live_seq(compiler *c, _PyJitRef old, _PyJitRef cur_seq,
     if (cur_seq == _PyJIT_NO_REF || old == cur_seq) {
         return 0;
     }
-    if (c->ir->ins[old].op != _PyJIT_OP_own_Dup) {
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    if (sp.ins[old].op != _PyJIT_OP_own_Dup) {
         return 0;
     }
-    _PyJitRef src = _PyJitV_own_Dup_of(c->ir, old).value;
-    if (src == _PyJIT_NO_REF || c->ir->ins[src].op != _PyJIT_OP_mem_Load64) {
+    _PyJitRef src = _PyJitV_own_Dup_sp(sp, old).value;
+    if (src == _PyJIT_NO_REF || sp.ins[src].op != _PyJIT_OP_mem_Load64) {
         return 0;
     }
-    _PyJitRef prev_items = _PyJitV_mem_Load64_of(c->ir, src).base;
+    _PyJitRef prev_items = _PyJitV_mem_Load64_sp(sp, src).base;
     int prev_is_list = 0;
     if (seq_owner_of_items(c, prev_items, &prev_is_list) != cur_seq ||
         prev_is_list != cur_is_list) {
         return 0;
     }
-    if (cur_is_list && !list_unmodified_between(c, (uint32_t)src, c->ir->nins)) {
+    if (cur_is_list && !list_unmodified_between(c, (uint32_t)src, sp.n)) {
         return 0;
     }
     return 1;
@@ -538,7 +541,7 @@ _PyTraceExpand_PublishItems(compiler *c, const _PyJitTplOp *op)
         if (failed(c)) {
             return -1;
         }
-        if (!uncounted(c, old) && c->ir->ins[old].own != _PyJIT_OWN_OWNED) {
+        if (!uncounted(c, old) && _PyJitIR_Span(c->ir).ins[old].own != _PyJIT_OWN_OWNED) {
             return refuse(c, "a write of a home the trace does not own");
         }
         olds[i] = old;
@@ -594,7 +597,7 @@ _PyTraceExpand_MoveHomes(compiler *c, const _PyJitTplOp *op, int copy)
             }
         }
         else {
-            if (!uncounted(c, r) && c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
+            if (!uncounted(c, r) && _PyJitIR_Span(c->ir).ins[r].own != _PyJIT_OWN_OWNED) {
                 return refuse(c, "a move of a home the trace does not own");
             }
             _PyTraceState_SetHome(c, from, konst(c, _PyJIT_REP_WORD, 0));
@@ -617,7 +620,7 @@ _PyTraceExpand_TakeHomes(compiler *c, const _PyJitTplOp *op)
         if (failed(c)) {
             return -1;
         }
-        if (!uncounted(c, r) && c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
+        if (!uncounted(c, r) && _PyJitIR_Span(c->ir).ins[r].own != _PyJIT_OWN_OWNED) {
             return refuse(c, "a take of a home the trace does not own");
         }
         if (c->w.nitems_old == MAX_PENDING) {
@@ -682,7 +685,7 @@ _PyTraceExpand_SpendArgs(compiler *c, const _PyJitTplOp *op)
             if (failed(c)) {
                 return -1;
             }
-            if (!uncounted(c, r) && c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
+            if (!uncounted(c, r) && _PyJitIR_Span(c->ir).ins[r].own != _PyJIT_OWN_OWNED) {
                 return refuse(c, "a take of a home the trace does not own");
             }
             pending_add(c, r);
@@ -713,7 +716,7 @@ _PyTraceExpand_SpendArgs(compiler *c, const _PyJitTplOp *op)
             if (failed(c)) {
                 return -1;
             }
-            if (!uncounted(c, r) && c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
+            if (!uncounted(c, r) && _PyJitIR_Span(c->ir).ins[r].own != _PyJIT_OWN_OWNED) {
                 return refuse(c, "a take of a home the trace does not own");
             }
             pending_add(c, r);
@@ -789,7 +792,7 @@ close_owner_with_publish_cont(compiler *c, _PyJitRef r, int cont_handler,
     if (uncounted(c, r)) {
         return 0;
     }
-    if (c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
+    if (_PyJitIR_Span(c->ir).ins[r].own != _PyJIT_OWN_OWNED) {
         return refuse(c, "a close of a value the trace does not own");
     }
     const _PyJitTpl *ct = template_of(cont_handler);
@@ -923,7 +926,7 @@ take_temp_for_close(compiler *c, int slot, _PyJitRef *to_close, int *nclose,
     if (failed(c)) {
         return -1;
     }
-    if (!uncounted(c, r) && c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
+    if (!uncounted(c, r) && _PyJitIR_Span(c->ir).ins[r].own != _PyJIT_OWN_OWNED) {
         return refuse(c, "a take of a home the trace does not own");
     }
     pending_add(c, r);
@@ -1109,11 +1112,11 @@ span_sink_emit_checked_op(void *ctx, uint16_t op, uint8_t rep,
 static int
 span_const_mv_fmt(compiler *c, _PyJitRef ref)
 {
-    const _PyJitIR *ir = c->ir;
-    for (int hops = 0; hops < 4 && ref < ir->nins; hops++) {
-        const _PyJitIns *ins = &ir->ins[ref];
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    for (int hops = 0; hops < 4 && ref < sp.n; hops++) {
+        const _PyJitIns *ins = &sp.ins[ref];
         if (ins->op == _PyJIT_OP_own_Dup && ins->nargs == 1) {
-            ref = _PyJitIR_Operands(ir, ins)[0];
+            ref = _PyJitSpan_Operands(sp, ins)[0];
             continue;
         }
         if (ins->op == _PyJIT_OP_core_Const && ins->rep == _PyJIT_REP_WORD) {
@@ -1353,11 +1356,11 @@ trace_classify_const_array_fmt(compiler *c, _PyJitRef ref, PyTypeObject *ltp,
                                int *out_is_const)
 {
     *out_is_const = 0;
-    const _PyJitIR *ir = c->ir;
-    for (int hops = 0; hops < 4 && ref < ir->nins; hops++) {
-        const _PyJitIns *ins = &ir->ins[ref];
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    for (int hops = 0; hops < 4 && ref < sp.n; hops++) {
+        const _PyJitIns *ins = &sp.ins[ref];
         if (ins->op == _PyJIT_OP_own_Dup && ins->nargs == 1) {
-            ref = _PyJitIR_Operands(ir, ins)[0];
+            ref = _PyJitSpan_Operands(sp, ins)[0];
             continue;
         }
         if (ins->op == _PyJIT_OP_core_Const && ins->rep == _PyJIT_REP_WORD) {
@@ -1940,17 +1943,18 @@ trace_emit_buffer_1d_array(compiler *c, PyTypeObject *ltp, int scalar_fmt,
             return 0;
         }
         if (scalar_fmt == _PyJIT_BUF_FMT_ANY) {
+            JitInsSpan sp = _PyJitIR_Span(c->ir);
             _PyIRWord w0 = c->act.words[c->w.entry->word];
             int recv_slot = is_store ? (int)IR_A(w0) : (int)IR_B(w0);
             if (!is_store && dst >= 0 && span_dst_used_as_float(c, dst)) {
                 scalar_fmt = _PyJIT_BUF_FMT_F64;
             }
             else if (is_store && val_v != _PyJIT_NO_REF &&
-                     val_v < c->ir->nins &&
-                     (c->ir->ins[val_v].rep == _PyJIT_REP_F64 ||
+                     val_v < sp.n &&
+                     (sp.ins[val_v].rep == _PyJIT_REP_F64 ||
                       _PyJitFacts_Decide(_PyTraceEmit_Facts(c->em),
                                          _PyJIT_FACT_INLINE_FLOAT, NULL,
-                                         val_v, c->ir->nins) == 1 ||
+                                         val_v, sp.n) == 1 ||
                       kind_of(c, val_v) == _PyJIT_KIND_FLOAT))
             {
                 scalar_fmt = _PyJIT_BUF_FMT_F64;
@@ -1962,10 +1966,10 @@ trace_emit_buffer_1d_array(compiler *c, PyTypeObject *ltp, int scalar_fmt,
                 scalar_fmt = _PyJIT_BUF_FMT_I32;
             }
             else if (is_store && val_v != _PyJIT_NO_REF &&
-                     val_v < c->ir->nins &&
+                     val_v < sp.n &&
                      (_PyJitFacts_Decide(_PyTraceEmit_Facts(c->em),
                                          _PyJIT_FACT_INLINE_INT, NULL,
-                                         val_v, c->ir->nins) == 1 ||
+                                         val_v, sp.n) == 1 ||
                       kind_of(c, val_v) == _PyJIT_KIND_INT))
             {
                 scalar_fmt = _PyJIT_BUF_FMT_I32;
@@ -2278,7 +2282,7 @@ try_inline_residual_buffer_getitem(compiler *c, _PyIRWord w0, int dst)
             if (failed(c)) {
                 return -1;
             }
-            uint8_t vrep = c->ir->ins[ver].rep;
+            uint8_t vrep = _PyJitIR_Span(c->ir).ins[ver].rep;
             _PyJitRef tp_ok = emit_node(
                 c, _PyJitB_arith_Eq(ver, konst(c, vrep, (int64_t)ltp->tp_version_tag)),
                 _PyJIT_REP_BOOL, _PyJIT_OWN_NONE,
@@ -2930,7 +2934,7 @@ _PyTraceExpand_PolyAttr(compiler *c)
     if (failed(c)) {
         return -1;
     }
-    uint8_t vrep = c->ir->ins[ver].rep;
+    uint8_t vrep = _PyJitIR_Span(c->ir).ins[ver].rep;
     _PyJitRef match[FB_POLY_SIZE];
     _PyJitRef hit = _PyJIT_NO_REF;
     for (int i = 0; i < snap.count; i++) {
@@ -2973,7 +2977,7 @@ _PyTraceExpand_PolyAttr(compiler *c)
                 return -1;
             }
             _PyJitRef ok = emit_node(
-                c, _PyJitB_arith_Ne(valid, konst(c, c->ir->ins[valid].rep, 0)),
+                c, _PyJitB_arith_Ne(valid, konst(c, _PyJitIR_Span(c->ir).ins[valid].rep, 0)),
                 _PyJIT_REP_BOOL, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
                 _PyJIT_NO_SNAP);
             if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
@@ -3005,7 +3009,7 @@ _PyTraceExpand_PolyAttr(compiler *c)
             pending_add(c, receiver);
         }
         else {
-            if (!uncounted(c, obj_v) && c->ir->ins[obj_v].own != _PyJIT_OWN_OWNED) {
+            if (!uncounted(c, obj_v) && _PyJitIR_Span(c->ir).ins[obj_v].own != _PyJIT_OWN_OWNED) {
                 return refuse(c, "a take of a home the trace does not own");
             }
             receiver = obj_v;
@@ -3069,7 +3073,7 @@ _PyTraceExpand_PolyAttr(compiler *c)
             return -1;
         }
         _PyJitRef valid_ok = emit_node(
-            c, _PyJitB_arith_Ne(valid, konst(c, c->ir->ins[valid].rep, 0)),
+            c, _PyJitB_arith_Ne(valid, konst(c, _PyJitIR_Span(c->ir).ins[valid].rep, 0)),
             _PyJIT_REP_BOOL, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
             _PyJIT_NO_SNAP);
         if (failed(c) || _PyTraceExpand_GuardWith(c, valid_ok, 1, 0) < 0) {

@@ -31,7 +31,8 @@ same_access(const _PyTraceAccess *a, const _PyTraceAccess *b)
 static int
 forwardable(const _PyTraceEmitter *em, uint16_t field, _PyJitRef v, uint32_t at)
 {
-    const _PyJitIns *ins = &em->ir->ins[v];
+    JitInsSpan sp = _PyJitIR_Span(em->ir);
+    const _PyJitIns *ins = &sp.ins[v];
     if (ins->rep != _PyJit_Fields[field].rep) {
         return 0;
     }
@@ -96,7 +97,7 @@ mem_lookup(_PyTraceEmitter *em, const _PyTraceAccess *a, int *stored)
         return _PyJIT_NO_REF;
     }
     e->checked = nw;
-    *stored = !_PyJitOp_IsLoad(em->ir->ins[e->at].op);
+    *stored = !_PyJitOp_IsLoad(_PyJitIR_Span(em->ir).ins[e->at].op);
     return e->value;
 }
 
@@ -106,7 +107,7 @@ mem_grow(_PyTraceEmitter *em)
     uint32_t old_cap = em->mem_cap;
     _PyTraceMemEntry *old = em->mem;
     uint32_t cap = old_cap ? old_cap * 2 : 256;
-    em->mem = _PyJitZone_Alloc(em->ir->zone, cap * sizeof(_PyTraceMemEntry));
+    em->mem = _PyJitZone_Alloc(_PyJitIR_Zone(em->ir), cap * sizeof(_PyTraceMemEntry));
     if (em->mem == NULL) {
         em->mem = old;
         return -1;
@@ -174,8 +175,9 @@ _PyTraceRule_LoadCse(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     int stored;
     _PyJitRef r = known_load(em, proto, args, &stored);
+    JitInsSpan sp = _PyJitIR_Span(em->ir);
     if (r != _PyJIT_NO_REF) {
-        if (stored || em->ir->ins[r].own == _PyJIT_OWN_OWNED) {
+        if (stored || sp.ins[r].own == _PyJIT_OWN_OWNED) {
             return _PyTRACE_RULE_NEXT;
         }
         em->stats.loads_cse++;
@@ -188,13 +190,12 @@ _PyTraceRule_LoadCse(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
         _PyJitV_obj_LoadField load = _PyJitV_obj_LoadField_from(proto, args);
         if (load.field == _PyJIT_FIELD_Object_type &&
             load.index == _PyJIT_NO_REF && load.at == -1) {
-            const _PyJitIR *ir = em->ir;
             _PyJitRef k = load.obj;
-            if (ir->ins[k].op == _PyJIT_OP_val_AsObject) {
-                k = _PyJitV_val_AsObject_of(ir, k).v;
+            if (sp.ins[k].op == _PyJIT_OP_val_AsObject) {
+                k = _PyJitV_val_AsObject_sp(sp, k).v;
             }
             const PyTypeObject *tp = (const PyTypeObject *)_PyJitFacts_Type(
-                &em->facts, k, ir->nins);
+                &em->facts, k, sp.n);
             if (_PyJitType_HasImmutableClass(tp)) {
                 em->stats.loads_cse++;
                 return _PyTraceEmit_Const(em, _PyJIT_REP_PTR, (int64_t)(uintptr_t)tp);
@@ -210,16 +211,16 @@ _PyTraceRule_LoadCse(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 _PyJitRef
 _PyTraceRule_InitField(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
-    const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(em->ir);
     _PyJitV_obj_LoadField load = _PyJitV_obj_LoadField_from(proto, args);
     if (load.index != _PyJIT_NO_REF || load.at != -1) {
         return _PyTRACE_RULE_NEXT;
     }
     _PyJitRef k = load.obj;
-    if (ir->ins[k].op == _PyJIT_OP_val_AsObject) {
-        k = _PyJitV_val_AsObject_of(ir, k).v;
+    if (sp.ins[k].op == _PyJIT_OP_val_AsObject) {
+        k = _PyJitV_val_AsObject_sp(sp, k).v;
     }
-    const _PyJitIns *o = &ir->ins[k];
+    const _PyJitIns *o = &sp.ins[k];
     if (!_PyJit_Ops[o->op].fresh) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -240,13 +241,14 @@ _PyTraceRule_InitField(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
         return _PyTRACE_RULE_NEXT;
     }
     /* The allocator row's size operand: the first, whatever its name */
-    return _PyJitIR_Operands(ir, o)[0];
+    return _PyJitSpan_Operands(sp, o)[0];
 }
 
 void
 _PyTraceMem_OldValue(_PyTraceEmitter *em, _PyJitRef k)
 {
-    _PyJitIns *ins = &em->ir->ins[k];
+    JitInsSpan sp = _PyJitIR_Span(em->ir);
+    const _PyJitIns *ins = &sp.ins[k];
     if (!(em->passes & _PyTRACE_PASS_FORWARD) ||
         (ins->op != _PyJIT_OP_obj_StoreField && ins->op != _PyJIT_OP_frame_WriteSlot) ||
         ins->rep != _PyJIT_REP_WORD || ins->own != _PyJIT_OWN_OWNED ||
@@ -258,9 +260,9 @@ _PyTraceMem_OldValue(_PyTraceEmitter *em, _PyJitRef k)
     int stored = 0;
     _PyJitRef v = mem_lookup(em, &a, &stored);
     if (v != _PyJIT_NO_REF && !stored &&
-        _PyJitOp_IsFieldOp(em->ir->ins[v].op) &&
-        _PyJitOp_IsLoad(em->ir->ins[v].op)) {
-        ins->keeper = v;
+        _PyJitOp_IsFieldOp(sp.ins[v].op) &&
+        _PyJitOp_IsLoad(sp.ins[v].op)) {
+        _PyJitIR_SetInsOwn(em->ir, k, ins->own, v);
     }
 }
 
@@ -299,7 +301,7 @@ raw_mem_grow(_PyTraceEmitter *em)
     uint32_t old_cap = em->raw_mem_cap;
     _PyTraceRawMemEntry *old = em->raw_mem;
     uint32_t cap = old_cap ? old_cap * 2 : 128;
-    em->raw_mem = _PyJitZone_Alloc(em->ir->zone, cap * sizeof(_PyTraceRawMemEntry));
+    em->raw_mem = _PyJitZone_Alloc(_PyJitIR_Zone(em->ir), cap * sizeof(_PyTraceRawMemEntry));
     if (em->raw_mem == NULL) {
         em->raw_mem = old;
         return -1;
@@ -363,13 +365,14 @@ _PyTraceMem_RawLoadCse(_PyTraceEmitter *em, const _PyJitIns *proto,
 int
 _PyTraceMem_Note(_PyTraceEmitter *em, _PyJitRef k)
 {
-    const _PyJitIns *ins = &em->ir->ins[k];
+    JitInsSpan sp = _PyJitIR_Span(em->ir);
+    const _PyJitIns *ins = &sp.ins[k];
     if (is_raw_load_op(ins->op)) {
         if (ins->own == _PyJIT_OWN_OWNED || ins->nargs != 1) {
             return 0;
         }
         _PyJitRef base = _PyTraceRoots_Word(
-            &em->roots, _PyJitIR_Operands(em->ir, ins)[0]);
+            &em->roots, _PyJitSpan_Operands(sp, ins)[0]);
         return raw_mem_add(em, ins->op, ins->rep, base, ins->imm, k, k);
     }
     if (ins->op == _PyJIT_OP_trace_Loop) {

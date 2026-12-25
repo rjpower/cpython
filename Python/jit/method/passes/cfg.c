@@ -141,7 +141,7 @@ mj_cfg_alloc_block_raw(MJMethod *m, int32_t py_word, uint8_t is_cold)
         m->failed = 1;
         return -1;
     }
-    b->ir->loctab = m->loctab;
+    _PyJitIR_SetLocTab(b->ir, m->loctab);
     mj_cfg_bump_epoch(m);
     return (int32_t)id;
 }
@@ -207,33 +207,78 @@ _PyMethodCfg_TermUses(const MJMethod *m, JitBlockId bid)
     return it;
 }
 
-void
-_PyMethodCfg_EraseIns(MJMethod *m, JitBlockId bid, uint32_t k)
+static int
+mj_cfg_block_visit_roots(const void *owner, JitVisitRefFn visit, void *ctx)
 {
-    MJBlock *b = mj_cfg_blk_mut(m, bid);
-    mj_erase_ins(b->ir, k);
-    b->ir_dirty = 1;
-}
-
-void
-_PyMethodCfg_ReplaceRef(MJMethod *m, JitBlockId bid,
-                        _PyJitRef old_r, _PyJitRef new_r)
-{
-    MJBlock *b = mj_cfg_blk_mut(m, bid);
-    b->ir_dirty = 1;
-    _PyJitIR *ir = b->ir;
-    for (uint32_t k = (uint32_t)old_r + 1; k < ir->nins; k++) {
-        _PyJitIns *ins = &ir->ins[k];
-        _PyJitRef *args = &ir->operands[ins->args];
-        for (int i = 0; i < ins->nargs; i++) {
-            if (args[i] == old_r) {
-                args[i] = new_r;
-            }
-        }
-        if (ins->keeper == old_r) {
-            ins->keeper = new_r;
+    const MJBlock *b = (const MJBlock *)owner;
+    MJTermUseIter tit = {0};
+#define MJ_TERM_EMIT_VAL(slot) (tit.refs[tit.count++] = (slot))
+    MJ_TERM_VISIT_REFS(b, MJ_TERM_EMIT_VAL);
+#undef MJ_TERM_EMIT_VAL
+    _PyJitRef tr;
+    while (mj_term_use_next(&tit, &tr)) {
+        if (visit(ctx, tr, JIT_ROOT_TERM) < 0) {
+            return -1;
         }
     }
+    return 0;
+}
+
+typedef struct {
+    _PyJitRef mapped[MJ_MAX_TERM_REFS];
+    int count;
+} MJPreparedTermRemap;
+
+static int
+mj_cfg_block_prepare_remap(const void *owner, const JitRemap *remap,
+                           void **out_prepared)
+{
+    const MJBlock *b = (const MJBlock *)owner;
+    MJTermUseIter tit = {0};
+#define MJ_TERM_EMIT_VAL(slot) (tit.refs[tit.count++] = (slot))
+    MJ_TERM_VISIT_REFS(b, MJ_TERM_EMIT_VAL);
+#undef MJ_TERM_EMIT_VAL
+    MJPreparedTermRemap *prep = _PyJitZone_Alloc(_PyJitIR_Zone(b->ir),
+                                                 sizeof(MJPreparedTermRemap));
+    if (prep == NULL) {
+        return -1;
+    }
+    prep->count = tit.count;
+    for (int i = 0; i < tit.count; i++) {
+        _PyJitRef r = tit.refs[i];
+        if (r < remap->old_n) {
+            _PyJitRef mref = _PyJitRemap_Value(remap, r);
+            assert(mref != _PyJIT_NO_REF);
+            prep->mapped[i] = mref;
+        }
+        else {
+            prep->mapped[i] = r;
+        }
+    }
+    *out_prepared = prep;
+    return 0;
+}
+
+static void
+mj_cfg_block_commit_remap(void *owner, void *prepared)
+{
+    MJBlock *b = (MJBlock *)owner;
+    const MJPreparedTermRemap *prep = (const MJPreparedTermRemap *)prepared;
+    if (prep == NULL) {
+        return;
+    }
+    _PyJitRef *refs[MJ_MAX_TERM_REFS];
+    int n = mj_block_term_refs(b, refs);
+    assert(n == prep->count);
+    for (int i = 0; i < n; i++) {
+        *refs[i] = prep->mapped[i];
+    }
+}
+
+static void
+mj_cfg_block_replace_ref(void *owner, _PyJitRef old_r, _PyJitRef new_r)
+{
+    MJBlock *b = (MJBlock *)owner;
     _PyJitRef *refs[MJ_MAX_TERM_REFS];
     int n = mj_block_term_refs(b, refs);
     for (int i = 0; i < n; i++) {
@@ -241,6 +286,102 @@ _PyMethodCfg_ReplaceRef(MJMethod *m, JitBlockId bid,
             *refs[i] = new_r;
         }
     }
+}
+
+static const JitBoundaryOps mj_block_boundary_ops = {
+    .visit_roots = mj_cfg_block_visit_roots,
+    .prepare_remap = mj_cfg_block_prepare_remap,
+    .commit_remap = mj_cfg_block_commit_remap,
+    .abort_remap = NULL,
+    .replace_ref = mj_cfg_block_replace_ref,
+};
+
+typedef struct {
+    MJMethod *m;
+    JitBlockId bid;
+} MJBlockRwCtx;
+
+static int
+mj_cfg_rw_visit_roots(const void *owner, JitVisitRefFn visit, void *ctx)
+{
+    const MJBlockRwCtx *c = (const MJBlockRwCtx *)owner;
+    return mj_cfg_block_visit_roots(mj_cfg_blk(c->m, c->bid), visit, ctx);
+}
+
+static int
+mj_cfg_rw_prepare_remap(const void *owner, const JitRemap *remap,
+                        void **out_prepared)
+{
+    const MJBlockRwCtx *c = (const MJBlockRwCtx *)owner;
+    return mj_cfg_block_prepare_remap(mj_cfg_blk(c->m, c->bid), remap,
+                                      out_prepared);
+}
+
+static void
+mj_cfg_rw_commit_remap(void *owner, void *prepared)
+{
+    MJBlockRwCtx *c = (MJBlockRwCtx *)owner;
+    mj_cfg_block_commit_remap(mj_cfg_blk_mut(c->m, c->bid), prepared);
+}
+
+static void
+mj_cfg_rw_replace_ref(void *owner, _PyJitRef old_r, _PyJitRef new_r)
+{
+    MJBlockRwCtx *c = (MJBlockRwCtx *)owner;
+    mj_cfg_block_replace_ref(mj_cfg_blk_mut(c->m, c->bid), old_r, new_r);
+}
+
+static void
+mj_cfg_rw_publish_ir(void *owner, _PyJitIR *new_ir)
+{
+    MJBlockRwCtx *c = (MJBlockRwCtx *)owner;
+    MJBlock *b = mj_cfg_blk_mut(c->m, c->bid);
+    b->ir = new_ir;
+    b->ir_dirty = 1;
+}
+
+static void
+mj_cfg_rw_mark_dirty(void *owner)
+{
+    MJBlockRwCtx *c = (MJBlockRwCtx *)owner;
+    MJBlock *b = mj_cfg_blk_mut(c->m, c->bid);
+    b->ir_dirty = 1;
+}
+
+static const JitBoundaryOps mj_block_rw_ops = {
+    .visit_roots = mj_cfg_rw_visit_roots,
+    .prepare_remap = mj_cfg_rw_prepare_remap,
+    .commit_remap = mj_cfg_rw_commit_remap,
+    .abort_remap = NULL,
+    .replace_ref = mj_cfg_rw_replace_ref,
+    .publish_ir = mj_cfg_rw_publish_ir,
+    .mark_dirty = mj_cfg_rw_mark_dirty,
+};
+
+JitRewriter *
+_PyMethodCfg_BeginRewrite(MJMethod *m, JitBlockId bid, JitRwMode mode)
+{
+    MJBlock *b = mj_cfg_blk_mut(m, bid);
+    MJBlockRwCtx *ctx = _PyJitZone_Alloc(&m->zone, sizeof(*ctx));
+    if (ctx == NULL) {
+        m->failed = 1;
+        return NULL;
+    }
+    ctx->m = m;
+    ctx->bid = bid;
+    JitRwHost host = {
+        .boundary = &mj_block_rw_ops,
+        .boundary_ctx = ctx,
+        .an = NULL,
+        .zone = &m->zone,
+        .inplace = (uint8_t)(mode == JIT_RW_EDIT ? 1 : 0),
+        .copy_snaps = (uint8_t)(mode == JIT_RW_REBUILD ? 1 : 0),
+        .track_work = 0,
+        .track_members = 0,
+        .dirty_flag = NULL,
+        .target_ir = NULL,
+    };
+    return _PyJitRw_Begin(b->ir, mode, &host);
 }
 
 void
@@ -258,51 +399,12 @@ _PyMethodCfg_RemapTermRefs(MJMethod *m, JitBlockId bid, const JitRemap *remap)
     }
 }
 
-int
-_PyMethodCfg_CommitCopy(MJMethod *m, JitBlockId bid, JitIRCopy *cp)
-{
-    MJBlock *b = mj_cfg_blk_mut(m, bid);
-    _PyJitIR *old_ir = b->ir;
-    _PyJitIR *nir = _PyJitIRCopy_Commit(cp);
-    if (nir == NULL) {
-        return -1;
-    }
-    nir->snaps = old_ir->snaps;
-    nir->nsnaps = old_ir->nsnaps;
-    nir->snaps_cap = old_ir->snaps_cap;
-    nir->frames = old_ir->frames;
-    nir->nframes = old_ir->nframes;
-    nir->frames_cap = old_ir->frames_cap;
-    b->ir = nir;
-    b->ir_dirty = 1;
-    _PyMethodCfg_RemapTermRefs(m, bid, &cp->map);
-    return 0;
-}
-
-static int
-mj_cfg_compact_visit_roots(const void *owner, JitVisitRefFn visit, void *ctx)
-{
-    const MJBlock *b = (const MJBlock *)owner;
-    MJTermUseIter tit;
-    tit.index = 0;
-    tit.count = 0;
-#define MJ_TERM_EMIT_VAL(slot) (tit.refs[tit.count++] = (slot))
-    MJ_TERM_VISIT_REFS(b, MJ_TERM_EMIT_VAL);
-#undef MJ_TERM_EMIT_VAL
-    _PyJitRef tr;
-    while (mj_term_use_next(&tit, &tr)) {
-        if (visit(ctx, tr, JIT_ROOT_TERM) < 0) {
-            return -1;
-        }
-    }
-    return 0;
-}
-
 static int
 mj_cfg_compact_is_removable(const _PyJitIR *ir, uint32_t k, void *ctx)
 {
     (void)ctx;
-    const _PyJitIns *ins = &ir->ins[k];
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    const _PyJitIns *ins = &sp.ins[k];
     if (ins->snap != _PyJIT_NO_SNAP || ins->own != _PyJIT_OWN_NONE) {
         return 0;
     }
@@ -325,18 +427,21 @@ _PyMethodCfg_CompactBlockIR(MJMethod *m, JitBlockId bid)
     MJBlock *b = mj_cfg_blk_mut(m, bid);
     b->ir_dirty = 0;
     _PyJitIR *ir = b->ir;
-    if (ir == NULL || ir->nins == 0 || ir->nhomes != 0 || ir->nreleases != 0) {
+    uint32_t nins = _PyJitIR_NIns(ir);
+    if (ir == NULL || nins == 0 ||
+        _PyJitIR_NHomes(ir) != 0 || _PyJitIR_NReleases(ir) != 0)
+    {
         return 0;
     }
     uint8_t dead_s[256];
-    uint8_t *dead = (ir->nins <= 256u)
-        ? dead_s : _PyJitZone_Alloc(&m->zone, (size_t)ir->nins);
+    uint8_t *dead = (nins <= 256u)
+        ? dead_s : _PyJitZone_Alloc(&m->zone, (size_t)nins);
     if (dead == NULL) {
         return 0;
     }
-    static const JitBoundaryOps ops = {.visit_roots = mj_cfg_compact_visit_roots};
     uint32_t ndead = 0;
-    if (_PyJitIR_MarkDead(ir, &ops, b, mj_cfg_compact_is_removable, NULL, NULL,
+    if (_PyJitIR_MarkDead(ir, &mj_block_boundary_ops, b,
+                          mj_cfg_compact_is_removable, NULL, NULL,
                           dead, &ndead) < 0 || ndead == 0)
     {
         return 0;
@@ -356,16 +461,16 @@ _PyMethodCfg_RefOnlyUsedBy(const MJMethod *m, JitBlockId bid,
     if (mj_ref_used_by_term(m, bid, r)) {
         return 0;
     }
-    const _PyJitIR *ir = mj_cfg_blk(m, bid)->ir;
-    for (uint32_t k = (uint32_t)r + 1; k < ir->nins; k++) {
+    JitInsSpan sp = _PyJitIR_Span(mj_cfg_blk(m, bid)->ir);
+    for (uint32_t k = (uint32_t)r + 1; k < sp.n; k++) {
         if (k == only_k) {
             continue;
         }
-        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitIns *ins = &sp.ins[k];
         if (ins->keeper == r) {
             return 0;
         }
-        const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+        const _PyJitRef *a = _PyJitSpan_Operands(sp, ins);
         for (int i = 0; i < ins->nargs; i++) {
             if (a[i] == r) {
                 return 0;
@@ -697,7 +802,7 @@ JitBlockId
 _PyMethodCfg_GuardTarget(const MJMethod *m, JitBlockId bid, uint16_t gi)
 {
     const MJBlock *b = mj_cfg_blk(m, bid);
-    assert(b->ir != NULL && b->nguards == b->ir->nsnaps && gi < b->nguards);
+    assert(b->ir != NULL && b->nguards == _PyJitIR_NSnaps(b->ir) && gi < b->nguards);
     return jit_block_id(b->guard_targets[gi]);
 }
 
@@ -705,9 +810,9 @@ _PyJitSnap *
 _PyMethodCfg_GuardSnap(const MJMethod *m, JitBlockId bid, uint16_t gi)
 {
     const MJBlock *b = mj_cfg_blk(m, bid);
-    assert(b->ir != NULL && b->nguards == b->ir->nsnaps &&
-           gi < b->nguards && gi < b->ir->nsnaps);
-    return &b->ir->snaps[gi];
+    assert(b->ir != NULL && b->nguards == _PyJitIR_NSnaps(b->ir) &&
+           gi < b->nguards && gi < _PyJitIR_NSnaps(b->ir));
+    return _PyJitIR_SnapMut(b->ir, gi);
 }
 
 MJGuard
@@ -911,9 +1016,9 @@ _PyMethodCfg_ForEachEdge(const MJMethod *m, JitBlockId bid,
             depart_at[g] = -1;
         }
         if (b->ir != NULL) {
-            const _PyJitIR *ir = b->ir;
-            for (uint32_t k = 0; k < ir->nins; k++) {
-                uint16_t s = ir->ins[k].snap;
+            JitInsSpan sp = _PyJitIR_Span(b->ir);
+            for (uint32_t k = 0; k < sp.n; k++) {
+                uint16_t s = sp.ins[k].snap;
                 if (s != _PyJIT_NO_SNAP && s < ng && depart_at[s] < 0) {
                     depart_at[s] = (int)k;
                 }
@@ -1106,8 +1211,9 @@ mj_cfg_block_has_lease_release(const MJBlock *b)
     if (b->ir == NULL) {
         return 0;
     }
-    for (uint32_t k = 0; k < b->ir->nins; k++) {
-        if (b->ir->ins[k].op == _PyJIT_OP_obj_BufferLeaseRelease) {
+    JitInsSpan sp = _PyJitIR_Span(b->ir);
+    for (uint32_t k = 0; k < sp.n; k++) {
+        if (sp.ins[k].op == _PyJIT_OP_obj_BufferLeaseRelease) {
             return 1;
         }
     }
@@ -1289,7 +1395,7 @@ mj_reg_lease_bfs_cb(const MJBlockEdge *edge, void *vctx)
                 ctx->reg->done_bid = tgt;
             }
             if (tb->term == MJ_TERM_JUMP && tb->nguards == 0 &&
-                tb->ir != NULL && tb->ir->nins == 1 && tb->succ[0] >= 0 &&
+                tb->ir != NULL && _PyJitIR_NIns(tb->ir) == 1 && tb->succ[0] >= 0 &&
                 ctx->reg->ntramps < MJ_REGION_TRAMP_CAP)
             {
                 int dup = 0;
@@ -2109,7 +2215,7 @@ _PyMethodCfg_MoveBodyTo(MJMethod *m, JitBlockId src_bid, JitBlockId dst_bid)
         m->failed = 1;
         return -1;
     }
-    fresh_ir->loctab = m->loctab;
+    _PyJitIR_SetLocTab(fresh_ir, m->loctab);
     MJBlock *src = mj_cfg_blk_mut(m, src_bid);
     MJBlock *dst = mj_cfg_blk_mut(m, dst_bid);
     dst->ir = src->ir;
@@ -2515,13 +2621,12 @@ _PyMethodCfg_RemoveGuard(MJMethod *m, JitBlockId bid, uint16_t gidx)
 {
     MJBlock *b = mj_cfg_blk_mut(m, bid);
     _PyJitIR *ir = b->ir;
-    assert(gidx < b->nguards && b->nguards == ir->nsnaps);
+    assert(gidx < b->nguards && b->nguards == _PyJitIR_NSnaps(ir));
     for (uint16_t g = gidx; g + 1u < b->nguards; g++) {
         b->guard_targets[g] = b->guard_targets[g + 1u];
-        ir->snaps[g] = ir->snaps[g + 1u];
     }
     b->nguards--;
-    ir->nsnaps--;
+    _PyJitIR_RemoveSnap(ir, gidx);
     mj_cfg_bump_epoch(m);
 }
 
@@ -2530,27 +2635,20 @@ _PyMethodCfg_TruncateGuards(MJMethod *m, JitBlockId bid, uint32_t keep_nins)
 {
     MJBlock *b = mj_cfg_blk_mut(m, bid);
     _PyJitIR *ir = b->ir;
-    assert(keep_nins <= ir->nins);
+    assert(keep_nins <= _PyJitIR_NIns(ir));
     int32_t old_guards[MJ_MAX_BLOCK_GUARDS];
-    _PyJitSnap old_snaps[MJ_MAX_BLOCK_GUARDS];
     uint16_t old_ng = b->nguards;
     if (old_ng > 0) {
         memcpy(old_guards, b->guard_targets, (size_t)old_ng * sizeof(int32_t));
-        memcpy(old_snaps, ir->snaps, (size_t)old_ng * sizeof(_PyJitSnap));
     }
     uint16_t new_ng = 0;
-    for (uint32_t k = 0; k < keep_nins; k++) {
-        uint16_t s = ir->ins[k].snap;
-        if (s != _PyJIT_NO_SNAP) {
-            assert(s < old_ng);
-            b->guard_targets[new_ng] = old_guards[s];
-            ir->snaps[new_ng] = old_snaps[s];
-            ir->ins[k].snap = new_ng++;
-        }
+    uint16_t src_for_new[MJ_MAX_BLOCK_GUARDS];
+    _PyJitIR_CompactGuardSnaps(ir, keep_nins, &new_ng, src_for_new);
+    for (uint16_t g = 0; g < new_ng; g++) {
+        assert(src_for_new[g] < old_ng);
+        b->guard_targets[g] = old_guards[src_for_new[g]];
     }
     b->nguards = new_ng;
-    ir->nsnaps = new_ng;
-    ir->nins = keep_nins;
     mj_cfg_bump_epoch(m);
 }
 
@@ -2559,17 +2657,17 @@ _PyMethodOpt_CompactBlockGuards(MJMethod *m, JitBlockId bid)
 {
     MJBlock *b = mj_cfg_blk_mut(m, bid);
     _PyJitIR *ir = b->ir;
-    assert(b->nguards == ir->nsnaps);
+    assert(b->nguards == _PyJitIR_NSnaps(ir));
     uint16_t remap[MJ_MAX_BLOCK_GUARDS];
     int32_t new_targets[MJ_MAX_BLOCK_GUARDS];
-    _PyJitSnap new_snaps[MJ_MAX_BLOCK_GUARDS];
     uint16_t new_n = 0;
     for (uint16_t g = 0; g < b->nguards; g++) {
         remap[g] = _PyJIT_NO_SNAP;
     }
     int changed = 0;
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        uint16_t s = ir->ins[k].snap;
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    for (uint32_t k = 0; k < sp.n; k++) {
+        uint16_t s = sp.ins[k].snap;
         if (s != _PyJIT_NO_SNAP) {
             assert(s < b->nguards);
             if (remap[s] == _PyJIT_NO_SNAP) {
@@ -2578,20 +2676,17 @@ _PyMethodOpt_CompactBlockGuards(MJMethod *m, JitBlockId bid)
                     changed = 1;
                 }
                 new_targets[new_n] = b->guard_targets[s];
-                new_snaps[new_n] = ir->snaps[s];
                 new_n++;
             }
-            ir->ins[k].snap = remap[s];
         }
     }
     if (changed || new_n != b->nguards) {
         b->ir_dirty = 1;
+        _PyJitIR_RemapGuardSnaps(ir, remap, b->nguards, new_n);
         if (new_n > 0) {
             memcpy(b->guard_targets, new_targets, (size_t)new_n * sizeof(int32_t));
-            memcpy(ir->snaps, new_snaps, (size_t)new_n * sizeof(_PyJitSnap));
         }
         b->nguards = new_n;
-        ir->nsnaps = new_n;
     }
 }
 
@@ -2767,8 +2862,9 @@ _PyMethodCfg_TransferViterDivert(MJMethod *m, JitBlockId src_bid,
 static int
 mj_ir_is_const_only(const _PyJitIR *ir)
 {
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        if (ir->ins[k].op != _PyJIT_OP_core_Const) {
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    for (uint32_t k = 0; k < sp.n; k++) {
+        if (sp.ins[k].op != _PyJIT_OP_core_Const) {
             return 0;
         }
     }
@@ -2873,7 +2969,7 @@ mj_block_is_dedup_exit(const MJMethod *m, uint32_t bi)
 {
     const MJBlock *b = &m->blocks[bi];
     JitBlockId bid = jit_block_id((int32_t)bi);
-    if (b->ir->nins != 0 || b->has_body_gate ||
+    if (_PyJitIR_NIns(b->ir) != 0 || b->has_body_gate ||
         b->has_fast_ret != 0 || _PyMethodCfg_HasAuxEdges(m, bid) ||
         b->fast_drain_after != 0 ||
         _PyMethodCfg_IsRegionBoundary(m, bid) ||
@@ -3106,10 +3202,13 @@ _PyMethodCfg_BlockIsExtEntry(const MJMethod *m, JitBlockId bid)
 int
 _PyMethodCfg_EmitDrainGuardIR(_PyJitIR *ir, uint16_t snap, int check_switch)
 {
-    uint32_t saved_loc = ir->loc;
-    if (ir->loctab != NULL && ir->loc == JIT_LOC_NONE) {
-        if (ir->nins > 0 && ir->locs != NULL && ir->locs[ir->nins - 1] != JIT_LOC_NONE) {
-            ir->loc = ir->locs[ir->nins - 1];
+    JitLocId saved_loc = _PyJitIR_CurLoc(ir);
+    JitLocTable *lt = _PyJitIR_LocTab(ir);
+    if (lt != NULL && saved_loc == JIT_LOC_NONE) {
+        uint32_t n = _PyJitIR_NIns(ir);
+        JitLocId last_loc = n > 0 ? _PyJitIR_InsLoc(ir, n - 1) : JIT_LOC_NONE;
+        if (last_loc != JIT_LOC_NONE) {
+            _PyJitIR_SetCurLoc(ir, last_loc);
         }
         else {
             JitLocEntry syn = {
@@ -3122,7 +3221,7 @@ _PyMethodCfg_EmitDrainGuardIR(_PyJitIR *ir, uint16_t snap, int check_switch)
                 .kind = (uint8_t)JIT_LOC_SYNTHETIC,
                 .flags = 0,
             };
-            ir->loc = _PyJitLocTable_Append(ir->loctab, &syn);
+            _PyJitIR_SetCurLoc(ir, _PyJitLocTable_Append(lt, &syn));
         }
     }
     int64_t mask_val = (int64_t)_PY_FINALIZERS_PENDING_BIT;
@@ -3176,16 +3275,17 @@ _PyMethodCfg_EmitDrainGuardIR(_PyJitIR *ir, uint16_t snap, int check_switch)
         .snap = snap, .field = _PyJIT_FIELD_COUNT,
     };
     _PyJitIR_Emit(ir, &gi, &eq);
-    ir->loc = saved_loc;
-    return ir->error ? -1 : 0;
+    _PyJitIR_SetCurLoc(ir, saved_loc);
+    return _PyJitIR_Error(ir) ? -1 : 0;
 }
 
 int
 _PyMethodCfg_EmitInlineDrainIR(MJMethod *m, _PyJitIR *ir,
                                uint32_t origin_cw, uint32_t resume_cw)
 {
-    uint32_t saved_loc = ir->loc;
-    if (ir->loctab != NULL) {
+    JitLocId saved_loc = _PyJitIR_CurLoc(ir);
+    JitLocTable *lt = _PyJitIR_LocTab(ir);
+    if (lt != NULL) {
         JitLocEntry be_e = {
             .parent = JIT_LOC_NONE,
             .cw = origin_cw < m->nwords ? origin_cw : JIT_LOC_NO_CW,
@@ -3196,12 +3296,12 @@ _PyMethodCfg_EmitInlineDrainIR(MJMethod *m, _PyJitIR *ir,
             .kind = (uint8_t)(origin_cw < m->nwords ? JIT_LOC_BODY : JIT_LOC_SYNTHETIC),
             .flags = 0,
         };
-        JitLocId body_loc = _PyJitLocTable_Append(ir->loctab, &be_e);
+        JitLocId body_loc = _PyJitLocTable_Append(lt, &be_e);
         if (body_loc == JIT_LOC_NONE) {
             m->failed = 1;
             return -1;
         }
-        ir->loc = body_loc;
+        _PyJitIR_SetCurLoc(ir, body_loc);
     }
     if (origin_cw < m->nwords) {
         _PyJitIns fr_ins = {
@@ -3232,15 +3332,15 @@ _PyMethodCfg_EmitInlineDrainIR(MJMethod *m, _PyJitIR *ir,
         .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
     };
     _PyJitRef ts = _PyJitIR_Emit(ir, &ts_ins, NULL);
-    if (ir->loctab != NULL && origin_cw < m->nwords &&
+    if (lt != NULL && origin_cw < m->nwords &&
         resume_cw < m->nwords && origin_cw != resume_cw)
     {
         JitLocId drain_loc = mj_make_drain_loc(m, origin_cw, resume_cw);
         if (drain_loc == JIT_LOC_NONE) {
-            ir->loc = saved_loc;
+            _PyJitIR_SetCurLoc(ir, saved_loc);
             return -1;
         }
-        ir->loc = drain_loc;
+        _PyJitIR_SetCurLoc(ir, drain_loc);
     }
     _PyJitIns dr = {
         .op = _PyJIT_OP_frame_DrainFinalizers,
@@ -3249,8 +3349,8 @@ _PyMethodCfg_EmitInlineDrainIR(MJMethod *m, _PyJitIR *ir,
         .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
     };
     (void)_PyJitIR_Emit(ir, &dr, &ts);
-    ir->loc = saved_loc;
-    return ir->error ? -1 : 0;
+    _PyJitIR_SetCurLoc(ir, saved_loc);
+    return _PyJitIR_Error(ir) ? -1 : 0;
 }
 
 int
@@ -3456,28 +3556,29 @@ _PyMethodPass_FoldTplJumps(MJMethod *m, MJPassCtx *ctx)
             continue;
         }
         const MJBlock *t = &m->blocks[tbid];
-        if (t->has_body_gate || t->ir->nins == 0 || t->ir->nins > 64) {
+        JitInsSpan tsp = _PyJitIR_Span(t->ir);
+        if (t->has_body_gate || tsp.n == 0 || tsp.n > 64) {
             continue;
         }
         int is_pure_branch = (t->nguards == 0 && t->term == MJ_TERM_BRANCH &&
                               t->u.branch.cond != _PyJIT_NO_REF &&
-                              t->u.branch.cond < t->ir->nins);
+                              t->u.branch.cond < tsp.n);
         /* P must contain only trace.Const and trace.TplStore(const, slot<64). */
         uint64_t has_slot = 0;
         int64_t slot_val[64];
-        const _PyJitIR *pir = p->ir;
+        JitInsSpan psp = _PyJitIR_Span(p->ir);
         int p_ok = 1;
-        for (uint32_t k = 0; k < pir->nins; k++) {
-            const _PyJitIns *ins = &pir->ins[k];
+        for (uint32_t k = 0; k < psp.n; k++) {
+            const _PyJitIns *ins = &psp.ins[k];
             if (ins->op == _PyJIT_OP_core_Const) {
                 continue;
             }
             if (ins->op == _PyJIT_OP_tpl_Store && ins->nargs == 1 &&
                 ins->imm >= 0 && ins->imm < 64) {
-                _PyJitRef v = _PyJitIR_Operands(pir, ins)[0];
-                if (v < pir->nins && pir->ins[v].op == _PyJIT_OP_core_Const) {
+                _PyJitRef v = _PyJitSpan_Operands(psp, ins)[0];
+                if (v < psp.n && psp.ins[v].op == _PyJIT_OP_core_Const) {
                     has_slot |= (1ULL << ins->imm);
-                    slot_val[ins->imm] = pir->ins[v].imm;
+                    slot_val[ins->imm] = psp.ins[v].imm;
                     continue;
                 }
             }
@@ -3495,12 +3596,12 @@ _PyMethodPass_FoldTplJumps(MJMethod *m, MJPassCtx *ctx)
         int64_t t_val[64];
         int t_ok = 1;
         int redirected = 0;
-        for (uint32_t k = 0; k < tir->nins; k++) {
-            const _PyJitIns *ins = &tir->ins[k];
+        for (uint32_t k = 0; k < tsp.n; k++) {
+            const _PyJitIns *ins = &tsp.ins[k];
             t_has[k] = 0;
             if (ins->op == _PyJIT_OP_core_Guard && ins->nargs == 1 &&
                 ins->snap != _PyJIT_NO_SNAP) {
-                _PyJitRef cond = _PyJitIR_Operands(tir, ins)[0];
+                _PyJitRef cond = _PyJitSpan_Operands(tsp, ins)[0];
                 if (cond < k && t_has[cond] && t_val[cond] == 0) {
                     _PyMethodCfg_SetSucc(m, jit_block_id((int32_t)bi), 0,
                                          jit_block_id(t->guard_targets[ins->snap]));

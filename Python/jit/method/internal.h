@@ -593,31 +593,14 @@ mj_term_use_next(MJTermUseIter *it, _PyJitRef *out)
     return 0;
 }
 
-static inline void
-mj_erase_ins(_PyJitIR *ir, uint32_t k)
-{
-#if !defined(NDEBUG) || defined(Py_DEBUG)
-    for (uint32_t j = k + 1; j < ir->nins; j++) {
-        assert(ir->ins[j].keeper != (_PyJitRef)k);
-    }
-#endif
-    ir->ins[k] = (_PyJitIns){
-        .op = _PyJIT_OP_core_Const,
-        .rep = _PyJIT_REP_I64,
-        .nargs = 0,
-        .own = _PyJIT_OWN_NONE,
-        .keeper = _PyJIT_NO_REF,
-        .snap = _PyJIT_NO_SNAP,
-        .imm = 0,
-    };
-}
-
-extern void _PyMethodCfg_EraseIns(MJMethod *m, JitBlockId bid, uint32_t k);
-extern void _PyMethodCfg_ReplaceRef(MJMethod *m, JitBlockId bid,
-                                    _PyJitRef old_r, _PyJitRef new_r);
+/* Unified IR rewriter entry point for Method-JIT blocks (defined in cfg.c):
+ * opens a JIT_RW_EDIT (in-place, auto-dirtying, keeper+terminator aware) or
+ * JIT_RW_REBUILD (streaming fresh IR with snaps/frames and boundary commit)
+ * JitRewriter bound to block `bid`. */
+extern JitRewriter *_PyMethodCfg_BeginRewrite(MJMethod *m, JitBlockId bid,
+                                              JitRwMode mode);
 extern void _PyMethodCfg_RemapTermRefs(MJMethod *m, JitBlockId bid,
                                        const JitRemap *remap);
-extern int _PyMethodCfg_CommitCopy(MJMethod *m, JitBlockId bid, JitIRCopy *cp);
 extern int _PyMethodCfg_CompactBlockIR(MJMethod *m, JitBlockId bid);
 
 static inline int
@@ -1317,11 +1300,11 @@ mj_close_ip_word(const MJMethod *m, const _PyJitIR *ir, uint32_t ins_idx,
         *out_resume_word = 0;
     }
     if (m == NULL || m->loctab == NULL || ir == NULL ||
-        ir->locs == NULL || ins_idx >= ir->nins)
+        !_PyJitIR_HasLocs(ir) || ins_idx >= _PyJitIR_NIns(ir))
     {
         return -1;
     }
-    JitLocId lid = ir->locs[ins_idx];
+    JitLocId lid = _PyJitIR_InsLoc(ir, ins_idx);
     const JitLocEntry *e = _PyJitLocTable_Get(m->loctab, lid);
     if (e == NULL || e->kind != (uint8_t)JIT_LOC_CLOSE_TAIL) {
         return -1;
@@ -1354,12 +1337,12 @@ mj_tag_close_tail_resume(MJMethod *m, JitBlockId bid, uint32_t ins_idx,
                          uint32_t py_word, uint32_t resume_word)
 {
     _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, bid);
-    if (m->loctab == NULL || ir == NULL || ir->locs == NULL ||
-        ins_idx >= ir->nins)
+    if (m->loctab == NULL || ir == NULL || !_PyJitIR_HasLocs(ir) ||
+        ins_idx >= _PyJitIR_NIns(ir))
     {
         return;
     }
-    JitLocId old_id = ir->locs[ins_idx];
+    JitLocId old_id = _PyJitIR_InsLoc(ir, ins_idx);
     const JitLocEntry *old_e = _PyJitLocTable_Get(m->loctab, old_id);
     JitLocEntry e;
     if (old_e != NULL) {
@@ -1387,7 +1370,7 @@ mj_tag_close_tail_resume(MJMethod *m, JitBlockId bid, uint32_t ins_idx,
         m->failed = 1;
         return;
     }
-    ir->locs[ins_idx] = nid;
+    _PyJitIR_SetInsLoc(ir, ins_idx, nid);
 }
 
 static inline JitLocId
@@ -1428,10 +1411,11 @@ mj_block_default_loc(MJMethod *m, JitBlockId bid)
 {
     if (jit_block_is_valid(bid)) {
         const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
-        if (ir != NULL && ir->nins > 0 &&
-            ir->locs != NULL && ir->locs[0] != JIT_LOC_NONE)
-        {
-            return ir->locs[0];
+        if (ir != NULL && _PyJitIR_NIns(ir) > 0) {
+            JitLocId l0 = _PyJitIR_InsLoc(ir, 0);
+            if (l0 != JIT_LOC_NONE) {
+                return l0;
+            }
         }
         JitLocId tloc = _PyMethodCfg_TermLoc(m, bid);
         if (tloc != JIT_LOC_NONE) {
@@ -2237,40 +2221,45 @@ mj_close_imm_build(JitCloseMode mode, int safe_dealloc, uint8_t type_hint)
 }
 
 static inline void
-mj_ins_set_close_mode(_PyJitIns *ins, JitCloseMode mode)
+mj_proto_set_close_nodrain(_PyJitIns *proto)
 {
-    assert(ins != NULL && ins->op == _PyJIT_OP_own_Close);
-    assert(mode != JIT_CLOSE_DRAINING ||
-           _PyJitClose_ModeMayDealloc(_PyJitClose_Mode(ins)));
-    ins->imm = _PyJitClose_EncodeImm(mode, _PyJitClose_TypeHint(ins->imm));
-}
-
-static inline void
-mj_ins_set_close_nodrain(_PyJitIns *ins)
-{
-    JitCloseMode cur = _PyJitClose_Mode(ins);
+    JitCloseMode cur = _PyJitClose_Mode(proto);
     if (cur == JIT_CLOSE_DRAINING) {
-        mj_ins_set_close_mode(ins, JIT_CLOSE_NODRAIN);
+        proto->imm = _PyJitClose_EncodeImm(JIT_CLOSE_NODRAIN,
+                                           _PyJitClose_TypeHint(proto->imm));
     }
 }
 
 static inline int
-mj_ins_set_close_safe_dealloc(_PyJitIns *ins)
+mj_rw_set_close_nodrain(JitRewriter *rw, uint32_t k)
 {
-    assert(ins != NULL && ins->op == _PyJIT_OP_own_Close);
-    int64_t want = _PyJitClose_EncodeImm(JIT_CLOSE_SAFE_DEALLOC,
-                                         _PyJitClose_TypeHint(ins->imm));
-    if (ins->imm == want) {
+    JitInsSpan sp = _PyJitRw_Input(rw);
+    const _PyJitIns *ins = &sp.ins[k];
+    if (_PyJitClose_Mode(ins) == JIT_CLOSE_DRAINING) {
+        _PyJitRw_SetCloseMode(rw, k, JIT_CLOSE_NODRAIN);
+        return 1;
+    }
+    return 0;
+}
+
+static inline int
+mj_rw_set_close_safe_dealloc(JitRewriter *rw, uint32_t k)
+{
+    JitInsSpan sp = _PyJitRw_Input(rw);
+    const _PyJitIns *ins = &sp.ins[k];
+    if (_PyJitClose_Mode(ins) == JIT_CLOSE_SAFE_DEALLOC) {
         return 0;
     }
-    ins->imm = want;
+    _PyJitRw_SetCloseMode(rw, k, JIT_CLOSE_SAFE_DEALLOC);
     return 1;
 }
 
 static inline int
-mj_ins_set_close_type_hint(_PyJitIns *ins, uint8_t type_hint, int safe_dealloc)
+mj_rw_set_close_type_hint(JitRewriter *rw, uint32_t k,
+                          uint8_t type_hint, int safe_dealloc)
 {
-    assert(ins != NULL && ins->op == _PyJIT_OP_own_Close);
+    JitInsSpan sp = _PyJitRw_Input(rw);
+    const _PyJitIns *ins = &sp.ins[k];
     JitCloseMode cur = _PyJitClose_Mode(ins);
     JitCloseMode next = (safe_dealloc || cur == JIT_CLOSE_SAFE_DEALLOC)
         ? JIT_CLOSE_SAFE_DEALLOC : cur;
@@ -2278,13 +2267,20 @@ mj_ins_set_close_type_hint(_PyJitIns *ins, uint8_t type_hint, int safe_dealloc)
     if (ins->imm == want) {
         return 0;
     }
-    ins->imm = want;
+    if (next != cur) {
+        _PyJitRw_SetCloseMode(rw, k, next);
+    }
+    if (_PyJitClose_TypeHint(ins->imm) != type_hint) {
+        _PyJitRw_SetCloseTypeHint(rw, k, type_hint);
+    }
     return 1;
 }
 
 /* Native code generation (method/codegen.c): allocate, lower, place, and seal
  * into unit. Returns 0 on success, -1 on failure. */
 extern int _PyMethodJit_EmitMethod(MJMethod *m);
+
+#include "jit_pass_poison.h"
 
 #endif  /* _PY_JIT_SUPPORTED */
 #endif /* !Py_JIT_METHOD_INTERNAL_H */

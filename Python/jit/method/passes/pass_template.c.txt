@@ -85,13 +85,15 @@ _PyMethodPass_NAME(MJMethod *m, MJPassCtx *ctx)
             (void)succ_bid;
         }
 
-        /* Inspect instructions via _PyJit_Ops[ins->op], mj_const_origin() for
-         * core.Const provenance, and preserve ins->keeper on every rewrite.
-         * Mutate CFG exclusively through _PyMethodCfg_* helpers and clean up
-         * erased IR with _PyMethodOpt_DceBlock(). */
-        _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, bid);
-        for (uint32_t k = 0; k < ir->nins; k++) {
-            const _PyJitIns *ins = &ir->ins[k];
+        /* Inspect instructions via hoisted const JitInsSpan, _PyJit_Ops[ins->op],
+         * mj_const_origin() for core.Const provenance, and preserve ins->keeper on
+         * every rewrite. Mutate block IR via _PyMethodCfg_BeginRewrite() /
+         * JitRewriter and CFG exclusively through _PyMethodCfg_* helpers, cleaning
+         * up erased IR with _PyMethodOpt_DceBlock(). */
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
+        JitInsSpan sp = _PyJitIR_Span(ir);
+        for (uint32_t k = 0; k < sp.n; k++) {
+            const _PyJitIns *ins = &sp.ins[k];
             if (ins->op == _PyJIT_OP_core_Const &&
                 mj_const_origin(ins) == MJ_CONST_PINNED)
             {

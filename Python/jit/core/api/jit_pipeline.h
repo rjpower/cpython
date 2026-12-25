@@ -87,6 +87,7 @@ typedef enum {
     JIT_CHANGE_CFG       = 1u << 1, /* blocks, edges, or terminators changed */
     JIT_CHANGE_SNAPSHOTS = 1u << 2, /* guard snapshots or homes changed */
     JIT_CHANGE_OWNERSHIP = 1u << 3, /* RC ops or ownership annotations changed */
+    JIT_CHANGE_ERROR     = 1u << 15, /* commit failed (OOM or boundary error) */
 } JitChange;
 
 /* Tier-neutral analysis validity and monotonic edit-epoch tracker. */

@@ -119,10 +119,11 @@ _PyMethodOpt_KnownZeroTransferIns(const _PyJitIR *ir, const _PyJitIns *ins,
     int sl = -1;
     if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
         if (sl >= nfixed && sl < MJ_DEAD_STORE_SLOTS) {
-            _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
+            JitInsSpan sp = _PyJitIR_Span(ir);
+            _PyJitRef val = _PyJitSpan_Operands(sp, ins)[1];
             uint64_t bit = UINT64_C(1) << (sl & 63);
-            if (val < ir->nins && ir->ins[val].op == _PyJIT_OP_core_Const &&
-                ir->ins[val].imm == 0)
+            if (val < sp.n && sp.ins[val].op == _PyJIT_OP_core_Const &&
+                sp.ins[val].imm == 0)
             {
                 kz[sl >> 6] |= bit;
             }
@@ -188,8 +189,9 @@ mj_kz_transfer_and_meet(const MJMethod *m, JitBlockId bid, int nfixed,
     *changed |= ectx.changed;
 
     const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
+    JitInsSpan sp = _PyJitIR_Span(ir);
     int gi = 0;
-    for (uint32_t k = 0; k < ir->nins; k++) {
+    for (uint32_t k = 0; k < sp.n; k++) {
         /* Guard edges depart BEFORE instruction k completes, routed directly
          * via MJBlockEdge.depart_ins. */
         while (gi < ectx.nguards && ectx.guards[gi].depart_ins == (int)k) {
@@ -197,7 +199,7 @@ mj_kz_transfer_and_meet(const MJMethod *m, JitBlockId bid, int nfixed,
                               out_kz, wl, changed);
             gi++;
         }
-        _PyMethodOpt_KnownZeroTransferIns(ir, &ir->ins[k], nfixed, out_kz);
+        _PyMethodOpt_KnownZeroTransferIns(ir, &sp.ins[k], nfixed, out_kz);
     }
     while (gi < ectx.nguards) {
         static const uint64_t empty_kz[2] = {0, 0};

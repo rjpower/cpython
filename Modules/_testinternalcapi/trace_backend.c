@@ -155,8 +155,9 @@ refs_of(PyObject *seq, _PyJitRef *refs, Py_ssize_t cap)
 static int
 lframe_of(_PyJitIR *ir, uint16_t code, uint16_t caller, uint32_t call_word)
 {
-    for (uint32_t i = 0; i < ir->nlframes; i++) {
-        const _PyTraceLFrame *lf = &ir->lframes[i];
+    uint32_t nlframes = _PyJitIR_NLFrames(ir);
+    for (uint32_t i = 0; i < nlframes; i++) {
+        const _PyTraceLFrame *lf = _PyJitIR_LFrameAt(ir, (uint16_t)i);
         if (lf->code == code && lf->caller == caller && lf->call_word == call_word) {
             return (int)i;
         }
@@ -216,7 +217,7 @@ add_snapshot(_PyJitIR *ir, PyObject *d)
         }
         Py_DECREF(v);
     }
-    else if (!ir->kernel) {
+    else if (!_PyJitIR_IsKernel(ir)) {
         /* The root's, whose pointer the build sets */
         int lframe = lframe_of(ir, 0, _PyTRACE_NO_LFRAME, 0);
         if (lframe < 0) {
@@ -268,7 +269,7 @@ add_snapshot(_PyJitIR *ir, PyObject *d)
                                         (uint32_t)raise_entry, frames, (uint32_t)nframes,
                                         homes, (uint32_t)nhomes, releases,
                                         (uint32_t)nreleases);
-    if (ir->error) {
+    if (_PyJitIR_Error(ir)) {
         return -1;
     }
     /* A continuation from the start of an op of the word's template */
@@ -393,7 +394,7 @@ add_instruction(_PyJitIR *ir, PyObject *d)
     }
     ins.nargs = (uint8_t)nargs;
     _PyJitIR_Emit(ir, &ins, args);
-    return ir->error ? -1 : 0;
+    return _PyJitIR_Error(ir) ? -1 : 0;
 }
 
 _PyJitIR *
@@ -405,7 +406,7 @@ _PyTestCapi_TraceBuild(_PyJitZone *zone, PyObject *instructions, PyObject *snaps
         PyErr_NoMemory();
         return NULL;
     }
-    ir->unchecked = 1;
+    _PyJitIR_SetUnchecked(ir, 1);
     PyObject *items[2] = {snapshots, instructions};
     for (int part = 0; part < 2; part++) {
         Py_ssize_t n = PySequence_Size(items[part]);
@@ -430,29 +431,13 @@ _PyTestCapi_TraceBuild(_PyJitZone *zone, PyObject *instructions, PyObject *snaps
     /* What the snapshots name, now that the instructions are built: the
      * root's pointer, and each home's action */
     _PyJitRef root = _PyJIT_NO_REF;
-    for (uint32_t k = 0; k < ir->nins && root == _PyJIT_NO_REF; k++) {
-        if (ir->ins[k].op == _PyJIT_OP_core_Frame) {
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    for (uint32_t k = 0; k < sp.n && root == _PyJIT_NO_REF; k++) {
+        if (sp.ins[k].op == _PyJIT_OP_core_Frame) {
             root = (_PyJitRef)k;
         }
     }
-    for (uint32_t i = 0; i < ir->nsnaps; i++) {
-        _PyJitSnap *s = &ir->snaps[i];
-        if (s->nframes > 0 && ir->frames[s->frames].frame == _PyJIT_NO_REF) {
-            if (root == _PyJIT_NO_REF) {
-                s->nframes = 0;
-            }
-            else {
-                ir->frames[s->frames].frame = root;
-            }
-        }
-        for (uint32_t h = 0; h < s->nhomes; h++) {
-            _PyJitHome *home = &ir->homes[s->homes + h];
-            if (home->restore == RESTORE_OF_VALUE) {
-                home->restore = home->value < ir->nins ? _PyJitIR_RestoreOf(ir, home->value)
-                                                       : _PyJIT_RESTORE_STORE;
-            }
-        }
-    }
+    _PyJitIR_FixupTestSnaps(ir, root);
     return ir;
 fail:
     return NULL;

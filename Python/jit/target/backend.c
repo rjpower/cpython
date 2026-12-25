@@ -18,6 +18,8 @@
 #include "pycore_jit_unwind.h"
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_value.h"           // PyValue_From*, _PyValue_Word
+#define PYJIT_ALLOW_IR_IMPL 1
+#include "ir_impl.h"
 #include "jit_facts.h"
 #include "jit_log.h"
 #include "jit_osr.h"

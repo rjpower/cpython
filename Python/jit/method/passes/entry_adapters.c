@@ -56,7 +56,7 @@ mj_dom_emit_hdr_ext_adapter(MJMethod *m, uint32_t h_bid, uint32_t entry_w,
     while (extra_unc != 0) {
         int sl = __builtin_ctzll(extra_unc);
         extra_unc &= extra_unc - 1ULL;
-        if (_PyMethodCfg_BlockIR(m, ext_bid)->nins + 16u >= _PyJIT_MAX_INS ||
+        if (_PyJitIR_NIns(_PyMethodCfg_BlockIR(m, ext_bid)) + 16u >= _PyJIT_MAX_INS ||
             _PyMethodCfg_NumGuards(m, ext_bid) + 2u >= MJ_MAX_BLOCK_GUARDS)
         {
             return -1;
@@ -74,7 +74,7 @@ mj_dom_emit_hdr_ext_adapter(MJMethod *m, uint32_t h_bid, uint32_t entry_w,
 
 
 void
-mj_dom_collect_fc_edges(const MJMethod *m, const MJDomTree *dt,
+mj_dom_collect_fc_edges(MJMethod *m, const MJDomTree *dt,
                         MJFcMap *fc)
 {
     memset(fc, 0, sizeof(*fc));
@@ -103,14 +103,14 @@ mj_dom_collect_fc_edges(const MJMethod *m, const MJDomTree *dt,
         return;
     }
     if (count > 0) {
-        fc->edges = _PyJitZone_Alloc(&((MJMethod *)m)->zone,
+        fc->edges = _PyJitZone_Alloc(&m->zone,
                                      (size_t)count * sizeof(MJFcEdge));
         if (fc->edges == NULL) {
             return;
         }
     }
-    fc->is_fc_ret = _PyJitZone_Alloc(&((MJMethod *)m)->zone, (size_t)nb);
-    uint8_t *disallowed = _PyJitZone_Alloc(&((MJMethod *)m)->zone, (size_t)nb);
+    fc->is_fc_ret = _PyJitZone_Alloc(&m->zone, (size_t)nb);
+    uint8_t *disallowed = _PyJitZone_Alloc(&m->zone, (size_t)nb);
     if (fc->is_fc_ret == NULL || disallowed == NULL) {
         fc->edges = NULL;
         fc->is_fc_ret = NULL;

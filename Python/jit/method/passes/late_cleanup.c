@@ -161,16 +161,16 @@ mj_late_invalidate_fields(MJLateField *fields, uint32_t *nfields,
 }
 
 static inline int
-mj_late_same_base(const _PyJitIR *ir, _PyJitRef a, _PyJitRef b)
+mj_late_same_base(JitInsSpan sp, _PyJitRef a, _PyJitRef b)
 {
     if (a == b) {
         return 1;
     }
-    if (a >= ir->nins || b >= ir->nins) {
+    if (a >= sp.n || b >= sp.n) {
         return 0;
     }
-    uint16_t oa = ir->ins[a].op;
-    uint16_t ob = ir->ins[b].op;
+    uint16_t oa = sp.ins[a].op;
+    uint16_t ob = sp.ins[b].op;
     return (oa == ob) &&
            (oa == _PyJIT_OP_core_Frame || oa == _PyJIT_OP_core_Thread);
 }
@@ -178,46 +178,46 @@ mj_late_same_base(const _PyJitIR *ir, _PyJitRef a, _PyJitRef b)
 /* Match `trace.Guard(arith.Eq(arith.And(LoadField Thread.eval_breaker, mask), 0))`
  * or unmasked `trace.Guard(arith.Eq(LoadField Thread.eval_breaker, 0))` at `k`. */
 static int
-mj_late_match_eb_guard(const MJMethod *m, JitBlockId bid, uint32_t k,
+mj_late_match_eb_guard(const MJMethod *m, JitBlockId bid, const _PyJitIR *ir,
+                       JitInsSpan sp, uint32_t k,
                        uint64_t *out_mask, int32_t *out_tgt)
 {
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
-    const _PyJitIns *ins = &ir->ins[k];
+    const _PyJitIns *ins = &sp.ins[k];
     if (ins->op != _PyJIT_OP_core_Guard || ins->nargs != 1 ||
         ins->snap == _PyJIT_NO_SNAP || ins->snap >= _PyMethodCfg_NumGuards(m, bid))
     {
         return 0;
     }
-    _PyJitRef cond = _PyJitIR_Operands(ir, ins)[0];
-    if (cond >= k || ir->ins[cond].op != _PyJIT_OP_arith_Eq) {
+    _PyJitRef cond = _PyJitSpan_Operands(sp, ins)[0];
+    if (cond >= k || sp.ins[cond].op != _PyJIT_OP_arith_Eq) {
         return 0;
     }
     _PyJitRef lhs = _PyJIT_NO_REF;
     int64_t eq_imm = 0;
-    if (!_PyMethodOpt_DomExtractCmpConst(ir, &ir->ins[cond], &lhs, &eq_imm) ||
+    if (!_PyMethodOpt_DomExtractCmpConst(ir, &sp.ins[cond], &lhs, &eq_imm) ||
         eq_imm != 0 || lhs >= cond)
     {
         return 0;
     }
     uint64_t mask = ~UINT64_C(0);
     _PyJitRef eb_r = lhs;
-    if (ir->ins[lhs].op == _PyJIT_OP_arith_And) {
+    if (sp.ins[lhs].op == _PyJIT_OP_arith_And) {
         int64_t mval = 0;
-        if (!_PyMethodOpt_DomExtractCmpConst(ir, &ir->ins[lhs], &eb_r, &mval) ||
+        if (!_PyMethodOpt_DomExtractCmpConst(ir, &sp.ins[lhs], &eb_r, &mval) ||
             mval == 0 || eb_r >= lhs)
         {
             return 0;
         }
         mask = (uint64_t)mval;
     }
-    const _PyJitIns *ebi = &ir->ins[eb_r];
+    const _PyJitIns *ebi = &sp.ins[eb_r];
     if (ebi->op != _PyJIT_OP_thread_Load ||
         ebi->field != _PyJIT_FIELD_Thread_eval_breaker || ebi->nargs != 1)
     {
         return 0;
     }
-    _PyJitRef th = _PyJitIR_Operands(ir, ebi)[0];
-    if (th >= eb_r || ir->ins[th].op != _PyJIT_OP_core_Thread) {
+    _PyJitRef th = _PyJitSpan_Operands(sp, ebi)[0];
+    if (th >= eb_r || sp.ins[th].op != _PyJIT_OP_core_Thread) {
         return 0;
     }
     *out_mask = mask;
@@ -276,24 +276,25 @@ mj_late_ins_pure_between_eb(const _PyJitIns *ins)
  *    eval_breaker test ops between) by `(eb & M2) == 0 -> T` with
  *    `(M1 & ~M2) == 0` is subsumed by the wider check at the same target `T`. */
 static int
-mj_late_fold_eb_guards(MJMethod *m, JitBlockId bid)
+mj_late_fold_eb_guards(MJMethod *m, JitBlockId bid, JitRewriter *rw)
 {
     const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
     if (_PyMethodCfg_NumGuards(m, bid) < 2) {
         return 0;
     }
+    JitInsSpan sp = _PyJitIR_Span(ir);
     int changed = 0;
     int32_t prev_k = -1;
     uint64_t prev_mask = 0;
     int32_t prev_tgt = -1;
     int pure_since = 0;
 
-    for (uint32_t k = 0; k < ir->nins; k++) {
+    for (uint32_t k = 0; k < sp.n; k++) {
         uint64_t mask = 0;
         int32_t tgt = -1;
-        if (mj_late_match_eb_guard(m, bid, k, &mask, &tgt)) {
+        if (mj_late_match_eb_guard(m, bid, ir, sp, k, &mask, &tgt)) {
             if (prev_k >= 0 && (mask & ~prev_mask) == 0) {
-                _PyMethodCfg_EraseIns(m, bid, k);
+                _PyJitRw_Erase(rw, k);
                 m->const_guards_folded++;
                 _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_CONST_GUARD_FOLD);
                 changed = 1;
@@ -302,7 +303,7 @@ mj_late_fold_eb_guards(MJMethod *m, JitBlockId bid)
             if (prev_k >= 0 && pure_since && tgt == prev_tgt &&
                 (prev_mask & ~mask) == 0)
             {
-                _PyMethodCfg_EraseIns(m, bid, (uint32_t)prev_k);
+                _PyJitRw_Erase(rw, (uint32_t)prev_k);
                 m->const_guards_folded++;
                 _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_CONST_GUARD_FOLD);
                 changed = 1;
@@ -314,7 +315,7 @@ mj_late_fold_eb_guards(MJMethod *m, JitBlockId bid)
             continue;
         }
         if (prev_k >= 0) {
-            const _PyJitIns *ins = &ir->ins[k];
+            const _PyJitIns *ins = &sp.ins[k];
             if (mj_late_ins_kills_eb(ins)) {
                 prev_k = -1;
                 prev_mask = 0;
@@ -330,12 +331,13 @@ mj_late_fold_eb_guards(MJMethod *m, JitBlockId bid)
 }
 
 static int
-mj_late_slot_stable_in_range(const _PyJitIR *ir, int slot, uint32_t lo_incl,
-                             uint32_t hi_excl, uint64_t local_mask)
+mj_late_slot_stable_in_range(const _PyJitIR *ir, JitInsSpan sp, int slot,
+                             uint32_t lo_incl, uint32_t hi_excl,
+                             uint64_t local_mask)
 {
     uint64_t bit = (slot >= 0 && slot < 64) ? (1ULL << slot) : 0ULL;
     for (uint32_t k = lo_incl; k < hi_excl; k++) {
-        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitIns *ins = &sp.ins[k];
         int sl = -1;
         if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
             if (sl == slot) {
@@ -413,15 +415,17 @@ mj_late_propagate_branch_slot_facts(MJMethod *m, const uint8_t *reach,
         }
         const _PyJitIR *pir = _PyMethodCfg_BlockIR(m, p_id);
         const _PyJitIR *tbir = _PyMethodCfg_BlockIR(m, s0);
+        JitInsSpan psp = _PyJitIR_Span(pir);
+        JitInsSpan tbsp = _PyJitIR_Span(tbir);
         int truth = 1;
         _PyJitRef cond = _PyMethodOpt_DomUnwrapBoolCond(
             pir, _PyMethodCfg_TermBranch(m, p_id)->cond, &truth);
-        if (!truth || cond >= pir->nins) {
+        if (!truth || cond >= psp.n) {
             continue;
         }
-        const _PyJitIns *ci = &pir->ins[cond];
+        const _PyJitIns *ci = &psp.ins[cond];
         const _PyJitOpInfo *info = &_PyJit_Ops[ci->op];
-        const _PyJitRef *ca = _PyJitIR_Operands(pir, ci);
+        const _PyJitRef *ca = _PyJitSpan_Operands(psp, ci);
         MJBlockSlotMasks tmasks = _PyMethodCfg_SlotMasks(m, s0);
         int masks_dirty = 0;
         for (int ti = 0; ti < info->ntests; ti++) {
@@ -436,16 +440,16 @@ mj_late_propagate_branch_slot_facts(MJMethod *m, const uint8_t *reach,
             }
             _PyJitRef a = ca[info->tests[ti].arg];
             int sl = -1;
-            if (a >= cond || !mj_is_cur_frame_slot_load(pir, &pir->ins[a], &sl) ||
+            if (a >= cond || !mj_is_cur_frame_slot_load(pir, &psp.ins[a], &sl) ||
                 sl < 0 || sl >= MJ_DOM_MAX_SLOTS)
             {
                 continue;
             }
             uint64_t bit = 1ULL << sl;
-            if (!mj_late_slot_stable_in_range(pir, sl, (uint32_t)a + 1,
-                                              pir->nins, local_mask) ||
-                !mj_late_slot_stable_in_range(tbir, sl, 0,
-                                              tbir->nins, local_mask))
+            if (!mj_late_slot_stable_in_range(pir, psp, sl, (uint32_t)a + 1,
+                                              psp.n, local_mask) ||
+                !mj_late_slot_stable_in_range(tbir, tbsp, sl, 0,
+                                              tbsp.n, local_mask))
             {
                 continue;
             }
@@ -494,8 +498,9 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
         if ((reach != NULL && !reach[bi]) || _PyMethodCfg_IsCold(m, bid)) {
             continue;
         }
-        _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, bid);
-        uint32_t nins = ir->nins;
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
+        JitInsSpan sp = _PyJitIR_Span(ir);
+        uint32_t nins = sp.n;
         if (nins < 2) {
             continue;
         }
@@ -510,15 +515,19 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
         uint32_t nfields = 0;
         int bchg = 0;
         int guards_chg = 0;
+        JitRewriter *rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
+        if (rw == NULL) {
+            return -1;
+        }
 
         for (uint32_t k = 0; k < nins; k++) {
-            const _PyJitIns *ins = &ir->ins[k];
+            const _PyJitIns *ins = &sp.ins[k];
             if (ins->op == _PyJIT_OP_core_Guard && ins->nargs == 1) {
-                _PyJitRef cond = _PyJitIR_Operands(ir, ins)[0];
+                _PyJitRef cond = _PyJitSpan_Operands(sp, ins)[0];
                 if (cond < k) {
-                    const _PyJitIns *ci = &ir->ins[cond];
+                    const _PyJitIns *ci = &sp.ins[cond];
                     if (ci->op == _PyJIT_OP_core_Const && ci->imm != 0) {
-                        _PyMethodCfg_EraseIns(m, bid, k);
+                        _PyJitRw_Erase(rw, k);
                         m->const_guards_folded++;
                         _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_CONST_GUARD_FOLD);
                         bchg = 1;
@@ -526,7 +535,7 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
                         continue;
                     }
                     if (proven[cond]) {
-                        _PyMethodCfg_EraseIns(m, bid, k);
+                        _PyJitRw_Erase(rw, k);
                         bchg = 1;
                         guards_chg = 1;
                         continue;
@@ -536,16 +545,16 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
                 continue;
             }
             if (ins->op == _PyJIT_OP_val_AsDouble && ins->nargs == 1) {
-                _PyJitRef w = _PyJitIR_Operands(ir, ins)[0];
+                _PyJitRef w = _PyJitSpan_Operands(sp, ins)[0];
                 if (w < k &&
-                    (ir->ins[w].op == _PyJIT_OP_val_FloatWord ||
-                     ir->ins[w].op == _PyJIT_OP_val_DoubleWord) &&
-                    ir->ins[w].nargs == 1)
+                    (sp.ins[w].op == _PyJIT_OP_val_FloatWord ||
+                     sp.ins[w].op == _PyJIT_OP_val_DoubleWord) &&
+                    sp.ins[w].nargs == 1)
                 {
-                    _PyJitRef x = _PyJitIR_Operands(ir, &ir->ins[w])[0];
-                    if (x < w && ir->ins[x].rep == _PyJIT_REP_F64) {
-                        _PyMethodCfg_ReplaceRef(m, bid, (_PyJitRef)k, x);
-                        _PyMethodCfg_EraseIns(m, bid, k);
+                    _PyJitRef x = _PyJitSpan_Operands(sp, &sp.ins[w])[0];
+                    if (x < w && sp.ins[x].rep == _PyJIT_REP_F64) {
+                        _PyJitRw_Replace(rw, (_PyJitRef)k, x);
+                        _PyJitRw_Erase(rw, k);
                         bchg = 1;
                         continue;
                     }
@@ -557,21 +566,21 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
                 ins->rep != _PyJIT_REP_NONE &&
                 mj_late_field_is_cseable(ins->field, ins->imm))
             {
-                _PyJitRef obj = _PyJitIR_Operands(ir, ins)[0];
+                _PyJitRef obj = _PyJitSpan_Operands(sp, ins)[0];
                 uint32_t fmatch = UINT32_MAX;
                 for (uint32_t fi = 0; fi < nfields; fi++) {
                     if (fields[fi].field == ins->field &&
                         fields[fi].imm == ins->imm &&
                         fields[fi].rep == ins->rep &&
-                        mj_late_same_base(ir, fields[fi].obj, obj))
+                        mj_late_same_base(sp, fields[fi].obj, obj))
                     {
                         fmatch = fields[fi].k;
                         break;
                     }
                 }
                 if (fmatch != UINT32_MAX) {
-                    _PyMethodCfg_ReplaceRef(m, bid, (_PyJitRef)k, (_PyJitRef)fmatch);
-                    _PyMethodCfg_EraseIns(m, bid, k);
+                    _PyJitRw_Replace(rw, (_PyJitRef)k, (_PyJitRef)fmatch);
+                    _PyJitRw_Erase(rw, k);
                     bchg = 1;
                     continue;
                 }
@@ -588,14 +597,15 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
             }
             if (mj_late_op_can_cse(ins)) {
                 _PyJitRef *slot = _PyJitCse_Slot(&cse, &m->zone, ir, ins,
-                                                 _PyJitIR_Operands(ir, ins),
+                                                 _PyJitSpan_Operands(sp, ins),
                                                  NULL, 0, _PyJIT_CSE_F_COMMUTATIVE);
                 if (slot == NULL) {
+                    _PyJitRw_Abort(rw);
                     return -1;
                 }
                 if (*slot != _PyJIT_NO_REF) {
-                    _PyMethodCfg_ReplaceRef(m, bid, (_PyJitRef)k, *slot);
-                    _PyMethodCfg_EraseIns(m, bid, k);
+                    _PyJitRw_Replace(rw, (_PyJitRef)k, *slot);
+                    _PyJitRw_Erase(rw, k);
                     bchg = 1;
                     continue;
                 }
@@ -606,9 +616,12 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
             mj_late_invalidate_fields(fields, &nfields, ins);
         }
 
-        if (mj_late_fold_eb_guards(m, bid)) {
+        if (mj_late_fold_eb_guards(m, bid, rw)) {
             bchg = 1;
             guards_chg = 1;
+        }
+        if (_PyJitRw_Commit(rw) & JIT_CHANGE_ERROR) {
+            return -1;
         }
         if (guards_chg) {
             uint16_t old_ng = _PyMethodCfg_NumGuards(m, bid);

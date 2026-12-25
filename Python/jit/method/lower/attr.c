@@ -462,7 +462,7 @@ mj_detect_base_slot(const MJInlineSite *site, const _PyFbHeader *fh,
     {
         return 0;
     }
-    _PyFbBlock *fb_block = _PyIR_FbBlock((_PyIRWord *)site->words);
+    _PyFbBlock *fb_block = _PyIR_FbBlock(site->words);
     if (fb_block == NULL || fb_block->poly == NULL) {
         return 0;
     }
@@ -698,7 +698,7 @@ mj_collect_attr_pic(const MJInlineSite *site, const _PyFbHeader *fh,
     if (max_rows > FB_POLY_SIZE) {
         max_rows = FB_POLY_SIZE;
     }
-    _PyFbBlock *fb_block = _PyIR_FbBlock((_PyIRWord *)site->words);
+    _PyFbBlock *fb_block = _PyIR_FbBlock(site->words);
     if (fb_block == NULL || fb_block->poly == NULL) {
         return 0;
     }
@@ -851,7 +851,7 @@ mj_collect_type_attr_pic(const MJInlineSite *site, const _PyFbHeader *fh,
     if (max_rows > FB_POLY_SIZE) {
         max_rows = FB_POLY_SIZE;
     }
-    _PyFbBlock *fb_block = _PyIR_FbBlock((_PyIRWord *)site->words);
+    _PyFbBlock *fb_block = _PyIR_FbBlock(site->words);
     if (fb_block == NULL || fb_block->poly == NULL) {
         return 0;
     }
@@ -955,7 +955,7 @@ mj_find_poly_custom_metaver(const MJInlineSite *site, const _PyFbHeader *fh,
         fh->poly < sizeof(_PyFbPoly) || site->words == NULL) {
         return 0;
     }
-    _PyFbBlock *fb_block = _PyIR_FbBlock((_PyIRWord *)site->words);
+    _PyFbBlock *fb_block = _PyIR_FbBlock(site->words);
     if (fb_block == NULL || fb_block->poly == NULL) {
         return 0;
     }
@@ -1263,8 +1263,6 @@ _PyMethodSpecial_EmitPointerObjToOwnedValue(
 #else
     static_assert(sizeof(digit) == 4,
                   "inline compact PyLong unbox assumes 32-bit digit");
-    static_assert(_Py_IMMORTAL_FLAGS == 1,
-                  "inline pointer tag assumes _Py_IMMORTAL_FLAGS == 1");
     static_assert(_Py_IMMORTAL_MINIMUM_REFCNT == (1ULL << 31),
                   "inline pointer tag assumes bit 31 in ob_refcnt");
     static_assert(sizeof(((PyObject *)0)->ob_refcnt) == 4,
@@ -1739,10 +1737,10 @@ _PyMethodSpecial_TryInlineStoreHinted(const MJInlineSite *site,
     }
     _PyJitRef v_ref = args[0];
     _PyJitRef x_ref = args[3];
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
     int x_is_inline_const =
-        (x_ref < ir->nins && ir->ins[x_ref].op == _PyJIT_OP_core_Const &&
-         !PyValue_IsObject((PyValue){(uintptr_t)ir->ins[x_ref].imm}));
+        (x_ref < sp.n && sp.ins[x_ref].op == _PyJIT_OP_core_Const &&
+         !PyValue_IsObject((PyValue){(uintptr_t)sp.ins[x_ref].imm}));
 #ifdef _Py_NO_GC_HEAD
     JitTplSlot tpl_base_h = JIT_TPL_SLOT_NONE;
     if (!x_is_inline_const && !special_try_alloc_tpl(m, next_slot, 2, &tpl_base_h)) {
@@ -2970,13 +2968,13 @@ _PyMethodSpecial_TryInlineGetattrL1(const MJInlineSite *site, uint16_t *next_slo
     if (fh->state != FB_MEGA && !is_poly && !is_mono_generic) {
         return 0;
     }
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
     _PyJitRef v = args[0];
     _PyJitRef name_ref = args[1];
-    if (name_ref >= ir->nins || ir->ins[name_ref].op != _PyJIT_OP_core_Const) {
+    if (name_ref >= sp.n || sp.ins[name_ref].op != _PyJIT_OP_core_Const) {
         return 0;
     }
-    PyObject *name = (PyObject *)(uintptr_t)ir->ins[name_ref].imm;
+    PyObject *name = (PyObject *)(uintptr_t)sp.ins[name_ref].imm;
     if (name == NULL || !_Py_TYPECACHE_CACHEABLE_NAME(name)) {
         return 0;
     }
@@ -3169,13 +3167,13 @@ _PyMethodSpecial_TryInlineGetmethodL1(const MJInlineSite *site, uint16_t *next_s
     if (fh->state != FB_MEGA && !is_poly) {
         return 0;
     }
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
     _PyJitRef v = args[0];
     _PyJitRef name_ref = args[1];
-    if (name_ref >= ir->nins || ir->ins[name_ref].op != _PyJIT_OP_core_Const) {
+    if (name_ref >= sp.n || sp.ins[name_ref].op != _PyJIT_OP_core_Const) {
         return 0;
     }
-    PyObject *name = (PyObject *)(uintptr_t)ir->ins[name_ref].imm;
+    PyObject *name = (PyObject *)(uintptr_t)sp.ins[name_ref].imm;
     if (name == NULL || !_Py_TYPECACHE_CACHEABLE_NAME(name)) {
         return 0;
     }
@@ -3439,14 +3437,14 @@ _PyMethodSpecial_TryInlineSetattrL1(const MJInlineSite *site, uint16_t *next_slo
         _PyMethodCfg_NumGuards(be->m, jit_block_id(be->bid)) >= MJ_MAX_BLOCK_GUARDS - 16) {
         return 0;
     }
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
     _PyJitRef v = args[0];
     _PyJitRef name_ref = args[1];
     _PyJitRef val_ref = args[2];
-    if (name_ref >= ir->nins || ir->ins[name_ref].op != _PyJIT_OP_core_Const) {
+    if (name_ref >= sp.n || sp.ins[name_ref].op != _PyJIT_OP_core_Const) {
         return 0;
     }
-    PyObject *name = (PyObject *)(uintptr_t)ir->ins[name_ref].imm;
+    PyObject *name = (PyObject *)(uintptr_t)sp.ins[name_ref].imm;
     if (name == NULL || !_Py_TYPECACHE_CACHEABLE_NAME(name)) {
         return 0;
     }
@@ -3455,9 +3453,9 @@ _PyMethodSpecial_TryInlineSetattrL1(const MJInlineSite *site, uint16_t *next_slo
     if (obj_slot < 0 || val_slot < 0) {
         return 0;
     }
-    int val_is_const = (val_ref < ir->nins &&
-                        ir->ins[val_ref].op == _PyJIT_OP_core_Const);
-    int64_t val_const_word = val_is_const ? ir->ins[val_ref].imm : 0;
+    int val_is_const = (val_ref < sp.n &&
+                        sp.ins[val_ref].op == _PyJIT_OP_core_Const);
+    int64_t val_const_word = val_is_const ? sp.ins[val_ref].imm : 0;
 
     int32_t fallback_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
     if (fallback_bid < 0) {
@@ -3774,12 +3772,12 @@ _PyMethodSpecial_TryInlineSuperLookup(const MJInlineSite *site,
         _PyMethodCfg_NumGuards(be->m, jit_block_id(be->bid)) >= MJ_MAX_BLOCK_GUARDS - 13) {
         return 0;
     }
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
     _PyJitRef name_ref = args[3];
-    if (name_ref >= ir->nins || ir->ins[name_ref].op != _PyJIT_OP_core_Const) {
+    if (name_ref >= sp.n || sp.ins[name_ref].op != _PyJIT_OP_core_Const) {
         return 0;
     }
-    PyObject *name = (PyObject *)(uintptr_t)ir->ins[name_ref].imm;
+    PyObject *name = (PyObject *)(uintptr_t)sp.ins[name_ref].imm;
     if (name == NULL || !PyUnicode_CheckExact(name)) {
         return 0;
     }

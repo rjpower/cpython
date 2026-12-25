@@ -8,7 +8,7 @@
 /* The views and builders of the trace ops, which pycore_jit_ir.h
  * includes after the IR's types (rop_jit_ops.write_views).
  *
- * _PyJitV_<op>_of(ir, k), _in(ir, ins) and _from(ins, operands) read an
+ * _PyJitV_<op>_sp(sp, k), _of(ir, k), _in(ir, ins) and _from(ins, operands) read an
  * instruction as that op: its operands and its immediate by name, and
  * in an assert build a check that the instruction is that op.  An op
  * with neither has no view.  A field op's `index` is _PyJIT_NO_REF
@@ -41,14 +41,20 @@ _PyJitV_obj_LoadField_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_LoadField){x[0], index, ins->field, ins->imm};
 }
 static inline _PyJitV_obj_LoadField
+_PyJitV_obj_LoadField_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_LoadField_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_LoadField
 _PyJitV_obj_LoadField_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_LoadField_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_LoadField_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_LoadField
 _PyJitV_obj_LoadField_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_LoadField_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_LoadField_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_LoadField(_PyJitRef obj, _PyJitRef index, uint16_t field, int64_t at)
@@ -72,14 +78,20 @@ _PyJitV_obj_StoreField_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_StoreField){x[0], index, x[ins->nargs - 1], ins->field, ins->imm};
 }
 static inline _PyJitV_obj_StoreField
+_PyJitV_obj_StoreField_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_StoreField_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_StoreField
 _PyJitV_obj_StoreField_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_StoreField_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_StoreField_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_StoreField
 _PyJitV_obj_StoreField_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_StoreField_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_StoreField_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_StoreField(_PyJitRef obj, _PyJitRef index, _PyJitRef value, uint16_t field, int64_t at)
@@ -104,14 +116,20 @@ _PyJitV_obj_InitField_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_InitField){x[0], index, x[ins->nargs - 1], ins->field, ins->imm};
 }
 static inline _PyJitV_obj_InitField
+_PyJitV_obj_InitField_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_InitField_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_InitField
 _PyJitV_obj_InitField_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_InitField_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_InitField_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_InitField
 _PyJitV_obj_InitField_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_InitField_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_InitField_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_InitField(_PyJitRef obj, _PyJitRef index, _PyJitRef value, uint16_t field, int64_t at)
@@ -137,14 +155,20 @@ _PyJitV_frame_LoadSlot_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_LoadSlot){x[0], index, ins->imm};
 }
 static inline _PyJitV_frame_LoadSlot
+_PyJitV_frame_LoadSlot_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_LoadSlot_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_LoadSlot
 _PyJitV_frame_LoadSlot_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_LoadSlot_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_LoadSlot_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_LoadSlot
 _PyJitV_frame_LoadSlot_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_LoadSlot_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_LoadSlot_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_LoadSlot(_PyJitRef frame, _PyJitRef index, int64_t slot)
@@ -169,14 +193,20 @@ _PyJitV_frame_WriteSlot_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_WriteSlot){x[0], index, x[ins->nargs - 1], ins->imm};
 }
 static inline _PyJitV_frame_WriteSlot
+_PyJitV_frame_WriteSlot_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_WriteSlot_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_WriteSlot
 _PyJitV_frame_WriteSlot_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_WriteSlot_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_WriteSlot_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_WriteSlot
 _PyJitV_frame_WriteSlot_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_WriteSlot_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_WriteSlot_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_WriteSlot(_PyJitRef frame, _PyJitRef index, _PyJitRef value, int64_t slot)
@@ -200,14 +230,20 @@ _PyJitV_frame_SlotAddr_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_SlotAddr){x[0]};
 }
 static inline _PyJitV_frame_SlotAddr
+_PyJitV_frame_SlotAddr_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_SlotAddr_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_SlotAddr
 _PyJitV_frame_SlotAddr_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_SlotAddr_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_SlotAddr_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_SlotAddr
 _PyJitV_frame_SlotAddr_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_SlotAddr_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_SlotAddr_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_SlotAddr(_PyJitRef frame)
@@ -224,14 +260,20 @@ _PyJitV_frame_LoadHdr_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_LoadHdr){x[0], index, ins->field, ins->imm};
 }
 static inline _PyJitV_frame_LoadHdr
+_PyJitV_frame_LoadHdr_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_LoadHdr_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_LoadHdr
 _PyJitV_frame_LoadHdr_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_LoadHdr_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_LoadHdr_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_LoadHdr
 _PyJitV_frame_LoadHdr_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_LoadHdr_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_LoadHdr_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_LoadHdr(_PyJitRef obj, _PyJitRef index, uint16_t field, int64_t at)
@@ -255,14 +297,20 @@ _PyJitV_frame_WriteHdr_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_WriteHdr){x[0], index, x[ins->nargs - 1], ins->field, ins->imm};
 }
 static inline _PyJitV_frame_WriteHdr
+_PyJitV_frame_WriteHdr_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_WriteHdr_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_WriteHdr
 _PyJitV_frame_WriteHdr_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_WriteHdr_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_WriteHdr_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_WriteHdr
 _PyJitV_frame_WriteHdr_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_WriteHdr_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_WriteHdr_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_WriteHdr(_PyJitRef obj, _PyJitRef index, _PyJitRef value, uint16_t field, int64_t at)
@@ -287,14 +335,20 @@ _PyJitV_frame_InitHdr_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_InitHdr){x[0], index, x[ins->nargs - 1], ins->field, ins->imm};
 }
 static inline _PyJitV_frame_InitHdr
+_PyJitV_frame_InitHdr_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_InitHdr_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_InitHdr
 _PyJitV_frame_InitHdr_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_InitHdr_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_InitHdr_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_InitHdr
 _PyJitV_frame_InitHdr_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_InitHdr_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_InitHdr_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_InitHdr(_PyJitRef obj, _PyJitRef index, _PyJitRef value, uint16_t field, int64_t at)
@@ -319,14 +373,20 @@ _PyJitV_thread_Load_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_thread_Load){x[0], index, ins->field, ins->imm};
 }
 static inline _PyJitV_thread_Load
+_PyJitV_thread_Load_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_thread_Load_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_thread_Load
 _PyJitV_thread_Load_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_thread_Load_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_thread_Load_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_thread_Load
 _PyJitV_thread_Load_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_thread_Load_in(ir, &ir->ins[k]);
+    return _PyJitV_thread_Load_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_thread_Load(_PyJitRef obj, _PyJitRef index, uint16_t field, int64_t at)
@@ -350,14 +410,20 @@ _PyJitV_thread_Write_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_thread_Write){x[0], index, x[ins->nargs - 1], ins->field, ins->imm};
 }
 static inline _PyJitV_thread_Write
+_PyJitV_thread_Write_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_thread_Write_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_thread_Write
 _PyJitV_thread_Write_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_thread_Write_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_thread_Write_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_thread_Write
 _PyJitV_thread_Write_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_thread_Write_in(ir, &ir->ins[k]);
+    return _PyJitV_thread_Write_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_thread_Write(_PyJitRef obj, _PyJitRef index, _PyJitRef value, uint16_t field, int64_t at)
@@ -382,14 +448,20 @@ _PyJitV_cache_Load_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_cache_Load){x[0], index, ins->field, ins->imm};
 }
 static inline _PyJitV_cache_Load
+_PyJitV_cache_Load_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_cache_Load_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_cache_Load
 _PyJitV_cache_Load_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_cache_Load_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_cache_Load_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_cache_Load
 _PyJitV_cache_Load_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_cache_Load_in(ir, &ir->ins[k]);
+    return _PyJitV_cache_Load_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_cache_Load(_PyJitRef obj, _PyJitRef index, uint16_t field, int64_t at)
@@ -413,14 +485,20 @@ _PyJitV_cache_Store_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_cache_Store){x[0], index, x[ins->nargs - 1], ins->field, ins->imm};
 }
 static inline _PyJitV_cache_Store
+_PyJitV_cache_Store_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_cache_Store_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_cache_Store
 _PyJitV_cache_Store_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_cache_Store_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_cache_Store_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_cache_Store
 _PyJitV_cache_Store_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_cache_Store_in(ir, &ir->ins[k]);
+    return _PyJitV_cache_Store_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_cache_Store(_PyJitRef obj, _PyJitRef index, _PyJitRef value, uint16_t field, int64_t at)
@@ -444,14 +522,20 @@ _PyJitV_mem_Load8_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_mem_Load8){x[0], ins->imm};
 }
 static inline _PyJitV_mem_Load8
+_PyJitV_mem_Load8_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_mem_Load8_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_mem_Load8
 _PyJitV_mem_Load8_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_mem_Load8_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_mem_Load8_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_mem_Load8
 _PyJitV_mem_Load8_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_mem_Load8_in(ir, &ir->ins[k]);
+    return _PyJitV_mem_Load8_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_mem_Load8(_PyJitRef base, int64_t offset)
@@ -467,14 +551,20 @@ _PyJitV_mem_Load16_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_mem_Load16){x[0], ins->imm};
 }
 static inline _PyJitV_mem_Load16
+_PyJitV_mem_Load16_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_mem_Load16_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_mem_Load16
 _PyJitV_mem_Load16_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_mem_Load16_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_mem_Load16_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_mem_Load16
 _PyJitV_mem_Load16_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_mem_Load16_in(ir, &ir->ins[k]);
+    return _PyJitV_mem_Load16_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_mem_Load16(_PyJitRef base, int64_t offset)
@@ -490,14 +580,20 @@ _PyJitV_mem_Load32_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_mem_Load32){x[0], ins->imm};
 }
 static inline _PyJitV_mem_Load32
+_PyJitV_mem_Load32_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_mem_Load32_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_mem_Load32
 _PyJitV_mem_Load32_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_mem_Load32_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_mem_Load32_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_mem_Load32
 _PyJitV_mem_Load32_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_mem_Load32_in(ir, &ir->ins[k]);
+    return _PyJitV_mem_Load32_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_mem_Load32(_PyJitRef base, int64_t offset)
@@ -513,14 +609,20 @@ _PyJitV_mem_Load64_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_mem_Load64){x[0], ins->imm};
 }
 static inline _PyJitV_mem_Load64
+_PyJitV_mem_Load64_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_mem_Load64_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_mem_Load64
 _PyJitV_mem_Load64_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_mem_Load64_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_mem_Load64_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_mem_Load64
 _PyJitV_mem_Load64_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_mem_Load64_in(ir, &ir->ins[k]);
+    return _PyJitV_mem_Load64_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_mem_Load64(_PyJitRef base, int64_t offset)
@@ -536,14 +638,20 @@ _PyJitV_mem_Store8_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_mem_Store8){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_mem_Store8
+_PyJitV_mem_Store8_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_mem_Store8_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_mem_Store8
 _PyJitV_mem_Store8_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_mem_Store8_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_mem_Store8_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_mem_Store8
 _PyJitV_mem_Store8_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_mem_Store8_in(ir, &ir->ins[k]);
+    return _PyJitV_mem_Store8_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_mem_Store8(_PyJitRef base, _PyJitRef value, int64_t offset)
@@ -559,14 +667,20 @@ _PyJitV_mem_Store16_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_mem_Store16){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_mem_Store16
+_PyJitV_mem_Store16_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_mem_Store16_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_mem_Store16
 _PyJitV_mem_Store16_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_mem_Store16_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_mem_Store16_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_mem_Store16
 _PyJitV_mem_Store16_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_mem_Store16_in(ir, &ir->ins[k]);
+    return _PyJitV_mem_Store16_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_mem_Store16(_PyJitRef base, _PyJitRef value, int64_t offset)
@@ -582,14 +696,20 @@ _PyJitV_mem_Store32_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_mem_Store32){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_mem_Store32
+_PyJitV_mem_Store32_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_mem_Store32_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_mem_Store32
 _PyJitV_mem_Store32_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_mem_Store32_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_mem_Store32_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_mem_Store32
 _PyJitV_mem_Store32_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_mem_Store32_in(ir, &ir->ins[k]);
+    return _PyJitV_mem_Store32_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_mem_Store32(_PyJitRef base, _PyJitRef value, int64_t offset)
@@ -605,14 +725,20 @@ _PyJitV_mem_Store64_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_mem_Store64){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_mem_Store64
+_PyJitV_mem_Store64_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_mem_Store64_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_mem_Store64
 _PyJitV_mem_Store64_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_mem_Store64_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_mem_Store64_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_mem_Store64
 _PyJitV_mem_Store64_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_mem_Store64_in(ir, &ir->ins[k]);
+    return _PyJitV_mem_Store64_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_mem_Store64(_PyJitRef base, _PyJitRef value, int64_t offset)
@@ -628,14 +754,20 @@ _PyJitV_mem_Prefetch_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_mem_Prefetch){x[0], ins->imm};
 }
 static inline _PyJitV_mem_Prefetch
+_PyJitV_mem_Prefetch_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_mem_Prefetch_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_mem_Prefetch
 _PyJitV_mem_Prefetch_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_mem_Prefetch_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_mem_Prefetch_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_mem_Prefetch
 _PyJitV_mem_Prefetch_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_mem_Prefetch_in(ir, &ir->ins[k]);
+    return _PyJitV_mem_Prefetch_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_mem_Prefetch(_PyJitRef base, int64_t offset)
@@ -651,14 +783,20 @@ _PyJitV_obj_AddressAt_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_AddressAt){x[0], x[1]};
 }
 static inline _PyJitV_obj_AddressAt
+_PyJitV_obj_AddressAt_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_AddressAt_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_AddressAt
 _PyJitV_obj_AddressAt_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_AddressAt_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_AddressAt_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_AddressAt
 _PyJitV_obj_AddressAt_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_AddressAt_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_AddressAt_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_AddressAt(_PyJitRef obj, _PyJitRef offset)
@@ -674,14 +812,20 @@ _PyJitV_own_Dup_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_own_Dup){x[0]};
 }
 static inline _PyJitV_own_Dup
+_PyJitV_own_Dup_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_own_Dup_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_own_Dup
 _PyJitV_own_Dup_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_own_Dup_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_own_Dup_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_own_Dup
 _PyJitV_own_Dup_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_own_Dup_in(ir, &ir->ins[k]);
+    return _PyJitV_own_Dup_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_own_Dup(_PyJitRef value)
@@ -697,14 +841,20 @@ _PyJitV_own_Close_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_own_Close){x[0]};
 }
 static inline _PyJitV_own_Close
+_PyJitV_own_Close_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_own_Close_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_own_Close
 _PyJitV_own_Close_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_own_Close_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_own_Close_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_own_Close
 _PyJitV_own_Close_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_own_Close_in(ir, &ir->ins[k]);
+    return _PyJitV_own_Close_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_own_Close(_PyJitRef value)
@@ -720,14 +870,20 @@ _PyJitV_frame_Allocate_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_Allocate){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_frame_Allocate
+_PyJitV_frame_Allocate_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_Allocate_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_Allocate
 _PyJitV_frame_Allocate_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_Allocate_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_Allocate_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_Allocate
 _PyJitV_frame_Allocate_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_Allocate_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_Allocate_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_Allocate(_PyJitRef thread, _PyJitRef nslots, int64_t skip)
@@ -743,14 +899,20 @@ _PyJitV_arith_Add_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_Add){x[0], x[1]};
 }
 static inline _PyJitV_arith_Add
+_PyJitV_arith_Add_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_Add_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_Add
 _PyJitV_arith_Add_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_Add_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_Add_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_Add
 _PyJitV_arith_Add_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_Add_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_Add_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_Add(_PyJitRef a, _PyJitRef b)
@@ -766,14 +928,20 @@ _PyJitV_arith_Sub_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_Sub){x[0], x[1]};
 }
 static inline _PyJitV_arith_Sub
+_PyJitV_arith_Sub_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_Sub_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_Sub
 _PyJitV_arith_Sub_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_Sub_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_Sub_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_Sub
 _PyJitV_arith_Sub_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_Sub_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_Sub_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_Sub(_PyJitRef a, _PyJitRef b)
@@ -789,14 +957,20 @@ _PyJitV_arith_Mul_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_Mul){x[0], x[1]};
 }
 static inline _PyJitV_arith_Mul
+_PyJitV_arith_Mul_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_Mul_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_Mul
 _PyJitV_arith_Mul_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_Mul_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_Mul_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_Mul
 _PyJitV_arith_Mul_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_Mul_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_Mul_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_Mul(_PyJitRef a, _PyJitRef b)
@@ -812,14 +986,20 @@ _PyJitV_arith_And_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_And){x[0], x[1]};
 }
 static inline _PyJitV_arith_And
+_PyJitV_arith_And_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_And_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_And
 _PyJitV_arith_And_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_And_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_And_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_And
 _PyJitV_arith_And_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_And_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_And_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_And(_PyJitRef a, _PyJitRef b)
@@ -835,14 +1015,20 @@ _PyJitV_arith_Or_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_Or){x[0], x[1]};
 }
 static inline _PyJitV_arith_Or
+_PyJitV_arith_Or_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_Or_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_Or
 _PyJitV_arith_Or_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_Or_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_Or_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_Or
 _PyJitV_arith_Or_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_Or_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_Or_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_Or(_PyJitRef a, _PyJitRef b)
@@ -858,14 +1044,20 @@ _PyJitV_arith_Xor_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_Xor){x[0], x[1]};
 }
 static inline _PyJitV_arith_Xor
+_PyJitV_arith_Xor_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_Xor_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_Xor
 _PyJitV_arith_Xor_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_Xor_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_Xor_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_Xor
 _PyJitV_arith_Xor_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_Xor_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_Xor_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_Xor(_PyJitRef a, _PyJitRef b)
@@ -881,14 +1073,20 @@ _PyJitV_arith_Shl_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_Shl){x[0], x[1]};
 }
 static inline _PyJitV_arith_Shl
+_PyJitV_arith_Shl_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_Shl_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_Shl
 _PyJitV_arith_Shl_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_Shl_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_Shl_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_Shl
 _PyJitV_arith_Shl_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_Shl_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_Shl_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_Shl(_PyJitRef a, _PyJitRef b)
@@ -904,14 +1102,20 @@ _PyJitV_arith_Shr_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_Shr){x[0], x[1]};
 }
 static inline _PyJitV_arith_Shr
+_PyJitV_arith_Shr_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_Shr_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_Shr
 _PyJitV_arith_Shr_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_Shr_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_Shr_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_Shr
 _PyJitV_arith_Shr_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_Shr_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_Shr_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_Shr(_PyJitRef a, _PyJitRef b)
@@ -927,14 +1131,20 @@ _PyJitV_arith_ShrU_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_ShrU){x[0], x[1]};
 }
 static inline _PyJitV_arith_ShrU
+_PyJitV_arith_ShrU_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_ShrU_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_ShrU
 _PyJitV_arith_ShrU_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_ShrU_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_ShrU_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_ShrU
 _PyJitV_arith_ShrU_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_ShrU_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_ShrU_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_ShrU(_PyJitRef a, _PyJitRef b)
@@ -950,14 +1160,20 @@ _PyJitV_arith_Eq_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_Eq){x[0], x[1]};
 }
 static inline _PyJitV_arith_Eq
+_PyJitV_arith_Eq_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_Eq_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_Eq
 _PyJitV_arith_Eq_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_Eq_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_Eq_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_Eq
 _PyJitV_arith_Eq_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_Eq_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_Eq_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_Eq(_PyJitRef a, _PyJitRef b)
@@ -973,14 +1189,20 @@ _PyJitV_arith_Le_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_Le){x[0], x[1]};
 }
 static inline _PyJitV_arith_Le
+_PyJitV_arith_Le_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_Le_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_Le
 _PyJitV_arith_Le_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_Le_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_Le_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_Le
 _PyJitV_arith_Le_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_Le_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_Le_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_Le(_PyJitRef a, _PyJitRef b)
@@ -996,14 +1218,20 @@ _PyJitV_arith_Lt_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_Lt){x[0], x[1]};
 }
 static inline _PyJitV_arith_Lt
+_PyJitV_arith_Lt_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_Lt_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_Lt
 _PyJitV_arith_Lt_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_Lt_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_Lt_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_Lt
 _PyJitV_arith_Lt_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_Lt_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_Lt_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_Lt(_PyJitRef a, _PyJitRef b)
@@ -1019,14 +1247,20 @@ _PyJitV_arith_LtU_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_LtU){x[0], x[1]};
 }
 static inline _PyJitV_arith_LtU
+_PyJitV_arith_LtU_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_LtU_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_LtU
 _PyJitV_arith_LtU_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_LtU_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_LtU_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_LtU
 _PyJitV_arith_LtU_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_LtU_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_LtU_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_LtU(_PyJitRef a, _PyJitRef b)
@@ -1042,14 +1276,20 @@ _PyJitV_arith_Ne_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_Ne){x[0], x[1]};
 }
 static inline _PyJitV_arith_Ne
+_PyJitV_arith_Ne_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_Ne_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_Ne
 _PyJitV_arith_Ne_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_Ne_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_Ne_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_Ne
 _PyJitV_arith_Ne_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_Ne_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_Ne_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_Ne(_PyJitRef a, _PyJitRef b)
@@ -1065,14 +1305,20 @@ _PyJitV_core_Const_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_core_Const){ins->imm};
 }
 static inline _PyJitV_core_Const
+_PyJitV_core_Const_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_core_Const_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_core_Const
 _PyJitV_core_Const_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_core_Const_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_core_Const_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_core_Const
 _PyJitV_core_Const_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_core_Const_in(ir, &ir->ins[k]);
+    return _PyJitV_core_Const_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_core_Const(int64_t value)
@@ -1100,14 +1346,20 @@ _PyJitV_core_Guard_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_core_Guard){x[0]};
 }
 static inline _PyJitV_core_Guard
+_PyJitV_core_Guard_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_core_Guard_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_core_Guard
 _PyJitV_core_Guard_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_core_Guard_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_core_Guard_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_core_Guard
 _PyJitV_core_Guard_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_core_Guard_in(ir, &ir->ins[k]);
+    return _PyJitV_core_Guard_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_core_Guard(_PyJitRef cond)
@@ -1123,14 +1375,20 @@ _PyJitV_core_Phi_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_core_Phi){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_core_Phi
+_PyJitV_core_Phi_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_core_Phi_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_core_Phi
 _PyJitV_core_Phi_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_core_Phi_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_core_Phi_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_core_Phi
 _PyJitV_core_Phi_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_core_Phi_in(ir, &ir->ins[k]);
+    return _PyJitV_core_Phi_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_core_Phi(_PyJitRef entry, _PyJitRef back, int64_t not_nan)
@@ -1152,14 +1410,20 @@ _PyJitV_core_ColdCallIfFalse_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_core_ColdCallIfFalse){x[0], x[1], x[2]};
 }
 static inline _PyJitV_core_ColdCallIfFalse
+_PyJitV_core_ColdCallIfFalse_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_core_ColdCallIfFalse_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_core_ColdCallIfFalse
 _PyJitV_core_ColdCallIfFalse_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_core_ColdCallIfFalse_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_core_ColdCallIfFalse_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_core_ColdCallIfFalse
 _PyJitV_core_ColdCallIfFalse_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_core_ColdCallIfFalse_in(ir, &ir->ins[k]);
+    return _PyJitV_core_ColdCallIfFalse_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_core_ColdCallIfFalse(_PyJitRef cond, _PyJitRef arg, _PyJitRef fn)
@@ -1175,14 +1439,20 @@ _PyJitV_core_Slot_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_core_Slot){ins->imm};
 }
 static inline _PyJitV_core_Slot
+_PyJitV_core_Slot_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_core_Slot_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_core_Slot
 _PyJitV_core_Slot_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_core_Slot_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_core_Slot_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_core_Slot
 _PyJitV_core_Slot_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_core_Slot_in(ir, &ir->ins[k]);
+    return _PyJitV_core_Slot_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_core_Slot(int64_t size)
@@ -1198,14 +1468,20 @@ _PyJitV_tpl_Load_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_tpl_Load){ins->imm};
 }
 static inline _PyJitV_tpl_Load
+_PyJitV_tpl_Load_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_tpl_Load_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_tpl_Load
 _PyJitV_tpl_Load_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_tpl_Load_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_tpl_Load_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_tpl_Load
 _PyJitV_tpl_Load_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_tpl_Load_in(ir, &ir->ins[k]);
+    return _PyJitV_tpl_Load_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_tpl_Load(int64_t slot)
@@ -1221,14 +1497,20 @@ _PyJitV_tpl_Store_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_tpl_Store){x[0], ins->imm};
 }
 static inline _PyJitV_tpl_Store
+_PyJitV_tpl_Store_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_tpl_Store_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_tpl_Store
 _PyJitV_tpl_Store_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_tpl_Store_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_tpl_Store_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_tpl_Store
 _PyJitV_tpl_Store_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_tpl_Store_in(ir, &ir->ins[k]);
+    return _PyJitV_tpl_Store_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_tpl_Store(_PyJitRef value, int64_t slot)
@@ -1262,14 +1544,20 @@ _PyJitV_trace_Flush_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_trace_Flush){ins->imm};
 }
 static inline _PyJitV_trace_Flush
+_PyJitV_trace_Flush_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_trace_Flush_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_trace_Flush
 _PyJitV_trace_Flush_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_trace_Flush_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_trace_Flush_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_trace_Flush
 _PyJitV_trace_Flush_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_trace_Flush_in(ir, &ir->ins[k]);
+    return _PyJitV_trace_Flush_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_trace_Flush(int64_t window)
@@ -1291,14 +1579,20 @@ _PyJitV_trace_Arg_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_trace_Arg){ins->imm};
 }
 static inline _PyJitV_trace_Arg
+_PyJitV_trace_Arg_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_trace_Arg_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_trace_Arg
 _PyJitV_trace_Arg_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_trace_Arg_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_trace_Arg_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_trace_Arg
 _PyJitV_trace_Arg_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_trace_Arg_in(ir, &ir->ins[k]);
+    return _PyJitV_trace_Arg_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_trace_Arg(int64_t index)
@@ -1314,14 +1608,20 @@ _PyJitV_trace_Result_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_trace_Result){x[0], ins->imm};
 }
 static inline _PyJitV_trace_Result
+_PyJitV_trace_Result_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_trace_Result_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_trace_Result
 _PyJitV_trace_Result_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_trace_Result_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_trace_Result_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_trace_Result
 _PyJitV_trace_Result_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_trace_Result_in(ir, &ir->ins[k]);
+    return _PyJitV_trace_Result_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_trace_Result(_PyJitRef value, int64_t index)
@@ -1343,14 +1643,20 @@ _PyJitV_math_SinDouble_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_math_SinDouble){x[0], ins->imm};
 }
 static inline _PyJitV_math_SinDouble
+_PyJitV_math_SinDouble_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_math_SinDouble_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_math_SinDouble
 _PyJitV_math_SinDouble_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_math_SinDouble_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_math_SinDouble_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_math_SinDouble
 _PyJitV_math_SinDouble_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_math_SinDouble_in(ir, &ir->ins[k]);
+    return _PyJitV_math_SinDouble_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_math_SinDouble(_PyJitRef x, int64_t ncase)
@@ -1366,14 +1672,20 @@ _PyJitV_math_CosDouble_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_math_CosDouble){x[0], ins->imm};
 }
 static inline _PyJitV_math_CosDouble
+_PyJitV_math_CosDouble_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_math_CosDouble_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_math_CosDouble
 _PyJitV_math_CosDouble_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_math_CosDouble_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_math_CosDouble_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_math_CosDouble
 _PyJitV_math_CosDouble_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_math_CosDouble_in(ir, &ir->ins[k]);
+    return _PyJitV_math_CosDouble_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_math_CosDouble(_PyJitRef x, int64_t ncase)
@@ -1389,14 +1701,20 @@ _PyJitV_math_TanDouble_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_math_TanDouble){x[0], ins->imm};
 }
 static inline _PyJitV_math_TanDouble
+_PyJitV_math_TanDouble_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_math_TanDouble_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_math_TanDouble
 _PyJitV_math_TanDouble_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_math_TanDouble_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_math_TanDouble_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_math_TanDouble
 _PyJitV_math_TanDouble_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_math_TanDouble_in(ir, &ir->ins[k]);
+    return _PyJitV_math_TanDouble_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_math_TanDouble(_PyJitRef x, int64_t ncase)
@@ -1412,14 +1730,20 @@ _PyJitV_math_AtanDouble_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_math_AtanDouble){x[0], ins->imm};
 }
 static inline _PyJitV_math_AtanDouble
+_PyJitV_math_AtanDouble_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_math_AtanDouble_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_math_AtanDouble
 _PyJitV_math_AtanDouble_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_math_AtanDouble_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_math_AtanDouble_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_math_AtanDouble
 _PyJitV_math_AtanDouble_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_math_AtanDouble_in(ir, &ir->ins[k]);
+    return _PyJitV_math_AtanDouble_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_math_AtanDouble(_PyJitRef x, int64_t ncase)
@@ -1435,14 +1759,20 @@ _PyJitV_math_ExpDouble_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_math_ExpDouble){x[0], ins->imm};
 }
 static inline _PyJitV_math_ExpDouble
+_PyJitV_math_ExpDouble_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_math_ExpDouble_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_math_ExpDouble
 _PyJitV_math_ExpDouble_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_math_ExpDouble_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_math_ExpDouble_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_math_ExpDouble
 _PyJitV_math_ExpDouble_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_math_ExpDouble_in(ir, &ir->ins[k]);
+    return _PyJitV_math_ExpDouble_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_math_ExpDouble(_PyJitRef x, int64_t ncase)
@@ -1458,14 +1788,20 @@ _PyJitV_math_LogDouble_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_math_LogDouble){x[0], ins->imm};
 }
 static inline _PyJitV_math_LogDouble
+_PyJitV_math_LogDouble_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_math_LogDouble_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_math_LogDouble
 _PyJitV_math_LogDouble_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_math_LogDouble_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_math_LogDouble_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_math_LogDouble
 _PyJitV_math_LogDouble_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_math_LogDouble_in(ir, &ir->ins[k]);
+    return _PyJitV_math_LogDouble_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_math_LogDouble(_PyJitRef x, int64_t ncase)
@@ -1481,14 +1817,20 @@ _PyJitV_math_Log2Double_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_math_Log2Double){x[0], ins->imm};
 }
 static inline _PyJitV_math_Log2Double
+_PyJitV_math_Log2Double_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_math_Log2Double_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_math_Log2Double
 _PyJitV_math_Log2Double_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_math_Log2Double_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_math_Log2Double_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_math_Log2Double
 _PyJitV_math_Log2Double_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_math_Log2Double_in(ir, &ir->ins[k]);
+    return _PyJitV_math_Log2Double_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_math_Log2Double(_PyJitRef x, int64_t ncase)
@@ -1504,14 +1846,20 @@ _PyJitV_math_Log10Double_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_math_Log10Double){x[0], ins->imm};
 }
 static inline _PyJitV_math_Log10Double
+_PyJitV_math_Log10Double_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_math_Log10Double_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_math_Log10Double
 _PyJitV_math_Log10Double_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_math_Log10Double_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_math_Log10Double_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_math_Log10Double
 _PyJitV_math_Log10Double_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_math_Log10Double_in(ir, &ir->ins[k]);
+    return _PyJitV_math_Log10Double_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_math_Log10Double(_PyJitRef x, int64_t ncase)
@@ -1527,14 +1875,20 @@ _PyJitV_math_FloorDouble_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_math_FloorDouble){x[0], ins->imm};
 }
 static inline _PyJitV_math_FloorDouble
+_PyJitV_math_FloorDouble_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_math_FloorDouble_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_math_FloorDouble
 _PyJitV_math_FloorDouble_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_math_FloorDouble_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_math_FloorDouble_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_math_FloorDouble
 _PyJitV_math_FloorDouble_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_math_FloorDouble_in(ir, &ir->ins[k]);
+    return _PyJitV_math_FloorDouble_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_math_FloorDouble(_PyJitRef x, int64_t ncase)
@@ -1550,14 +1904,20 @@ _PyJitV_math_CeilDouble_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_math_CeilDouble){x[0], ins->imm};
 }
 static inline _PyJitV_math_CeilDouble
+_PyJitV_math_CeilDouble_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_math_CeilDouble_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_math_CeilDouble
 _PyJitV_math_CeilDouble_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_math_CeilDouble_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_math_CeilDouble_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_math_CeilDouble
 _PyJitV_math_CeilDouble_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_math_CeilDouble_in(ir, &ir->ins[k]);
+    return _PyJitV_math_CeilDouble_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_math_CeilDouble(_PyJitRef x, int64_t ncase)
@@ -1573,14 +1933,20 @@ _PyJitV_math_IsFiniteDouble_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_math_IsFiniteDouble){x[0]};
 }
 static inline _PyJitV_math_IsFiniteDouble
+_PyJitV_math_IsFiniteDouble_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_math_IsFiniteDouble_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_math_IsFiniteDouble
 _PyJitV_math_IsFiniteDouble_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_math_IsFiniteDouble_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_math_IsFiniteDouble_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_math_IsFiniteDouble
 _PyJitV_math_IsFiniteDouble_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_math_IsFiniteDouble_in(ir, &ir->ins[k]);
+    return _PyJitV_math_IsFiniteDouble_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_math_IsFiniteDouble(_PyJitRef x)
@@ -1596,14 +1962,20 @@ _PyJitV_math_IsNanDouble_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_math_IsNanDouble){x[0]};
 }
 static inline _PyJitV_math_IsNanDouble
+_PyJitV_math_IsNanDouble_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_math_IsNanDouble_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_math_IsNanDouble
 _PyJitV_math_IsNanDouble_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_math_IsNanDouble_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_math_IsNanDouble_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_math_IsNanDouble
 _PyJitV_math_IsNanDouble_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_math_IsNanDouble_in(ir, &ir->ins[k]);
+    return _PyJitV_math_IsNanDouble_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_math_IsNanDouble(_PyJitRef x)
@@ -1619,14 +1991,20 @@ _PyJitV_math_IsInfDouble_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_math_IsInfDouble){x[0]};
 }
 static inline _PyJitV_math_IsInfDouble
+_PyJitV_math_IsInfDouble_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_math_IsInfDouble_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_math_IsInfDouble
 _PyJitV_math_IsInfDouble_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_math_IsInfDouble_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_math_IsInfDouble_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_math_IsInfDouble
 _PyJitV_math_IsInfDouble_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_math_IsInfDouble_in(ir, &ir->ins[k]);
+    return _PyJitV_math_IsInfDouble_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_math_IsInfDouble(_PyJitRef x)
@@ -1642,14 +2020,20 @@ _PyJitV_builtins_SizeOf_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_builtins_SizeOf){x[0], ins->imm};
 }
 static inline _PyJitV_builtins_SizeOf
+_PyJitV_builtins_SizeOf_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_builtins_SizeOf_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_builtins_SizeOf
 _PyJitV_builtins_SizeOf_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_builtins_SizeOf_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_builtins_SizeOf_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_builtins_SizeOf
 _PyJitV_builtins_SizeOf_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_builtins_SizeOf_in(ir, &ir->ins[k]);
+    return _PyJitV_builtins_SizeOf_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_builtins_SizeOf(_PyJitRef x, int64_t ncase)
@@ -1665,14 +2049,20 @@ _PyJitV_builtins_IsInstanceOf_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_builtins_IsInstanceOf){x[0], x[1]};
 }
 static inline _PyJitV_builtins_IsInstanceOf
+_PyJitV_builtins_IsInstanceOf_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_builtins_IsInstanceOf_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_builtins_IsInstanceOf
 _PyJitV_builtins_IsInstanceOf_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_builtins_IsInstanceOf_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_builtins_IsInstanceOf_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_builtins_IsInstanceOf
 _PyJitV_builtins_IsInstanceOf_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_builtins_IsInstanceOf_in(ir, &ir->ins[k]);
+    return _PyJitV_builtins_IsInstanceOf_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_builtins_IsInstanceOf(_PyJitRef x, _PyJitRef t)
@@ -1688,14 +2078,20 @@ _PyJitV_builtins_HasObjectClass_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_builtins_HasObjectClass){x[0]};
 }
 static inline _PyJitV_builtins_HasObjectClass
+_PyJitV_builtins_HasObjectClass_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_builtins_HasObjectClass_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_builtins_HasObjectClass
 _PyJitV_builtins_HasObjectClass_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_builtins_HasObjectClass_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_builtins_HasObjectClass_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_builtins_HasObjectClass
 _PyJitV_builtins_HasObjectClass_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_builtins_HasObjectClass_in(ir, &ir->ins[k]);
+    return _PyJitV_builtins_HasObjectClass_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_builtins_HasObjectClass(_PyJitRef x)
@@ -1711,14 +2107,20 @@ _PyJitV_builtins_IsTypeOf_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_builtins_IsTypeOf){x[0], x[1]};
 }
 static inline _PyJitV_builtins_IsTypeOf
+_PyJitV_builtins_IsTypeOf_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_builtins_IsTypeOf_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_builtins_IsTypeOf
 _PyJitV_builtins_IsTypeOf_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_builtins_IsTypeOf_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_builtins_IsTypeOf_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_builtins_IsTypeOf
 _PyJitV_builtins_IsTypeOf_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_builtins_IsTypeOf_in(ir, &ir->ins[k]);
+    return _PyJitV_builtins_IsTypeOf_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_builtins_IsTypeOf(_PyJitRef x, _PyJitRef c)
@@ -1734,14 +2136,20 @@ _PyJitV_builtins_PlainMetaclass_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_builtins_PlainMetaclass){x[0]};
 }
 static inline _PyJitV_builtins_PlainMetaclass
+_PyJitV_builtins_PlainMetaclass_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_builtins_PlainMetaclass_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_builtins_PlainMetaclass
 _PyJitV_builtins_PlainMetaclass_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_builtins_PlainMetaclass_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_builtins_PlainMetaclass_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_builtins_PlainMetaclass
 _PyJitV_builtins_PlainMetaclass_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_builtins_PlainMetaclass_in(ir, &ir->ins[k]);
+    return _PyJitV_builtins_PlainMetaclass_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_builtins_PlainMetaclass(_PyJitRef m)
@@ -1757,14 +2165,20 @@ _PyJitV_builtins_PlainClasses_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_builtins_PlainClasses){x[0]};
 }
 static inline _PyJitV_builtins_PlainClasses
+_PyJitV_builtins_PlainClasses_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_builtins_PlainClasses_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_builtins_PlainClasses
 _PyJitV_builtins_PlainClasses_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_builtins_PlainClasses_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_builtins_PlainClasses_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_builtins_PlainClasses
 _PyJitV_builtins_PlainClasses_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_builtins_PlainClasses_in(ir, &ir->ins[k]);
+    return _PyJitV_builtins_PlainClasses_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_builtins_PlainClasses(_PyJitRef t)
@@ -1780,14 +2194,20 @@ _PyJitV_builtins_IsInstanceOfAny_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_builtins_IsInstanceOfAny){x[0], x[1]};
 }
 static inline _PyJitV_builtins_IsInstanceOfAny
+_PyJitV_builtins_IsInstanceOfAny_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_builtins_IsInstanceOfAny_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_builtins_IsInstanceOfAny
 _PyJitV_builtins_IsInstanceOfAny_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_builtins_IsInstanceOfAny_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_builtins_IsInstanceOfAny_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_builtins_IsInstanceOfAny
 _PyJitV_builtins_IsInstanceOfAny_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_builtins_IsInstanceOfAny_in(ir, &ir->ins[k]);
+    return _PyJitV_builtins_IsInstanceOfAny_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_builtins_IsInstanceOfAny(_PyJitRef x, _PyJitRef t)
@@ -1803,14 +2223,20 @@ _PyJitV_arith_AddChecked_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_AddChecked){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_arith_AddChecked
+_PyJitV_arith_AddChecked_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_AddChecked_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_AddChecked
 _PyJitV_arith_AddChecked_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_AddChecked_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_AddChecked_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_AddChecked
 _PyJitV_arith_AddChecked_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_AddChecked_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_AddChecked_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_AddChecked(_PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -1826,14 +2252,20 @@ _PyJitV_arith_BoxI64_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_BoxI64){x[0], ins->imm};
 }
 static inline _PyJitV_arith_BoxI64
+_PyJitV_arith_BoxI64_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_BoxI64_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_BoxI64
 _PyJitV_arith_BoxI64_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_BoxI64_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_BoxI64_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_BoxI64
 _PyJitV_arith_BoxI64_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_BoxI64_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_BoxI64_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_BoxI64(_PyJitRef v, int64_t ncase)
@@ -1849,14 +2281,20 @@ _PyJitV_arith_BinaryOpValue_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_BinaryOpValue){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_arith_BinaryOpValue
+_PyJitV_arith_BinaryOpValue_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_BinaryOpValue_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_BinaryOpValue
 _PyJitV_arith_BinaryOpValue_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_BinaryOpValue_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_BinaryOpValue_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_BinaryOpValue
 _PyJitV_arith_BinaryOpValue_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_BinaryOpValue_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_BinaryOpValue_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_BinaryOpValue(_PyJitRef op, _PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -1872,14 +2310,20 @@ _PyJitV_arith_AddDoubles_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_AddDoubles){x[0], x[1]};
 }
 static inline _PyJitV_arith_AddDoubles
+_PyJitV_arith_AddDoubles_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_AddDoubles_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_AddDoubles
 _PyJitV_arith_AddDoubles_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_AddDoubles_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_AddDoubles_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_AddDoubles
 _PyJitV_arith_AddDoubles_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_AddDoubles_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_AddDoubles_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_AddDoubles(_PyJitRef a, _PyJitRef b)
@@ -1895,14 +2339,20 @@ _PyJitV_arith_RunExtension_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_RunExtension){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_arith_RunExtension
+_PyJitV_arith_RunExtension_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_RunExtension_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_RunExtension
 _PyJitV_arith_RunExtension_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_RunExtension_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_RunExtension_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_RunExtension
 _PyJitV_arith_RunExtension_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_RunExtension_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_RunExtension_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_RunExtension(_PyJitRef f, _PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -1918,14 +2368,20 @@ _PyJitV_obj_ValueSetattr_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ValueSetattr){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_obj_ValueSetattr
+_PyJitV_obj_ValueSetattr_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ValueSetattr_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ValueSetattr
 _PyJitV_obj_ValueSetattr_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ValueSetattr_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ValueSetattr_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ValueSetattr
 _PyJitV_obj_ValueSetattr_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ValueSetattr_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ValueSetattr_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ValueSetattr(_PyJitRef o, _PyJitRef n, _PyJitRef v, int64_t ncase)
@@ -1941,14 +2397,20 @@ _PyJitV_obj_ValueDelattr_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ValueDelattr){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_ValueDelattr
+_PyJitV_obj_ValueDelattr_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ValueDelattr_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ValueDelattr
 _PyJitV_obj_ValueDelattr_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ValueDelattr_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ValueDelattr_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ValueDelattr
 _PyJitV_obj_ValueDelattr_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ValueDelattr_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ValueDelattr_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ValueDelattr(_PyJitRef o, _PyJitRef n, int64_t ncase)
@@ -1964,14 +2426,20 @@ _PyJitV_fb_ClassifySetattr_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_ClassifySetattr){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_fb_ClassifySetattr
+_PyJitV_fb_ClassifySetattr_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_ClassifySetattr_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_ClassifySetattr
 _PyJitV_fb_ClassifySetattr_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_ClassifySetattr_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_ClassifySetattr_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_ClassifySetattr
 _PyJitV_fb_ClassifySetattr_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_ClassifySetattr_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_ClassifySetattr_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_ClassifySetattr(_PyJitRef v, _PyJitRef at, _PyJitRef f, _PyJitRef n, _PyJitRef out_slot, int64_t ncase)
@@ -1987,14 +2455,20 @@ _PyJitV_obj_ValuesSlotReady_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ValuesSlotReady){x[0], x[1]};
 }
 static inline _PyJitV_obj_ValuesSlotReady
+_PyJitV_obj_ValuesSlotReady_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ValuesSlotReady_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ValuesSlotReady
 _PyJitV_obj_ValuesSlotReady_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ValuesSlotReady_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ValuesSlotReady_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ValuesSlotReady
 _PyJitV_obj_ValuesSlotReady_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ValuesSlotReady_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ValuesSlotReady_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ValuesSlotReady(_PyJitRef o, _PyJitRef r)
@@ -2010,14 +2484,20 @@ _PyJitV_obj_HintedValuePresent_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_HintedValuePresent){x[0], x[1], x[2]};
 }
 static inline _PyJitV_obj_HintedValuePresent
+_PyJitV_obj_HintedValuePresent_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_HintedValuePresent_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_HintedValuePresent
 _PyJitV_obj_HintedValuePresent_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_HintedValuePresent_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_HintedValuePresent_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_HintedValuePresent
 _PyJitV_obj_HintedValuePresent_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_HintedValuePresent_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_HintedValuePresent_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_HintedValuePresent(_PyJitRef d, _PyJitRef e, _PyJitRef i)
@@ -2033,14 +2513,20 @@ _PyJitV_obj_MaybeAppendValuesSlot_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_MaybeAppendValuesSlot){x[0], x[1], x[2]};
 }
 static inline _PyJitV_obj_MaybeAppendValuesSlot
+_PyJitV_obj_MaybeAppendValuesSlot_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_MaybeAppendValuesSlot_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_MaybeAppendValuesSlot
 _PyJitV_obj_MaybeAppendValuesSlot_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_MaybeAppendValuesSlot_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_MaybeAppendValuesSlot_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_MaybeAppendValuesSlot
 _PyJitV_obj_MaybeAppendValuesSlot_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_MaybeAppendValuesSlot_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_MaybeAppendValuesSlot_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_MaybeAppendValuesSlot(_PyJitRef v, _PyJitRef r, _PyJitRef old)
@@ -2056,14 +2542,20 @@ _PyJitV_obj_StoreHintedLocked_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_StoreHintedLocked){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_obj_StoreHintedLocked
+_PyJitV_obj_StoreHintedLocked_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_StoreHintedLocked_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_StoreHintedLocked
 _PyJitV_obj_StoreHintedLocked_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_StoreHintedLocked_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_StoreHintedLocked_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_StoreHintedLocked
 _PyJitV_obj_StoreHintedLocked_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_StoreHintedLocked_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_StoreHintedLocked_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_StoreHintedLocked(_PyJitRef v, _PyJitRef n, _PyJitRef r, _PyJitRef x, int64_t ncase)
@@ -2079,14 +2571,20 @@ _PyJitV_obj_AppendShapeSlot_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_AppendShapeSlot){x[0], x[1]};
 }
 static inline _PyJitV_obj_AppendShapeSlot
+_PyJitV_obj_AppendShapeSlot_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_AppendShapeSlot_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_AppendShapeSlot
 _PyJitV_obj_AppendShapeSlot_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_AppendShapeSlot_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_AppendShapeSlot_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_AppendShapeSlot
 _PyJitV_obj_AppendShapeSlot_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_AppendShapeSlot_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_AppendShapeSlot_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_AppendShapeSlot(_PyJitRef v, _PyJitRef r)
@@ -2102,14 +2600,20 @@ _PyJitV_obj_SuperLookup_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_SuperLookup){x[0], x[1], x[2], x[3], x[4], x[5], x[6], ins->imm};
 }
 static inline _PyJitV_obj_SuperLookup
+_PyJitV_obj_SuperLookup_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SuperLookup_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SuperLookup
 _PyJitV_obj_SuperLookup_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SuperLookup_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SuperLookup_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SuperLookup
 _PyJitV_obj_SuperLookup_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SuperLookup_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SuperLookup_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SuperLookup(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef g, _PyJitRef c, _PyJitRef r, _PyJitRef n, int64_t ncase)
@@ -2125,14 +2629,20 @@ _PyJitV_obj_SuperLookupObserved_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_SuperLookupObserved){x[0], x[1], x[2], x[3], x[4], x[5], x[6], ins->imm};
 }
 static inline _PyJitV_obj_SuperLookupObserved
+_PyJitV_obj_SuperLookupObserved_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SuperLookupObserved_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SuperLookupObserved
 _PyJitV_obj_SuperLookupObserved_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SuperLookupObserved_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SuperLookupObserved_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SuperLookupObserved
 _PyJitV_obj_SuperLookupObserved_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SuperLookupObserved_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SuperLookupObserved_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SuperLookupObserved(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef g, _PyJitRef c, _PyJitRef r, _PyJitRef n, int64_t ncase)
@@ -2148,14 +2658,20 @@ _PyJitV_obj_SuperLookupExplicit_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_SuperLookupExplicit){x[0], x[1], x[2], x[3], x[4], x[5], x[6], ins->imm};
 }
 static inline _PyJitV_obj_SuperLookupExplicit
+_PyJitV_obj_SuperLookupExplicit_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SuperLookupExplicit_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SuperLookupExplicit
 _PyJitV_obj_SuperLookupExplicit_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SuperLookupExplicit_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SuperLookupExplicit_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SuperLookupExplicit
 _PyJitV_obj_SuperLookupExplicit_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SuperLookupExplicit_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SuperLookupExplicit_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SuperLookupExplicit(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef g, _PyJitRef c, _PyJitRef r, _PyJitRef n, int64_t ncase)
@@ -2171,14 +2687,20 @@ _PyJitV_obj_SuperLookupExplicitObserved_from(const _PyJitIns *ins, const _PyJitR
     return (_PyJitV_obj_SuperLookupExplicitObserved){x[0], x[1], x[2], x[3], x[4], x[5], x[6], ins->imm};
 }
 static inline _PyJitV_obj_SuperLookupExplicitObserved
+_PyJitV_obj_SuperLookupExplicitObserved_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SuperLookupExplicitObserved_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SuperLookupExplicitObserved
 _PyJitV_obj_SuperLookupExplicitObserved_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SuperLookupExplicitObserved_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SuperLookupExplicitObserved_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SuperLookupExplicitObserved
 _PyJitV_obj_SuperLookupExplicitObserved_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SuperLookupExplicitObserved_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SuperLookupExplicitObserved_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SuperLookupExplicitObserved(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef g, _PyJitRef c, _PyJitRef r, _PyJitRef n, int64_t ncase)
@@ -2194,14 +2716,20 @@ _PyJitV_obj_SuperBuiltinReady_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_SuperBuiltinReady){x[0], x[1]};
 }
 static inline _PyJitV_obj_SuperBuiltinReady
+_PyJitV_obj_SuperBuiltinReady_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SuperBuiltinReady_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SuperBuiltinReady
 _PyJitV_obj_SuperBuiltinReady_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SuperBuiltinReady_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SuperBuiltinReady_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SuperBuiltinReady
 _PyJitV_obj_SuperBuiltinReady_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SuperBuiltinReady_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SuperBuiltinReady_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SuperBuiltinReady(_PyJitRef g, _PyJitRef c)
@@ -2217,14 +2745,20 @@ _PyJitV_obj_SuperLookupBuiltin_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_SuperLookupBuiltin){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_obj_SuperLookupBuiltin
+_PyJitV_obj_SuperLookupBuiltin_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SuperLookupBuiltin_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SuperLookupBuiltin
 _PyJitV_obj_SuperLookupBuiltin_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SuperLookupBuiltin_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SuperLookupBuiltin_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SuperLookupBuiltin
 _PyJitV_obj_SuperLookupBuiltin_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SuperLookupBuiltin_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SuperLookupBuiltin_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SuperLookupBuiltin(_PyJitRef g, _PyJitRef c, _PyJitRef r, _PyJitRef n, int64_t ncase)
@@ -2240,14 +2774,20 @@ _PyJitV_fb_ClassifySuper_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_ClassifySuper){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_fb_ClassifySuper
+_PyJitV_fb_ClassifySuper_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_ClassifySuper_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_ClassifySuper
 _PyJitV_fb_ClassifySuper_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_ClassifySuper_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_ClassifySuper_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_ClassifySuper
 _PyJitV_fb_ClassifySuper_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_ClassifySuper_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_ClassifySuper_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_ClassifySuper(_PyJitRef g, _PyJitRef c, _PyJitRef at, _PyJitRef f, int64_t ncase)
@@ -2263,14 +2803,20 @@ _PyJitV_obj_SuperMethod_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_SuperMethod){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], ins->imm};
 }
 static inline _PyJitV_obj_SuperMethod
+_PyJitV_obj_SuperMethod_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SuperMethod_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SuperMethod
 _PyJitV_obj_SuperMethod_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SuperMethod_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SuperMethod_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SuperMethod
 _PyJitV_obj_SuperMethod_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SuperMethod_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SuperMethod_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SuperMethod(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef g, _PyJitRef c, _PyJitRef r, _PyJitRef n, _PyJitRef out_slot, int64_t ncase)
@@ -2286,14 +2832,20 @@ _PyJitV_obj_SuperMethodObserved_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_SuperMethodObserved){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], ins->imm};
 }
 static inline _PyJitV_obj_SuperMethodObserved
+_PyJitV_obj_SuperMethodObserved_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SuperMethodObserved_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SuperMethodObserved
 _PyJitV_obj_SuperMethodObserved_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SuperMethodObserved_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SuperMethodObserved_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SuperMethodObserved
 _PyJitV_obj_SuperMethodObserved_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SuperMethodObserved_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SuperMethodObserved_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SuperMethodObserved(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef g, _PyJitRef c, _PyJitRef r, _PyJitRef n, _PyJitRef out_slot, int64_t ncase)
@@ -2309,14 +2861,20 @@ _PyJitV_obj_SuperMethodExplicit_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_SuperMethodExplicit){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], ins->imm};
 }
 static inline _PyJitV_obj_SuperMethodExplicit
+_PyJitV_obj_SuperMethodExplicit_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SuperMethodExplicit_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SuperMethodExplicit
 _PyJitV_obj_SuperMethodExplicit_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SuperMethodExplicit_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SuperMethodExplicit_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SuperMethodExplicit
 _PyJitV_obj_SuperMethodExplicit_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SuperMethodExplicit_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SuperMethodExplicit_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SuperMethodExplicit(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef g, _PyJitRef c, _PyJitRef r, _PyJitRef n, _PyJitRef out_slot, int64_t ncase)
@@ -2332,14 +2890,20 @@ _PyJitV_obj_SuperMethodExplicitObserved_from(const _PyJitIns *ins, const _PyJitR
     return (_PyJitV_obj_SuperMethodExplicitObserved){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], ins->imm};
 }
 static inline _PyJitV_obj_SuperMethodExplicitObserved
+_PyJitV_obj_SuperMethodExplicitObserved_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SuperMethodExplicitObserved_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SuperMethodExplicitObserved
 _PyJitV_obj_SuperMethodExplicitObserved_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SuperMethodExplicitObserved_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SuperMethodExplicitObserved_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SuperMethodExplicitObserved
 _PyJitV_obj_SuperMethodExplicitObserved_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SuperMethodExplicitObserved_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SuperMethodExplicitObserved_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SuperMethodExplicitObserved(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef g, _PyJitRef c, _PyJitRef r, _PyJitRef n, _PyJitRef out_slot, int64_t ncase)
@@ -2355,14 +2919,20 @@ _PyJitV_obj_SuperLookupBuiltinMethod_from(const _PyJitIns *ins, const _PyJitRef 
     return (_PyJitV_obj_SuperLookupBuiltinMethod){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_obj_SuperLookupBuiltinMethod
+_PyJitV_obj_SuperLookupBuiltinMethod_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SuperLookupBuiltinMethod_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SuperLookupBuiltinMethod
 _PyJitV_obj_SuperLookupBuiltinMethod_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SuperLookupBuiltinMethod_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SuperLookupBuiltinMethod_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SuperLookupBuiltinMethod
 _PyJitV_obj_SuperLookupBuiltinMethod_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SuperLookupBuiltinMethod_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SuperLookupBuiltinMethod_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SuperLookupBuiltinMethod(_PyJitRef g, _PyJitRef c, _PyJitRef r, _PyJitRef n, _PyJitRef out_slot, int64_t ncase)
@@ -2378,14 +2948,20 @@ _PyJitV_obj_ValueLookupSpecial_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ValueLookupSpecial){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_obj_ValueLookupSpecial
+_PyJitV_obj_ValueLookupSpecial_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ValueLookupSpecial_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ValueLookupSpecial
 _PyJitV_obj_ValueLookupSpecial_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ValueLookupSpecial_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ValueLookupSpecial_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ValueLookupSpecial
 _PyJitV_obj_ValueLookupSpecial_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ValueLookupSpecial_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ValueLookupSpecial_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ValueLookupSpecial(_PyJitRef o, _PyJitRef which, _PyJitRef out_slot, int64_t ncase)
@@ -2401,14 +2977,20 @@ _PyJitV_fb_RecordCallTarget_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_RecordCallTarget){x[0], x[1]};
 }
 static inline _PyJitV_fb_RecordCallTarget
+_PyJitV_fb_RecordCallTarget_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_RecordCallTarget_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_RecordCallTarget
 _PyJitV_fb_RecordCallTarget_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_RecordCallTarget_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_RecordCallTarget_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_RecordCallTarget
 _PyJitV_fb_RecordCallTarget_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_RecordCallTarget_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_RecordCallTarget_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_RecordCallTarget(_PyJitRef fn, _PyJitRef f)
@@ -2424,14 +3006,20 @@ _PyJitV_frame_PushHead_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_PushHead){x[0], x[1]};
 }
 static inline _PyJitV_frame_PushHead
+_PyJitV_frame_PushHead_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_PushHead_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_PushHead
 _PyJitV_frame_PushHead_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_PushHead_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_PushHead_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_PushHead
 _PyJitV_frame_PushHead_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_PushHead_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_PushHead_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_PushHead(_PyJitRef c, _PyJitRef ce)
@@ -2447,14 +3035,20 @@ _PyJitV_call_PolyProbe_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_PolyProbe){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_call_PolyProbe
+_PyJitV_call_PolyProbe_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_PolyProbe_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_PolyProbe
 _PyJitV_call_PolyProbe_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_PolyProbe_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_PolyProbe_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_PolyProbe
 _PyJitV_call_PolyProbe_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_PolyProbe_in(ir, &ir->ins[k]);
+    return _PyJitV_call_PolyProbe_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_PolyProbe(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, _PyJitRef fb, int64_t ncase)
@@ -2470,14 +3064,20 @@ _PyJitV_call_PushPolyExact_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_PushPolyExact){x[0], x[1], x[2], x[3], x[4]};
 }
 static inline _PyJitV_call_PushPolyExact
+_PyJitV_call_PushPolyExact_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_PushPolyExact_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_PushPolyExact
 _PyJitV_call_PushPolyExact_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_PushPolyExact_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_PushPolyExact_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_PushPolyExact
 _PyJitV_call_PushPolyExact_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_PushPolyExact_in(ir, &ir->ins[k]);
+    return _PyJitV_call_PushPolyExact_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_PushPolyExact(_PyJitRef t, _PyJitRef f, _PyJitRef func, _PyJitRef a, _PyJitRef ce)
@@ -2493,14 +3093,20 @@ _PyJitV_call_PushPolyBoundExact_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_PushPolyBoundExact){x[0], x[1], x[2], x[3], x[4]};
 }
 static inline _PyJitV_call_PushPolyBoundExact
+_PyJitV_call_PushPolyBoundExact_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_PushPolyBoundExact_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_PushPolyBoundExact
 _PyJitV_call_PushPolyBoundExact_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_PushPolyBoundExact_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_PushPolyBoundExact_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_PushPolyBoundExact
 _PyJitV_call_PushPolyBoundExact_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_PushPolyBoundExact_in(ir, &ir->ins[k]);
+    return _PyJitV_call_PushPolyBoundExact_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_PushPolyBoundExact(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, _PyJitRef ce)
@@ -2516,14 +3122,20 @@ _PyJitV_own_ReleaseCallable_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_own_ReleaseCallable){x[0], x[1], x[2]};
 }
 static inline _PyJitV_own_ReleaseCallable
+_PyJitV_own_ReleaseCallable_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_own_ReleaseCallable_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_own_ReleaseCallable
 _PyJitV_own_ReleaseCallable_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_own_ReleaseCallable_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_own_ReleaseCallable_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_own_ReleaseCallable
 _PyJitV_own_ReleaseCallable_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_own_ReleaseCallable_in(ir, &ir->ins[k]);
+    return _PyJitV_own_ReleaseCallable_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_own_ReleaseCallable(_PyJitRef f, _PyJitRef fn, _PyJitRef a)
@@ -2539,14 +3151,20 @@ _PyJitV_call_PushInit_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_PushInit){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_PushInit
+_PyJitV_call_PushInit_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_PushInit_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_PushInit
 _PyJitV_call_PushInit_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_PushInit_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_PushInit_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_PushInit
 _PyJitV_call_PushInit_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_PushInit_in(ir, &ir->ins[k]);
+    return _PyJitV_call_PushInit_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_PushInit(_PyJitRef t, _PyJitRef f, _PyJitRef cls, _PyJitRef a, int64_t ncase)
@@ -2562,14 +3180,20 @@ _PyJitV_call_NewGenerator_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_NewGenerator){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_NewGenerator
+_PyJitV_call_NewGenerator_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_NewGenerator_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_NewGenerator
 _PyJitV_call_NewGenerator_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_NewGenerator_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_NewGenerator_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_NewGenerator
 _PyJitV_call_NewGenerator_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_NewGenerator_in(ir, &ir->ins[k]);
+    return _PyJitV_call_NewGenerator_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_NewGenerator(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
@@ -2585,14 +3209,20 @@ _PyJitV_call_PythonTarget_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_PythonTarget){x[0], x[1], x[2], x[3]};
 }
 static inline _PyJitV_call_PythonTarget
+_PyJitV_call_PythonTarget_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_PythonTarget_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_PythonTarget
 _PyJitV_call_PythonTarget_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_PythonTarget_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_PythonTarget_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_PythonTarget
 _PyJitV_call_PythonTarget_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_PythonTarget_in(ir, &ir->ins[k]);
+    return _PyJitV_call_PythonTarget_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_PythonTarget(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a)
@@ -2608,14 +3238,20 @@ _PyJitV_call_PushPython_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_PushPython){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_PushPython
+_PyJitV_call_PushPython_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_PushPython_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_PushPython
 _PyJitV_call_PushPython_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_PushPython_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_PushPython_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_PushPython
 _PyJitV_call_PushPython_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_PushPython_in(ir, &ir->ins[k]);
+    return _PyJitV_call_PushPython_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_PushPython(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
@@ -2631,14 +3267,20 @@ _PyJitV_call_Native_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_Native){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_Native
+_PyJitV_call_Native_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_Native_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_Native
 _PyJitV_call_Native_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_Native_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_Native_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_Native
 _PyJitV_call_Native_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_Native_in(ir, &ir->ins[k]);
+    return _PyJitV_call_Native_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_Native(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
@@ -2654,14 +3296,20 @@ _PyJitV_own_RetireFailedArgs_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_own_RetireFailedArgs){x[0], x[1], x[2]};
 }
 static inline _PyJitV_own_RetireFailedArgs
+_PyJitV_own_RetireFailedArgs_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_own_RetireFailedArgs_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_own_RetireFailedArgs
 _PyJitV_own_RetireFailedArgs_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_own_RetireFailedArgs_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_own_RetireFailedArgs_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_own_RetireFailedArgs
 _PyJitV_own_RetireFailedArgs_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_own_RetireFailedArgs_in(ir, &ir->ins[k]);
+    return _PyJitV_own_RetireFailedArgs_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_own_RetireFailedArgs(_PyJitRef f, _PyJitRef fn, _PyJitRef a)
@@ -2677,14 +3325,20 @@ _PyJitV_frame_EndPoll_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_EndPoll){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_frame_EndPoll
+_PyJitV_frame_EndPoll_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_EndPoll_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_EndPoll
 _PyJitV_frame_EndPoll_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_EndPoll_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_EndPoll_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_EndPoll
 _PyJitV_frame_EndPoll_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_EndPoll_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_EndPoll_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_EndPoll(_PyJitRef t, _PyJitRef f, _PyJitRef to, int64_t ncase)
@@ -2700,14 +3354,20 @@ _PyJitV_call_Event_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_Event){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_call_Event
+_PyJitV_call_Event_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_Event_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_Event
 _PyJitV_call_Event_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_Event_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_Event_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_Event
 _PyJitV_call_Event_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_Event_in(ir, &ir->ins[k]);
+    return _PyJitV_call_Event_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_Event(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef fn, _PyJitRef a, int64_t ncase)
@@ -2723,14 +3383,20 @@ _PyJitV_frame_ReturnEvent_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_ReturnEvent){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_frame_ReturnEvent
+_PyJitV_frame_ReturnEvent_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_ReturnEvent_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_ReturnEvent
 _PyJitV_frame_ReturnEvent_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_ReturnEvent_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_ReturnEvent_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_ReturnEvent
 _PyJitV_frame_ReturnEvent_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_ReturnEvent_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_ReturnEvent_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_ReturnEvent(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef v, int64_t ncase)
@@ -2746,14 +3412,20 @@ _PyJitV_call_GeneratorFrame_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_GeneratorFrame){x[0]};
 }
 static inline _PyJitV_call_GeneratorFrame
+_PyJitV_call_GeneratorFrame_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_GeneratorFrame_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_GeneratorFrame
 _PyJitV_call_GeneratorFrame_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_GeneratorFrame_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_GeneratorFrame_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_GeneratorFrame
 _PyJitV_call_GeneratorFrame_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_GeneratorFrame_in(ir, &ir->ins[k]);
+    return _PyJitV_call_GeneratorFrame_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_GeneratorFrame(_PyJitRef f)
@@ -2769,14 +3441,20 @@ _PyJitV_call_Classify_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_Classify){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_Classify
+_PyJitV_call_Classify_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_Classify_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_Classify
 _PyJitV_call_Classify_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_Classify_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_Classify_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_Classify
 _PyJitV_call_Classify_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_Classify_in(ir, &ir->ins[k]);
+    return _PyJitV_call_Classify_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_Classify(_PyJitRef at, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
@@ -2792,14 +3470,20 @@ _PyJitV_call_ClassifyLogged_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_ClassifyLogged){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_ClassifyLogged
+_PyJitV_call_ClassifyLogged_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_ClassifyLogged_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_ClassifyLogged
 _PyJitV_call_ClassifyLogged_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_ClassifyLogged_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_ClassifyLogged_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_ClassifyLogged
 _PyJitV_call_ClassifyLogged_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_ClassifyLogged_in(ir, &ir->ins[k]);
+    return _PyJitV_call_ClassifyLogged_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_ClassifyLogged(_PyJitRef at, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
@@ -2815,14 +3499,20 @@ _PyJitV_frame_RecursionClear_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_RecursionClear){x[0]};
 }
 static inline _PyJitV_frame_RecursionClear
+_PyJitV_frame_RecursionClear_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_RecursionClear_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_RecursionClear
 _PyJitV_frame_RecursionClear_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_RecursionClear_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_RecursionClear_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_RecursionClear
 _PyJitV_frame_RecursionClear_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_RecursionClear_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_RecursionClear_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_RecursionClear(_PyJitRef t)
@@ -2838,14 +3528,20 @@ _PyJitV_call_CalleeBound_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_CalleeBound){x[0], x[1]};
 }
 static inline _PyJitV_call_CalleeBound
+_PyJitV_call_CalleeBound_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_CalleeBound_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_CalleeBound
 _PyJitV_call_CalleeBound_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_CalleeBound_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_CalleeBound_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_CalleeBound
 _PyJitV_call_CalleeBound_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_CalleeBound_in(ir, &ir->ins[k]);
+    return _PyJitV_call_CalleeBound_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_CalleeBound(_PyJitRef fn, _PyJitRef def)
@@ -2861,14 +3557,20 @@ _PyJitV_call_CalleeBoundMethod_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_CalleeBoundMethod){x[0], x[1]};
 }
 static inline _PyJitV_call_CalleeBoundMethod
+_PyJitV_call_CalleeBoundMethod_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_CalleeBoundMethod_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_CalleeBoundMethod
 _PyJitV_call_CalleeBoundMethod_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_CalleeBoundMethod_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_CalleeBoundMethod_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_CalleeBoundMethod
 _PyJitV_call_CalleeBoundMethod_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_CalleeBoundMethod_in(ir, &ir->ins[k]);
+    return _PyJitV_call_CalleeBoundMethod_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_CalleeBoundMethod(_PyJitRef fn, _PyJitRef def)
@@ -2884,14 +3586,20 @@ _PyJitV_call_Bound1_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_Bound1){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_call_Bound1
+_PyJitV_call_Bound1_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_Bound1_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_Bound1
 _PyJitV_call_Bound1_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_Bound1_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_Bound1_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_Bound1
 _PyJitV_call_Bound1_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_Bound1_in(ir, &ir->ins[k]);
+    return _PyJitV_call_Bound1_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_Bound1(_PyJitRef b, _PyJitRef a0, int64_t ncase)
@@ -2907,14 +3615,20 @@ _PyJitV_call_Bound2_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_Bound2){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_call_Bound2
+_PyJitV_call_Bound2_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_Bound2_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_Bound2
 _PyJitV_call_Bound2_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_Bound2_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_Bound2_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_Bound2
 _PyJitV_call_Bound2_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_Bound2_in(ir, &ir->ins[k]);
+    return _PyJitV_call_Bound2_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_Bound2(_PyJitRef b, _PyJitRef a0, _PyJitRef a1, int64_t ncase)
@@ -2930,14 +3644,20 @@ _PyJitV_call_BoundMethod2_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_BoundMethod2){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_call_BoundMethod2
+_PyJitV_call_BoundMethod2_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_BoundMethod2_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_BoundMethod2
 _PyJitV_call_BoundMethod2_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_BoundMethod2_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_BoundMethod2_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_BoundMethod2
 _PyJitV_call_BoundMethod2_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_BoundMethod2_in(ir, &ir->ins[k]);
+    return _PyJitV_call_BoundMethod2_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_BoundMethod2(_PyJitRef b, _PyJitRef a0, _PyJitRef a1, int64_t ncase)
@@ -2953,14 +3673,20 @@ _PyJitV_call_Type1_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_Type1){x[0]};
 }
 static inline _PyJitV_call_Type1
+_PyJitV_call_Type1_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_Type1_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_Type1
 _PyJitV_call_Type1_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_Type1_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_Type1_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_Type1
 _PyJitV_call_Type1_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_Type1_in(ir, &ir->ins[k]);
+    return _PyJitV_call_Type1_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_Type1(_PyJitRef x)
@@ -2976,14 +3702,20 @@ _PyJitV_call_Str1_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_Str1){x[0], ins->imm};
 }
 static inline _PyJitV_call_Str1
+_PyJitV_call_Str1_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_Str1_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_Str1
 _PyJitV_call_Str1_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_Str1_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_Str1_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_Str1
 _PyJitV_call_Str1_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_Str1_in(ir, &ir->ins[k]);
+    return _PyJitV_call_Str1_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_Str1(_PyJitRef x, int64_t ncase)
@@ -2999,14 +3731,20 @@ _PyJitV_call_Tuple1_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_Tuple1){x[0], ins->imm};
 }
 static inline _PyJitV_call_Tuple1
+_PyJitV_call_Tuple1_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_Tuple1_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_Tuple1
 _PyJitV_call_Tuple1_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_Tuple1_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_Tuple1_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_Tuple1
 _PyJitV_call_Tuple1_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_Tuple1_in(ir, &ir->ins[k]);
+    return _PyJitV_call_Tuple1_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_Tuple1(_PyJitRef x, int64_t ncase)
@@ -3022,14 +3760,20 @@ _PyJitV_call_BuiltinO_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_BuiltinO){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_BuiltinO
+_PyJitV_call_BuiltinO_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_BuiltinO_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_BuiltinO
 _PyJitV_call_BuiltinO_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_BuiltinO_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_BuiltinO_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_BuiltinO
 _PyJitV_call_BuiltinO_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_BuiltinO_in(ir, &ir->ins[k]);
+    return _PyJitV_call_BuiltinO_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_BuiltinO(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
@@ -3045,14 +3789,20 @@ _PyJitV_call_BuiltinValues_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_BuiltinValues){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_BuiltinValues
+_PyJitV_call_BuiltinValues_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_BuiltinValues_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_BuiltinValues
 _PyJitV_call_BuiltinValues_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_BuiltinValues_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_BuiltinValues_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_BuiltinValues
 _PyJitV_call_BuiltinValues_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_BuiltinValues_in(ir, &ir->ins[k]);
+    return _PyJitV_call_BuiltinValues_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_BuiltinValues(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
@@ -3068,14 +3818,20 @@ _PyJitV_call_ClassValues_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_ClassValues){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_ClassValues
+_PyJitV_call_ClassValues_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_ClassValues_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_ClassValues
 _PyJitV_call_ClassValues_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_ClassValues_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_ClassValues_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_ClassValues
 _PyJitV_call_ClassValues_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_ClassValues_in(ir, &ir->ins[k]);
+    return _PyJitV_call_ClassValues_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_ClassValues(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
@@ -3091,14 +3847,20 @@ _PyJitV_call_DescriptorValues_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_DescriptorValues){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_DescriptorValues
+_PyJitV_call_DescriptorValues_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_DescriptorValues_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_DescriptorValues
 _PyJitV_call_DescriptorValues_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_DescriptorValues_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_DescriptorValues_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_DescriptorValues
 _PyJitV_call_DescriptorValues_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_DescriptorValues_in(ir, &ir->ins[k]);
+    return _PyJitV_call_DescriptorValues_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_DescriptorValues(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
@@ -3114,14 +3876,20 @@ _PyJitV_call_InitResultError_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_InitResultError){x[0]};
 }
 static inline _PyJitV_call_InitResultError
+_PyJitV_call_InitResultError_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_InitResultError_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_InitResultError
 _PyJitV_call_InitResultError_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_InitResultError_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_InitResultError_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_InitResultError
 _PyJitV_call_InitResultError_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_InitResultError_in(ir, &ir->ins[k]);
+    return _PyJitV_call_InitResultError_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_InitResultError(_PyJitRef v)
@@ -3137,14 +3905,20 @@ _PyJitV_own_RetireFrame_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_own_RetireFrame){x[0], x[1]};
 }
 static inline _PyJitV_own_RetireFrame
+_PyJitV_own_RetireFrame_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_own_RetireFrame_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_own_RetireFrame
 _PyJitV_own_RetireFrame_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_own_RetireFrame_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_own_RetireFrame_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_own_RetireFrame
 _PyJitV_own_RetireFrame_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_own_RetireFrame_in(ir, &ir->ins[k]);
+    return _PyJitV_own_RetireFrame_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_own_RetireFrame(_PyJitRef t, _PyJitRef d)
@@ -3160,14 +3934,20 @@ _PyJitV_frame_Unobserved_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_Unobserved){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_frame_Unobserved
+_PyJitV_frame_Unobserved_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_Unobserved_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_Unobserved
 _PyJitV_frame_Unobserved_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_Unobserved_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_Unobserved_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_Unobserved
 _PyJitV_frame_Unobserved_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_Unobserved_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_Unobserved_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_Unobserved(_PyJitRef t, _PyJitRef d, int64_t ncase)
@@ -3183,14 +3963,20 @@ _PyJitV_frame_DrainFinalizers_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_DrainFinalizers){x[0]};
 }
 static inline _PyJitV_frame_DrainFinalizers
+_PyJitV_frame_DrainFinalizers_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_DrainFinalizers_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_DrainFinalizers
 _PyJitV_frame_DrainFinalizers_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_DrainFinalizers_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_DrainFinalizers_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_DrainFinalizers
 _PyJitV_frame_DrainFinalizers_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_DrainFinalizers_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_DrainFinalizers_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_DrainFinalizers(_PyJitRef t)
@@ -3206,14 +3992,20 @@ _PyJitV_own_RetireFixed_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_own_RetireFixed){x[0], x[1], x[2], x[3]};
 }
 static inline _PyJitV_own_RetireFixed
+_PyJitV_own_RetireFixed_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_own_RetireFixed_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_own_RetireFixed
 _PyJitV_own_RetireFixed_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_own_RetireFixed_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_own_RetireFixed_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_own_RetireFixed
 _PyJitV_own_RetireFixed_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_own_RetireFixed_in(ir, &ir->ins[k]);
+    return _PyJitV_own_RetireFixed_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_own_RetireFixed(_PyJitRef t, _PyJitRef d, _PyJitRef nlocals, _PyJitRef nconst)
@@ -3241,14 +4033,20 @@ _PyJitV_frame_LeaveActivation_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_LeaveActivation){x[0], x[1]};
 }
 static inline _PyJitV_frame_LeaveActivation
+_PyJitV_frame_LeaveActivation_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_LeaveActivation_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_LeaveActivation
 _PyJitV_frame_LeaveActivation_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_LeaveActivation_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_LeaveActivation_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_LeaveActivation
 _PyJitV_frame_LeaveActivation_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_LeaveActivation_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_LeaveActivation_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_LeaveActivation(_PyJitRef t, _PyJitRef f)
@@ -3270,14 +4068,20 @@ _PyJitV_call_PythonTargetHeld_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_PythonTargetHeld){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_PythonTargetHeld
+_PyJitV_call_PythonTargetHeld_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_PythonTargetHeld_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_PythonTargetHeld
 _PyJitV_call_PythonTargetHeld_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_PythonTargetHeld_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_PythonTargetHeld_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_PythonTargetHeld
 _PyJitV_call_PythonTargetHeld_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_PythonTargetHeld_in(ir, &ir->ins[k]);
+    return _PyJitV_call_PythonTargetHeld_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_PythonTargetHeld(_PyJitRef t, _PyJitRef f, _PyJitRef fo, _PyJitRef a, int64_t ncase)
@@ -3293,14 +4097,20 @@ _PyJitV_call_PushPythonHeld_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_PushPythonHeld){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_call_PushPythonHeld
+_PyJitV_call_PushPythonHeld_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_PushPythonHeld_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_PushPythonHeld
 _PyJitV_call_PushPythonHeld_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_PushPythonHeld_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_PushPythonHeld_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_PushPythonHeld
 _PyJitV_call_PushPythonHeld_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_PushPythonHeld_in(ir, &ir->ins[k]);
+    return _PyJitV_call_PushPythonHeld_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_PushPythonHeld(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef fo, _PyJitRef a, int64_t ncase)
@@ -3316,14 +4126,20 @@ _PyJitV_call_NativeObservedHeld_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_NativeObservedHeld){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_call_NativeObservedHeld
+_PyJitV_call_NativeObservedHeld_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_NativeObservedHeld_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_NativeObservedHeld
 _PyJitV_call_NativeObservedHeld_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_NativeObservedHeld_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_NativeObservedHeld_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_NativeObservedHeld
 _PyJitV_call_NativeObservedHeld_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_NativeObservedHeld_in(ir, &ir->ins[k]);
+    return _PyJitV_call_NativeObservedHeld_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_NativeObservedHeld(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef fo, _PyJitRef a, int64_t ncase)
@@ -3339,14 +4155,20 @@ _PyJitV_own_RetireFailedHeld_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_own_RetireFailedHeld){x[0], x[1], x[2], x[3]};
 }
 static inline _PyJitV_own_RetireFailedHeld
+_PyJitV_own_RetireFailedHeld_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_own_RetireFailedHeld_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_own_RetireFailedHeld
 _PyJitV_own_RetireFailedHeld_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_own_RetireFailedHeld_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_own_RetireFailedHeld_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_own_RetireFailedHeld
 _PyJitV_own_RetireFailedHeld_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_own_RetireFailedHeld_in(ir, &ir->ins[k]);
+    return _PyJitV_own_RetireFailedHeld_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_own_RetireFailedHeld(_PyJitRef f, _PyJitRef fn, _PyJitRef fo, _PyJitRef a)
@@ -3362,14 +4184,20 @@ _PyJitV_call_HoldKwargs_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_HoldKwargs){x[0], x[1]};
 }
 static inline _PyJitV_call_HoldKwargs
+_PyJitV_call_HoldKwargs_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_HoldKwargs_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_HoldKwargs
 _PyJitV_call_HoldKwargs_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_HoldKwargs_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_HoldKwargs_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_HoldKwargs
 _PyJitV_call_HoldKwargs_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_HoldKwargs_in(ir, &ir->ins[k]);
+    return _PyJitV_call_HoldKwargs_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_HoldKwargs(_PyJitRef f, _PyJitRef a)
@@ -3385,14 +4213,20 @@ _PyJitV_own_RetireFailedHeldEx_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_own_RetireFailedHeldEx){x[0], x[1], x[2], x[3], x[4]};
 }
 static inline _PyJitV_own_RetireFailedHeldEx
+_PyJitV_own_RetireFailedHeldEx_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_own_RetireFailedHeldEx_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_own_RetireFailedHeldEx
 _PyJitV_own_RetireFailedHeldEx_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_own_RetireFailedHeldEx_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_own_RetireFailedHeldEx_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_own_RetireFailedHeldEx
 _PyJitV_own_RetireFailedHeldEx_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_own_RetireFailedHeldEx_in(ir, &ir->ins[k]);
+    return _PyJitV_own_RetireFailedHeldEx_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_own_RetireFailedHeldEx(_PyJitRef f, _PyJitRef fn, _PyJitRef fo, _PyJitRef ko, _PyJitRef a)
@@ -3408,14 +4242,20 @@ _PyJitV_call_StarTuple_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_StarTuple){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_StarTuple
+_PyJitV_call_StarTuple_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_StarTuple_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_StarTuple
 _PyJitV_call_StarTuple_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_StarTuple_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_StarTuple_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_StarTuple
 _PyJitV_call_StarTuple_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_StarTuple_in(ir, &ir->ins[k]);
+    return _PyJitV_call_StarTuple_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_StarTuple(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
@@ -3431,14 +4271,20 @@ _PyJitV_call_PushPythonEx_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_PushPythonEx){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], ins->imm};
 }
 static inline _PyJitV_call_PushPythonEx
+_PyJitV_call_PushPythonEx_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_PushPythonEx_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_PushPythonEx
 _PyJitV_call_PushPythonEx_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_PushPythonEx_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_PushPythonEx_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_PushPythonEx
 _PyJitV_call_PushPythonEx_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_PushPythonEx_in(ir, &ir->ins[k]);
+    return _PyJitV_call_PushPythonEx_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_PushPythonEx(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef fo, _PyJitRef ko, _PyJitRef tup, _PyJitRef a, _PyJitRef fb, int64_t ncase)
@@ -3454,14 +4300,20 @@ _PyJitV_call_NativeEx_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_NativeEx){x[0], x[1], x[2], x[3], x[4], x[5], ins->imm};
 }
 static inline _PyJitV_call_NativeEx
+_PyJitV_call_NativeEx_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_NativeEx_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_NativeEx
 _PyJitV_call_NativeEx_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_NativeEx_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_NativeEx_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_NativeEx
 _PyJitV_call_NativeEx_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_NativeEx_in(ir, &ir->ins[k]);
+    return _PyJitV_call_NativeEx_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_NativeEx(_PyJitRef t, _PyJitRef f, _PyJitRef fo, _PyJitRef ko, _PyJitRef tup, _PyJitRef a, int64_t ncase)
@@ -3477,14 +4329,20 @@ _PyJitV_call_EventEx_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_EventEx){x[0], x[1], x[2], x[3], x[4], x[5], ins->imm};
 }
 static inline _PyJitV_call_EventEx
+_PyJitV_call_EventEx_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_EventEx_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_EventEx
 _PyJitV_call_EventEx_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_EventEx_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_EventEx_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_EventEx
 _PyJitV_call_EventEx_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_EventEx_in(ir, &ir->ins[k]);
+    return _PyJitV_call_EventEx_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_EventEx(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef fo, _PyJitRef tup, _PyJitRef a, int64_t ncase)
@@ -3500,14 +4358,20 @@ _PyJitV_call_NativeObservedEx_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_NativeObservedEx){x[0], x[1], x[2], x[3], x[4], x[5], x[6], ins->imm};
 }
 static inline _PyJitV_call_NativeObservedEx
+_PyJitV_call_NativeObservedEx_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_NativeObservedEx_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_NativeObservedEx
 _PyJitV_call_NativeObservedEx_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_NativeObservedEx_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_NativeObservedEx_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_NativeObservedEx
 _PyJitV_call_NativeObservedEx_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_NativeObservedEx_in(ir, &ir->ins[k]);
+    return _PyJitV_call_NativeObservedEx_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_NativeObservedEx(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef fo, _PyJitRef ko, _PyJitRef tup, _PyJitRef a, int64_t ncase)
@@ -3523,14 +4387,20 @@ _PyJitV_call_KwargsPending_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_KwargsPending){x[0], ins->imm};
 }
 static inline _PyJitV_call_KwargsPending
+_PyJitV_call_KwargsPending_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_KwargsPending_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_KwargsPending
 _PyJitV_call_KwargsPending_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_KwargsPending_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_KwargsPending_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_KwargsPending
 _PyJitV_call_KwargsPending_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_KwargsPending_in(ir, &ir->ins[k]);
+    return _PyJitV_call_KwargsPending_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_KwargsPending(_PyJitRef f, int64_t ncase)
@@ -3546,14 +4416,20 @@ _PyJitV_call_NewKwargs_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_NewKwargs){x[0], ins->imm};
 }
 static inline _PyJitV_call_NewKwargs
+_PyJitV_call_NewKwargs_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_NewKwargs_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_NewKwargs
 _PyJitV_call_NewKwargs_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_NewKwargs_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_NewKwargs_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_NewKwargs
 _PyJitV_call_NewKwargs_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_NewKwargs_in(ir, &ir->ins[k]);
+    return _PyJitV_call_NewKwargs_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_NewKwargs(_PyJitRef f, int64_t ncase)
@@ -3569,14 +4445,20 @@ _PyJitV_call_ClassifyKw_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_ClassifyKw){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_ClassifyKw
+_PyJitV_call_ClassifyKw_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_ClassifyKw_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_ClassifyKw
 _PyJitV_call_ClassifyKw_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_ClassifyKw_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_ClassifyKw_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_ClassifyKw
 _PyJitV_call_ClassifyKw_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_ClassifyKw_in(ir, &ir->ins[k]);
+    return _PyJitV_call_ClassifyKw_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_ClassifyKw(_PyJitRef at, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
@@ -3592,14 +4474,20 @@ _PyJitV_call_PlanFits_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_PlanFits){x[0], x[1], x[2], x[3], x[4]};
 }
 static inline _PyJitV_call_PlanFits
+_PyJitV_call_PlanFits_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_PlanFits_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_PlanFits
 _PyJitV_call_PlanFits_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_PlanFits_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_PlanFits_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_PlanFits
 _PyJitV_call_PlanFits_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_PlanFits_in(ir, &ir->ins[k]);
+    return _PyJitV_call_PlanFits_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_PlanFits(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, _PyJitRef fb)
@@ -3615,14 +4503,20 @@ _PyJitV_call_PushPlan_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_PushPlan){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_call_PushPlan
+_PyJitV_call_PushPlan_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_PushPlan_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_PushPlan
 _PyJitV_call_PushPlan_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_PushPlan_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_PushPlan_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_PushPlan
 _PyJitV_call_PushPlan_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_PushPlan_in(ir, &ir->ins[k]);
+    return _PyJitV_call_PushPlan_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_PushPlan(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, _PyJitRef fb, int64_t ncase)
@@ -3638,14 +4532,20 @@ _PyJitV_call_NotPythonCallable_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_NotPythonCallable){x[0]};
 }
 static inline _PyJitV_call_NotPythonCallable
+_PyJitV_call_NotPythonCallable_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_NotPythonCallable_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_NotPythonCallable
 _PyJitV_call_NotPythonCallable_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_NotPythonCallable_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_NotPythonCallable_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_NotPythonCallable
 _PyJitV_call_NotPythonCallable_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_NotPythonCallable_in(ir, &ir->ins[k]);
+    return _PyJitV_call_NotPythonCallable_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_NotPythonCallable(_PyJitRef fn)
@@ -3661,14 +4561,20 @@ _PyJitV_call_PlanGenerator_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_PlanGenerator){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_call_PlanGenerator
+_PyJitV_call_PlanGenerator_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_PlanGenerator_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_PlanGenerator
 _PyJitV_call_PlanGenerator_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_PlanGenerator_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_PlanGenerator_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_PlanGenerator
 _PyJitV_call_PlanGenerator_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_PlanGenerator_in(ir, &ir->ins[k]);
+    return _PyJitV_call_PlanGenerator_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_PlanGenerator(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, _PyJitRef fb, int64_t ncase)
@@ -3684,14 +4590,20 @@ _PyJitV_call_PyCallableEx_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_PyCallableEx){x[0]};
 }
 static inline _PyJitV_call_PyCallableEx
+_PyJitV_call_PyCallableEx_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_PyCallableEx_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_PyCallableEx
 _PyJitV_call_PyCallableEx_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_PyCallableEx_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_PyCallableEx_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_PyCallableEx
 _PyJitV_call_PyCallableEx_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_PyCallableEx_in(ir, &ir->ins[k]);
+    return _PyJitV_call_PyCallableEx_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_PyCallableEx(_PyJitRef fn)
@@ -3707,14 +4619,20 @@ _PyJitV_call_NotPyCallableEx_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_NotPyCallableEx){x[0]};
 }
 static inline _PyJitV_call_NotPyCallableEx
+_PyJitV_call_NotPyCallableEx_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_NotPyCallableEx_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_NotPyCallableEx
 _PyJitV_call_NotPyCallableEx_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_NotPyCallableEx_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_NotPyCallableEx_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_NotPyCallableEx
 _PyJitV_call_NotPyCallableEx_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_NotPyCallableEx_in(ir, &ir->ins[k]);
+    return _PyJitV_call_NotPyCallableEx_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_NotPyCallableEx(_PyJitRef fn)
@@ -3730,14 +4648,20 @@ _PyJitV_call_ClassifyEx_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_ClassifyEx){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_ClassifyEx
+_PyJitV_call_ClassifyEx_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_ClassifyEx_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_ClassifyEx
 _PyJitV_call_ClassifyEx_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_ClassifyEx_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_ClassifyEx_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_ClassifyEx
 _PyJitV_call_ClassifyEx_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_ClassifyEx_in(ir, &ir->ins[k]);
+    return _PyJitV_call_ClassifyEx_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_ClassifyEx(_PyJitRef at, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
@@ -3753,14 +4677,20 @@ _PyJitV_call_ResidualPython_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_ResidualPython){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_ResidualPython
+_PyJitV_call_ResidualPython_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_ResidualPython_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_ResidualPython
 _PyJitV_call_ResidualPython_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_ResidualPython_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_ResidualPython_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_ResidualPython
 _PyJitV_call_ResidualPython_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_ResidualPython_in(ir, &ir->ins[k]);
+    return _PyJitV_call_ResidualPython_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_ResidualPython(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
@@ -3776,14 +4706,20 @@ _PyJitV_call_ResidualPythonEx_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_ResidualPythonEx){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_ResidualPythonEx
+_PyJitV_call_ResidualPythonEx_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_ResidualPythonEx_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_ResidualPythonEx
 _PyJitV_call_ResidualPythonEx_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_ResidualPythonEx_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_ResidualPythonEx_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_ResidualPythonEx
 _PyJitV_call_ResidualPythonEx_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_ResidualPythonEx_in(ir, &ir->ins[k]);
+    return _PyJitV_call_ResidualPythonEx_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_ResidualPythonEx(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
@@ -3799,14 +4735,20 @@ _PyJitV_call_ResidualInit_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_ResidualInit){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_ResidualInit
+_PyJitV_call_ResidualInit_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_ResidualInit_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_ResidualInit
 _PyJitV_call_ResidualInit_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_ResidualInit_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_ResidualInit_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_ResidualInit
 _PyJitV_call_ResidualInit_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_ResidualInit_in(ir, &ir->ins[k]);
+    return _PyJitV_call_ResidualInit_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_ResidualInit(_PyJitRef t, _PyJitRef f, _PyJitRef cls, _PyJitRef a, int64_t ncase)
@@ -3822,14 +4764,20 @@ _PyJitV_call_NativeExDirect_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_NativeExDirect){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_NativeExDirect
+_PyJitV_call_NativeExDirect_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_NativeExDirect_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_NativeExDirect
 _PyJitV_call_NativeExDirect_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_NativeExDirect_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_NativeExDirect_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_NativeExDirect
 _PyJitV_call_NativeExDirect_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_NativeExDirect_in(ir, &ir->ins[k]);
+    return _PyJitV_call_NativeExDirect_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_NativeExDirect(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
@@ -3845,14 +4793,20 @@ _PyJitV_call_ResidualGetAttr_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_ResidualGetAttr){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_ResidualGetAttr
+_PyJitV_call_ResidualGetAttr_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_ResidualGetAttr_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_ResidualGetAttr
 _PyJitV_call_ResidualGetAttr_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_ResidualGetAttr_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_ResidualGetAttr_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_ResidualGetAttr
 _PyJitV_call_ResidualGetAttr_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_ResidualGetAttr_in(ir, &ir->ins[k]);
+    return _PyJitV_call_ResidualGetAttr_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_ResidualGetAttr(_PyJitRef f, _PyJitRef o, _PyJitRef n, _PyJitRef a, int64_t ncase)
@@ -3868,14 +4822,20 @@ _PyJitV_call_ResidualGetItem_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_ResidualGetItem){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_ResidualGetItem
+_PyJitV_call_ResidualGetItem_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_ResidualGetItem_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_ResidualGetItem
 _PyJitV_call_ResidualGetItem_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_ResidualGetItem_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_ResidualGetItem_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_ResidualGetItem
 _PyJitV_call_ResidualGetItem_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_ResidualGetItem_in(ir, &ir->ins[k]);
+    return _PyJitV_call_ResidualGetItem_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_ResidualGetItem(_PyJitRef f, _PyJitRef o, _PyJitRef k, _PyJitRef a, int64_t ncase)
@@ -3891,14 +4851,20 @@ _PyJitV_call_ResidualBinary_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_ResidualBinary){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_call_ResidualBinary
+_PyJitV_call_ResidualBinary_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_ResidualBinary_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_ResidualBinary
 _PyJitV_call_ResidualBinary_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_ResidualBinary_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_ResidualBinary_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_ResidualBinary
 _PyJitV_call_ResidualBinary_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_ResidualBinary_in(ir, &ir->ins[k]);
+    return _PyJitV_call_ResidualBinary_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_ResidualBinary(_PyJitRef f, _PyJitRef x, _PyJitRef y, _PyJitRef op, _PyJitRef a, int64_t ncase)
@@ -3914,14 +4880,20 @@ _PyJitV_obj_MakeCell_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_MakeCell){x[0], ins->imm};
 }
 static inline _PyJitV_obj_MakeCell
+_PyJitV_obj_MakeCell_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_MakeCell_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_MakeCell
 _PyJitV_obj_MakeCell_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_MakeCell_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_MakeCell_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_MakeCell
 _PyJitV_obj_MakeCell_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_MakeCell_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_MakeCell_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_MakeCell(_PyJitRef x, int64_t ncase)
@@ -3937,14 +4909,20 @@ _PyJitV_obj_CellGet_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_CellGet){x[0], ins->imm};
 }
 static inline _PyJitV_obj_CellGet
+_PyJitV_obj_CellGet_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_CellGet_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_CellGet
 _PyJitV_obj_CellGet_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_CellGet_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_CellGet_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_CellGet
 _PyJitV_obj_CellGet_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_CellGet_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_CellGet_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_CellGet(_PyJitRef h, int64_t ncase)
@@ -3960,14 +4938,20 @@ _PyJitV_obj_CellSwap_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_CellSwap){x[0], x[1]};
 }
 static inline _PyJitV_obj_CellSwap
+_PyJitV_obj_CellSwap_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_CellSwap_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_CellSwap
 _PyJitV_obj_CellSwap_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_CellSwap_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_CellSwap_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_CellSwap
 _PyJitV_obj_CellSwap_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_CellSwap_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_CellSwap_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_CellSwap(_PyJitRef h, _PyJitRef v)
@@ -3983,14 +4967,20 @@ _PyJitV_obj_CellEmpty_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_CellEmpty){x[0]};
 }
 static inline _PyJitV_obj_CellEmpty
+_PyJitV_obj_CellEmpty_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_CellEmpty_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_CellEmpty
 _PyJitV_obj_CellEmpty_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_CellEmpty_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_CellEmpty_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_CellEmpty
 _PyJitV_obj_CellEmpty_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_CellEmpty_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_CellEmpty_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_CellEmpty(_PyJitRef h)
@@ -4006,14 +4996,20 @@ _PyJitV_frame_UnboundCell_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_UnboundCell){x[0], x[1]};
 }
 static inline _PyJitV_frame_UnboundCell
+_PyJitV_frame_UnboundCell_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_UnboundCell_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_UnboundCell
 _PyJitV_frame_UnboundCell_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_UnboundCell_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_UnboundCell_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_UnboundCell
 _PyJitV_frame_UnboundCell_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_UnboundCell_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_UnboundCell_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_UnboundCell(_PyJitRef fr, _PyJitRef slot)
@@ -4029,14 +5025,20 @@ _PyJitV_obj_LoadFromDictCell_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_LoadFromDictCell){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_obj_LoadFromDictCell
+_PyJitV_obj_LoadFromDictCell_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_LoadFromDictCell_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_LoadFromDictCell
 _PyJitV_obj_LoadFromDictCell_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_LoadFromDictCell_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_LoadFromDictCell_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_LoadFromDictCell
 _PyJitV_obj_LoadFromDictCell_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_LoadFromDictCell_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_LoadFromDictCell_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_LoadFromDictCell(_PyJitRef t, _PyJitRef fr, _PyJitRef d, _PyJitRef slot, int64_t ncase)
@@ -4052,14 +5054,20 @@ _PyJitV_obj_IsStopIteration_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_IsStopIteration){x[0]};
 }
 static inline _PyJitV_obj_IsStopIteration
+_PyJitV_obj_IsStopIteration_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_IsStopIteration_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_IsStopIteration
 _PyJitV_obj_IsStopIteration_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_IsStopIteration_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_IsStopIteration_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_IsStopIteration
 _PyJitV_obj_IsStopIteration_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_IsStopIteration_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_IsStopIteration_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_IsStopIteration(_PyJitRef e)
@@ -4075,14 +5083,20 @@ _PyJitV_obj_StopIterationValue_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_StopIterationValue){x[0]};
 }
 static inline _PyJitV_obj_StopIterationValue
+_PyJitV_obj_StopIterationValue_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_StopIterationValue_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_StopIterationValue
 _PyJitV_obj_StopIterationValue_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_StopIterationValue_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_StopIterationValue_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_StopIterationValue
 _PyJitV_obj_StopIterationValue_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_StopIterationValue_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_StopIterationValue_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_StopIterationValue(_PyJitRef e)
@@ -4098,14 +5112,20 @@ _PyJitV_obj_IsStopAsyncIteration_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_IsStopAsyncIteration){x[0]};
 }
 static inline _PyJitV_obj_IsStopAsyncIteration
+_PyJitV_obj_IsStopAsyncIteration_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_IsStopAsyncIteration_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_IsStopAsyncIteration
 _PyJitV_obj_IsStopAsyncIteration_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_IsStopAsyncIteration_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_IsStopAsyncIteration_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_IsStopAsyncIteration
 _PyJitV_obj_IsStopAsyncIteration_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_IsStopAsyncIteration_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_IsStopAsyncIteration_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_IsStopAsyncIteration(_PyJitRef e)
@@ -4121,14 +5141,20 @@ _PyJitV_frame_EndAsyncForEvent_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_EndAsyncForEvent){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_frame_EndAsyncForEvent
+_PyJitV_frame_EndAsyncForEvent_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_EndAsyncForEvent_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_EndAsyncForEvent
 _PyJitV_frame_EndAsyncForEvent_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_EndAsyncForEvent_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_EndAsyncForEvent_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_EndAsyncForEvent
 _PyJitV_frame_EndAsyncForEvent_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_EndAsyncForEvent_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_EndAsyncForEvent_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_EndAsyncForEvent(_PyJitRef t, _PyJitRef f, _PyJitRef at, int64_t ncase)
@@ -4144,14 +5170,20 @@ _PyJitV_frame_WithExitCall_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_WithExitCall){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_frame_WithExitCall
+_PyJitV_frame_WithExitCall_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_WithExitCall_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_WithExitCall
 _PyJitV_frame_WithExitCall_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_WithExitCall_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_WithExitCall_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_WithExitCall
 _PyJitV_frame_WithExitCall_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_WithExitCall_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_WithExitCall_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_WithExitCall(_PyJitRef fn, _PyJitRef self, _PyJitRef exc, int64_t ncase)
@@ -4167,14 +5199,20 @@ _PyJitV_frame_WithExitBound_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_WithExitBound){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_frame_WithExitBound
+_PyJitV_frame_WithExitBound_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_WithExitBound_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_WithExitBound
 _PyJitV_frame_WithExitBound_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_WithExitBound_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_WithExitBound_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_WithExitBound
 _PyJitV_frame_WithExitBound_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_WithExitBound_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_WithExitBound_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_WithExitBound(_PyJitRef fn, _PyJitRef exc, int64_t ncase)
@@ -4190,14 +5228,20 @@ _PyJitV_obj_TupleTrack_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_TupleTrack){x[0]};
 }
 static inline _PyJitV_obj_TupleTrack
+_PyJitV_obj_TupleTrack_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_TupleTrack_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_TupleTrack
 _PyJitV_obj_TupleTrack_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_TupleTrack_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_TupleTrack_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_TupleTrack
 _PyJitV_obj_TupleTrack_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_TupleTrack_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_TupleTrack_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_TupleTrack(_PyJitRef t)
@@ -4213,14 +5257,20 @@ _PyJitV_obj_BuildList_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_BuildList){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_BuildList
+_PyJitV_obj_BuildList_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_BuildList_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_BuildList
 _PyJitV_obj_BuildList_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_BuildList_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_BuildList_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_BuildList
 _PyJitV_obj_BuildList_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_BuildList_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_BuildList_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_BuildList(_PyJitRef items, _PyJitRef items_n, int64_t ncase)
@@ -4236,14 +5286,20 @@ _PyJitV_obj_BuildSet_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_BuildSet){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_BuildSet
+_PyJitV_obj_BuildSet_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_BuildSet_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_BuildSet
 _PyJitV_obj_BuildSet_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_BuildSet_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_BuildSet_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_BuildSet
 _PyJitV_obj_BuildSet_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_BuildSet_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_BuildSet_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_BuildSet(_PyJitRef items, _PyJitRef items_n, int64_t ncase)
@@ -4259,14 +5315,20 @@ _PyJitV_obj_BuildMap_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_BuildMap){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_BuildMap
+_PyJitV_obj_BuildMap_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_BuildMap_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_BuildMap
 _PyJitV_obj_BuildMap_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_BuildMap_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_BuildMap_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_BuildMap
 _PyJitV_obj_BuildMap_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_BuildMap_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_BuildMap_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_BuildMap(_PyJitRef items, _PyJitRef items_n, int64_t ncase)
@@ -4282,14 +5344,20 @@ _PyJitV_obj_SetAdd_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_SetAdd){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_SetAdd
+_PyJitV_obj_SetAdd_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SetAdd_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SetAdd
 _PyJitV_obj_SetAdd_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SetAdd_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SetAdd_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SetAdd
 _PyJitV_obj_SetAdd_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SetAdd_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SetAdd_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SetAdd(_PyJitRef set, _PyJitRef item, int64_t ncase)
@@ -4305,14 +5373,20 @@ _PyJitV_obj_DictPut_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_DictPut){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_obj_DictPut
+_PyJitV_obj_DictPut_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_DictPut_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_DictPut
 _PyJitV_obj_DictPut_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_DictPut_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_DictPut_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_DictPut
 _PyJitV_obj_DictPut_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_DictPut_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_DictPut_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_DictPut(_PyJitRef dict, _PyJitRef key, _PyJitRef value, int64_t ncase)
@@ -4328,14 +5402,20 @@ _PyJitV_obj_ListExtend_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ListExtend){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_ListExtend
+_PyJitV_obj_ListExtend_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ListExtend_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ListExtend
 _PyJitV_obj_ListExtend_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ListExtend_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ListExtend_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ListExtend
 _PyJitV_obj_ListExtend_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ListExtend_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ListExtend_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ListExtend(_PyJitRef list, _PyJitRef source, int64_t ncase)
@@ -4351,14 +5431,20 @@ _PyJitV_obj_SetUnion_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_SetUnion){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_SetUnion
+_PyJitV_obj_SetUnion_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SetUnion_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SetUnion
 _PyJitV_obj_SetUnion_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SetUnion_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SetUnion_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SetUnion
 _PyJitV_obj_SetUnion_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SetUnion_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SetUnion_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SetUnion(_PyJitRef set, _PyJitRef source, int64_t ncase)
@@ -4374,14 +5460,20 @@ _PyJitV_obj_DictOverlay_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_DictOverlay){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_DictOverlay
+_PyJitV_obj_DictOverlay_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_DictOverlay_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_DictOverlay
 _PyJitV_obj_DictOverlay_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_DictOverlay_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_DictOverlay_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_DictOverlay
 _PyJitV_obj_DictOverlay_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_DictOverlay_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_DictOverlay_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_DictOverlay(_PyJitRef dict, _PyJitRef source, int64_t ncase)
@@ -4397,14 +5489,20 @@ _PyJitV_obj_MergeUnique_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_MergeUnique){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_obj_MergeUnique
+_PyJitV_obj_MergeUnique_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_MergeUnique_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_MergeUnique
 _PyJitV_obj_MergeUnique_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_MergeUnique_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_MergeUnique_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_MergeUnique
 _PyJitV_obj_MergeUnique_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_MergeUnique_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_MergeUnique_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_MergeUnique(_PyJitRef fn, _PyJitRef dict, _PyJitRef source, int64_t ncase)
@@ -4420,14 +5518,20 @@ _PyJitV_obj_UnpackIterable_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_UnpackIterable){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_UnpackIterable
+_PyJitV_obj_UnpackIterable_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_UnpackIterable_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_UnpackIterable
 _PyJitV_obj_UnpackIterable_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_UnpackIterable_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_UnpackIterable_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_UnpackIterable
 _PyJitV_obj_UnpackIterable_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_UnpackIterable_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_UnpackIterable_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_UnpackIterable(_PyJitRef v, _PyJitRef n, int64_t ncase)
@@ -4443,14 +5547,20 @@ _PyJitV_obj_TupleSpan_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_TupleSpan){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_TupleSpan
+_PyJitV_obj_TupleSpan_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_TupleSpan_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_TupleSpan
 _PyJitV_obj_TupleSpan_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_TupleSpan_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_TupleSpan_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_TupleSpan
 _PyJitV_obj_TupleSpan_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_TupleSpan_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_TupleSpan_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_TupleSpan(_PyJitRef t, _PyJitRef n, int64_t ncase)
@@ -4466,14 +5576,20 @@ _PyJitV_obj_ListSpan_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ListSpan){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_ListSpan
+_PyJitV_obj_ListSpan_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ListSpan_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ListSpan
 _PyJitV_obj_ListSpan_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ListSpan_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ListSpan_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ListSpan
 _PyJitV_obj_ListSpan_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ListSpan_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ListSpan_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ListSpan(_PyJitRef l, _PyJitRef n, int64_t ncase)
@@ -4489,14 +5605,20 @@ _PyJitV_obj_TupleItemsHeld_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_TupleItemsHeld){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_TupleItemsHeld
+_PyJitV_obj_TupleItemsHeld_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_TupleItemsHeld_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_TupleItemsHeld
 _PyJitV_obj_TupleItemsHeld_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_TupleItemsHeld_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_TupleItemsHeld_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_TupleItemsHeld
 _PyJitV_obj_TupleItemsHeld_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_TupleItemsHeld_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_TupleItemsHeld_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_TupleItemsHeld(_PyJitRef v, _PyJitRef n, int64_t ncase)
@@ -4512,14 +5634,20 @@ _PyJitV_obj_ListCopyItems_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ListCopyItems){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_ListCopyItems
+_PyJitV_obj_ListCopyItems_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ListCopyItems_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ListCopyItems
 _PyJitV_obj_ListCopyItems_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ListCopyItems_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ListCopyItems_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ListCopyItems
 _PyJitV_obj_ListCopyItems_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ListCopyItems_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ListCopyItems_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ListCopyItems(_PyJitRef v, _PyJitRef n, int64_t ncase)
@@ -4535,14 +5663,20 @@ _PyJitV_obj_UnpackStar_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_UnpackStar){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_UnpackStar
+_PyJitV_obj_UnpackStar_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_UnpackStar_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_UnpackStar
 _PyJitV_obj_UnpackStar_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_UnpackStar_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_UnpackStar_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_UnpackStar
 _PyJitV_obj_UnpackStar_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_UnpackStar_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_UnpackStar_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_UnpackStar(_PyJitRef v, _PyJitRef shape, int64_t ncase)
@@ -4558,14 +5692,20 @@ _PyJitV_obj_RaiseArgs_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_RaiseArgs){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_obj_RaiseArgs
+_PyJitV_obj_RaiseArgs_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_RaiseArgs_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_RaiseArgs
 _PyJitV_obj_RaiseArgs_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_RaiseArgs_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_RaiseArgs_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_RaiseArgs
 _PyJitV_obj_RaiseArgs_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_RaiseArgs_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_RaiseArgs_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_RaiseArgs(_PyJitRef t, _PyJitRef args, _PyJitRef args_n, int64_t ncase)
@@ -4581,14 +5721,20 @@ _PyJitV_frame_ReraisePending_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_ReraisePending){x[0], x[1], x[2]};
 }
 static inline _PyJitV_frame_ReraisePending
+_PyJitV_frame_ReraisePending_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_ReraisePending_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_ReraisePending
 _PyJitV_frame_ReraisePending_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_ReraisePending_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_ReraisePending_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_ReraisePending
 _PyJitV_frame_ReraisePending_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_ReraisePending_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_ReraisePending_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_ReraisePending(_PyJitRef t, _PyJitRef f, _PyJitRef at)
@@ -4604,14 +5750,20 @@ _PyJitV_frame_SetOrigin_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_SetOrigin){x[0], x[1]};
 }
 static inline _PyJitV_frame_SetOrigin
+_PyJitV_frame_SetOrigin_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_SetOrigin_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_SetOrigin
 _PyJitV_frame_SetOrigin_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_SetOrigin_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_SetOrigin_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_SetOrigin
 _PyJitV_frame_SetOrigin_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_SetOrigin_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_SetOrigin_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_SetOrigin(_PyJitRef f, _PyJitRef x)
@@ -4627,14 +5779,20 @@ _PyJitV_own_RetireFailedOperand_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_own_RetireFailedOperand){x[0], x[1]};
 }
 static inline _PyJitV_own_RetireFailedOperand
+_PyJitV_own_RetireFailedOperand_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_own_RetireFailedOperand_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_own_RetireFailedOperand
 _PyJitV_own_RetireFailedOperand_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_own_RetireFailedOperand_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_own_RetireFailedOperand_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_own_RetireFailedOperand
 _PyJitV_own_RetireFailedOperand_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_own_RetireFailedOperand_in(ir, &ir->ins[k]);
+    return _PyJitV_own_RetireFailedOperand_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_own_RetireFailedOperand(_PyJitRef f, _PyJitRef x)
@@ -4650,14 +5808,20 @@ _PyJitV_obj_SwapHandled_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_SwapHandled){x[0], x[1]};
 }
 static inline _PyJitV_obj_SwapHandled
+_PyJitV_obj_SwapHandled_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SwapHandled_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SwapHandled
 _PyJitV_obj_SwapHandled_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SwapHandled_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SwapHandled_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SwapHandled
 _PyJitV_obj_SwapHandled_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SwapHandled_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SwapHandled_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SwapHandled(_PyJitRef t, _PyJitRef x)
@@ -4673,14 +5837,20 @@ _PyJitV_obj_RestoreHandled_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_RestoreHandled){x[0], x[1]};
 }
 static inline _PyJitV_obj_RestoreHandled
+_PyJitV_obj_RestoreHandled_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_RestoreHandled_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_RestoreHandled
 _PyJitV_obj_RestoreHandled_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_RestoreHandled_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_RestoreHandled_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_RestoreHandled
 _PyJitV_obj_RestoreHandled_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_RestoreHandled_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_RestoreHandled_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_RestoreHandled(_PyJitRef t, _PyJitRef x)
@@ -4696,14 +5866,20 @@ _PyJitV_obj_CheckExceptType_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_CheckExceptType){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_CheckExceptType
+_PyJitV_obj_CheckExceptType_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_CheckExceptType_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_CheckExceptType
 _PyJitV_obj_CheckExceptType_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_CheckExceptType_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_CheckExceptType_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_CheckExceptType
 _PyJitV_obj_CheckExceptType_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_CheckExceptType_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_CheckExceptType_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_CheckExceptType(_PyJitRef t, _PyJitRef x, int64_t ncase)
@@ -4719,14 +5895,20 @@ _PyJitV_obj_ExceptionMatches_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ExceptionMatches){x[0], x[1]};
 }
 static inline _PyJitV_obj_ExceptionMatches
+_PyJitV_obj_ExceptionMatches_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ExceptionMatches_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ExceptionMatches
 _PyJitV_obj_ExceptionMatches_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ExceptionMatches_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ExceptionMatches_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ExceptionMatches
 _PyJitV_obj_ExceptionMatches_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ExceptionMatches_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ExceptionMatches_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ExceptionMatches(_PyJitRef e, _PyJitRef p)
@@ -4742,14 +5924,20 @@ _PyJitV_obj_CheckExceptStarType_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_CheckExceptStarType){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_CheckExceptStarType
+_PyJitV_obj_CheckExceptStarType_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_CheckExceptStarType_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_CheckExceptStarType
 _PyJitV_obj_CheckExceptStarType_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_CheckExceptStarType_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_CheckExceptStarType_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_CheckExceptStarType
 _PyJitV_obj_CheckExceptStarType_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_CheckExceptStarType_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_CheckExceptStarType_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_CheckExceptStarType(_PyJitRef t, _PyJitRef x, int64_t ncase)
@@ -4765,14 +5953,20 @@ _PyJitV_obj_GroupMatch_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_GroupMatch){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_obj_GroupMatch
+_PyJitV_obj_GroupMatch_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_GroupMatch_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_GroupMatch
 _PyJitV_obj_GroupMatch_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_GroupMatch_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_GroupMatch_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_GroupMatch
 _PyJitV_obj_GroupMatch_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_GroupMatch_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_GroupMatch_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_GroupMatch(_PyJitRef t, _PyJitRef f, _PyJitRef exc, _PyJitRef pattern, _PyJitRef out_slot, int64_t ncase)
@@ -4788,14 +5982,20 @@ _PyJitV_obj_FunctionMake_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_FunctionMake){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_obj_FunctionMake
+_PyJitV_obj_FunctionMake_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_FunctionMake_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_FunctionMake
 _PyJitV_obj_FunctionMake_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_FunctionMake_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_FunctionMake_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_FunctionMake
 _PyJitV_obj_FunctionMake_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_FunctionMake_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_FunctionMake_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_FunctionMake(_PyJitRef f, _PyJitRef code, _PyJitRef fields, _PyJitRef fields_n, _PyJitRef present, int64_t ncase)
@@ -4811,14 +6011,20 @@ _PyJitV_obj_IntrinsicUnary_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_IntrinsicUnary){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_obj_IntrinsicUnary
+_PyJitV_obj_IntrinsicUnary_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_IntrinsicUnary_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_IntrinsicUnary
 _PyJitV_obj_IntrinsicUnary_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_IntrinsicUnary_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_IntrinsicUnary_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_IntrinsicUnary
 _PyJitV_obj_IntrinsicUnary_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_IntrinsicUnary_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_IntrinsicUnary_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_IntrinsicUnary(_PyJitRef t, _PyJitRef id, _PyJitRef x, int64_t ncase)
@@ -4834,14 +6040,20 @@ _PyJitV_obj_IntrinsicImportStar_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_IntrinsicImportStar){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_IntrinsicImportStar
+_PyJitV_obj_IntrinsicImportStar_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_IntrinsicImportStar_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_IntrinsicImportStar
 _PyJitV_obj_IntrinsicImportStar_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_IntrinsicImportStar_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_IntrinsicImportStar_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_IntrinsicImportStar
 _PyJitV_obj_IntrinsicImportStar_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_IntrinsicImportStar_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_IntrinsicImportStar_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_IntrinsicImportStar(_PyJitRef t, _PyJitRef x, int64_t ncase)
@@ -4857,14 +6069,20 @@ _PyJitV_obj_IntrinsicStopiteration_from(const _PyJitIns *ins, const _PyJitRef *x
     return (_PyJitV_obj_IntrinsicStopiteration){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_IntrinsicStopiteration
+_PyJitV_obj_IntrinsicStopiteration_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_IntrinsicStopiteration_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_IntrinsicStopiteration
 _PyJitV_obj_IntrinsicStopiteration_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_IntrinsicStopiteration_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_IntrinsicStopiteration_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_IntrinsicStopiteration
 _PyJitV_obj_IntrinsicStopiteration_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_IntrinsicStopiteration_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_IntrinsicStopiteration_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_IntrinsicStopiteration(_PyJitRef t, _PyJitRef x, int64_t ncase)
@@ -4880,14 +6098,20 @@ _PyJitV_obj_IntrinsicBinary_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_IntrinsicBinary){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_obj_IntrinsicBinary
+_PyJitV_obj_IntrinsicBinary_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_IntrinsicBinary_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_IntrinsicBinary
 _PyJitV_obj_IntrinsicBinary_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_IntrinsicBinary_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_IntrinsicBinary_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_IntrinsicBinary
 _PyJitV_obj_IntrinsicBinary_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_IntrinsicBinary_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_IntrinsicBinary_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_IntrinsicBinary(_PyJitRef t, _PyJitRef id, _PyJitRef x, _PyJitRef y, int64_t ncase)
@@ -4903,14 +6127,20 @@ _PyJitV_obj_IntrinsicAttr_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_IntrinsicAttr){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_obj_IntrinsicAttr
+_PyJitV_obj_IntrinsicAttr_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_IntrinsicAttr_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_IntrinsicAttr
 _PyJitV_obj_IntrinsicAttr_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_IntrinsicAttr_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_IntrinsicAttr_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_IntrinsicAttr
 _PyJitV_obj_IntrinsicAttr_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_IntrinsicAttr_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_IntrinsicAttr_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_IntrinsicAttr(_PyJitRef t, _PyJitRef id, _PyJitRef x, _PyJitRef y, int64_t ncase)
@@ -4926,14 +6156,20 @@ _PyJitV_obj_ValueGetattr_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ValueGetattr){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_ValueGetattr
+_PyJitV_obj_ValueGetattr_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ValueGetattr_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ValueGetattr
 _PyJitV_obj_ValueGetattr_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ValueGetattr_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ValueGetattr_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ValueGetattr
 _PyJitV_obj_ValueGetattr_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ValueGetattr_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ValueGetattr_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ValueGetattr(_PyJitRef v, _PyJitRef n, int64_t ncase)
@@ -4949,14 +6185,20 @@ _PyJitV_fb_ClassifyGetattr_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_ClassifyGetattr){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_fb_ClassifyGetattr
+_PyJitV_fb_ClassifyGetattr_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_ClassifyGetattr_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_ClassifyGetattr
 _PyJitV_fb_ClassifyGetattr_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_ClassifyGetattr_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_ClassifyGetattr_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_ClassifyGetattr
 _PyJitV_fb_ClassifyGetattr_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_ClassifyGetattr_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_ClassifyGetattr_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_ClassifyGetattr(_PyJitRef v, _PyJitRef at, _PyJitRef f, _PyJitRef n, _PyJitRef out_slot, int64_t ncase)
@@ -4972,14 +6214,20 @@ _PyJitV_fb_PolyShapeReady_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_PolyShapeReady){x[0], x[1]};
 }
 static inline _PyJitV_fb_PolyShapeReady
+_PyJitV_fb_PolyShapeReady_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_PolyShapeReady_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_PolyShapeReady
 _PyJitV_fb_PolyShapeReady_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_PolyShapeReady_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_PolyShapeReady_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_PolyShapeReady
 _PyJitV_fb_PolyShapeReady_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_PolyShapeReady_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_PolyShapeReady_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_PolyShapeReady(_PyJitRef at, _PyJitRef f)
@@ -4995,14 +6243,20 @@ _PyJitV_fb_PolyInstanceReady_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_PolyInstanceReady){x[0], x[1]};
 }
 static inline _PyJitV_fb_PolyInstanceReady
+_PyJitV_fb_PolyInstanceReady_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_PolyInstanceReady_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_PolyInstanceReady
 _PyJitV_fb_PolyInstanceReady_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_PolyInstanceReady_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_PolyInstanceReady_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_PolyInstanceReady
 _PyJitV_fb_PolyInstanceReady_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_PolyInstanceReady_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_PolyInstanceReady_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_PolyInstanceReady(_PyJitRef at, _PyJitRef f)
@@ -5018,14 +6272,20 @@ _PyJitV_obj_ValueGetsetRead_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ValueGetsetRead){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_ValueGetsetRead
+_PyJitV_obj_ValueGetsetRead_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ValueGetsetRead_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ValueGetsetRead
 _PyJitV_obj_ValueGetsetRead_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ValueGetsetRead_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ValueGetsetRead_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ValueGetsetRead
 _PyJitV_obj_ValueGetsetRead_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ValueGetsetRead_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ValueGetsetRead_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ValueGetsetRead(_PyJitRef recipe, _PyJitRef v, int64_t ncase)
@@ -5041,14 +6301,20 @@ _PyJitV_frame_AttrFrameReady_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_AttrFrameReady){x[0], x[1]};
 }
 static inline _PyJitV_frame_AttrFrameReady
+_PyJitV_frame_AttrFrameReady_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_AttrFrameReady_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_AttrFrameReady
 _PyJitV_frame_AttrFrameReady_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_AttrFrameReady_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_AttrFrameReady_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_AttrFrameReady
 _PyJitV_frame_AttrFrameReady_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_AttrFrameReady_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_AttrFrameReady_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_AttrFrameReady(_PyJitRef t, _PyJitRef r)
@@ -5064,14 +6330,20 @@ _PyJitV_frame_PushProperty_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_PushProperty){x[0], x[1], x[2], x[3]};
 }
 static inline _PyJitV_frame_PushProperty
+_PyJitV_frame_PushProperty_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_PushProperty_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_PushProperty
 _PyJitV_frame_PushProperty_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_PushProperty_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_PushProperty_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_PushProperty
 _PyJitV_frame_PushProperty_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_PushProperty_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_PushProperty_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_PushProperty(_PyJitRef t, _PyJitRef f, _PyJitRef o, _PyJitRef r)
@@ -5087,14 +6359,20 @@ _PyJitV_frame_PushGetattribute_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_PushGetattribute){x[0], x[1], x[2], x[3], x[4]};
 }
 static inline _PyJitV_frame_PushGetattribute
+_PyJitV_frame_PushGetattribute_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_PushGetattribute_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_PushGetattribute
 _PyJitV_frame_PushGetattribute_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_PushGetattribute_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_PushGetattribute_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_PushGetattribute
 _PyJitV_frame_PushGetattribute_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_PushGetattribute_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_PushGetattribute_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_PushGetattribute(_PyJitRef t, _PyJitRef f, _PyJitRef o, _PyJitRef n, _PyJitRef r)
@@ -5110,14 +6388,20 @@ _PyJitV_obj_AttrFrameClaimable_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_AttrFrameClaimable){x[0], x[1], x[2]};
 }
 static inline _PyJitV_obj_AttrFrameClaimable
+_PyJitV_obj_AttrFrameClaimable_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_AttrFrameClaimable_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_AttrFrameClaimable
 _PyJitV_obj_AttrFrameClaimable_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_AttrFrameClaimable_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_AttrFrameClaimable_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_AttrFrameClaimable
 _PyJitV_obj_AttrFrameClaimable_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_AttrFrameClaimable_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_AttrFrameClaimable_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_AttrFrameClaimable(_PyJitRef t, _PyJitRef o, _PyJitRef n)
@@ -5133,14 +6417,20 @@ _PyJitV_frame_PushAttrFrame_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_PushAttrFrame){x[0], x[1], x[2], x[3]};
 }
 static inline _PyJitV_frame_PushAttrFrame
+_PyJitV_frame_PushAttrFrame_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_PushAttrFrame_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_PushAttrFrame
 _PyJitV_frame_PushAttrFrame_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_PushAttrFrame_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_PushAttrFrame_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_PushAttrFrame
 _PyJitV_frame_PushAttrFrame_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_PushAttrFrame_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_PushAttrFrame_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_PushAttrFrame(_PyJitRef t, _PyJitRef f, _PyJitRef o, _PyJitRef n)
@@ -5156,14 +6446,20 @@ _PyJitV_fb_PolyShape_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_PolyShape){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_fb_PolyShape
+_PyJitV_fb_PolyShape_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_PolyShape_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_PolyShape
 _PyJitV_fb_PolyShape_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_PolyShape_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_PolyShape_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_PolyShape
 _PyJitV_fb_PolyShape_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_PolyShape_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_PolyShape_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_PolyShape(_PyJitRef fr, _PyJitRef f, _PyJitRef o, _PyJitRef out_slot, int64_t ncase)
@@ -5179,14 +6475,20 @@ _PyJitV_fb_PolyInstance_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_PolyInstance){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_fb_PolyInstance
+_PyJitV_fb_PolyInstance_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_PolyInstance_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_PolyInstance
 _PyJitV_fb_PolyInstance_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_PolyInstance_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_PolyInstance_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_PolyInstance
 _PyJitV_fb_PolyInstance_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_PolyInstance_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_PolyInstance_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_PolyInstance(_PyJitRef fr, _PyJitRef f, _PyJitRef o, _PyJitRef out_slot, int64_t ncase)
@@ -5202,14 +6504,20 @@ _PyJitV_obj_ClassmethodFunction_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ClassmethodFunction){x[0]};
 }
 static inline _PyJitV_obj_ClassmethodFunction
+_PyJitV_obj_ClassmethodFunction_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ClassmethodFunction_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ClassmethodFunction
 _PyJitV_obj_ClassmethodFunction_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ClassmethodFunction_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ClassmethodFunction_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ClassmethodFunction
 _PyJitV_obj_ClassmethodFunction_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ClassmethodFunction_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ClassmethodFunction_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ClassmethodFunction(_PyJitRef r)
@@ -5225,14 +6533,20 @@ _PyJitV_fb_PolyMethod_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_PolyMethod){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_fb_PolyMethod
+_PyJitV_fb_PolyMethod_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_PolyMethod_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_PolyMethod
 _PyJitV_fb_PolyMethod_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_PolyMethod_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_PolyMethod_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_PolyMethod
 _PyJitV_fb_PolyMethod_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_PolyMethod_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_PolyMethod_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_PolyMethod(_PyJitRef fr, _PyJitRef f, _PyJitRef o, _PyJitRef out_slot, int64_t ncase)
@@ -5248,14 +6562,20 @@ _PyJitV_obj_ValueGetmethod_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ValueGetmethod){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_obj_ValueGetmethod
+_PyJitV_obj_ValueGetmethod_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ValueGetmethod_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ValueGetmethod
 _PyJitV_obj_ValueGetmethod_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ValueGetmethod_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ValueGetmethod_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ValueGetmethod
 _PyJitV_obj_ValueGetmethod_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ValueGetmethod_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ValueGetmethod_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ValueGetmethod(_PyJitRef v, _PyJitRef n, _PyJitRef out_slot, int64_t ncase)
@@ -5271,14 +6591,20 @@ _PyJitV_fb_ClassifyGetmethod_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_ClassifyGetmethod){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_fb_ClassifyGetmethod
+_PyJitV_fb_ClassifyGetmethod_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_ClassifyGetmethod_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_ClassifyGetmethod
 _PyJitV_fb_ClassifyGetmethod_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_ClassifyGetmethod_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_ClassifyGetmethod_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_ClassifyGetmethod
 _PyJitV_fb_ClassifyGetmethod_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_ClassifyGetmethod_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_ClassifyGetmethod_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_ClassifyGetmethod(_PyJitRef v, _PyJitRef at, _PyJitRef f, _PyJitRef n, _PyJitRef out_slot, int64_t ncase)
@@ -5294,14 +6620,20 @@ _PyJitV_fb_PolyMethodReady_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_PolyMethodReady){x[0], x[1]};
 }
 static inline _PyJitV_fb_PolyMethodReady
+_PyJitV_fb_PolyMethodReady_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_PolyMethodReady_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_PolyMethodReady
 _PyJitV_fb_PolyMethodReady_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_PolyMethodReady_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_PolyMethodReady_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_PolyMethodReady
 _PyJitV_fb_PolyMethodReady_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_PolyMethodReady_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_PolyMethodReady_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_PolyMethodReady(_PyJitRef at, _PyJitRef f)
@@ -5317,14 +6649,20 @@ _PyJitV_obj_Subscript_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_Subscript){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_Subscript
+_PyJitV_obj_Subscript_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_Subscript_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_Subscript
 _PyJitV_obj_Subscript_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_Subscript_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_Subscript_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_Subscript
 _PyJitV_obj_Subscript_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_Subscript_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_Subscript_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_Subscript(_PyJitRef c, _PyJitRef k, int64_t ncase)
@@ -5340,14 +6678,20 @@ _PyJitV_obj_ValueSetItem_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ValueSetItem){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_obj_ValueSetItem
+_PyJitV_obj_ValueSetItem_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ValueSetItem_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ValueSetItem
 _PyJitV_obj_ValueSetItem_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ValueSetItem_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ValueSetItem_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ValueSetItem
 _PyJitV_obj_ValueSetItem_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ValueSetItem_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ValueSetItem_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ValueSetItem(_PyJitRef c, _PyJitRef k, _PyJitRef v, int64_t ncase)
@@ -5363,14 +6707,20 @@ _PyJitV_obj_ValueDelItem_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ValueDelItem){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_ValueDelItem
+_PyJitV_obj_ValueDelItem_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ValueDelItem_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ValueDelItem
 _PyJitV_obj_ValueDelItem_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ValueDelItem_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ValueDelItem_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ValueDelItem
 _PyJitV_obj_ValueDelItem_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ValueDelItem_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ValueDelItem_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ValueDelItem(_PyJitRef c, _PyJitRef k, int64_t ncase)
@@ -5386,14 +6736,20 @@ _PyJitV_obj_ValueBinarySlice_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ValueBinarySlice){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_obj_ValueBinarySlice
+_PyJitV_obj_ValueBinarySlice_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ValueBinarySlice_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ValueBinarySlice
 _PyJitV_obj_ValueBinarySlice_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ValueBinarySlice_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ValueBinarySlice_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ValueBinarySlice
 _PyJitV_obj_ValueBinarySlice_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ValueBinarySlice_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ValueBinarySlice_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ValueBinarySlice(_PyJitRef c, _PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -5409,14 +6765,20 @@ _PyJitV_obj_ValueStoreSlice_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ValueStoreSlice){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_obj_ValueStoreSlice
+_PyJitV_obj_ValueStoreSlice_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ValueStoreSlice_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ValueStoreSlice
 _PyJitV_obj_ValueStoreSlice_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ValueStoreSlice_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ValueStoreSlice_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ValueStoreSlice
 _PyJitV_obj_ValueStoreSlice_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ValueStoreSlice_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ValueStoreSlice_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ValueStoreSlice(_PyJitRef c, _PyJitRef a, _PyJitRef b, _PyJitRef v, int64_t ncase)
@@ -5432,14 +6794,20 @@ _PyJitV_obj_SliceFromParts_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_SliceFromParts){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_SliceFromParts
+_PyJitV_obj_SliceFromParts_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SliceFromParts_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SliceFromParts
 _PyJitV_obj_SliceFromParts_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SliceFromParts_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SliceFromParts_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SliceFromParts
 _PyJitV_obj_SliceFromParts_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SliceFromParts_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SliceFromParts_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SliceFromParts(_PyJitRef parts, _PyJitRef parts_n, int64_t ncase)
@@ -5455,14 +6823,20 @@ _PyJitV_frame_PushGetitem_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_PushGetitem){x[0], x[1], x[2], x[3]};
 }
 static inline _PyJitV_frame_PushGetitem
+_PyJitV_frame_PushGetitem_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_PushGetitem_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_PushGetitem
 _PyJitV_frame_PushGetitem_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_PushGetitem_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_PushGetitem_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_PushGetitem
 _PyJitV_frame_PushGetitem_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_PushGetitem_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_PushGetitem_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_PushGetitem(_PyJitRef t, _PyJitRef f, _PyJitRef o, _PyJitRef k)
@@ -5478,14 +6852,20 @@ _PyJitV_obj_AsciiCharAt_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_AsciiCharAt){x[0], x[1]};
 }
 static inline _PyJitV_obj_AsciiCharAt
+_PyJitV_obj_AsciiCharAt_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_AsciiCharAt_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_AsciiCharAt
 _PyJitV_obj_AsciiCharAt_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_AsciiCharAt_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_AsciiCharAt_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_AsciiCharAt
 _PyJitV_obj_AsciiCharAt_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_AsciiCharAt_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_AsciiCharAt_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_AsciiCharAt(_PyJitRef s, _PyJitRef i)
@@ -5501,14 +6881,20 @@ _PyJitV_obj_UnicodeAsciiChar_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_UnicodeAsciiChar){x[0], x[1]};
 }
 static inline _PyJitV_obj_UnicodeAsciiChar
+_PyJitV_obj_UnicodeAsciiChar_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_UnicodeAsciiChar_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_UnicodeAsciiChar
 _PyJitV_obj_UnicodeAsciiChar_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_UnicodeAsciiChar_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_UnicodeAsciiChar_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_UnicodeAsciiChar
 _PyJitV_obj_UnicodeAsciiChar_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_UnicodeAsciiChar_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_UnicodeAsciiChar_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_UnicodeAsciiChar(_PyJitRef v, _PyJitRef k)
@@ -5524,14 +6910,20 @@ _PyJitV_obj_DictSubscriptSlot_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_DictSubscriptSlot){x[0]};
 }
 static inline _PyJitV_obj_DictSubscriptSlot
+_PyJitV_obj_DictSubscriptSlot_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_DictSubscriptSlot_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_DictSubscriptSlot
 _PyJitV_obj_DictSubscriptSlot_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_DictSubscriptSlot_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_DictSubscriptSlot_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_DictSubscriptSlot
 _PyJitV_obj_DictSubscriptSlot_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_DictSubscriptSlot_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_DictSubscriptSlot_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_DictSubscriptSlot(_PyJitRef v)
@@ -5547,14 +6939,20 @@ _PyJitV_obj_DictAssignSlot_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_DictAssignSlot){x[0]};
 }
 static inline _PyJitV_obj_DictAssignSlot
+_PyJitV_obj_DictAssignSlot_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_DictAssignSlot_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_DictAssignSlot
 _PyJitV_obj_DictAssignSlot_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_DictAssignSlot_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_DictAssignSlot_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_DictAssignSlot
 _PyJitV_obj_DictAssignSlot_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_DictAssignSlot_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_DictAssignSlot_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_DictAssignSlot(_PyJitRef v)
@@ -5570,14 +6968,20 @@ _PyJitV_obj_DictFirstProbe_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_DictFirstProbe){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_DictFirstProbe
+_PyJitV_obj_DictFirstProbe_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_DictFirstProbe_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_DictFirstProbe
 _PyJitV_obj_DictFirstProbe_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_DictFirstProbe_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_DictFirstProbe_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_DictFirstProbe
 _PyJitV_obj_DictFirstProbe_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_DictFirstProbe_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_DictFirstProbe_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_DictFirstProbe(_PyJitRef v, _PyJitRef k, int64_t ncase)
@@ -5593,14 +6997,20 @@ _PyJitV_obj_ListSlice_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ListSlice){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_ListSlice
+_PyJitV_obj_ListSlice_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ListSlice_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ListSlice
 _PyJitV_obj_ListSlice_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ListSlice_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ListSlice_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ListSlice
 _PyJitV_obj_ListSlice_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ListSlice_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ListSlice_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ListSlice(_PyJitRef v, _PyJitRef s, int64_t ncase)
@@ -5616,14 +7026,20 @@ _PyJitV_obj_DictStore_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_DictStore){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_obj_DictStore
+_PyJitV_obj_DictStore_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_DictStore_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_DictStore
 _PyJitV_obj_DictStore_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_DictStore_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_DictStore_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_DictStore
 _PyJitV_obj_DictStore_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_DictStore_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_DictStore_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_DictStore(_PyJitRef v, _PyJitRef k, _PyJitRef x, int64_t ncase)
@@ -5639,14 +7055,20 @@ _PyJitV_fb_ClassifyGetitem_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_ClassifyGetitem){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_fb_ClassifyGetitem
+_PyJitV_fb_ClassifyGetitem_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_ClassifyGetitem_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_ClassifyGetitem
 _PyJitV_fb_ClassifyGetitem_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_ClassifyGetitem_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_ClassifyGetitem_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_ClassifyGetitem
 _PyJitV_fb_ClassifyGetitem_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_ClassifyGetitem_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_ClassifyGetitem_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_ClassifyGetitem(_PyJitRef f, _PyJitRef v, _PyJitRef k, int64_t ncase)
@@ -5662,14 +7084,20 @@ _PyJitV_fb_ClassifySetitem_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_ClassifySetitem){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_fb_ClassifySetitem
+_PyJitV_fb_ClassifySetitem_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_ClassifySetitem_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_ClassifySetitem
 _PyJitV_fb_ClassifySetitem_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_ClassifySetitem_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_ClassifySetitem_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_ClassifySetitem
 _PyJitV_fb_ClassifySetitem_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_ClassifySetitem_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_ClassifySetitem_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_ClassifySetitem(_PyJitRef f, _PyJitRef v, _PyJitRef k, int64_t ncase)
@@ -5685,14 +7113,20 @@ _PyJitV_obj_OpenIter_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_OpenIter){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_obj_OpenIter
+_PyJitV_obj_OpenIter_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_OpenIter_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_OpenIter
 _PyJitV_obj_OpenIter_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_OpenIter_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_OpenIter_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_OpenIter
 _PyJitV_obj_OpenIter_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_OpenIter_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_OpenIter_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_OpenIter(_PyJitRef f, _PyJitRef s, _PyJitRef mode, int64_t ncase)
@@ -5708,14 +7142,20 @@ _PyJitV_obj_GenericStep_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_GenericStep){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_obj_GenericStep
+_PyJitV_obj_GenericStep_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_GenericStep_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_GenericStep
 _PyJitV_obj_GenericStep_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_GenericStep_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_GenericStep_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_GenericStep
 _PyJitV_obj_GenericStep_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_GenericStep_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_GenericStep_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_GenericStep(_PyJitRef t, _PyJitRef f, _PyJitRef it, _PyJitRef c, _PyJitRef out_slot, int64_t ncase)
@@ -5731,14 +7171,20 @@ _PyJitV_frame_EnterForGenerator_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_EnterForGenerator){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_frame_EnterForGenerator
+_PyJitV_frame_EnterForGenerator_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_EnterForGenerator_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_EnterForGenerator
 _PyJitV_frame_EnterForGenerator_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_EnterForGenerator_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_EnterForGenerator_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_EnterForGenerator
 _PyJitV_frame_EnterForGenerator_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_EnterForGenerator_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_EnterForGenerator_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_EnterForGenerator(_PyJitRef t, _PyJitRef f, _PyJitRef g, int64_t ncase)
@@ -5754,14 +7200,20 @@ _PyJitV_frame_ClaimForGenerator_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_ClaimForGenerator){x[0], x[1]};
 }
 static inline _PyJitV_frame_ClaimForGenerator
+_PyJitV_frame_ClaimForGenerator_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_ClaimForGenerator_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_ClaimForGenerator
 _PyJitV_frame_ClaimForGenerator_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_ClaimForGenerator_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_ClaimForGenerator_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_ClaimForGenerator
 _PyJitV_frame_ClaimForGenerator_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_ClaimForGenerator_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_ClaimForGenerator_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_ClaimForGenerator(_PyJitRef t, _PyJitRef g)
@@ -5777,14 +7229,20 @@ _PyJitV_frame_EnterForClaimed_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_EnterForClaimed){x[0], x[1], x[2]};
 }
 static inline _PyJitV_frame_EnterForClaimed
+_PyJitV_frame_EnterForClaimed_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_EnterForClaimed_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_EnterForClaimed
 _PyJitV_frame_EnterForClaimed_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_EnterForClaimed_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_EnterForClaimed_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_EnterForClaimed
 _PyJitV_frame_EnterForClaimed_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_EnterForClaimed_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_EnterForClaimed_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_EnterForClaimed(_PyJitRef t, _PyJitRef f, _PyJitRef g)
@@ -5800,14 +7258,20 @@ _PyJitV_frame_StopIterationEvent_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_StopIterationEvent){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_frame_StopIterationEvent
+_PyJitV_frame_StopIterationEvent_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_StopIterationEvent_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_StopIterationEvent
 _PyJitV_frame_StopIterationEvent_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_StopIterationEvent_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_StopIterationEvent_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_StopIterationEvent
 _PyJitV_frame_StopIterationEvent_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_StopIterationEvent_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_StopIterationEvent_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_StopIterationEvent(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef receiver, _PyJitRef v, int64_t ncase)
@@ -5823,14 +7287,20 @@ _PyJitV_obj_IterByIndex_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_IterByIndex){x[0]};
 }
 static inline _PyJitV_obj_IterByIndex
+_PyJitV_obj_IterByIndex_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_IterByIndex_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_IterByIndex
 _PyJitV_obj_IterByIndex_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_IterByIndex_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_IterByIndex_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_IterByIndex
 _PyJitV_obj_IterByIndex_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_IterByIndex_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_IterByIndex_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_IterByIndex(_PyJitRef v)
@@ -5846,14 +7316,20 @@ _PyJitV_obj_IterSelf_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_IterSelf){x[0]};
 }
 static inline _PyJitV_obj_IterSelf
+_PyJitV_obj_IterSelf_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_IterSelf_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_IterSelf
 _PyJitV_obj_IterSelf_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_IterSelf_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_IterSelf_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_IterSelf
 _PyJitV_obj_IterSelf_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_IterSelf_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_IterSelf_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_IterSelf(_PyJitRef v)
@@ -5869,14 +7345,20 @@ _PyJitV_obj_ExactRangeIter_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ExactRangeIter){x[0]};
 }
 static inline _PyJitV_obj_ExactRangeIter
+_PyJitV_obj_ExactRangeIter_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ExactRangeIter_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ExactRangeIter
 _PyJitV_obj_ExactRangeIter_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ExactRangeIter_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ExactRangeIter_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ExactRangeIter
 _PyJitV_obj_ExactRangeIter_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ExactRangeIter_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ExactRangeIter_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ExactRangeIter(_PyJitRef v)
@@ -5892,14 +7374,20 @@ _PyJitV_val_CursorIsVacant_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_CursorIsVacant){x[0]};
 }
 static inline _PyJitV_val_CursorIsVacant
+_PyJitV_val_CursorIsVacant_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_CursorIsVacant_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_CursorIsVacant
 _PyJitV_val_CursorIsVacant_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_CursorIsVacant_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_CursorIsVacant_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_CursorIsVacant
 _PyJitV_val_CursorIsVacant_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_CursorIsVacant_in(ir, &ir->ins[k]);
+    return _PyJitV_val_CursorIsVacant_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_CursorIsVacant(_PyJitRef c)
@@ -5915,14 +7403,20 @@ _PyJitV_obj_ExactGeneratorIter_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ExactGeneratorIter){x[0]};
 }
 static inline _PyJitV_obj_ExactGeneratorIter
+_PyJitV_obj_ExactGeneratorIter_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ExactGeneratorIter_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ExactGeneratorIter
 _PyJitV_obj_ExactGeneratorIter_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ExactGeneratorIter_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ExactGeneratorIter_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ExactGeneratorIter
 _PyJitV_obj_ExactGeneratorIter_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ExactGeneratorIter_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ExactGeneratorIter_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ExactGeneratorIter(_PyJitRef v)
@@ -5938,14 +7432,20 @@ _PyJitV_obj_HasIternextValue_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_HasIternextValue){x[0]};
 }
 static inline _PyJitV_obj_HasIternextValue
+_PyJitV_obj_HasIternextValue_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_HasIternextValue_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_HasIternextValue
 _PyJitV_obj_HasIternextValue_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_HasIternextValue_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_HasIternextValue_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_HasIternextValue
 _PyJitV_obj_HasIternextValue_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_HasIternextValue_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_HasIternextValue_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_HasIternextValue(_PyJitRef v)
@@ -5961,14 +7461,20 @@ _PyJitV_obj_IndexedStep_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_IndexedStep){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_obj_IndexedStep
+_PyJitV_obj_IndexedStep_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_IndexedStep_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_IndexedStep
 _PyJitV_obj_IndexedStep_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_IndexedStep_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_IndexedStep_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_IndexedStep
 _PyJitV_obj_IndexedStep_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_IndexedStep_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_IndexedStep_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_IndexedStep(_PyJitRef it, _PyJitRef c, _PyJitRef out_slot, int64_t ncase)
@@ -5984,14 +7490,20 @@ _PyJitV_obj_SlotStep_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_SlotStep){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_obj_SlotStep
+_PyJitV_obj_SlotStep_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SlotStep_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SlotStep
 _PyJitV_obj_SlotStep_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SlotStep_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SlotStep_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SlotStep
 _PyJitV_obj_SlotStep_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SlotStep_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SlotStep_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SlotStep(_PyJitRef t, _PyJitRef f, _PyJitRef it, int64_t ncase)
@@ -6007,14 +7519,20 @@ _PyJitV_obj_DictItemsStep_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_DictItemsStep){x[0], ins->imm};
 }
 static inline _PyJitV_obj_DictItemsStep
+_PyJitV_obj_DictItemsStep_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_DictItemsStep_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_DictItemsStep
 _PyJitV_obj_DictItemsStep_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_DictItemsStep_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_DictItemsStep_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_DictItemsStep
 _PyJitV_obj_DictItemsStep_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_DictItemsStep_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_DictItemsStep_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_DictItemsStep(_PyJitRef it, int64_t ncase)
@@ -6042,14 +7560,20 @@ _PyJitV_obj_DictMaterializeIter_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_DictMaterializeIter){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_obj_DictMaterializeIter
+_PyJitV_obj_DictMaterializeIter_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_DictMaterializeIter_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_DictMaterializeIter
 _PyJitV_obj_DictMaterializeIter_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_DictMaterializeIter_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_DictMaterializeIter_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_DictMaterializeIter
 _PyJitV_obj_DictMaterializeIter_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_DictMaterializeIter_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_DictMaterializeIter_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_DictMaterializeIter(_PyJitRef d, _PyJitRef pos, _PyJitRef exp_used, _PyJitRef kind, _PyJitRef out_slot, int64_t ncase)
@@ -6065,14 +7589,20 @@ _PyJitV_obj_SetScanStep_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_SetScanStep){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_obj_SetScanStep
+_PyJitV_obj_SetScanStep_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SetScanStep_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SetScanStep
 _PyJitV_obj_SetScanStep_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SetScanStep_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SetScanStep_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SetScanStep
 _PyJitV_obj_SetScanStep_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SetScanStep_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SetScanStep_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SetScanStep(_PyJitRef s, _PyJitRef pos, _PyJitRef exp_used, _PyJitRef out_slot, int64_t ncase)
@@ -6088,14 +7618,20 @@ _PyJitV_obj_SetMaterializeIter_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_SetMaterializeIter){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_obj_SetMaterializeIter
+_PyJitV_obj_SetMaterializeIter_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SetMaterializeIter_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SetMaterializeIter
 _PyJitV_obj_SetMaterializeIter_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SetMaterializeIter_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SetMaterializeIter_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SetMaterializeIter
 _PyJitV_obj_SetMaterializeIter_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SetMaterializeIter_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SetMaterializeIter_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SetMaterializeIter(_PyJitRef s, _PyJitRef pos, _PyJitRef exp_used, _PyJitRef out_slot, int64_t ncase)
@@ -6111,14 +7647,20 @@ _PyJitV_obj_PairIdle_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_PairIdle){x[0]};
 }
 static inline _PyJitV_obj_PairIdle
+_PyJitV_obj_PairIdle_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_PairIdle_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_PairIdle
 _PyJitV_obj_PairIdle_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_PairIdle_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_PairIdle_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_PairIdle
 _PyJitV_obj_PairIdle_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_PairIdle_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_PairIdle_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_PairIdle(_PyJitRef t)
@@ -6134,14 +7676,20 @@ _PyJitV_obj_RefillPair_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_RefillPair){x[0], x[1], x[2]};
 }
 static inline _PyJitV_obj_RefillPair
+_PyJitV_obj_RefillPair_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_RefillPair_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_RefillPair
 _PyJitV_obj_RefillPair_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_RefillPair_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_RefillPair_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_RefillPair
 _PyJitV_obj_RefillPair_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_RefillPair_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_RefillPair_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_RefillPair(_PyJitRef t, _PyJitRef index, _PyJitRef item)
@@ -6157,14 +7705,20 @@ _PyJitV_obj_ValidateGenMethod_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ValidateGenMethod){x[0], ins->imm};
 }
 static inline _PyJitV_obj_ValidateGenMethod
+_PyJitV_obj_ValidateGenMethod_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ValidateGenMethod_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ValidateGenMethod
 _PyJitV_obj_ValidateGenMethod_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ValidateGenMethod_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ValidateGenMethod_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ValidateGenMethod
 _PyJitV_obj_ValidateGenMethod_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ValidateGenMethod_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ValidateGenMethod_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ValidateGenMethod(_PyJitRef v, int64_t ncase)
@@ -6180,14 +7734,20 @@ _PyJitV_obj_NewIterGenerator_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_NewIterGenerator){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_obj_NewIterGenerator
+_PyJitV_obj_NewIterGenerator_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_NewIterGenerator_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_NewIterGenerator
 _PyJitV_obj_NewIterGenerator_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_NewIterGenerator_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_NewIterGenerator_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_NewIterGenerator
 _PyJitV_obj_NewIterGenerator_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_NewIterGenerator_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_NewIterGenerator_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_NewIterGenerator(_PyJitRef t, _PyJitRef f, _PyJitRef s, int64_t ncase)
@@ -6203,14 +7763,20 @@ _PyJitV_frame_ForIterLateExit_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_ForIterLateExit){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_frame_ForIterLateExit
+_PyJitV_frame_ForIterLateExit_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_ForIterLateExit_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_ForIterLateExit
 _PyJitV_frame_ForIterLateExit_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_ForIterLateExit_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_ForIterLateExit_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_ForIterLateExit
 _PyJitV_frame_ForIterLateExit_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_ForIterLateExit_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_ForIterLateExit_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_ForIterLateExit(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef receiver, _PyJitRef v, int64_t ncase)
@@ -6226,14 +7792,20 @@ _PyJitV_own_CloseCompletedReceiver_from(const _PyJitIns *ins, const _PyJitRef *x
     return (_PyJitV_own_CloseCompletedReceiver){x[0]};
 }
 static inline _PyJitV_own_CloseCompletedReceiver
+_PyJitV_own_CloseCompletedReceiver_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_own_CloseCompletedReceiver_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_own_CloseCompletedReceiver
 _PyJitV_own_CloseCompletedReceiver_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_own_CloseCompletedReceiver_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_own_CloseCompletedReceiver_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_own_CloseCompletedReceiver
 _PyJitV_own_CloseCompletedReceiver_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_own_CloseCompletedReceiver_in(ir, &ir->ins[k]);
+    return _PyJitV_own_CloseCompletedReceiver_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_own_CloseCompletedReceiver(_PyJitRef r)
@@ -6249,14 +7821,20 @@ _PyJitV_arith_SameBool_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_SameBool){x[0], x[1]};
 }
 static inline _PyJitV_arith_SameBool
+_PyJitV_arith_SameBool_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_SameBool_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_SameBool
 _PyJitV_arith_SameBool_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_SameBool_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_SameBool_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_SameBool
 _PyJitV_arith_SameBool_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_SameBool_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_SameBool_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_SameBool(_PyJitRef a, _PyJitRef b)
@@ -6272,14 +7850,20 @@ _PyJitV_arith_FoldFromEnd_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_FoldFromEnd){x[0], x[1]};
 }
 static inline _PyJitV_arith_FoldFromEnd
+_PyJitV_arith_FoldFromEnd_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_FoldFromEnd_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_FoldFromEnd
 _PyJitV_arith_FoldFromEnd_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_FoldFromEnd_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_FoldFromEnd_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_FoldFromEnd
 _PyJitV_arith_FoldFromEnd_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_FoldFromEnd_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_FoldFromEnd_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_FoldFromEnd(_PyJitRef i, _PyJitRef n)
@@ -6295,14 +7879,20 @@ _PyJitV_arith_SubChecked_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_SubChecked){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_arith_SubChecked
+_PyJitV_arith_SubChecked_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_SubChecked_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_SubChecked
 _PyJitV_arith_SubChecked_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_SubChecked_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_SubChecked_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_SubChecked
 _PyJitV_arith_SubChecked_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_SubChecked_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_SubChecked_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_SubChecked(_PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -6318,14 +7908,20 @@ _PyJitV_arith_MulChecked_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_MulChecked){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_arith_MulChecked
+_PyJitV_arith_MulChecked_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_MulChecked_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_MulChecked
 _PyJitV_arith_MulChecked_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_MulChecked_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_MulChecked_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_MulChecked
 _PyJitV_arith_MulChecked_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_MulChecked_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_MulChecked_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_MulChecked(_PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -6341,14 +7937,20 @@ _PyJitV_arith_NegChecked_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_NegChecked){x[0], ins->imm};
 }
 static inline _PyJitV_arith_NegChecked
+_PyJitV_arith_NegChecked_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_NegChecked_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_NegChecked
 _PyJitV_arith_NegChecked_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_NegChecked_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_NegChecked_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_NegChecked
 _PyJitV_arith_NegChecked_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_NegChecked_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_NegChecked_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_NegChecked(_PyJitRef a, int64_t ncase)
@@ -6364,14 +7966,20 @@ _PyJitV_arith_LshiftChecked_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_LshiftChecked){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_arith_LshiftChecked
+_PyJitV_arith_LshiftChecked_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_LshiftChecked_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_LshiftChecked
 _PyJitV_arith_LshiftChecked_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_LshiftChecked_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_LshiftChecked_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_LshiftChecked
 _PyJitV_arith_LshiftChecked_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_LshiftChecked_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_LshiftChecked_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_LshiftChecked(_PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -6387,14 +7995,20 @@ _PyJitV_arith_RshiftScaled_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_RshiftScaled){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_arith_RshiftScaled
+_PyJitV_arith_RshiftScaled_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_RshiftScaled_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_RshiftScaled
 _PyJitV_arith_RshiftScaled_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_RshiftScaled_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_RshiftScaled_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_RshiftScaled
 _PyJitV_arith_RshiftScaled_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_RshiftScaled_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_RshiftScaled_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_RshiftScaled(_PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -6410,14 +8024,20 @@ _PyJitV_arith_FloorDivChecked_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_FloorDivChecked){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_arith_FloorDivChecked
+_PyJitV_arith_FloorDivChecked_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_FloorDivChecked_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_FloorDivChecked
 _PyJitV_arith_FloorDivChecked_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_FloorDivChecked_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_FloorDivChecked_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_FloorDivChecked
 _PyJitV_arith_FloorDivChecked_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_FloorDivChecked_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_FloorDivChecked_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_FloorDivChecked(_PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -6433,14 +8053,20 @@ _PyJitV_arith_ModScaled_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_ModScaled){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_arith_ModScaled
+_PyJitV_arith_ModScaled_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_ModScaled_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_ModScaled
 _PyJitV_arith_ModScaled_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_ModScaled_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_ModScaled_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_ModScaled
 _PyJitV_arith_ModScaled_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_ModScaled_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_ModScaled_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_ModScaled(_PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -6456,14 +8082,20 @@ _PyJitV_arith_IntToDouble_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_IntToDouble){x[0]};
 }
 static inline _PyJitV_arith_IntToDouble
+_PyJitV_arith_IntToDouble_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_IntToDouble_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_IntToDouble
 _PyJitV_arith_IntToDouble_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_IntToDouble_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_IntToDouble_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_IntToDouble
 _PyJitV_arith_IntToDouble_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_IntToDouble_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_IntToDouble_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_IntToDouble(_PyJitRef a)
@@ -6479,14 +8111,20 @@ _PyJitV_arith_TruncDoubleToInt51_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_TruncDoubleToInt51){x[0], ins->imm};
 }
 static inline _PyJitV_arith_TruncDoubleToInt51
+_PyJitV_arith_TruncDoubleToInt51_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_TruncDoubleToInt51_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_TruncDoubleToInt51
 _PyJitV_arith_TruncDoubleToInt51_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_TruncDoubleToInt51_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_TruncDoubleToInt51_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_TruncDoubleToInt51
 _PyJitV_arith_TruncDoubleToInt51_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_TruncDoubleToInt51_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_TruncDoubleToInt51_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_TruncDoubleToInt51(_PyJitRef x, int64_t ncase)
@@ -6502,14 +8140,20 @@ _PyJitV_arith_SubDoubles_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_SubDoubles){x[0], x[1]};
 }
 static inline _PyJitV_arith_SubDoubles
+_PyJitV_arith_SubDoubles_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_SubDoubles_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_SubDoubles
 _PyJitV_arith_SubDoubles_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_SubDoubles_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_SubDoubles_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_SubDoubles
 _PyJitV_arith_SubDoubles_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_SubDoubles_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_SubDoubles_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_SubDoubles(_PyJitRef a, _PyJitRef b)
@@ -6525,14 +8169,20 @@ _PyJitV_arith_MulDoubles_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_MulDoubles){x[0], x[1]};
 }
 static inline _PyJitV_arith_MulDoubles
+_PyJitV_arith_MulDoubles_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_MulDoubles_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_MulDoubles
 _PyJitV_arith_MulDoubles_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_MulDoubles_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_MulDoubles_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_MulDoubles
 _PyJitV_arith_MulDoubles_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_MulDoubles_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_MulDoubles_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_MulDoubles(_PyJitRef a, _PyJitRef b)
@@ -6548,14 +8198,20 @@ _PyJitV_arith_DivDoubles_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_DivDoubles){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_arith_DivDoubles
+_PyJitV_arith_DivDoubles_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_DivDoubles_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_DivDoubles
 _PyJitV_arith_DivDoubles_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_DivDoubles_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_DivDoubles_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_DivDoubles
 _PyJitV_arith_DivDoubles_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_DivDoubles_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_DivDoubles_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_DivDoubles(_PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -6571,14 +8227,20 @@ _PyJitV_arith_SqrtDouble_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_SqrtDouble){x[0], ins->imm};
 }
 static inline _PyJitV_arith_SqrtDouble
+_PyJitV_arith_SqrtDouble_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_SqrtDouble_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_SqrtDouble
 _PyJitV_arith_SqrtDouble_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_SqrtDouble_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_SqrtDouble_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_SqrtDouble
 _PyJitV_arith_SqrtDouble_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_SqrtDouble_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_SqrtDouble_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_SqrtDouble(_PyJitRef a, int64_t ncase)
@@ -6594,14 +8256,20 @@ _PyJitV_arith_NegDouble_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_NegDouble){x[0]};
 }
 static inline _PyJitV_arith_NegDouble
+_PyJitV_arith_NegDouble_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_NegDouble_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_NegDouble
 _PyJitV_arith_NegDouble_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_NegDouble_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_NegDouble_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_NegDouble
 _PyJitV_arith_NegDouble_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_NegDouble_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_NegDouble_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_NegDouble(_PyJitRef a)
@@ -6617,14 +8285,20 @@ _PyJitV_arith_EqDoubles_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_EqDoubles){x[0], x[1]};
 }
 static inline _PyJitV_arith_EqDoubles
+_PyJitV_arith_EqDoubles_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_EqDoubles_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_EqDoubles
 _PyJitV_arith_EqDoubles_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_EqDoubles_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_EqDoubles_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_EqDoubles
 _PyJitV_arith_EqDoubles_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_EqDoubles_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_EqDoubles_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_EqDoubles(_PyJitRef a, _PyJitRef b)
@@ -6640,14 +8314,20 @@ _PyJitV_arith_LtDoubles_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_LtDoubles){x[0], x[1]};
 }
 static inline _PyJitV_arith_LtDoubles
+_PyJitV_arith_LtDoubles_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_LtDoubles_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_LtDoubles
 _PyJitV_arith_LtDoubles_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_LtDoubles_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_LtDoubles_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_LtDoubles
 _PyJitV_arith_LtDoubles_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_LtDoubles_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_LtDoubles_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_LtDoubles(_PyJitRef a, _PyJitRef b)
@@ -6663,14 +8343,20 @@ _PyJitV_arith_LeDoubles_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_LeDoubles){x[0], x[1]};
 }
 static inline _PyJitV_arith_LeDoubles
+_PyJitV_arith_LeDoubles_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_LeDoubles_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_LeDoubles
 _PyJitV_arith_LeDoubles_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_LeDoubles_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_LeDoubles_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_LeDoubles
 _PyJitV_arith_LeDoubles_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_LeDoubles_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_LeDoubles_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_LeDoubles(_PyJitRef a, _PyJitRef b)
@@ -6686,14 +8372,20 @@ _PyJitV_arith_DoubleNonzero_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_DoubleNonzero){x[0]};
 }
 static inline _PyJitV_arith_DoubleNonzero
+_PyJitV_arith_DoubleNonzero_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_DoubleNonzero_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_DoubleNonzero
 _PyJitV_arith_DoubleNonzero_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_DoubleNonzero_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_DoubleNonzero_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_DoubleNonzero
 _PyJitV_arith_DoubleNonzero_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_DoubleNonzero_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_DoubleNonzero_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_DoubleNonzero(_PyJitRef a)
@@ -6709,14 +8401,20 @@ _PyJitV_arith_AbsChecked_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_AbsChecked){x[0], ins->imm};
 }
 static inline _PyJitV_arith_AbsChecked
+_PyJitV_arith_AbsChecked_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_AbsChecked_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_AbsChecked
 _PyJitV_arith_AbsChecked_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_AbsChecked_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_AbsChecked_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_AbsChecked
 _PyJitV_arith_AbsChecked_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_AbsChecked_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_AbsChecked_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_AbsChecked(_PyJitRef a, int64_t ncase)
@@ -6732,14 +8430,20 @@ _PyJitV_arith_AbsDouble_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_AbsDouble){x[0]};
 }
 static inline _PyJitV_arith_AbsDouble
+_PyJitV_arith_AbsDouble_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_AbsDouble_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_AbsDouble
 _PyJitV_arith_AbsDouble_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_AbsDouble_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_AbsDouble_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_AbsDouble
 _PyJitV_arith_AbsDouble_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_AbsDouble_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_AbsDouble_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_AbsDouble(_PyJitRef a)
@@ -6755,14 +8459,20 @@ _PyJitV_arith_MinScaled_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_MinScaled){x[0], x[1]};
 }
 static inline _PyJitV_arith_MinScaled
+_PyJitV_arith_MinScaled_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_MinScaled_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_MinScaled
 _PyJitV_arith_MinScaled_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_MinScaled_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_MinScaled_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_MinScaled
 _PyJitV_arith_MinScaled_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_MinScaled_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_MinScaled_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_MinScaled(_PyJitRef a, _PyJitRef b)
@@ -6778,14 +8488,20 @@ _PyJitV_arith_MaxScaled_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_MaxScaled){x[0], x[1]};
 }
 static inline _PyJitV_arith_MaxScaled
+_PyJitV_arith_MaxScaled_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_MaxScaled_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_MaxScaled
 _PyJitV_arith_MaxScaled_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_MaxScaled_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_MaxScaled_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_MaxScaled
 _PyJitV_arith_MaxScaled_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_MaxScaled_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_MaxScaled_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_MaxScaled(_PyJitRef a, _PyJitRef b)
@@ -6801,14 +8517,20 @@ _PyJitV_arith_MinDoubles_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_MinDoubles){x[0], x[1]};
 }
 static inline _PyJitV_arith_MinDoubles
+_PyJitV_arith_MinDoubles_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_MinDoubles_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_MinDoubles
 _PyJitV_arith_MinDoubles_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_MinDoubles_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_MinDoubles_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_MinDoubles
 _PyJitV_arith_MinDoubles_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_MinDoubles_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_MinDoubles_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_MinDoubles(_PyJitRef a, _PyJitRef b)
@@ -6824,14 +8546,20 @@ _PyJitV_arith_MaxDoubles_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_MaxDoubles){x[0], x[1]};
 }
 static inline _PyJitV_arith_MaxDoubles
+_PyJitV_arith_MaxDoubles_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_MaxDoubles_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_MaxDoubles
 _PyJitV_arith_MaxDoubles_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_MaxDoubles_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_MaxDoubles_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_MaxDoubles
 _PyJitV_arith_MaxDoubles_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_MaxDoubles_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_MaxDoubles_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_MaxDoubles(_PyJitRef a, _PyJitRef b)
@@ -6847,14 +8575,20 @@ _PyJitV_arith_ConcatText_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_ConcatText){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_arith_ConcatText
+_PyJitV_arith_ConcatText_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_ConcatText_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_ConcatText
 _PyJitV_arith_ConcatText_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_ConcatText_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_ConcatText_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_ConcatText
 _PyJitV_arith_ConcatText_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_ConcatText_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_ConcatText_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_ConcatText(_PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -6870,14 +8604,20 @@ _PyJitV_fb_ExtensionApplies_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_ExtensionApplies){x[0], x[1], x[2]};
 }
 static inline _PyJitV_fb_ExtensionApplies
+_PyJitV_fb_ExtensionApplies_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_ExtensionApplies_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_ExtensionApplies
 _PyJitV_fb_ExtensionApplies_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_ExtensionApplies_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_ExtensionApplies_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_ExtensionApplies
 _PyJitV_fb_ExtensionApplies_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_ExtensionApplies_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_ExtensionApplies_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_ExtensionApplies(_PyJitRef f, _PyJitRef a, _PyJitRef b)
@@ -6893,14 +8633,20 @@ _PyJitV_fb_FindExtension_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_FindExtension){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_fb_FindExtension
+_PyJitV_fb_FindExtension_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_FindExtension_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_FindExtension
 _PyJitV_fb_FindExtension_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_FindExtension_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_FindExtension_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_FindExtension
 _PyJitV_fb_FindExtension_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_FindExtension_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_FindExtension_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_FindExtension(_PyJitRef f, _PyJitRef op, _PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -6916,14 +8662,20 @@ _PyJitV_fb_FindPyMethod_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_FindPyMethod){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_fb_FindPyMethod
+_PyJitV_fb_FindPyMethod_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_FindPyMethod_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_FindPyMethod
 _PyJitV_fb_FindPyMethod_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_FindPyMethod_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_FindPyMethod_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_FindPyMethod
 _PyJitV_fb_FindPyMethod_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_FindPyMethod_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_FindPyMethod_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_FindPyMethod(_PyJitRef f, _PyJitRef op, _PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -6939,14 +8691,20 @@ _PyJitV_val_OwnerIsNotImplemented_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_OwnerIsNotImplemented){x[0]};
 }
 static inline _PyJitV_val_OwnerIsNotImplemented
+_PyJitV_val_OwnerIsNotImplemented_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_OwnerIsNotImplemented_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_OwnerIsNotImplemented
 _PyJitV_val_OwnerIsNotImplemented_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_OwnerIsNotImplemented_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_OwnerIsNotImplemented_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_OwnerIsNotImplemented
 _PyJitV_val_OwnerIsNotImplemented_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_OwnerIsNotImplemented_in(ir, &ir->ins[k]);
+    return _PyJitV_val_OwnerIsNotImplemented_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_OwnerIsNotImplemented(_PyJitRef v)
@@ -6962,14 +8720,20 @@ _PyJitV_arith_BinaryAfterFirst_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_BinaryAfterFirst){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_arith_BinaryAfterFirst
+_PyJitV_arith_BinaryAfterFirst_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_BinaryAfterFirst_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_BinaryAfterFirst
 _PyJitV_arith_BinaryAfterFirst_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_BinaryAfterFirst_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_BinaryAfterFirst_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_BinaryAfterFirst
 _PyJitV_arith_BinaryAfterFirst_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_BinaryAfterFirst_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_BinaryAfterFirst_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_BinaryAfterFirst(_PyJitRef op, _PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -6985,14 +8749,20 @@ _PyJitV_frame_PushBinary_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_PushBinary){x[0], x[1], x[2], x[3], x[4]};
 }
 static inline _PyJitV_frame_PushBinary
+_PyJitV_frame_PushBinary_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_PushBinary_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_PushBinary
 _PyJitV_frame_PushBinary_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_PushBinary_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_PushBinary_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_PushBinary
 _PyJitV_frame_PushBinary_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_PushBinary_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_PushBinary_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_PushBinary(_PyJitRef t, _PyJitRef f, _PyJitRef fb, _PyJitRef a, _PyJitRef b)
@@ -7008,14 +8778,20 @@ _PyJitV_val_IsNone_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_IsNone){x[0]};
 }
 static inline _PyJitV_val_IsNone
+_PyJitV_val_IsNone_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_IsNone_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_IsNone
 _PyJitV_val_IsNone_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_IsNone_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_IsNone_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_IsNone
 _PyJitV_val_IsNone_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_IsNone_in(ir, &ir->ins[k]);
+    return _PyJitV_val_IsNone_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_IsNone(_PyJitRef v)
@@ -7031,14 +8807,20 @@ _PyJitV_val_OwnerIsNone_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_OwnerIsNone){x[0]};
 }
 static inline _PyJitV_val_OwnerIsNone
+_PyJitV_val_OwnerIsNone_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_OwnerIsNone_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_OwnerIsNone
 _PyJitV_val_OwnerIsNone_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_OwnerIsNone_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_OwnerIsNone_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_OwnerIsNone
 _PyJitV_val_OwnerIsNone_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_OwnerIsNone_in(ir, &ir->ins[k]);
+    return _PyJitV_val_OwnerIsNone_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_OwnerIsNone(_PyJitRef v)
@@ -7060,14 +8842,20 @@ _PyJitV_fb_Tick_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_Tick){x[0], ins->imm};
 }
 static inline _PyJitV_fb_Tick
+_PyJitV_fb_Tick_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_Tick_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_Tick
 _PyJitV_fb_Tick_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_Tick_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_Tick_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_Tick
 _PyJitV_fb_Tick_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_Tick_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_Tick_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_Tick(_PyJitRef f, int64_t ncase)
@@ -7083,14 +8871,20 @@ _PyJitV_fb_Backoff_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_Backoff){x[0]};
 }
 static inline _PyJitV_fb_Backoff
+_PyJitV_fb_Backoff_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_Backoff_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_Backoff
 _PyJitV_fb_Backoff_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_Backoff_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_Backoff_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_Backoff
 _PyJitV_fb_Backoff_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_Backoff_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_Backoff_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_Backoff(_PyJitRef f)
@@ -7106,14 +8900,20 @@ _PyJitV_fb_Install_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_Install){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_fb_Install
+_PyJitV_fb_Install_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_Install_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_Install
 _PyJitV_fb_Install_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_Install_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_Install_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_Install
 _PyJitV_fb_Install_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_Install_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_Install_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_Install(_PyJitRef at, _PyJitRef f, _PyJitRef c, int64_t ncase)
@@ -7135,14 +8935,20 @@ _PyJitV_obj_ListAppend_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ListAppend){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_ListAppend
+_PyJitV_obj_ListAppend_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ListAppend_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ListAppend
 _PyJitV_obj_ListAppend_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ListAppend_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ListAppend_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ListAppend
 _PyJitV_obj_ListAppend_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ListAppend_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ListAppend_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ListAppend(_PyJitRef list, _PyJitRef item, int64_t ncase)
@@ -7158,14 +8964,20 @@ _PyJitV_frame_RestoreException_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_RestoreException){x[0], x[1], x[2], x[3]};
 }
 static inline _PyJitV_frame_RestoreException
+_PyJitV_frame_RestoreException_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_RestoreException_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_RestoreException
 _PyJitV_frame_RestoreException_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_RestoreException_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_RestoreException_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_RestoreException
 _PyJitV_frame_RestoreException_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_RestoreException_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_RestoreException_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_RestoreException(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef e)
@@ -7181,14 +8993,20 @@ _PyJitV_arith_BoxFloat_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_BoxFloat){x[0]};
 }
 static inline _PyJitV_arith_BoxFloat
+_PyJitV_arith_BoxFloat_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_BoxFloat_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_BoxFloat
 _PyJitV_arith_BoxFloat_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_BoxFloat_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_BoxFloat_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_BoxFloat
 _PyJitV_arith_BoxFloat_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_BoxFloat_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_BoxFloat_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_BoxFloat(_PyJitRef z)
@@ -7204,14 +9022,20 @@ _PyJitV_frame_BranchEvent_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_BranchEvent){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_frame_BranchEvent
+_PyJitV_frame_BranchEvent_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_BranchEvent_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_BranchEvent
 _PyJitV_frame_BranchEvent_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_BranchEvent_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_BranchEvent_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_BranchEvent
 _PyJitV_frame_BranchEvent_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_BranchEvent_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_BranchEvent_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_BranchEvent(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef taken, int64_t ncase)
@@ -7227,14 +9051,20 @@ _PyJitV_frame_Poll_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_Poll){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_frame_Poll
+_PyJitV_frame_Poll_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_Poll_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_Poll
 _PyJitV_frame_Poll_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_Poll_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_Poll_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_Poll
 _PyJitV_frame_Poll_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_Poll_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_Poll_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_Poll(_PyJitRef t, _PyJitRef f, _PyJitRef at, int64_t ncase)
@@ -7256,14 +9086,20 @@ _PyJitV_frame_HasSelf_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_HasSelf){x[0]};
 }
 static inline _PyJitV_frame_HasSelf
+_PyJitV_frame_HasSelf_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_HasSelf_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_HasSelf
 _PyJitV_frame_HasSelf_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_HasSelf_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_HasSelf_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_HasSelf
 _PyJitV_frame_HasSelf_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_HasSelf_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_HasSelf_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_HasSelf(_PyJitRef a)
@@ -7279,14 +9115,20 @@ _PyJitV_frame_SelfOperand_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_SelfOperand){x[0], x[1]};
 }
 static inline _PyJitV_frame_SelfOperand
+_PyJitV_frame_SelfOperand_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_SelfOperand_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_SelfOperand
 _PyJitV_frame_SelfOperand_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_SelfOperand_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_SelfOperand_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_SelfOperand
 _PyJitV_frame_SelfOperand_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_SelfOperand_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_SelfOperand_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_SelfOperand(_PyJitRef f, _PyJitRef a)
@@ -7302,14 +9144,20 @@ _PyJitV_frame_CallOperands_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_CallOperands){x[0]};
 }
 static inline _PyJitV_frame_CallOperands
+_PyJitV_frame_CallOperands_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_CallOperands_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_CallOperands
 _PyJitV_frame_CallOperands_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_CallOperands_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_CallOperands_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_CallOperands
 _PyJitV_frame_CallOperands_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_CallOperands_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_CallOperands_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_CallOperands(_PyJitRef a)
@@ -7325,14 +9173,20 @@ _PyJitV_frame_CallArg_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_CallArg){x[0], x[1], x[2]};
 }
 static inline _PyJitV_frame_CallArg
+_PyJitV_frame_CallArg_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_CallArg_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_CallArg
 _PyJitV_frame_CallArg_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_CallArg_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_CallArg_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_CallArg
 _PyJitV_frame_CallArg_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_CallArg_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_CallArg_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_CallArg(_PyJitRef f, _PyJitRef a, _PyJitRef k)
@@ -7348,14 +9202,20 @@ _PyJitV_call_CValue0_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_CValue0){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_call_CValue0
+_PyJitV_call_CValue0_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_CValue0_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_CValue0
 _PyJitV_call_CValue0_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_CValue0_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_CValue0_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_CValue0
 _PyJitV_call_CValue0_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_CValue0_in(ir, &ir->ins[k]);
+    return _PyJitV_call_CValue0_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_CValue0(_PyJitRef meth, _PyJitRef self, int64_t ncase)
@@ -7371,14 +9231,20 @@ _PyJitV_call_CValue1_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_CValue1){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_call_CValue1
+_PyJitV_call_CValue1_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_CValue1_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_CValue1
 _PyJitV_call_CValue1_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_CValue1_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_CValue1_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_CValue1
 _PyJitV_call_CValue1_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_CValue1_in(ir, &ir->ins[k]);
+    return _PyJitV_call_CValue1_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_CValue1(_PyJitRef meth, _PyJitRef self, _PyJitRef a0, int64_t ncase)
@@ -7394,14 +9260,20 @@ _PyJitV_call_CValue2_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_CValue2){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_CValue2
+_PyJitV_call_CValue2_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_CValue2_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_CValue2
 _PyJitV_call_CValue2_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_CValue2_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_CValue2_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_CValue2
 _PyJitV_call_CValue2_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_CValue2_in(ir, &ir->ins[k]);
+    return _PyJitV_call_CValue2_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_CValue2(_PyJitRef meth, _PyJitRef self, _PyJitRef a0, _PyJitRef a1, int64_t ncase)
@@ -7417,14 +9289,20 @@ _PyJitV_call_CValue3_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_CValue3){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_call_CValue3
+_PyJitV_call_CValue3_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_CValue3_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_CValue3
 _PyJitV_call_CValue3_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_CValue3_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_CValue3_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_CValue3
 _PyJitV_call_CValue3_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_CValue3_in(ir, &ir->ins[k]);
+    return _PyJitV_call_CValue3_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_CValue3(_PyJitRef meth, _PyJitRef self, _PyJitRef a0, _PyJitRef a1, _PyJitRef a2, int64_t ncase)
@@ -7440,14 +9318,20 @@ _PyJitV_call_CValue4_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_CValue4){x[0], x[1], x[2], x[3], x[4], x[5], ins->imm};
 }
 static inline _PyJitV_call_CValue4
+_PyJitV_call_CValue4_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_CValue4_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_CValue4
 _PyJitV_call_CValue4_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_CValue4_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_CValue4_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_CValue4
 _PyJitV_call_CValue4_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_CValue4_in(ir, &ir->ins[k]);
+    return _PyJitV_call_CValue4_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_CValue4(_PyJitRef meth, _PyJitRef self, _PyJitRef a0, _PyJitRef a1, _PyJitRef a2, _PyJitRef a3, int64_t ncase)
@@ -7463,14 +9347,20 @@ _PyJitV_call_MethodDescrNoargs_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_MethodDescrNoargs){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_call_MethodDescrNoargs
+_PyJitV_call_MethodDescrNoargs_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_MethodDescrNoargs_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_MethodDescrNoargs
 _PyJitV_call_MethodDescrNoargs_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_MethodDescrNoargs_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_MethodDescrNoargs_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_MethodDescrNoargs
 _PyJitV_call_MethodDescrNoargs_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_MethodDescrNoargs_in(ir, &ir->ins[k]);
+    return _PyJitV_call_MethodDescrNoargs_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_MethodDescrNoargs(_PyJitRef t, _PyJitRef meth, _PyJitRef self, int64_t ncase)
@@ -7486,14 +9376,20 @@ _PyJitV_call_MethodDescrO_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_MethodDescrO){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_MethodDescrO
+_PyJitV_call_MethodDescrO_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_MethodDescrO_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_MethodDescrO
 _PyJitV_call_MethodDescrO_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_MethodDescrO_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_MethodDescrO_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_MethodDescrO
 _PyJitV_call_MethodDescrO_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_MethodDescrO_in(ir, &ir->ins[k]);
+    return _PyJitV_call_MethodDescrO_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_MethodDescrO(_PyJitRef t, _PyJitRef meth, _PyJitRef self, _PyJitRef arg, int64_t ncase)
@@ -7509,14 +9405,20 @@ _PyJitV_call_CVarargs0_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_CVarargs0){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_call_CVarargs0
+_PyJitV_call_CVarargs0_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_CVarargs0_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_CVarargs0
 _PyJitV_call_CVarargs0_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_CVarargs0_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_CVarargs0_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_CVarargs0
 _PyJitV_call_CVarargs0_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_CVarargs0_in(ir, &ir->ins[k]);
+    return _PyJitV_call_CVarargs0_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_CVarargs0(_PyJitRef t, _PyJitRef meth, _PyJitRef self, int64_t ncase)
@@ -7532,14 +9434,20 @@ _PyJitV_call_CVarargs1_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_CVarargs1){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_CVarargs1
+_PyJitV_call_CVarargs1_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_CVarargs1_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_CVarargs1
 _PyJitV_call_CVarargs1_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_CVarargs1_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_CVarargs1_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_CVarargs1
 _PyJitV_call_CVarargs1_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_CVarargs1_in(ir, &ir->ins[k]);
+    return _PyJitV_call_CVarargs1_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_CVarargs1(_PyJitRef t, _PyJitRef meth, _PyJitRef self, _PyJitRef a0, int64_t ncase)
@@ -7555,14 +9463,20 @@ _PyJitV_call_CVarargsKw0_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_CVarargsKw0){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_call_CVarargsKw0
+_PyJitV_call_CVarargsKw0_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_CVarargsKw0_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_CVarargsKw0
 _PyJitV_call_CVarargsKw0_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_CVarargsKw0_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_CVarargsKw0_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_CVarargsKw0
 _PyJitV_call_CVarargsKw0_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_CVarargsKw0_in(ir, &ir->ins[k]);
+    return _PyJitV_call_CVarargsKw0_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_CVarargsKw0(_PyJitRef t, _PyJitRef meth, _PyJitRef self, int64_t ncase)
@@ -7578,14 +9492,20 @@ _PyJitV_call_CVarargsKw1_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_CVarargsKw1){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_CVarargsKw1
+_PyJitV_call_CVarargsKw1_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_CVarargsKw1_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_CVarargsKw1
 _PyJitV_call_CVarargsKw1_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_CVarargsKw1_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_CVarargsKw1_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_CVarargsKw1
 _PyJitV_call_CVarargsKw1_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_CVarargsKw1_in(ir, &ir->ins[k]);
+    return _PyJitV_call_CVarargsKw1_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_CVarargsKw1(_PyJitRef t, _PyJitRef meth, _PyJitRef self, _PyJitRef a0, int64_t ncase)
@@ -7601,14 +9521,20 @@ _PyJitV_call_AllocInit_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_call_AllocInit){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_call_AllocInit
+_PyJitV_call_AllocInit_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_AllocInit_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_AllocInit
 _PyJitV_call_AllocInit_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_AllocInit_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_call_AllocInit_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_call_AllocInit
 _PyJitV_call_AllocInit_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_AllocInit_in(ir, &ir->ins[k]);
+    return _PyJitV_call_AllocInit_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_call_AllocInit(_PyJitRef t, _PyJitRef f, _PyJitRef cls, _PyJitRef a, int64_t ncase)
@@ -7624,14 +9550,20 @@ _PyJitV_obj_DictReadableUnlocked_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_DictReadableUnlocked){x[0]};
 }
 static inline _PyJitV_obj_DictReadableUnlocked
+_PyJitV_obj_DictReadableUnlocked_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_DictReadableUnlocked_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_DictReadableUnlocked
 _PyJitV_obj_DictReadableUnlocked_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_DictReadableUnlocked_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_DictReadableUnlocked_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_DictReadableUnlocked
 _PyJitV_obj_DictReadableUnlocked_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_DictReadableUnlocked_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_DictReadableUnlocked_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_DictReadableUnlocked(_PyJitRef d)
@@ -7647,14 +9579,20 @@ _PyJitV_frame_TakeCallArgs_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_TakeCallArgs){x[0], x[1], x[2], x[3], x[4], x[5]};
 }
 static inline _PyJitV_frame_TakeCallArgs
+_PyJitV_frame_TakeCallArgs_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_TakeCallArgs_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_TakeCallArgs
 _PyJitV_frame_TakeCallArgs_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_TakeCallArgs_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_TakeCallArgs_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_TakeCallArgs
 _PyJitV_frame_TakeCallArgs_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_TakeCallArgs_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_TakeCallArgs_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_TakeCallArgs(_PyJitRef caller, _PyJitRef child, _PyJitRef a, _PyJitRef dst_off, _PyJitRef first, _PyJitRef count)
@@ -7670,14 +9608,20 @@ _PyJitV_frame_SpendArgs_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_SpendArgs){x[0], x[1], x[2]};
 }
 static inline _PyJitV_frame_SpendArgs
+_PyJitV_frame_SpendArgs_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_SpendArgs_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_SpendArgs
 _PyJitV_frame_SpendArgs_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_SpendArgs_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_SpendArgs_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_SpendArgs
 _PyJitV_frame_SpendArgs_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_SpendArgs_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_SpendArgs_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_SpendArgs(_PyJitRef f, _PyJitRef a, _PyJitRef kept_slot)
@@ -7693,14 +9637,20 @@ _PyJitV_obj_ListEnsureRoom_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ListEnsureRoom){x[0]};
 }
 static inline _PyJitV_obj_ListEnsureRoom
+_PyJitV_obj_ListEnsureRoom_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ListEnsureRoom_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ListEnsureRoom
 _PyJitV_obj_ListEnsureRoom_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ListEnsureRoom_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ListEnsureRoom_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ListEnsureRoom
 _PyJitV_obj_ListEnsureRoom_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ListEnsureRoom_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ListEnsureRoom_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ListEnsureRoom(_PyJitRef l)
@@ -7716,14 +9666,20 @@ _PyJitV_obj_ListPlaceItem_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ListPlaceItem){x[0], x[1], x[2]};
 }
 static inline _PyJitV_obj_ListPlaceItem
+_PyJitV_obj_ListPlaceItem_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ListPlaceItem_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ListPlaceItem
 _PyJitV_obj_ListPlaceItem_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ListPlaceItem_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ListPlaceItem_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ListPlaceItem
 _PyJitV_obj_ListPlaceItem_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ListPlaceItem_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ListPlaceItem_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ListPlaceItem(_PyJitRef l, _PyJitRef i, _PyJitRef item)
@@ -7739,14 +9695,20 @@ _PyJitV_obj_BufferGet1D_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_BufferGet1D){x[0], x[1]};
 }
 static inline _PyJitV_obj_BufferGet1D
+_PyJitV_obj_BufferGet1D_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_BufferGet1D_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_BufferGet1D
 _PyJitV_obj_BufferGet1D_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_BufferGet1D_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_BufferGet1D_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_BufferGet1D
 _PyJitV_obj_BufferGet1D_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_BufferGet1D_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_BufferGet1D_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_BufferGet1D(_PyJitRef obj, _PyJitRef idx)
@@ -7762,14 +9724,20 @@ _PyJitV_obj_BufferSet1D_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_BufferSet1D){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_obj_BufferSet1D
+_PyJitV_obj_BufferSet1D_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_BufferSet1D_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_BufferSet1D
 _PyJitV_obj_BufferSet1D_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_BufferSet1D_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_BufferSet1D_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_BufferSet1D
 _PyJitV_obj_BufferSet1D_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_BufferSet1D_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_BufferSet1D_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_BufferSet1D(_PyJitRef obj, _PyJitRef idx, _PyJitRef val, int64_t ncase)
@@ -7785,14 +9753,20 @@ _PyJitV_obj_BufferSet2D_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_BufferSet2D){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_obj_BufferSet2D
+_PyJitV_obj_BufferSet2D_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_BufferSet2D_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_BufferSet2D
 _PyJitV_obj_BufferSet2D_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_BufferSet2D_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_BufferSet2D_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_BufferSet2D
 _PyJitV_obj_BufferSet2D_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_BufferSet2D_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_BufferSet2D_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_BufferSet2D(_PyJitRef obj, _PyJitRef i0, _PyJitRef i1, _PyJitRef val, int64_t ncase)
@@ -7808,14 +9782,20 @@ _PyJitV_obj_BufferLeaseAcquire2D_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_BufferLeaseAcquire2D){x[0], ins->imm};
 }
 static inline _PyJitV_obj_BufferLeaseAcquire2D
+_PyJitV_obj_BufferLeaseAcquire2D_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_BufferLeaseAcquire2D_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_BufferLeaseAcquire2D
 _PyJitV_obj_BufferLeaseAcquire2D_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_BufferLeaseAcquire2D_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_BufferLeaseAcquire2D_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_BufferLeaseAcquire2D
 _PyJitV_obj_BufferLeaseAcquire2D_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_BufferLeaseAcquire2D_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_BufferLeaseAcquire2D_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_BufferLeaseAcquire2D(_PyJitRef obj, int64_t ncase)
@@ -7837,14 +9817,20 @@ _PyJitV_frame_Materialize_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_Materialize){x[0], x[1], x[2], x[3]};
 }
 static inline _PyJitV_frame_Materialize
+_PyJitV_frame_Materialize_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_Materialize_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_Materialize
 _PyJitV_frame_Materialize_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_Materialize_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_Materialize_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_Materialize
 _PyJitV_frame_Materialize_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_Materialize_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_Materialize_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_Materialize(_PyJitRef t, _PyJitRef prev, _PyJitRef func, _PyJitRef code)
@@ -7860,14 +9846,20 @@ _PyJitV_val_BothInlineInt_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_BothInlineInt){x[0], x[1]};
 }
 static inline _PyJitV_val_BothInlineInt
+_PyJitV_val_BothInlineInt_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_BothInlineInt_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_BothInlineInt
 _PyJitV_val_BothInlineInt_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_BothInlineInt_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_BothInlineInt_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_BothInlineInt
 _PyJitV_val_BothInlineInt_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_BothInlineInt_in(ir, &ir->ins[k]);
+    return _PyJitV_val_BothInlineInt_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_BothInlineInt(_PyJitRef a, _PyJitRef b)
@@ -7883,14 +9875,20 @@ _PyJitV_val_BothInlineFloat_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_BothInlineFloat){x[0], x[1]};
 }
 static inline _PyJitV_val_BothInlineFloat
+_PyJitV_val_BothInlineFloat_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_BothInlineFloat_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_BothInlineFloat
 _PyJitV_val_BothInlineFloat_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_BothInlineFloat_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_BothInlineFloat_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_BothInlineFloat
 _PyJitV_val_BothInlineFloat_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_BothInlineFloat_in(ir, &ir->ins[k]);
+    return _PyJitV_val_BothInlineFloat_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_BothInlineFloat(_PyJitRef a, _PyJitRef b)
@@ -7906,14 +9904,20 @@ _PyJitV_val_FloatOperands_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_FloatOperands){x[0], x[1]};
 }
 static inline _PyJitV_val_FloatOperands
+_PyJitV_val_FloatOperands_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_FloatOperands_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_FloatOperands
 _PyJitV_val_FloatOperands_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_FloatOperands_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_FloatOperands_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_FloatOperands
 _PyJitV_val_FloatOperands_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_FloatOperands_in(ir, &ir->ins[k]);
+    return _PyJitV_val_FloatOperands_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_FloatOperands(_PyJitRef a, _PyJitRef b)
@@ -7929,14 +9933,20 @@ _PyJitV_val_IsTaggedIndex_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_IsTaggedIndex){x[0]};
 }
 static inline _PyJitV_val_IsTaggedIndex
+_PyJitV_val_IsTaggedIndex_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_IsTaggedIndex_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_IsTaggedIndex
 _PyJitV_val_IsTaggedIndex_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_IsTaggedIndex_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_IsTaggedIndex_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_IsTaggedIndex
 _PyJitV_val_IsTaggedIndex_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_IsTaggedIndex_in(ir, &ir->ins[k]);
+    return _PyJitV_val_IsTaggedIndex_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_IsTaggedIndex(_PyJitRef c)
@@ -7952,14 +9962,20 @@ _PyJitV_val_IntScaled_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_IntScaled){x[0]};
 }
 static inline _PyJitV_val_IntScaled
+_PyJitV_val_IntScaled_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_IntScaled_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_IntScaled
 _PyJitV_val_IntScaled_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_IntScaled_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_IntScaled_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_IntScaled
 _PyJitV_val_IntScaled_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_IntScaled_in(ir, &ir->ins[k]);
+    return _PyJitV_val_IntScaled_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_IntScaled(_PyJitRef v)
@@ -7975,14 +9991,20 @@ _PyJitV_val_ScaleInt_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_ScaleInt){x[0]};
 }
 static inline _PyJitV_val_ScaleInt
+_PyJitV_val_ScaleInt_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_ScaleInt_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_ScaleInt
 _PyJitV_val_ScaleInt_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_ScaleInt_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_ScaleInt_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_ScaleInt
 _PyJitV_val_ScaleInt_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_ScaleInt_in(ir, &ir->ins[k]);
+    return _PyJitV_val_ScaleInt_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_ScaleInt(_PyJitRef v)
@@ -7998,14 +10020,20 @@ _PyJitV_val_FromIntScaled_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_FromIntScaled){x[0]};
 }
 static inline _PyJitV_val_FromIntScaled
+_PyJitV_val_FromIntScaled_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_FromIntScaled_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_FromIntScaled
 _PyJitV_val_FromIntScaled_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_FromIntScaled_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_FromIntScaled_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_FromIntScaled
 _PyJitV_val_FromIntScaled_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_FromIntScaled_in(ir, &ir->ins[k]);
+    return _PyJitV_val_FromIntScaled_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_FromIntScaled(_PyJitRef s)
@@ -8021,14 +10049,20 @@ _PyJitV_val_IntIndex_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_IntIndex){x[0]};
 }
 static inline _PyJitV_val_IntIndex
+_PyJitV_val_IntIndex_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_IntIndex_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_IntIndex
 _PyJitV_val_IntIndex_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_IntIndex_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_IntIndex_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_IntIndex
 _PyJitV_val_IntIndex_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_IntIndex_in(ir, &ir->ins[k]);
+    return _PyJitV_val_IntIndex_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_IntIndex(_PyJitRef k)
@@ -8044,14 +10078,20 @@ _PyJitV_val_ScaledIndex_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_ScaledIndex){x[0]};
 }
 static inline _PyJitV_val_ScaledIndex
+_PyJitV_val_ScaledIndex_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_ScaledIndex_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_ScaledIndex
 _PyJitV_val_ScaledIndex_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_ScaledIndex_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_ScaledIndex_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_ScaledIndex
 _PyJitV_val_ScaledIndex_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_ScaledIndex_in(ir, &ir->ins[k]);
+    return _PyJitV_val_ScaledIndex_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_ScaledIndex(_PyJitRef s)
@@ -8067,14 +10107,20 @@ _PyJitV_val_AsDouble_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_AsDouble){x[0]};
 }
 static inline _PyJitV_val_AsDouble
+_PyJitV_val_AsDouble_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_AsDouble_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_AsDouble
 _PyJitV_val_AsDouble_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_AsDouble_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_AsDouble_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_AsDouble
 _PyJitV_val_AsDouble_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_AsDouble_in(ir, &ir->ins[k]);
+    return _PyJitV_val_AsDouble_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_AsDouble(_PyJitRef v)
@@ -8090,14 +10136,20 @@ _PyJitV_val_IsObject_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_IsObject){x[0]};
 }
 static inline _PyJitV_val_IsObject
+_PyJitV_val_IsObject_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_IsObject_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_IsObject
 _PyJitV_val_IsObject_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_IsObject_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_IsObject_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_IsObject
 _PyJitV_val_IsObject_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_IsObject_in(ir, &ir->ins[k]);
+    return _PyJitV_val_IsObject_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_IsObject(_PyJitRef v)
@@ -8113,14 +10165,20 @@ _PyJitV_val_IsUncounted_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_IsUncounted){x[0]};
 }
 static inline _PyJitV_val_IsUncounted
+_PyJitV_val_IsUncounted_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_IsUncounted_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_IsUncounted
 _PyJitV_val_IsUncounted_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_IsUncounted_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_IsUncounted_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_IsUncounted
 _PyJitV_val_IsUncounted_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_IsUncounted_in(ir, &ir->ins[k]);
+    return _PyJitV_val_IsUncounted_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_IsUncounted(_PyJitRef v)
@@ -8136,14 +10194,20 @@ _PyJitV_val_AsObject_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_AsObject){x[0]};
 }
 static inline _PyJitV_val_AsObject
+_PyJitV_val_AsObject_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_AsObject_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_AsObject
 _PyJitV_val_AsObject_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_AsObject_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_AsObject_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_AsObject
 _PyJitV_val_AsObject_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_AsObject_in(ir, &ir->ins[k]);
+    return _PyJitV_val_AsObject_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_AsObject(_PyJitRef v)
@@ -8159,14 +10223,20 @@ _PyJitV_val_FromObject_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_FromObject){x[0]};
 }
 static inline _PyJitV_val_FromObject
+_PyJitV_val_FromObject_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_FromObject_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_FromObject
 _PyJitV_val_FromObject_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_FromObject_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_FromObject_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_FromObject
 _PyJitV_val_FromObject_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_FromObject_in(ir, &ir->ins[k]);
+    return _PyJitV_val_FromObject_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_FromObject(_PyJitRef o)
@@ -8182,14 +10252,20 @@ _PyJitV_val_Present_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_Present){x[0]};
 }
 static inline _PyJitV_val_Present
+_PyJitV_val_Present_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_Present_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_Present
 _PyJitV_val_Present_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_Present_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_Present_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_Present
 _PyJitV_val_Present_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_Present_in(ir, &ir->ins[k]);
+    return _PyJitV_val_Present_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_Present(_PyJitRef m)
@@ -8205,14 +10281,20 @@ _PyJitV_val_FloatWord_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_FloatWord){x[0], ins->imm};
 }
 static inline _PyJitV_val_FloatWord
+_PyJitV_val_FloatWord_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_FloatWord_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_FloatWord
 _PyJitV_val_FloatWord_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_FloatWord_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_FloatWord_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_FloatWord
 _PyJitV_val_FloatWord_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_FloatWord_in(ir, &ir->ins[k]);
+    return _PyJitV_val_FloatWord_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_FloatWord(_PyJitRef z, int64_t ncase)
@@ -8228,14 +10310,20 @@ _PyJitV_val_DoubleWord_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_DoubleWord){x[0]};
 }
 static inline _PyJitV_val_DoubleWord
+_PyJitV_val_DoubleWord_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_DoubleWord_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_DoubleWord
 _PyJitV_val_DoubleWord_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_DoubleWord_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_DoubleWord_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_DoubleWord
 _PyJitV_val_DoubleWord_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_DoubleWord_in(ir, &ir->ins[k]);
+    return _PyJitV_val_DoubleWord_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_DoubleWord(_PyJitRef z)
@@ -8251,14 +10339,20 @@ _PyJitV_val_TruthObject_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_TruthObject){x[0], x[1]};
 }
 static inline _PyJitV_val_TruthObject
+_PyJitV_val_TruthObject_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_TruthObject_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_TruthObject
 _PyJitV_val_TruthObject_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_TruthObject_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_TruthObject_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_TruthObject
 _PyJitV_val_TruthObject_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_TruthObject_in(ir, &ir->ins[k]);
+    return _PyJitV_val_TruthObject_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_TruthObject(_PyJitRef t, _PyJitRef invert)
@@ -8274,14 +10368,20 @@ _PyJitV_val_UntagIndex_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_UntagIndex){x[0]};
 }
 static inline _PyJitV_val_UntagIndex
+_PyJitV_val_UntagIndex_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_UntagIndex_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_UntagIndex
 _PyJitV_val_UntagIndex_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_UntagIndex_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_UntagIndex_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_UntagIndex
 _PyJitV_val_UntagIndex_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_UntagIndex_in(ir, &ir->ins[k]);
+    return _PyJitV_val_UntagIndex_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_UntagIndex(_PyJitRef c)
@@ -8297,14 +10397,20 @@ _PyJitV_val_TagIndex_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_TagIndex){x[0]};
 }
 static inline _PyJitV_val_TagIndex
+_PyJitV_val_TagIndex_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_TagIndex_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_TagIndex
 _PyJitV_val_TagIndex_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_TagIndex_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_TagIndex_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_TagIndex
 _PyJitV_val_TagIndex_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_TagIndex_in(ir, &ir->ins[k]);
+    return _PyJitV_val_TagIndex_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_TagIndex(_PyJitRef i)
@@ -8332,14 +10438,20 @@ _PyJitV_val_MaybeBorrow_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_MaybeBorrow){x[0]};
 }
 static inline _PyJitV_val_MaybeBorrow
+_PyJitV_val_MaybeBorrow_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_MaybeBorrow_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_MaybeBorrow
 _PyJitV_val_MaybeBorrow_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_MaybeBorrow_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_MaybeBorrow_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_MaybeBorrow
 _PyJitV_val_MaybeBorrow_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_MaybeBorrow_in(ir, &ir->ins[k]);
+    return _PyJitV_val_MaybeBorrow_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_MaybeBorrow(_PyJitRef v)
@@ -8355,14 +10467,20 @@ _PyJitV_val_IntOutsideInline_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_IntOutsideInline){x[0]};
 }
 static inline _PyJitV_val_IntOutsideInline
+_PyJitV_val_IntOutsideInline_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_IntOutsideInline_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_IntOutsideInline
 _PyJitV_val_IntOutsideInline_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_IntOutsideInline_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_IntOutsideInline_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_IntOutsideInline
 _PyJitV_val_IntOutsideInline_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_IntOutsideInline_in(ir, &ir->ins[k]);
+    return _PyJitV_val_IntOutsideInline_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_IntOutsideInline(_PyJitRef v)
@@ -8378,14 +10496,20 @@ _PyJitV_val_FromInlineInt_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_FromInlineInt){x[0]};
 }
 static inline _PyJitV_val_FromInlineInt
+_PyJitV_val_FromInlineInt_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_FromInlineInt_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_FromInlineInt
 _PyJitV_val_FromInlineInt_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_FromInlineInt_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_FromInlineInt_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_FromInlineInt
 _PyJitV_val_FromInlineInt_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_FromInlineInt_in(ir, &ir->ins[k]);
+    return _PyJitV_val_FromInlineInt_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_FromInlineInt(_PyJitRef v)
@@ -8401,14 +10525,20 @@ _PyJitV_val_OwnerPresent_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_OwnerPresent){x[0]};
 }
 static inline _PyJitV_val_OwnerPresent
+_PyJitV_val_OwnerPresent_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_OwnerPresent_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_OwnerPresent
 _PyJitV_val_OwnerPresent_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_OwnerPresent_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_OwnerPresent_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_OwnerPresent
 _PyJitV_val_OwnerPresent_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_OwnerPresent_in(ir, &ir->ins[k]);
+    return _PyJitV_val_OwnerPresent_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_OwnerPresent(_PyJitRef m)
@@ -8424,14 +10554,20 @@ _PyJitV_frame_LoadGlobal_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_LoadGlobal){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_frame_LoadGlobal
+_PyJitV_frame_LoadGlobal_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_LoadGlobal_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_LoadGlobal
 _PyJitV_frame_LoadGlobal_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_LoadGlobal_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_LoadGlobal_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_LoadGlobal
 _PyJitV_frame_LoadGlobal_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_LoadGlobal_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_LoadGlobal_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_LoadGlobal(_PyJitRef f, _PyJitRef n, int64_t ncase)
@@ -8447,14 +10583,20 @@ _PyJitV_fb_ClassifyGlobal_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_ClassifyGlobal){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_fb_ClassifyGlobal
+_PyJitV_fb_ClassifyGlobal_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_ClassifyGlobal_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_ClassifyGlobal
 _PyJitV_fb_ClassifyGlobal_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_ClassifyGlobal_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_ClassifyGlobal_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_ClassifyGlobal
 _PyJitV_fb_ClassifyGlobal_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_ClassifyGlobal_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_ClassifyGlobal_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_ClassifyGlobal(_PyJitRef fr, _PyJitRef at, _PyJitRef f, _PyJitRef n, _PyJitRef out_slot, int64_t ncase)
@@ -8470,14 +10612,20 @@ _PyJitV_frame_LoadName_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_LoadName){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_frame_LoadName
+_PyJitV_frame_LoadName_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_LoadName_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_LoadName
 _PyJitV_frame_LoadName_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_LoadName_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_LoadName_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_LoadName
 _PyJitV_frame_LoadName_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_LoadName_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_LoadName_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_LoadName(_PyJitRef t, _PyJitRef fr, _PyJitRef n, int64_t ncase)
@@ -8493,14 +10641,20 @@ _PyJitV_frame_LoadLocals_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_LoadLocals){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_frame_LoadLocals
+_PyJitV_frame_LoadLocals_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_LoadLocals_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_LoadLocals
 _PyJitV_frame_LoadLocals_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_LoadLocals_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_LoadLocals_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_LoadLocals
 _PyJitV_frame_LoadLocals_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_LoadLocals_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_LoadLocals_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_LoadLocals(_PyJitRef t, _PyJitRef fr, int64_t ncase)
@@ -8516,14 +10670,20 @@ _PyJitV_frame_LoadBuildClass_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_LoadBuildClass){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_frame_LoadBuildClass
+_PyJitV_frame_LoadBuildClass_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_LoadBuildClass_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_LoadBuildClass
 _PyJitV_frame_LoadBuildClass_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_LoadBuildClass_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_LoadBuildClass_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_LoadBuildClass
 _PyJitV_frame_LoadBuildClass_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_LoadBuildClass_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_LoadBuildClass_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_LoadBuildClass(_PyJitRef t, _PyJitRef fr, int64_t ncase)
@@ -8539,14 +10699,20 @@ _PyJitV_frame_LoadFromDict_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_LoadFromDict){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_frame_LoadFromDict
+_PyJitV_frame_LoadFromDict_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_LoadFromDict_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_LoadFromDict
 _PyJitV_frame_LoadFromDict_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_LoadFromDict_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_LoadFromDict_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_LoadFromDict
 _PyJitV_frame_LoadFromDict_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_LoadFromDict_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_LoadFromDict_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_LoadFromDict(_PyJitRef t, _PyJitRef fr, _PyJitRef d, _PyJitRef n, int64_t ncase)
@@ -8562,14 +10728,20 @@ _PyJitV_frame_GlobalOrBuiltinValue_from(const _PyJitIns *ins, const _PyJitRef *x
     return (_PyJitV_frame_GlobalOrBuiltinValue){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_frame_GlobalOrBuiltinValue
+_PyJitV_frame_GlobalOrBuiltinValue_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_GlobalOrBuiltinValue_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_GlobalOrBuiltinValue
 _PyJitV_frame_GlobalOrBuiltinValue_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_GlobalOrBuiltinValue_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_GlobalOrBuiltinValue_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_GlobalOrBuiltinValue
 _PyJitV_frame_GlobalOrBuiltinValue_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_GlobalOrBuiltinValue_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_GlobalOrBuiltinValue_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_GlobalOrBuiltinValue(_PyJitRef fr, _PyJitRef n, int64_t ncase)
@@ -8585,14 +10757,20 @@ _PyJitV_frame_StoreName_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_StoreName){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_frame_StoreName
+_PyJitV_frame_StoreName_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_StoreName_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_StoreName
 _PyJitV_frame_StoreName_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_StoreName_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_StoreName_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_StoreName
 _PyJitV_frame_StoreName_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_StoreName_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_StoreName_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_StoreName(_PyJitRef t, _PyJitRef fr, _PyJitRef n, _PyJitRef v, int64_t ncase)
@@ -8608,14 +10786,20 @@ _PyJitV_frame_StoreGlobal_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_StoreGlobal){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_frame_StoreGlobal
+_PyJitV_frame_StoreGlobal_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_StoreGlobal_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_StoreGlobal
 _PyJitV_frame_StoreGlobal_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_StoreGlobal_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_StoreGlobal_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_StoreGlobal
 _PyJitV_frame_StoreGlobal_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_StoreGlobal_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_StoreGlobal_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_StoreGlobal(_PyJitRef t, _PyJitRef fr, _PyJitRef n, _PyJitRef v, int64_t ncase)
@@ -8631,14 +10815,20 @@ _PyJitV_frame_DeleteName_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_DeleteName){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_frame_DeleteName
+_PyJitV_frame_DeleteName_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_DeleteName_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_DeleteName
 _PyJitV_frame_DeleteName_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_DeleteName_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_DeleteName_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_DeleteName
 _PyJitV_frame_DeleteName_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_DeleteName_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_DeleteName_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_DeleteName(_PyJitRef t, _PyJitRef fr, _PyJitRef n, int64_t ncase)
@@ -8654,14 +10844,20 @@ _PyJitV_frame_DeleteGlobal_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_DeleteGlobal){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_frame_DeleteGlobal
+_PyJitV_frame_DeleteGlobal_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_DeleteGlobal_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_DeleteGlobal
 _PyJitV_frame_DeleteGlobal_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_DeleteGlobal_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_DeleteGlobal_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_DeleteGlobal
 _PyJitV_frame_DeleteGlobal_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_DeleteGlobal_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_DeleteGlobal_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_DeleteGlobal(_PyJitRef t, _PyJitRef fr, _PyJitRef n, int64_t ncase)
@@ -8677,14 +10873,20 @@ _PyJitV_frame_SetupAnnotations_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_SetupAnnotations){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_frame_SetupAnnotations
+_PyJitV_frame_SetupAnnotations_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_SetupAnnotations_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_SetupAnnotations
 _PyJitV_frame_SetupAnnotations_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_SetupAnnotations_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_SetupAnnotations_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_SetupAnnotations
 _PyJitV_frame_SetupAnnotations_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_SetupAnnotations_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_SetupAnnotations_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_SetupAnnotations(_PyJitRef t, _PyJitRef fr, int64_t ncase)
@@ -8700,14 +10902,20 @@ _PyJitV_frame_ImportName_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_ImportName){x[0], x[1], x[2], x[3], x[4], x[5], ins->imm};
 }
 static inline _PyJitV_frame_ImportName
+_PyJitV_frame_ImportName_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_ImportName_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_ImportName
 _PyJitV_frame_ImportName_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_ImportName_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_ImportName_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_ImportName
 _PyJitV_frame_ImportName_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_ImportName_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_ImportName_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_ImportName(_PyJitRef t, _PyJitRef fr, _PyJitRef n, _PyJitRef level, _PyJitRef fromlist, _PyJitRef kind, int64_t ncase)
@@ -8723,14 +10931,20 @@ _PyJitV_frame_ImportFrom_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_ImportFrom){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_frame_ImportFrom
+_PyJitV_frame_ImportFrom_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_ImportFrom_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_ImportFrom
 _PyJitV_frame_ImportFrom_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_ImportFrom_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_ImportFrom_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_ImportFrom
 _PyJitV_frame_ImportFrom_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_ImportFrom_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_ImportFrom_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_ImportFrom(_PyJitRef t, _PyJitRef fr, _PyJitRef m, _PyJitRef n, int64_t ncase)
@@ -8746,14 +10960,20 @@ _PyJitV_arith_MultiplyWide_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_MultiplyWide){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_arith_MultiplyWide
+_PyJitV_arith_MultiplyWide_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_MultiplyWide_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_MultiplyWide
 _PyJitV_arith_MultiplyWide_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_MultiplyWide_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_MultiplyWide_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_MultiplyWide
 _PyJitV_arith_MultiplyWide_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_MultiplyWide_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_MultiplyWide_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_MultiplyWide(_PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -8769,14 +10989,20 @@ _PyJitV_arith_LshiftWide_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_LshiftWide){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_arith_LshiftWide
+_PyJitV_arith_LshiftWide_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_LshiftWide_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_LshiftWide
 _PyJitV_arith_LshiftWide_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_LshiftWide_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_LshiftWide_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_LshiftWide
 _PyJitV_arith_LshiftWide_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_LshiftWide_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_LshiftWide_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_LshiftWide(_PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -8792,14 +11018,20 @@ _PyJitV_arith_FloatPower_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_FloatPower){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_arith_FloatPower
+_PyJitV_arith_FloatPower_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_FloatPower_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_FloatPower
 _PyJitV_arith_FloatPower_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_FloatPower_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_FloatPower_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_FloatPower
 _PyJitV_arith_FloatPower_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_FloatPower_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_FloatPower_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_FloatPower(_PyJitRef x, _PyJitRef y, int64_t ncase)
@@ -8815,14 +11047,20 @@ _PyJitV_fb_RecordOperands_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_RecordOperands){x[0], x[1], x[2]};
 }
 static inline _PyJitV_fb_RecordOperands
+_PyJitV_fb_RecordOperands_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_RecordOperands_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_RecordOperands
 _PyJitV_fb_RecordOperands_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_RecordOperands_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_RecordOperands_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_RecordOperands
 _PyJitV_fb_RecordOperands_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_RecordOperands_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_RecordOperands_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_RecordOperands(_PyJitRef f, _PyJitRef a, _PyJitRef b)
@@ -8838,14 +11076,20 @@ _PyJitV_arith_UnaryOp_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_UnaryOp){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_arith_UnaryOp
+_PyJitV_arith_UnaryOp_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_UnaryOp_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_UnaryOp
 _PyJitV_arith_UnaryOp_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_UnaryOp_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_UnaryOp_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_UnaryOp
 _PyJitV_arith_UnaryOp_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_UnaryOp_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_UnaryOp_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_UnaryOp(_PyJitRef op, _PyJitRef x, int64_t ncase)
@@ -8861,14 +11105,20 @@ _PyJitV_obj_AppendText_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_AppendText){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_AppendText
+_PyJitV_obj_AppendText_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_AppendText_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_AppendText
 _PyJitV_obj_AppendText_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_AppendText_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_AppendText_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_AppendText
 _PyJitV_obj_AppendText_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_AppendText_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_AppendText_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_AppendText(_PyJitRef x, _PyJitRef r, int64_t ncase)
@@ -8884,14 +11134,20 @@ _PyJitV_obj_ValueLength_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ValueLength){x[0], ins->imm};
 }
 static inline _PyJitV_obj_ValueLength
+_PyJitV_obj_ValueLength_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ValueLength_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ValueLength
 _PyJitV_obj_ValueLength_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ValueLength_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ValueLength_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ValueLength
 _PyJitV_obj_ValueLength_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ValueLength_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ValueLength_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ValueLength(_PyJitRef v, int64_t ncase)
@@ -8907,14 +11163,20 @@ _PyJitV_val_TypeHasFlag_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_TypeHasFlag){x[0], x[1]};
 }
 static inline _PyJitV_val_TypeHasFlag
+_PyJitV_val_TypeHasFlag_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_TypeHasFlag_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_TypeHasFlag
 _PyJitV_val_TypeHasFlag_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_TypeHasFlag_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_TypeHasFlag_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_TypeHasFlag
 _PyJitV_val_TypeHasFlag_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_TypeHasFlag_in(ir, &ir->ins[k]);
+    return _PyJitV_val_TypeHasFlag_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_TypeHasFlag(_PyJitRef kind, _PyJitRef v)
@@ -8930,14 +11192,20 @@ _PyJitV_obj_MatchClass_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_MatchClass){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_obj_MatchClass
+_PyJitV_obj_MatchClass_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_MatchClass_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_MatchClass
 _PyJitV_obj_MatchClass_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_MatchClass_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_MatchClass_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_MatchClass
 _PyJitV_obj_MatchClass_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_MatchClass_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_MatchClass_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_MatchClass(_PyJitRef count, _PyJitRef subject, _PyJitRef cls, _PyJitRef names, int64_t ncase)
@@ -8959,14 +11227,20 @@ _PyJitV_obj_MatchKeys_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_MatchKeys){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_MatchKeys
+_PyJitV_obj_MatchKeys_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_MatchKeys_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_MatchKeys
 _PyJitV_obj_MatchKeys_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_MatchKeys_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_MatchKeys_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_MatchKeys
 _PyJitV_obj_MatchKeys_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_MatchKeys_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_MatchKeys_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_MatchKeys(_PyJitRef s, _PyJitRef k, int64_t ncase)
@@ -8982,14 +11256,20 @@ _PyJitV_frame_InstrumentationCurrent_from(const _PyJitIns *ins, const _PyJitRef 
     return (_PyJitV_frame_InstrumentationCurrent){x[0], x[1]};
 }
 static inline _PyJitV_frame_InstrumentationCurrent
+_PyJitV_frame_InstrumentationCurrent_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_InstrumentationCurrent_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_InstrumentationCurrent
 _PyJitV_frame_InstrumentationCurrent_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_InstrumentationCurrent_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_InstrumentationCurrent_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_InstrumentationCurrent
 _PyJitV_frame_InstrumentationCurrent_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_InstrumentationCurrent_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_InstrumentationCurrent_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_InstrumentationCurrent(_PyJitRef t, _PyJitRef f)
@@ -9005,14 +11285,20 @@ _PyJitV_frame_ObservingCurrent_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_ObservingCurrent){x[0], x[1]};
 }
 static inline _PyJitV_frame_ObservingCurrent
+_PyJitV_frame_ObservingCurrent_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_ObservingCurrent_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_ObservingCurrent
 _PyJitV_frame_ObservingCurrent_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_ObservingCurrent_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_ObservingCurrent_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_ObservingCurrent
 _PyJitV_frame_ObservingCurrent_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_ObservingCurrent_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_ObservingCurrent_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_ObservingCurrent(_PyJitRef t, _PyJitRef f)
@@ -9028,14 +11314,20 @@ _PyJitV_frame_ResumePolls_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_ResumePolls){x[0]};
 }
 static inline _PyJitV_frame_ResumePolls
+_PyJitV_frame_ResumePolls_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_ResumePolls_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_ResumePolls
 _PyJitV_frame_ResumePolls_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_ResumePolls_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_ResumePolls_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_ResumePolls
 _PyJitV_frame_ResumePolls_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_ResumePolls_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_ResumePolls_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_ResumePolls(_PyJitRef kind)
@@ -9051,14 +11343,20 @@ _PyJitV_frame_InstrumentIfStale_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_InstrumentIfStale){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_frame_InstrumentIfStale
+_PyJitV_frame_InstrumentIfStale_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_InstrumentIfStale_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_InstrumentIfStale
 _PyJitV_frame_InstrumentIfStale_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_InstrumentIfStale_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_InstrumentIfStale_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_InstrumentIfStale
 _PyJitV_frame_InstrumentIfStale_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_InstrumentIfStale_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_InstrumentIfStale_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_InstrumentIfStale(_PyJitRef t, _PyJitRef f, _PyJitRef at, int64_t ncase)
@@ -9074,14 +11372,20 @@ _PyJitV_frame_ObserveIfStale_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_ObserveIfStale){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_frame_ObserveIfStale
+_PyJitV_frame_ObserveIfStale_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_ObserveIfStale_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_ObserveIfStale
 _PyJitV_frame_ObserveIfStale_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_ObserveIfStale_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_ObserveIfStale_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_ObserveIfStale
 _PyJitV_frame_ObserveIfStale_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_ObserveIfStale_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_ObserveIfStale_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_ObserveIfStale(_PyJitRef t, _PyJitRef f, _PyJitRef at, int64_t ncase)
@@ -9097,14 +11401,20 @@ _PyJitV_frame_ResumeEvent_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_ResumeEvent){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_frame_ResumeEvent
+_PyJitV_frame_ResumeEvent_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_ResumeEvent_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_ResumeEvent
 _PyJitV_frame_ResumeEvent_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_ResumeEvent_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_ResumeEvent_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_ResumeEvent
 _PyJitV_frame_ResumeEvent_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_ResumeEvent_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_ResumeEvent_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_ResumeEvent(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef kind, int64_t ncase)
@@ -9120,14 +11430,20 @@ _PyJitV_frame_InitImage_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_InitImage){x[0]};
 }
 static inline _PyJitV_frame_InitImage
+_PyJitV_frame_InitImage_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_InitImage_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_InitImage
 _PyJitV_frame_InitImage_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_InitImage_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_InitImage_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_InitImage
 _PyJitV_frame_InitImage_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_InitImage_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_InitImage_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_InitImage(_PyJitRef f)
@@ -9143,14 +11459,20 @@ _PyJitV_frame_StartSlow_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_StartSlow){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_frame_StartSlow
+_PyJitV_frame_StartSlow_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_StartSlow_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_StartSlow
 _PyJitV_frame_StartSlow_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_StartSlow_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_StartSlow_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_StartSlow
 _PyJitV_frame_StartSlow_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_StartSlow_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_StartSlow_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_StartSlow(_PyJitRef t, _PyJitRef f, int64_t ncase)
@@ -9166,14 +11488,20 @@ _PyJitV_frame_StartEntry_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_StartEntry){x[0], x[1], x[2]};
 }
 static inline _PyJitV_frame_StartEntry
+_PyJitV_frame_StartEntry_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_StartEntry_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_StartEntry
 _PyJitV_frame_StartEntry_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_StartEntry_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_StartEntry_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_StartEntry
 _PyJitV_frame_StartEntry_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_StartEntry_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_StartEntry_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_StartEntry(_PyJitRef t, _PyJitRef f, _PyJitRef h)
@@ -9189,14 +11517,20 @@ _PyJitV_obj_GetAwaitable_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_GetAwaitable){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_GetAwaitable
+_PyJitV_obj_GetAwaitable_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_GetAwaitable_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_GetAwaitable
 _PyJitV_obj_GetAwaitable_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_GetAwaitable_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_GetAwaitable_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_GetAwaitable
 _PyJitV_obj_GetAwaitable_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_GetAwaitable_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_GetAwaitable_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_GetAwaitable(_PyJitRef x, _PyJitRef origin, int64_t ncase)
@@ -9212,14 +11546,20 @@ _PyJitV_obj_GetAiter_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_GetAiter){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_GetAiter
+_PyJitV_obj_GetAiter_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_GetAiter_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_GetAiter
 _PyJitV_obj_GetAiter_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_GetAiter_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_GetAiter_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_GetAiter
 _PyJitV_obj_GetAiter_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_GetAiter_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_GetAiter_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_GetAiter(_PyJitRef t, _PyJitRef x, int64_t ncase)
@@ -9235,14 +11575,20 @@ _PyJitV_obj_GetAnext_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_GetAnext){x[0], ins->imm};
 }
 static inline _PyJitV_obj_GetAnext
+_PyJitV_obj_GetAnext_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_GetAnext_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_GetAnext
 _PyJitV_obj_GetAnext_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_GetAnext_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_GetAnext_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_GetAnext
 _PyJitV_obj_GetAnext_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_GetAnext_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_GetAnext_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_GetAnext(_PyJitRef aiter, int64_t ncase)
@@ -9258,14 +11604,20 @@ _PyJitV_frame_YieldEvent_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_YieldEvent){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_frame_YieldEvent
+_PyJitV_frame_YieldEvent_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_YieldEvent_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_YieldEvent
 _PyJitV_frame_YieldEvent_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_YieldEvent_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_YieldEvent_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_YieldEvent
 _PyJitV_frame_YieldEvent_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_YieldEvent_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_YieldEvent_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_YieldEvent(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef v, int64_t ncase)
@@ -9281,14 +11633,20 @@ _PyJitV_frame_EnterGenerator_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_EnterGenerator){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_frame_EnterGenerator
+_PyJitV_frame_EnterGenerator_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_EnterGenerator_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_EnterGenerator
 _PyJitV_frame_EnterGenerator_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_EnterGenerator_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_EnterGenerator_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_EnterGenerator
 _PyJitV_frame_EnterGenerator_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_EnterGenerator_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_EnterGenerator_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_EnterGenerator(_PyJitRef t, _PyJitRef f, _PyJitRef g, _PyJitRef v, int64_t ncase)
@@ -9304,14 +11662,20 @@ _PyJitV_frame_ClaimGenerator_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_ClaimGenerator){x[0], x[1], x[2]};
 }
 static inline _PyJitV_frame_ClaimGenerator
+_PyJitV_frame_ClaimGenerator_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_ClaimGenerator_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_ClaimGenerator
 _PyJitV_frame_ClaimGenerator_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_ClaimGenerator_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_ClaimGenerator_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_ClaimGenerator
 _PyJitV_frame_ClaimGenerator_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_ClaimGenerator_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_ClaimGenerator_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_ClaimGenerator(_PyJitRef t, _PyJitRef g, _PyJitRef v)
@@ -9327,14 +11691,20 @@ _PyJitV_frame_EnterClaimed_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_EnterClaimed){x[0], x[1], x[2], x[3]};
 }
 static inline _PyJitV_frame_EnterClaimed
+_PyJitV_frame_EnterClaimed_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_EnterClaimed_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_EnterClaimed
 _PyJitV_frame_EnterClaimed_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_EnterClaimed_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_EnterClaimed_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_EnterClaimed
 _PyJitV_frame_EnterClaimed_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_EnterClaimed_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_EnterClaimed_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_EnterClaimed(_PyJitRef t, _PyJitRef f, _PyJitRef g, _PyJitRef v)
@@ -9350,14 +11720,20 @@ _PyJitV_obj_GeneratorReceiver_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_GeneratorReceiver){x[0]};
 }
 static inline _PyJitV_obj_GeneratorReceiver
+_PyJitV_obj_GeneratorReceiver_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_GeneratorReceiver_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_GeneratorReceiver
 _PyJitV_obj_GeneratorReceiver_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_GeneratorReceiver_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_GeneratorReceiver_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_GeneratorReceiver
 _PyJitV_obj_GeneratorReceiver_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_GeneratorReceiver_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_GeneratorReceiver_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_GeneratorReceiver(_PyJitRef g)
@@ -9373,14 +11749,20 @@ _PyJitV_obj_SendVirtual_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_SendVirtual){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_obj_SendVirtual
+_PyJitV_obj_SendVirtual_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SendVirtual_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SendVirtual
 _PyJitV_obj_SendVirtual_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SendVirtual_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SendVirtual_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SendVirtual
 _PyJitV_obj_SendVirtual_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SendVirtual_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SendVirtual_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SendVirtual(_PyJitRef recv, _PyJitRef cur, _PyJitRef out_slot, int64_t ncase)
@@ -9396,14 +11778,20 @@ _PyJitV_frame_SendStep_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_SendStep){x[0], x[1], x[2], x[3], x[4], x[5], ins->imm};
 }
 static inline _PyJitV_frame_SendStep
+_PyJitV_frame_SendStep_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_SendStep_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_SendStep
 _PyJitV_frame_SendStep_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_SendStep_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_SendStep_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_SendStep
 _PyJitV_frame_SendStep_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_SendStep_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_SendStep_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_SendStep(_PyJitRef t, _PyJitRef f, _PyJitRef recv, _PyJitRef cur, _PyJitRef sent, _PyJitRef out_slot, int64_t ncase)
@@ -9419,14 +11807,20 @@ _PyJitV_frame_SendStopEvent_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_SendStopEvent){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
 static inline _PyJitV_frame_SendStopEvent
+_PyJitV_frame_SendStopEvent_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_SendStopEvent_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_SendStopEvent
 _PyJitV_frame_SendStopEvent_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_SendStopEvent_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_SendStopEvent_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_SendStopEvent
 _PyJitV_frame_SendStopEvent_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_SendStopEvent_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_SendStopEvent_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_SendStopEvent(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef recv, _PyJitRef val, int64_t ncase)
@@ -9442,14 +11836,20 @@ _PyJitV_frame_SendExitEvent_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_SendExitEvent){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_frame_SendExitEvent
+_PyJitV_frame_SendExitEvent_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_SendExitEvent_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_SendExitEvent
 _PyJitV_frame_SendExitEvent_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_SendExitEvent_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_SendExitEvent_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_SendExitEvent
 _PyJitV_frame_SendExitEvent_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_SendExitEvent_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_SendExitEvent_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_SendExitEvent(_PyJitRef t, _PyJitRef f, _PyJitRef at, int64_t ncase)
@@ -9465,14 +11865,20 @@ _PyJitV_val_Same_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_Same){x[0], x[1]};
 }
 static inline _PyJitV_val_Same
+_PyJitV_val_Same_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_Same_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_Same
 _PyJitV_val_Same_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_Same_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_Same_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_Same
 _PyJitV_val_Same_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_Same_in(ir, &ir->ins[k]);
+    return _PyJitV_val_Same_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_Same(_PyJitRef a, _PyJitRef b)
@@ -9488,14 +11894,20 @@ _PyJitV_obj_EqualStrings_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_EqualStrings){x[0], x[1], x[2]};
 }
 static inline _PyJitV_obj_EqualStrings
+_PyJitV_obj_EqualStrings_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_EqualStrings_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_EqualStrings
 _PyJitV_obj_EqualStrings_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_EqualStrings_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_EqualStrings_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_EqualStrings
 _PyJitV_obj_EqualStrings_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_EqualStrings_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_EqualStrings_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_EqualStrings(_PyJitRef r, _PyJitRef a, _PyJitRef b)
@@ -9511,14 +11923,20 @@ _PyJitV_arith_ValueCompare_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_ValueCompare){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_arith_ValueCompare
+_PyJitV_arith_ValueCompare_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_ValueCompare_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_ValueCompare
 _PyJitV_arith_ValueCompare_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_ValueCompare_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_ValueCompare_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_ValueCompare
 _PyJitV_arith_ValueCompare_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_ValueCompare_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_ValueCompare_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_ValueCompare(_PyJitRef r, _PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -9534,14 +11952,20 @@ _PyJitV_arith_ValueCompareTruth_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_arith_ValueCompareTruth){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_arith_ValueCompareTruth
+_PyJitV_arith_ValueCompareTruth_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_ValueCompareTruth_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_ValueCompareTruth
 _PyJitV_arith_ValueCompareTruth_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_arith_ValueCompareTruth_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_arith_ValueCompareTruth_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_arith_ValueCompareTruth
 _PyJitV_arith_ValueCompareTruth_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_arith_ValueCompareTruth_in(ir, &ir->ins[k]);
+    return _PyJitV_arith_ValueCompareTruth_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_arith_ValueCompareTruth(_PyJitRef r, _PyJitRef a, _PyJitRef b, int64_t ncase)
@@ -9557,14 +11981,20 @@ _PyJitV_obj_ExactAnySet_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ExactAnySet){x[0]};
 }
 static inline _PyJitV_obj_ExactAnySet
+_PyJitV_obj_ExactAnySet_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ExactAnySet_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ExactAnySet
 _PyJitV_obj_ExactAnySet_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ExactAnySet_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ExactAnySet_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ExactAnySet
 _PyJitV_obj_ExactAnySet_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ExactAnySet_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ExactAnySet_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ExactAnySet(_PyJitRef c)
@@ -9580,14 +12010,20 @@ _PyJitV_obj_ExactAnyDict_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ExactAnyDict){x[0]};
 }
 static inline _PyJitV_obj_ExactAnyDict
+_PyJitV_obj_ExactAnyDict_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ExactAnyDict_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ExactAnyDict
 _PyJitV_obj_ExactAnyDict_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ExactAnyDict_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ExactAnyDict_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ExactAnyDict
 _PyJitV_obj_ExactAnyDict_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ExactAnyDict_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ExactAnyDict_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ExactAnyDict(_PyJitRef c)
@@ -9603,14 +12039,20 @@ _PyJitV_obj_ExactSequence_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ExactSequence){x[0]};
 }
 static inline _PyJitV_obj_ExactSequence
+_PyJitV_obj_ExactSequence_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ExactSequence_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ExactSequence
 _PyJitV_obj_ExactSequence_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ExactSequence_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ExactSequence_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ExactSequence
 _PyJitV_obj_ExactSequence_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ExactSequence_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ExactSequence_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ExactSequence(_PyJitRef c)
@@ -9626,14 +12068,20 @@ _PyJitV_obj_SetContains_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_SetContains){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_SetContains
+_PyJitV_obj_SetContains_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SetContains_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SetContains
 _PyJitV_obj_SetContains_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SetContains_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SetContains_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SetContains
 _PyJitV_obj_SetContains_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SetContains_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SetContains_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SetContains(_PyJitRef c, _PyJitRef item, int64_t ncase)
@@ -9649,14 +12097,20 @@ _PyJitV_obj_DictContains_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_DictContains){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_DictContains
+_PyJitV_obj_DictContains_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_DictContains_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_DictContains
 _PyJitV_obj_DictContains_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_DictContains_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_DictContains_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_DictContains
 _PyJitV_obj_DictContains_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_DictContains_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_DictContains_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_DictContains(_PyJitRef c, _PyJitRef item, int64_t ncase)
@@ -9672,14 +12126,20 @@ _PyJitV_obj_SequenceContains_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_SequenceContains){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_SequenceContains
+_PyJitV_obj_SequenceContains_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SequenceContains_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SequenceContains
 _PyJitV_obj_SequenceContains_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_SequenceContains_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_SequenceContains_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_SequenceContains
 _PyJitV_obj_SequenceContains_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_SequenceContains_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_SequenceContains_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_SequenceContains(_PyJitRef c, _PyJitRef item, int64_t ncase)
@@ -9695,14 +12155,20 @@ _PyJitV_obj_ValueContains_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ValueContains){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_ValueContains
+_PyJitV_obj_ValueContains_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ValueContains_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ValueContains
 _PyJitV_obj_ValueContains_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ValueContains_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ValueContains_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ValueContains
 _PyJitV_obj_ValueContains_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ValueContains_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ValueContains_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ValueContains(_PyJitRef c, _PyJitRef item, int64_t ncase)
@@ -9718,14 +12184,20 @@ _PyJitV_obj_JoinText_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_JoinText){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_JoinText
+_PyJitV_obj_JoinText_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_JoinText_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_JoinText
 _PyJitV_obj_JoinText_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_JoinText_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_JoinText_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_JoinText
 _PyJitV_obj_JoinText_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_JoinText_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_JoinText_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_JoinText(_PyJitRef parts, _PyJitRef parts_n, int64_t ncase)
@@ -9741,14 +12213,20 @@ _PyJitV_obj_BuildInterpolation_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_BuildInterpolation){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_obj_BuildInterpolation
+_PyJitV_obj_BuildInterpolation_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_BuildInterpolation_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_BuildInterpolation
 _PyJitV_obj_BuildInterpolation_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_BuildInterpolation_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_BuildInterpolation_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_BuildInterpolation
 _PyJitV_obj_BuildInterpolation_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_BuildInterpolation_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_BuildInterpolation_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_BuildInterpolation(_PyJitRef value, _PyJitRef text, _PyJitRef flags, int64_t ncase)
@@ -9764,14 +12242,20 @@ _PyJitV_obj_BuildInterpolationFormat_from(const _PyJitIns *ins, const _PyJitRef 
     return (_PyJitV_obj_BuildInterpolationFormat){x[0], x[1], x[2], x[3], ins->imm};
 }
 static inline _PyJitV_obj_BuildInterpolationFormat
+_PyJitV_obj_BuildInterpolationFormat_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_BuildInterpolationFormat_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_BuildInterpolationFormat
 _PyJitV_obj_BuildInterpolationFormat_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_BuildInterpolationFormat_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_BuildInterpolationFormat_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_BuildInterpolationFormat
 _PyJitV_obj_BuildInterpolationFormat_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_BuildInterpolationFormat_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_BuildInterpolationFormat_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_BuildInterpolationFormat(_PyJitRef value, _PyJitRef text, _PyJitRef format, _PyJitRef flags, int64_t ncase)
@@ -9787,14 +12271,20 @@ _PyJitV_obj_BuildTemplate_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_BuildTemplate){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_BuildTemplate
+_PyJitV_obj_BuildTemplate_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_BuildTemplate_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_BuildTemplate
 _PyJitV_obj_BuildTemplate_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_BuildTemplate_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_BuildTemplate_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_BuildTemplate
 _PyJitV_obj_BuildTemplate_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_BuildTemplate_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_BuildTemplate_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_BuildTemplate(_PyJitRef strings, _PyJitRef interpolations, int64_t ncase)
@@ -9810,14 +12300,20 @@ _PyJitV_obj_ConvertValue_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_ConvertValue){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_ConvertValue
+_PyJitV_obj_ConvertValue_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ConvertValue_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ConvertValue
 _PyJitV_obj_ConvertValue_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_ConvertValue_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_ConvertValue_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_ConvertValue
 _PyJitV_obj_ConvertValue_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_ConvertValue_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_ConvertValue_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_ConvertValue(_PyJitRef kind, _PyJitRef v, int64_t ncase)
@@ -9833,14 +12329,20 @@ _PyJitV_obj_FormatPlain_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_FormatPlain){x[0], ins->imm};
 }
 static inline _PyJitV_obj_FormatPlain
+_PyJitV_obj_FormatPlain_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_FormatPlain_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_FormatPlain
 _PyJitV_obj_FormatPlain_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_FormatPlain_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_FormatPlain_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_FormatPlain
 _PyJitV_obj_FormatPlain_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_FormatPlain_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_FormatPlain_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_FormatPlain(_PyJitRef v, int64_t ncase)
@@ -9856,14 +12358,20 @@ _PyJitV_obj_FormatValue_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_FormatValue){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_FormatValue
+_PyJitV_obj_FormatValue_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_FormatValue_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_FormatValue
 _PyJitV_obj_FormatValue_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_FormatValue_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_FormatValue_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_FormatValue
 _PyJitV_obj_FormatValue_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_FormatValue_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_FormatValue_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_FormatValue(_PyJitRef v, _PyJitRef s, int64_t ncase)
@@ -9879,14 +12387,20 @@ _PyJitV_val_ExactBool_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_ExactBool){x[0]};
 }
 static inline _PyJitV_val_ExactBool
+_PyJitV_val_ExactBool_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_ExactBool_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_ExactBool
 _PyJitV_val_ExactBool_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_ExactBool_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_ExactBool_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_ExactBool
 _PyJitV_val_ExactBool_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_ExactBool_in(ir, &ir->ins[k]);
+    return _PyJitV_val_ExactBool_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_ExactBool(_PyJitRef v)
@@ -9902,14 +12416,20 @@ _PyJitV_val_BoolIsTrue_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_BoolIsTrue){x[0]};
 }
 static inline _PyJitV_val_BoolIsTrue
+_PyJitV_val_BoolIsTrue_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_BoolIsTrue_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_BoolIsTrue
 _PyJitV_val_BoolIsTrue_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_BoolIsTrue_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_BoolIsTrue_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_BoolIsTrue
 _PyJitV_val_BoolIsTrue_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_BoolIsTrue_in(ir, &ir->ins[k]);
+    return _PyJitV_val_BoolIsTrue_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_BoolIsTrue(_PyJitRef v)
@@ -9925,14 +12445,20 @@ _PyJitV_val_ExactNone_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_ExactNone){x[0]};
 }
 static inline _PyJitV_val_ExactNone
+_PyJitV_val_ExactNone_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_ExactNone_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_ExactNone
 _PyJitV_val_ExactNone_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_ExactNone_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_ExactNone_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_ExactNone
 _PyJitV_val_ExactNone_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_ExactNone_in(ir, &ir->ins[k]);
+    return _PyJitV_val_ExactNone_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_ExactNone(_PyJitRef v)
@@ -9948,14 +12474,20 @@ _PyJitV_val_NotNone_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_NotNone){x[0]};
 }
 static inline _PyJitV_val_NotNone
+_PyJitV_val_NotNone_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_NotNone_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_NotNone
 _PyJitV_val_NotNone_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_NotNone_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_NotNone_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_NotNone
 _PyJitV_val_NotNone_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_NotNone_in(ir, &ir->ins[k]);
+    return _PyJitV_val_NotNone_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_NotNone(_PyJitRef v)
@@ -9971,14 +12503,20 @@ _PyJitV_val_ExactInt_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_ExactInt){x[0]};
 }
 static inline _PyJitV_val_ExactInt
+_PyJitV_val_ExactInt_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_ExactInt_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_ExactInt
 _PyJitV_val_ExactInt_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_ExactInt_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_ExactInt_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_ExactInt
 _PyJitV_val_ExactInt_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_ExactInt_in(ir, &ir->ins[k]);
+    return _PyJitV_val_ExactInt_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_ExactInt(_PyJitRef v)
@@ -9994,14 +12532,20 @@ _PyJitV_val_IntNonzero_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_IntNonzero){x[0]};
 }
 static inline _PyJitV_val_IntNonzero
+_PyJitV_val_IntNonzero_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_IntNonzero_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_IntNonzero
 _PyJitV_val_IntNonzero_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_IntNonzero_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_IntNonzero_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_IntNonzero
 _PyJitV_val_IntNonzero_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_IntNonzero_in(ir, &ir->ins[k]);
+    return _PyJitV_val_IntNonzero_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_IntNonzero(_PyJitRef v)
@@ -10017,14 +12561,20 @@ _PyJitV_val_StrNonempty_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_StrNonempty){x[0]};
 }
 static inline _PyJitV_val_StrNonempty
+_PyJitV_val_StrNonempty_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_StrNonempty_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_StrNonempty
 _PyJitV_val_StrNonempty_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_StrNonempty_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_StrNonempty_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_StrNonempty
 _PyJitV_val_StrNonempty_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_StrNonempty_in(ir, &ir->ins[k]);
+    return _PyJitV_val_StrNonempty_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_StrNonempty(_PyJitRef v)
@@ -10040,14 +12590,20 @@ _PyJitV_val_ValueTruth_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_ValueTruth){x[0], ins->imm};
 }
 static inline _PyJitV_val_ValueTruth
+_PyJitV_val_ValueTruth_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_ValueTruth_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_ValueTruth
 _PyJitV_val_ValueTruth_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_ValueTruth_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_ValueTruth_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_ValueTruth
 _PyJitV_val_ValueTruth_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_ValueTruth_in(ir, &ir->ins[k]);
+    return _PyJitV_val_ValueTruth_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_ValueTruth(_PyJitRef v, int64_t ncase)
@@ -10063,14 +12619,20 @@ _PyJitV_val_SlotTruth_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_SlotTruth){x[0], ins->imm};
 }
 static inline _PyJitV_val_SlotTruth
+_PyJitV_val_SlotTruth_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_SlotTruth_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_SlotTruth
 _PyJitV_val_SlotTruth_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_SlotTruth_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_SlotTruth_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_SlotTruth
 _PyJitV_val_SlotTruth_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_SlotTruth_in(ir, &ir->ins[k]);
+    return _PyJitV_val_SlotTruth_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_SlotTruth(_PyJitRef v, int64_t ncase)
@@ -10086,14 +12648,20 @@ _PyJitV_val_BranchKeeps_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_val_BranchKeeps){x[0]};
 }
 static inline _PyJitV_val_BranchKeeps
+_PyJitV_val_BranchKeeps_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_val_BranchKeeps_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_val_BranchKeeps
 _PyJitV_val_BranchKeeps_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_BranchKeeps_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_val_BranchKeeps_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_val_BranchKeeps
 _PyJitV_val_BranchKeeps_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_BranchKeeps_in(ir, &ir->ins[k]);
+    return _PyJitV_val_BranchKeeps_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_val_BranchKeeps(_PyJitRef mode)
@@ -10109,14 +12677,20 @@ _PyJitV_fb_BeginTruth_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_BeginTruth){x[0], x[1]};
 }
 static inline _PyJitV_fb_BeginTruth
+_PyJitV_fb_BeginTruth_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_BeginTruth_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_BeginTruth
 _PyJitV_fb_BeginTruth_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_BeginTruth_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_BeginTruth_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_BeginTruth
 _PyJitV_fb_BeginTruth_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_BeginTruth_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_BeginTruth_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_BeginTruth(_PyJitRef f, _PyJitRef v)
@@ -10132,14 +12706,20 @@ _PyJitV_fb_ValidatePlain_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_ValidatePlain){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_fb_ValidatePlain
+_PyJitV_fb_ValidatePlain_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_ValidatePlain_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_ValidatePlain
 _PyJitV_fb_ValidatePlain_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_ValidatePlain_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_ValidatePlain_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_ValidatePlain
 _PyJitV_fb_ValidatePlain_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_ValidatePlain_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_ValidatePlain_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_ValidatePlain(_PyJitRef f, _PyJitRef v, int64_t ncase)
@@ -10155,14 +12735,20 @@ _PyJitV_fb_ValidateSlot_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_fb_ValidateSlot){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_fb_ValidateSlot
+_PyJitV_fb_ValidateSlot_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_fb_ValidateSlot_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_fb_ValidateSlot
 _PyJitV_fb_ValidateSlot_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_fb_ValidateSlot_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_fb_ValidateSlot_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_fb_ValidateSlot
 _PyJitV_fb_ValidateSlot_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_fb_ValidateSlot_in(ir, &ir->ins[k]);
+    return _PyJitV_fb_ValidateSlot_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_fb_ValidateSlot(_PyJitRef f, _PyJitRef v, int64_t ncase)
@@ -10178,14 +12764,20 @@ _PyJitV_frame_JumpEvent_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_JumpEvent){x[0], x[1], x[2], ins->imm};
 }
 static inline _PyJitV_frame_JumpEvent
+_PyJitV_frame_JumpEvent_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_JumpEvent_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_JumpEvent
 _PyJitV_frame_JumpEvent_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_JumpEvent_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_JumpEvent_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_JumpEvent
 _PyJitV_frame_JumpEvent_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_JumpEvent_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_JumpEvent_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_JumpEvent(_PyJitRef t, _PyJitRef f, _PyJitRef at, int64_t ncase)
@@ -10201,14 +12793,20 @@ _PyJitV_frame_GoesBack_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_GoesBack){x[0], x[1]};
 }
 static inline _PyJitV_frame_GoesBack
+_PyJitV_frame_GoesBack_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_GoesBack_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_GoesBack
 _PyJitV_frame_GoesBack_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_GoesBack_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_GoesBack_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_GoesBack
 _PyJitV_frame_GoesBack_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_GoesBack_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_GoesBack_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_GoesBack(_PyJitRef at, _PyJitRef to)
@@ -10224,14 +12822,20 @@ _PyJitV_frame_UnboundLocal_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_frame_UnboundLocal){x[0], x[1]};
 }
 static inline _PyJitV_frame_UnboundLocal
+_PyJitV_frame_UnboundLocal_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_UnboundLocal_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_UnboundLocal
 _PyJitV_frame_UnboundLocal_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_UnboundLocal_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_UnboundLocal_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_frame_UnboundLocal
 _PyJitV_frame_UnboundLocal_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_UnboundLocal_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_UnboundLocal_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_frame_UnboundLocal(_PyJitRef fr, _PyJitRef slot)
@@ -10253,14 +12857,20 @@ _PyJitV_obj_AllocTuple_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_obj_AllocTuple){x[0], ins->imm};
 }
 static inline _PyJitV_obj_AllocTuple
+_PyJitV_obj_AllocTuple_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_AllocTuple_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_AllocTuple
 _PyJitV_obj_AllocTuple_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_obj_AllocTuple_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_AllocTuple_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_obj_AllocTuple
 _PyJitV_obj_AllocTuple_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_obj_AllocTuple_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_AllocTuple_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_obj_AllocTuple(_PyJitRef n, int64_t ncase)
@@ -10276,14 +12886,20 @@ _PyJitV_test_Args7_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_test_Args7){x[0], x[1], x[2], x[3], x[4], x[5], x[6]};
 }
 static inline _PyJitV_test_Args7
+_PyJitV_test_Args7_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_test_Args7_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_test_Args7
 _PyJitV_test_Args7_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_test_Args7_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_test_Args7_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_test_Args7
 _PyJitV_test_Args7_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_test_Args7_in(ir, &ir->ins[k]);
+    return _PyJitV_test_Args7_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_test_Args7(_PyJitRef a0, _PyJitRef a1, _PyJitRef a2, _PyJitRef a3, _PyJitRef a4, _PyJitRef a5, _PyJitRef a6)
@@ -10299,14 +12915,20 @@ _PyJitV_test_Args8_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_test_Args8){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]};
 }
 static inline _PyJitV_test_Args8
+_PyJitV_test_Args8_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_test_Args8_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_test_Args8
 _PyJitV_test_Args8_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_test_Args8_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_test_Args8_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_test_Args8
 _PyJitV_test_Args8_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_test_Args8_in(ir, &ir->ins[k]);
+    return _PyJitV_test_Args8_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_test_Args8(_PyJitRef a0, _PyJitRef a1, _PyJitRef a2, _PyJitRef a3, _PyJitRef a4, _PyJitRef a5, _PyJitRef a6, _PyJitRef a7)
@@ -10322,14 +12944,20 @@ _PyJitV_test_Mixed_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_test_Mixed){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]};
 }
 static inline _PyJitV_test_Mixed
+_PyJitV_test_Mixed_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_test_Mixed_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_test_Mixed
 _PyJitV_test_Mixed_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_test_Mixed_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_test_Mixed_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_test_Mixed
 _PyJitV_test_Mixed_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_test_Mixed_in(ir, &ir->ins[k]);
+    return _PyJitV_test_Mixed_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_test_Mixed(_PyJitRef a0, _PyJitRef x, _PyJitRef a1, _PyJitRef a2, _PyJitRef a3, _PyJitRef a4, _PyJitRef a5, _PyJitRef a6)
@@ -10345,14 +12973,20 @@ _PyJitV_test_Structs_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_test_Structs){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]};
 }
 static inline _PyJitV_test_Structs
+_PyJitV_test_Structs_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_test_Structs_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_test_Structs
 _PyJitV_test_Structs_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_test_Structs_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_test_Structs_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_test_Structs
 _PyJitV_test_Structs_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_test_Structs_in(ir, &ir->ins[k]);
+    return _PyJitV_test_Structs_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_test_Structs(_PyJitRef pair, _PyJitRef quad, _PyJitRef a0, _PyJitRef a1, _PyJitRef a2, _PyJitRef a3, _PyJitRef a4, _PyJitRef a5)
@@ -10368,14 +13002,20 @@ _PyJitV_test_BoolDirty_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_test_BoolDirty){x[0]};
 }
 static inline _PyJitV_test_BoolDirty
+_PyJitV_test_BoolDirty_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_test_BoolDirty_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_test_BoolDirty
 _PyJitV_test_BoolDirty_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_test_BoolDirty_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_test_BoolDirty_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_test_BoolDirty
 _PyJitV_test_BoolDirty_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_test_BoolDirty_in(ir, &ir->ins[k]);
+    return _PyJitV_test_BoolDirty_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_test_BoolDirty(_PyJitRef a)
@@ -10391,14 +13031,20 @@ _PyJitV_test_BoolCases_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_test_BoolCases){x[0], ins->imm};
 }
 static inline _PyJitV_test_BoolCases
+_PyJitV_test_BoolCases_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_test_BoolCases_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_test_BoolCases
 _PyJitV_test_BoolCases_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_test_BoolCases_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_test_BoolCases_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_test_BoolCases
 _PyJitV_test_BoolCases_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_test_BoolCases_in(ir, &ir->ins[k]);
+    return _PyJitV_test_BoolCases_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_test_BoolCases(_PyJitRef a, int64_t ncase)
@@ -10414,14 +13060,20 @@ _PyJitV_test_Dishonest_from(const _PyJitIns *ins, const _PyJitRef *x)
     return (_PyJitV_test_Dishonest){x[0]};
 }
 static inline _PyJitV_test_Dishonest
+_PyJitV_test_Dishonest_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_test_Dishonest_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_test_Dishonest
 _PyJitV_test_Dishonest_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_test_Dishonest_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_test_Dishonest_from(ins, _PyJitIR_Operands(ir, ins));
 }
 static inline _PyJitV_test_Dishonest
 _PyJitV_test_Dishonest_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_test_Dishonest_in(ir, &ir->ins[k]);
+    return _PyJitV_test_Dishonest_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
 _PyJitB_test_Dishonest(_PyJitRef a)

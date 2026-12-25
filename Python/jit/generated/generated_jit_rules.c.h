@@ -43,15 +43,16 @@ static _PyJitRef
 _PyTraceRule_floor_of_int_to_double(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_math_FloorDouble v = _PyJitV_math_FloorDouble_from(proto, args);
     if (proto->imm != 0) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.x];
+    const _PyJitIns *p0 = &sp.ins[v.x];
     if (p0->op != _PyJIT_OP_arith_IntToDouble) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_in(ir, p0);
+    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     return v0.a;
 }
@@ -60,15 +61,16 @@ static _PyJitRef
 _PyTraceRule_ceil_of_int_to_double(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_math_CeilDouble v = _PyJitV_math_CeilDouble_from(proto, args);
     if (proto->imm != 0) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.x];
+    const _PyJitIns *p0 = &sp.ins[v.x];
     if (p0->op != _PyJIT_OP_arith_IntToDouble) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_in(ir, p0);
+    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     return v0.a;
 }
@@ -77,12 +79,13 @@ static _PyJitRef
 _PyTraceRule_unscale_of_scale(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IntScaled v = _PyJitV_val_IntScaled_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_FromIntScaled) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_val_FromIntScaled v0 = _PyJitV_val_FromIntScaled_in(ir, p0);
+    _PyJitV_val_FromIntScaled v0 = _PyJitV_val_FromIntScaled_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     return v0.s;
 }
@@ -91,12 +94,13 @@ static _PyJitRef
 _PyTraceRule_scale_of_inline_int(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IntScaled v = _PyJitV_val_IntScaled_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_FromInlineInt) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_val_FromInlineInt v0 = _PyJitV_val_FromInlineInt_in(ir, p0);
+    _PyJitV_val_FromInlineInt v0 = _PyJitV_val_FromInlineInt_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_val_ScaleInt(v0.v);
     n0.ins.rep = _PyJIT_REP_SCALED;
@@ -108,12 +112,13 @@ static _PyJitRef
 _PyTraceRule_index_of_scale(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IntIndex v = _PyJitV_val_IntIndex_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.k];
+    const _PyJitIns *p0 = &sp.ins[v.k];
     if (p0->op != _PyJIT_OP_val_FromIntScaled) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_val_FromIntScaled v0 = _PyJitV_val_FromIntScaled_in(ir, p0);
+    _PyJitV_val_FromIntScaled v0 = _PyJitV_val_FromIntScaled_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_val_ScaledIndex(v0.s);
     n0.ins.rep = _PyJIT_REP_SIZE;
@@ -125,15 +130,16 @@ static _PyJitRef
 _PyTraceRule_double_of_float_word(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_AsDouble v = _PyJitV_val_AsDouble_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_FloatWord) {
         return _PyTRACE_RULE_NEXT;
     }
     if (p0->imm != 0) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_val_FloatWord v0 = _PyJitV_val_FloatWord_in(ir, p0);
+    _PyJitV_val_FloatWord v0 = _PyJitV_val_FloatWord_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     return v0.z;
 }
@@ -142,12 +148,13 @@ static _PyJitRef
 _PyTraceRule_double_of_double_word(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_AsDouble v = _PyJitV_val_AsDouble_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_DoubleWord) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_val_DoubleWord v0 = _PyJitV_val_DoubleWord_in(ir, p0);
+    _PyJitV_val_DoubleWord v0 = _PyJitV_val_DoubleWord_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     return v0.z;
 }
@@ -156,12 +163,13 @@ static _PyJitRef
 _PyTraceRule_double_of_scale(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_AsDouble v = _PyJitV_val_AsDouble_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_FromIntScaled) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_val_FromIntScaled v0 = _PyJitV_val_FromIntScaled_in(ir, p0);
+    _PyJitV_val_FromIntScaled v0 = _PyJitV_val_FromIntScaled_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_IntToDouble(v0.s);
     n0.ins.rep = _PyJIT_REP_F64;
@@ -173,12 +181,13 @@ static _PyJitRef
 _PyTraceRule_untag_of_tag(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_UntagIndex v = _PyJitV_val_UntagIndex_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.c];
+    const _PyJitIns *p0 = &sp.ins[v.c];
     if (p0->op != _PyJIT_OP_val_TagIndex) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_val_TagIndex v0 = _PyJitV_val_TagIndex_in(ir, p0);
+    _PyJitV_val_TagIndex v0 = _PyJitV_val_TagIndex_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     return v0.i;
 }
@@ -187,13 +196,14 @@ static _PyJitRef
 _PyTraceRule_tag_of_untag(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_TagIndex v = _PyJitV_val_TagIndex_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.i];
+    const _PyJitIns *p0 = &sp.ins[v.i];
     if (p0->op != _PyJIT_OP_val_UntagIndex) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_val_UntagIndex v0 = _PyJitV_val_UntagIndex_in(ir, p0);
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.c].own != proto->own) {
+    _PyJitV_val_UntagIndex v0 = _PyJitV_val_UntagIndex_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.c].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -204,12 +214,13 @@ static _PyJitRef
 _PyTraceRule_index_of_inline_int(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IntIndex v = _PyJitV_val_IntIndex_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.k];
+    const _PyJitIns *p0 = &sp.ins[v.k];
     if (p0->op != _PyJIT_OP_val_FromInlineInt) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_val_FromInlineInt v0 = _PyJitV_val_FromInlineInt_in(ir, p0);
+    _PyJitV_val_FromInlineInt v0 = _PyJitV_val_FromInlineInt_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     return v0.v;
 }
@@ -218,12 +229,13 @@ static _PyJitRef
 _PyTraceRule_bool_of_truth_object(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BoolIsTrue v = _PyJitV_val_BoolIsTrue_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_TruthObject) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_val_TruthObject v0 = _PyJitV_val_TruthObject_in(ir, p0);
+    _PyJitV_val_TruthObject v0 = _PyJitV_val_TruthObject_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v0.invert, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -235,12 +247,13 @@ static _PyJitRef
 _PyTraceRule_bool_of_truth_object_inv(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BoolIsTrue v = _PyJitV_val_BoolIsTrue_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_TruthObject) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_val_TruthObject v0 = _PyJitV_val_TruthObject_in(ir, p0);
+    _PyJitV_val_TruthObject v0 = _PyJitV_val_TruthObject_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v0.invert, 1)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -259,19 +272,20 @@ static _PyJitRef
 _PyTraceRule_truth_object_of_bool_is_true(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_TruthObject v = _PyJitV_val_TruthObject_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.t];
+    const _PyJitIns *p0 = &sp.ins[v.t];
     if (p0->op != _PyJIT_OP_val_BoolIsTrue) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_val_BoolIsTrue v0 = _PyJitV_val_BoolIsTrue_in(ir, p0);
+    _PyJitV_val_BoolIsTrue v0 = _PyJitV_val_BoolIsTrue_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v.invert, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_EXACT, (const void *)&PyBool_Type, v0.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_EXACT, (const void *)&PyBool_Type, v0.v, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.v].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.v].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -282,16 +296,17 @@ static _PyJitRef
 _PyTraceRule_from_int_scaled_of_int_scaled(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_FromIntScaled v = _PyJitV_val_FromIntScaled_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.s];
+    const _PyJitIns *p0 = &sp.ins[v.s];
     if (p0->op != _PyJIT_OP_val_IntScaled) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_val_IntScaled v0 = _PyJitV_val_IntScaled_in(ir, p0);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v0.v, ir->nins) != 1) {
+    _PyJitV_val_IntScaled v0 = _PyJitV_val_IntScaled_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v0.v, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.v].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.v].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -302,16 +317,17 @@ static _PyJitRef
 _PyTraceRule_from_inline_int_of_int_index(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_FromInlineInt v = _PyJitV_val_FromInlineInt_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_IntIndex) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_val_IntIndex v0 = _PyJitV_val_IntIndex_in(ir, p0);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v0.k, ir->nins) != 1) {
+    _PyJitV_val_IntIndex v0 = _PyJitV_val_IntIndex_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v0.k, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.k].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.k].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -322,16 +338,17 @@ static _PyJitRef
 _PyTraceRule_double_word_of_as_double(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_DoubleWord v = _PyJitV_val_DoubleWord_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.z];
+    const _PyJitIns *p0 = &sp.ins[v.z];
     if (p0->op != _PyJIT_OP_val_AsDouble) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_val_AsDouble v0 = _PyJitV_val_AsDouble_in(ir, p0);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v0.v, ir->nins) != 1) {
+    _PyJitV_val_AsDouble v0 = _PyJitV_val_AsDouble_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v0.v, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.v].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.v].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -342,15 +359,16 @@ static _PyJitRef
 _PyTraceRule_trunc_of_int_to_double(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_TruncDoubleToInt51 v = _PyJitV_arith_TruncDoubleToInt51_from(proto, args);
     if (proto->imm != 0) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.x];
+    const _PyJitIns *p0 = &sp.ins[v.x];
     if (p0->op != _PyJIT_OP_arith_IntToDouble) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_in(ir, p0);
+    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     return v0.a;
 }
@@ -359,8 +377,9 @@ static _PyJitRef
 _PyTraceRule_is_object_of_inline_int(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_FromInlineInt) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -372,8 +391,9 @@ static _PyJitRef
 _PyTraceRule_is_object_of_int_scaled(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_FromIntScaled) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -385,8 +405,9 @@ static _PyJitRef
 _PyTraceRule_is_object_of_double_word(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_DoubleWord) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -398,8 +419,9 @@ static _PyJitRef
 _PyTraceRule_is_object_of_tag_index(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_TagIndex) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -411,8 +433,9 @@ static _PyJitRef
 _PyTraceRule_is_object_of_truth_object(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_TruthObject) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -424,8 +447,9 @@ static _PyJitRef
 _PyTraceRule_is_object_of_float_word(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_FloatWord) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -440,8 +464,9 @@ static _PyJitRef
 _PyTraceRule_present_when_present(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_Present v = _PyJitV_val_Present_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_PRESENT, NULL, v.m, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_PRESENT, NULL, v.m, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -452,8 +477,9 @@ static _PyJitRef
 _PyTraceRule_is_object_when_inline_int(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.v, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -464,8 +490,9 @@ static _PyJitRef
 _PyTraceRule_is_object_when_inline_float(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.v, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -476,8 +503,9 @@ static _PyJitRef
 _PyTraceRule_is_object_when_tagged_index(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.v, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -488,8 +516,9 @@ static _PyJitRef
 _PyTraceRule_is_object_when_object(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.v, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -500,8 +529,9 @@ static _PyJitRef
 _PyTraceRule_is_tagged_index_when_known(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsTaggedIndex v = _PyJitV_val_IsTaggedIndex_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.c, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.c, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -512,8 +542,9 @@ static _PyJitRef
 _PyTraceRule_is_tagged_index_when_inline_int(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsTaggedIndex v = _PyJitV_val_IsTaggedIndex_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.c, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.c, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -524,8 +555,9 @@ static _PyJitRef
 _PyTraceRule_is_tagged_index_when_object(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsTaggedIndex v = _PyJitV_val_IsTaggedIndex_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.c, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.c, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -536,8 +568,9 @@ static _PyJitRef
 _PyTraceRule_exact_none_when_none(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_ExactNone v = _PyJitV_val_ExactNone_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_EXACT, (const void *)&_PyNone_Type, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_EXACT, (const void *)&_PyNone_Type, v.v, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -548,8 +581,9 @@ static _PyJitRef
 _PyTraceRule_exact_none_when_inline_int(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_ExactNone v = _PyJitV_val_ExactNone_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.v, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -560,8 +594,9 @@ static _PyJitRef
 _PyTraceRule_exact_none_when_inline_float(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_ExactNone v = _PyJitV_val_ExactNone_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.v, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -572,8 +607,9 @@ static _PyJitRef
 _PyTraceRule_exact_none_when_bool(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_ExactNone v = _PyJitV_val_ExactNone_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_EXACT, (const void *)&PyBool_Type, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_EXACT, (const void *)&PyBool_Type, v.v, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -584,8 +620,9 @@ static _PyJitRef
 _PyTraceRule_not_none_when_inline_int(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_NotNone v = _PyJitV_val_NotNone_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.v, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -596,8 +633,9 @@ static _PyJitRef
 _PyTraceRule_not_none_when_inline_float(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_NotNone v = _PyJitV_val_NotNone_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.v, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -608,8 +646,9 @@ static _PyJitRef
 _PyTraceRule_not_none_when_bool(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_NotNone v = _PyJitV_val_NotNone_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_EXACT, (const void *)&PyBool_Type, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_EXACT, (const void *)&PyBool_Type, v.v, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -620,8 +659,9 @@ static _PyJitRef
 _PyTraceRule_not_none_when_none(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_NotNone v = _PyJitV_val_NotNone_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_EXACT, (const void *)&_PyNone_Type, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_EXACT, (const void *)&_PyNone_Type, v.v, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -632,11 +672,12 @@ static _PyJitRef
 _PyTraceRule_both_inline_int_when_known(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.a, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.b, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.b, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -647,8 +688,9 @@ static _PyJitRef
 _PyTraceRule_both_inline_int_not_float_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.a, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -659,8 +701,9 @@ static _PyJitRef
 _PyTraceRule_both_inline_int_not_float_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.b, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.b, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -671,8 +714,9 @@ static _PyJitRef
 _PyTraceRule_both_inline_int_not_object_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.a, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -683,8 +727,9 @@ static _PyJitRef
 _PyTraceRule_both_inline_int_not_object_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.b, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.b, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -695,8 +740,9 @@ static _PyJitRef
 _PyTraceRule_both_inline_int_not_tagged_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.a, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -707,8 +753,9 @@ static _PyJitRef
 _PyTraceRule_both_inline_int_not_tagged_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.b, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.b, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -719,8 +766,9 @@ static _PyJitRef
 _PyTraceRule_both_inline_int_known_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.a, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -734,8 +782,9 @@ static _PyJitRef
 _PyTraceRule_both_inline_int_known_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.b, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.b, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -749,11 +798,12 @@ static _PyJitRef
 _PyTraceRule_both_inline_float_when_known(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.a, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.b, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.b, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -764,8 +814,9 @@ static _PyJitRef
 _PyTraceRule_both_inline_float_not_int_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.a, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -776,8 +827,9 @@ static _PyJitRef
 _PyTraceRule_both_inline_float_not_int_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.b, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.b, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -788,8 +840,9 @@ static _PyJitRef
 _PyTraceRule_both_inline_float_not_object_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.a, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -800,8 +853,9 @@ static _PyJitRef
 _PyTraceRule_both_inline_float_not_object_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.b, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.b, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -812,8 +866,9 @@ static _PyJitRef
 _PyTraceRule_both_inline_float_not_tagged_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.a, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -824,8 +879,9 @@ static _PyJitRef
 _PyTraceRule_both_inline_float_not_tagged_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.b, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.b, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -836,8 +892,9 @@ static _PyJitRef
 _PyTraceRule_both_inline_float_known_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.a, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -851,8 +908,9 @@ static _PyJitRef
 _PyTraceRule_both_inline_float_known_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.b, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.b, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -866,11 +924,12 @@ static _PyJitRef
 _PyTraceRule_float_operands_float_num(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.a, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_NUMBER, NULL, v.b, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_NUMBER, NULL, v.b, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -881,11 +940,12 @@ static _PyJitRef
 _PyTraceRule_float_operands_num_float(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_NUMBER, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_NUMBER, NULL, v.a, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.b, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.b, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -896,11 +956,12 @@ static _PyJitRef
 _PyTraceRule_float_operands_both_int(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.a, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.b, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.b, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -911,8 +972,9 @@ static _PyJitRef
 _PyTraceRule_float_operands_not_object_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.a, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -923,8 +985,9 @@ static _PyJitRef
 _PyTraceRule_float_operands_not_object_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.b, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.b, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -935,8 +998,9 @@ static _PyJitRef
 _PyTraceRule_float_operands_not_tagged_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.a, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -947,8 +1011,9 @@ static _PyJitRef
 _PyTraceRule_float_operands_not_tagged_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.b, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.b, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -995,11 +1060,12 @@ static _PyJitRef
 _PyTraceRule_sub_self(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
     if (_PyTraceRoots_Word(&em->roots, v.b) != _PyTraceRoots_Word(&em->roots, v.a)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(_PyJitRep_IsInt(ir->ins[v.a].rep))) {
+    if (!(_PyJitRep_IsInt(sp.ins[v.a].rep))) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1010,11 +1076,12 @@ static _PyJitRef
 _PyTraceRule_xor_self(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
     if (_PyTraceRoots_Word(&em->roots, v.b) != _PyTraceRoots_Word(&em->roots, v.a)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(_PyJitRep_IsInt(ir->ins[v.a].rep))) {
+    if (!(_PyJitRep_IsInt(sp.ins[v.a].rep))) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1025,11 +1092,12 @@ static _PyJitRef
 _PyTraceRule_xor_self_scaled(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
     if (_PyTraceRoots_Word(&em->roots, v.b) != _PyTraceRoots_Word(&em->roots, v.a)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v.a].rep == _PyJIT_REP_SCALED)) {
+    if (!(sp.ins[v.a].rep == _PyJIT_REP_SCALED)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1040,11 +1108,12 @@ static _PyJitRef
 _PyTraceRule_and_self(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
     if (_PyTraceRoots_Word(&em->roots, v.b) != _PyTraceRoots_Word(&em->roots, v.a)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1055,11 +1124,12 @@ static _PyJitRef
 _PyTraceRule_or_self(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
     if (_PyTraceRoots_Word(&em->roots, v.b) != _PyTraceRoots_Word(&em->roots, v.a)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1160,11 +1230,12 @@ static _PyJitRef
 _PyTraceRule_same_bool_true(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
     if (!rule_is_const_other(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v.a].rep == _PyJIT_REP_BOOL)) {
+    if (!(sp.ins[v.a].rep == _PyJIT_REP_BOOL)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1175,11 +1246,12 @@ static _PyJitRef
 _PyTraceRule_same_bool_true_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
     if (!rule_is_const_other(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v.b].rep == _PyJIT_REP_BOOL)) {
+    if (!(sp.ins[v.b].rep == _PyJIT_REP_BOOL)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1190,19 +1262,20 @@ static _PyJitRef
 _PyTraceRule_same_bool_double_not(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v0.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v0.a].rep == _PyJIT_REP_BOOL)) {
+    if (!(sp.ins[v0.a].rep == _PyJIT_REP_BOOL)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1213,19 +1286,20 @@ static _PyJitRef
 _PyTraceRule_same_bool_double_not_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v0.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v0.b].rep == _PyJIT_REP_BOOL)) {
+    if (!(sp.ins[v0.b].rep == _PyJIT_REP_BOOL)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1236,19 +1310,20 @@ static _PyJitRef
 _PyTraceRule_same_bool_double_not_2(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v0.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v0.a].rep == _PyJIT_REP_BOOL)) {
+    if (!(sp.ins[v0.a].rep == _PyJIT_REP_BOOL)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1259,19 +1334,20 @@ static _PyJitRef
 _PyTraceRule_same_bool_double_not_3(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v0.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v0.b].rep == _PyJIT_REP_BOOL)) {
+    if (!(sp.ins[v0.b].rep == _PyJIT_REP_BOOL)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1320,11 +1396,12 @@ static _PyJitRef
 _PyTraceRule_eq_bool_true(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!rule_is_const(ir, v.b, 1)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v.a].rep == _PyJIT_REP_BOOL)) {
+    if (!(sp.ins[v.a].rep == _PyJIT_REP_BOOL)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1335,11 +1412,12 @@ static _PyJitRef
 _PyTraceRule_eq_bool_true_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!rule_is_const(ir, v.a, 1)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v.b].rep == _PyJIT_REP_BOOL)) {
+    if (!(sp.ins[v.b].rep == _PyJIT_REP_BOOL)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1350,19 +1428,20 @@ static _PyJitRef
 _PyTraceRule_eq_double_not(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v0.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v0.a].rep == _PyJIT_REP_BOOL)) {
+    if (!(sp.ins[v0.a].rep == _PyJIT_REP_BOOL)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1373,19 +1452,20 @@ static _PyJitRef
 _PyTraceRule_eq_double_not_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v0.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v0.b].rep == _PyJIT_REP_BOOL)) {
+    if (!(sp.ins[v0.b].rep == _PyJIT_REP_BOOL)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1396,19 +1476,20 @@ static _PyJitRef
 _PyTraceRule_eq_double_not_2(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v0.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v0.a].rep == _PyJIT_REP_BOOL)) {
+    if (!(sp.ins[v0.a].rep == _PyJIT_REP_BOOL)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1419,19 +1500,20 @@ static _PyJitRef
 _PyTraceRule_eq_double_not_3(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v0.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v0.b].rep == _PyJIT_REP_BOOL)) {
+    if (!(sp.ins[v0.b].rep == _PyJIT_REP_BOOL)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1442,12 +1524,13 @@ static _PyJitRef
 _PyTraceRule_eq_not_eq(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -1462,12 +1545,13 @@ static _PyJitRef
 _PyTraceRule_eq_not_eq_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -1482,15 +1566,16 @@ static _PyJitRef
 _PyTraceRule_eq_not_eq_2(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Ne(v0.a, v0.b);
     n0.ins.rep = _PyJIT_REP_BOOL;
@@ -1502,15 +1587,16 @@ static _PyJitRef
 _PyTraceRule_eq_not_eq_3(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Ne(v0.b, v0.a);
     n0.ins.rep = _PyJIT_REP_BOOL;
@@ -1522,12 +1608,13 @@ static _PyJitRef
 _PyTraceRule_eq_not_ne(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Ne) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Ne v0 = _PyJitV_arith_Ne_in(ir, p0);
+    _PyJitV_arith_Ne v0 = _PyJitV_arith_Ne_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -1542,12 +1629,13 @@ static _PyJitRef
 _PyTraceRule_eq_not_ne_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Ne) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Ne v0 = _PyJitV_arith_Ne_in(ir, p0);
+    _PyJitV_arith_Ne v0 = _PyJitV_arith_Ne_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -1562,15 +1650,16 @@ static _PyJitRef
 _PyTraceRule_eq_not_ne_2(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Ne) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Ne v0 = _PyJitV_arith_Ne_in(ir, p0);
+    _PyJitV_arith_Ne v0 = _PyJitV_arith_Ne_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Eq(v0.a, v0.b);
     n0.ins.rep = _PyJIT_REP_BOOL;
@@ -1582,15 +1671,16 @@ static _PyJitRef
 _PyTraceRule_eq_not_ne_3(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Ne) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Ne v0 = _PyJitV_arith_Ne_in(ir, p0);
+    _PyJitV_arith_Ne v0 = _PyJitV_arith_Ne_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Eq(v0.b, v0.a);
     n0.ins.rep = _PyJIT_REP_BOOL;
@@ -1602,12 +1692,13 @@ static _PyJitRef
 _PyTraceRule_eq_not_lt(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Lt) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Lt v0 = _PyJitV_arith_Lt_in(ir, p0);
+    _PyJitV_arith_Lt v0 = _PyJitV_arith_Lt_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -1622,15 +1713,16 @@ static _PyJitRef
 _PyTraceRule_eq_not_lt_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Lt) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Lt v0 = _PyJitV_arith_Lt_in(ir, p0);
+    _PyJitV_arith_Lt v0 = _PyJitV_arith_Lt_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Le(v0.b, v0.a);
     n0.ins.rep = _PyJIT_REP_BOOL;
@@ -1642,12 +1734,13 @@ static _PyJitRef
 _PyTraceRule_eq_not_le(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Le) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Le v0 = _PyJitV_arith_Le_in(ir, p0);
+    _PyJitV_arith_Le v0 = _PyJitV_arith_Le_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -1662,15 +1755,16 @@ static _PyJitRef
 _PyTraceRule_eq_not_le_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Le) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Le v0 = _PyJitV_arith_Le_in(ir, p0);
+    _PyJitV_arith_Le v0 = _PyJitV_arith_Le_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Lt(v0.b, v0.a);
     n0.ins.rep = _PyJIT_REP_BOOL;
@@ -1682,12 +1776,13 @@ static _PyJitRef
 _PyTraceRule_eq_sub_zero(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -1702,15 +1797,16 @@ static _PyJitRef
 _PyTraceRule_eq_sub_zero_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Eq(v0.a, v0.b);
     n0.ins.rep = _PyJIT_REP_BOOL;
@@ -1722,12 +1818,13 @@ static _PyJitRef
 _PyTraceRule_eq_xor_zero(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -1742,12 +1839,13 @@ static _PyJitRef
 _PyTraceRule_eq_xor_zero_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -1762,15 +1860,16 @@ static _PyJitRef
 _PyTraceRule_eq_xor_zero_2(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Eq(v0.a, v0.b);
     n0.ins.rep = _PyJIT_REP_BOOL;
@@ -1782,15 +1881,16 @@ static _PyJitRef
 _PyTraceRule_eq_xor_zero_3(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Eq(v0.b, v0.a);
     n0.ins.rep = _PyJIT_REP_BOOL;
@@ -1802,11 +1902,12 @@ static _PyJitRef
 _PyTraceRule_ne_bool_zero(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v.a].rep == _PyJIT_REP_BOOL)) {
+    if (!(sp.ins[v.a].rep == _PyJIT_REP_BOOL)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1817,11 +1918,12 @@ static _PyJitRef
 _PyTraceRule_ne_bool_zero_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v.b].rep == _PyJIT_REP_BOOL)) {
+    if (!(sp.ins[v.b].rep == _PyJIT_REP_BOOL)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1832,11 +1934,12 @@ static _PyJitRef
 _PyTraceRule_ne_bool_one(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
     if (!rule_is_const(ir, v.b, 1)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v.a].rep == _PyJIT_REP_BOOL)) {
+    if (!(sp.ins[v.a].rep == _PyJIT_REP_BOOL)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1854,11 +1957,12 @@ static _PyJitRef
 _PyTraceRule_ne_bool_one_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
     if (!rule_is_const(ir, v.a, 1)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v.b].rep == _PyJIT_REP_BOOL)) {
+    if (!(sp.ins[v.b].rep == _PyJIT_REP_BOOL)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -1876,12 +1980,13 @@ static _PyJitRef
 _PyTraceRule_ne_sub_zero(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -1896,15 +2001,16 @@ static _PyJitRef
 _PyTraceRule_ne_sub_zero_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Ne(v0.a, v0.b);
     n0.ins.rep = _PyJIT_REP_BOOL;
@@ -1916,12 +2022,13 @@ static _PyJitRef
 _PyTraceRule_ne_xor_zero(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -1936,12 +2043,13 @@ static _PyJitRef
 _PyTraceRule_ne_xor_zero_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -1956,15 +2064,16 @@ static _PyJitRef
 _PyTraceRule_ne_xor_zero_2(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Ne(v0.a, v0.b);
     n0.ins.rep = _PyJIT_REP_BOOL;
@@ -1976,15 +2085,16 @@ static _PyJitRef
 _PyTraceRule_ne_xor_zero_3(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Ne(v0.b, v0.a);
     n0.ins.rep = _PyJIT_REP_BOOL;
@@ -1996,11 +2106,12 @@ static _PyJitRef
 _PyTraceRule_add_zero(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2011,11 +2122,12 @@ static _PyJitRef
 _PyTraceRule_add_zero_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.b].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.b].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2026,11 +2138,12 @@ static _PyJitRef
 _PyTraceRule_or_zero(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2041,11 +2154,12 @@ static _PyJitRef
 _PyTraceRule_or_zero_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.b].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.b].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2056,11 +2170,12 @@ static _PyJitRef
 _PyTraceRule_xor_zero(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2071,11 +2186,12 @@ static _PyJitRef
 _PyTraceRule_xor_zero_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.b].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.b].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2086,11 +2202,12 @@ static _PyJitRef
 _PyTraceRule_sub_zero(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2101,11 +2218,12 @@ static _PyJitRef
 _PyTraceRule_shl_zero(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Shl v = _PyJitV_arith_Shl_from(proto, args);
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2116,11 +2234,12 @@ static _PyJitRef
 _PyTraceRule_shr_zero(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Shr v = _PyJitV_arith_Shr_from(proto, args);
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2131,11 +2250,12 @@ static _PyJitRef
 _PyTraceRule_shru_zero(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_ShrU v = _PyJitV_arith_ShrU_from(proto, args);
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2146,11 +2266,12 @@ static _PyJitRef
 _PyTraceRule_mul_one(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
     if (!rule_is_const(ir, v.b, 1)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2161,11 +2282,12 @@ static _PyJitRef
 _PyTraceRule_mul_one_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
     if (!rule_is_const(ir, v.a, 1)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.b].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.b].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2176,11 +2298,12 @@ static _PyJitRef
 _PyTraceRule_mul_zero(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(_PyJitRep_IsInt(ir->ins[v.a].rep))) {
+    if (!(_PyJitRep_IsInt(sp.ins[v.a].rep))) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2191,11 +2314,12 @@ static _PyJitRef
 _PyTraceRule_mul_zero_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(_PyJitRep_IsInt(ir->ins[v.b].rep))) {
+    if (!(_PyJitRep_IsInt(sp.ins[v.b].rep))) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2206,11 +2330,12 @@ static _PyJitRef
 _PyTraceRule_and_zero(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(_PyJitRep_IsInt(ir->ins[v.a].rep))) {
+    if (!(_PyJitRep_IsInt(sp.ins[v.a].rep))) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2221,11 +2346,12 @@ static _PyJitRef
 _PyTraceRule_and_zero_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(_PyJitRep_IsInt(ir->ins[v.b].rep))) {
+    if (!(_PyJitRep_IsInt(sp.ins[v.b].rep))) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2236,11 +2362,12 @@ static _PyJitRef
 _PyTraceRule_and_zero_scaled(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
     if (!rule_is_const(ir, v.b, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v.a].rep == _PyJIT_REP_SCALED)) {
+    if (!(sp.ins[v.a].rep == _PyJIT_REP_SCALED)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2251,11 +2378,12 @@ static _PyJitRef
 _PyTraceRule_and_zero_scaled_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v.b].rep == _PyJIT_REP_SCALED)) {
+    if (!(sp.ins[v.b].rep == _PyJIT_REP_SCALED)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2266,11 +2394,12 @@ static _PyJitRef
 _PyTraceRule_and_all_ones(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
     if (!rule_is_const(ir, v.b, -1)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2281,11 +2410,12 @@ static _PyJitRef
 _PyTraceRule_and_all_ones_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
     if (!rule_is_const(ir, v.a, -1)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.b].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.b].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2296,11 +2426,12 @@ static _PyJitRef
 _PyTraceRule_or_all_ones_i64(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
     if (!rule_is_const(ir, v.b, -1)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v.a].rep == _PyJIT_REP_I64)) {
+    if (!(sp.ins[v.a].rep == _PyJIT_REP_I64)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2311,11 +2442,12 @@ static _PyJitRef
 _PyTraceRule_or_all_ones_i64_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
     if (!rule_is_const(ir, v.a, -1)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v.b].rep == _PyJIT_REP_I64)) {
+    if (!(sp.ins[v.b].rep == _PyJIT_REP_I64)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2326,11 +2458,12 @@ static _PyJitRef
 _PyTraceRule_or_all_ones_size(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
     if (!rule_is_const(ir, v.b, -1)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v.a].rep == _PyJIT_REP_SIZE)) {
+    if (!(sp.ins[v.a].rep == _PyJIT_REP_SIZE)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2341,11 +2474,12 @@ static _PyJitRef
 _PyTraceRule_or_all_ones_size_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
     if (!rule_is_const(ir, v.a, -1)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (!(ir->ins[v.b].rep == _PyJIT_REP_SIZE)) {
+    if (!(sp.ins[v.b].rep == _PyJIT_REP_SIZE)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2356,16 +2490,17 @@ static _PyJitRef
 _PyTraceRule_xor_cancel(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (_PyTraceRoots_Word(&em->roots, v.b) != _PyTraceRoots_Word(&em->roots, v0.b)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.a].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2376,16 +2511,17 @@ static _PyJitRef
 _PyTraceRule_xor_cancel_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (_PyTraceRoots_Word(&em->roots, v.b) != _PyTraceRoots_Word(&em->roots, v0.a)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.b].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.b].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2396,16 +2532,17 @@ static _PyJitRef
 _PyTraceRule_xor_cancel_2(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (_PyTraceRoots_Word(&em->roots, v0.b) != _PyTraceRoots_Word(&em->roots, v.a)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.a].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2416,16 +2553,17 @@ static _PyJitRef
 _PyTraceRule_xor_cancel_3(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (_PyTraceRoots_Word(&em->roots, v0.a) != _PyTraceRoots_Word(&em->roots, v.a)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.b].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.b].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2436,16 +2574,17 @@ static _PyJitRef
 _PyTraceRule_add_sub_cancel(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (_PyTraceRoots_Word(&em->roots, v.b) != _PyTraceRoots_Word(&em->roots, v0.b)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.a].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2456,16 +2595,17 @@ static _PyJitRef
 _PyTraceRule_add_sub_cancel_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (_PyTraceRoots_Word(&em->roots, v0.b) != _PyTraceRoots_Word(&em->roots, v.a)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.a].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2476,16 +2616,17 @@ static _PyJitRef
 _PyTraceRule_sub_add_cancel(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Add) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_in(ir, p0);
+    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_from(p0, _PyJitSpan_Operands(sp, p0));
     if (_PyTraceRoots_Word(&em->roots, v.b) != _PyTraceRoots_Word(&em->roots, v0.b)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.a].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2496,16 +2637,17 @@ static _PyJitRef
 _PyTraceRule_sub_add_cancel_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Add) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_in(ir, p0);
+    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_from(p0, _PyJitSpan_Operands(sp, p0));
     if (_PyTraceRoots_Word(&em->roots, v.b) != _PyTraceRoots_Word(&em->roots, v0.a)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.b].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.b].own != proto->own) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -2516,18 +2658,19 @@ static _PyJitRef
 _PyTraceRule_add_neg_to_sub(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v0.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Sub(v.b, v0.b);
-    n0.ins.rep = em->ir->ins[v.b].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v.b].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n0.ins, n0.args);
 }
@@ -2536,18 +2679,19 @@ static _PyJitRef
 _PyTraceRule_add_neg_to_sub_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v0.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Sub(v.a, v0.b);
-    n0.ins.rep = em->ir->ins[v.a].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v.a].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n0.ins, n0.args);
 }
@@ -2556,18 +2700,19 @@ static _PyJitRef
 _PyTraceRule_sub_neg_to_add(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!rule_is_const(ir, v0.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Add(v.a, v0.b);
-    n0.ins.rep = em->ir->ins[v.a].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v.a].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n0.ins, n0.args);
 }
@@ -2576,18 +2721,19 @@ static _PyJitRef
 _PyTraceRule_neg_of_sub(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
     if (!rule_is_const(ir, v.a, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Sub(v0.b, v0.a);
-    n0.ins.rep = em->ir->ins[v0.b].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n0.ins, n0.args);
 }
@@ -2596,12 +2742,13 @@ static _PyJitRef
 _PyTraceRule_add_add_const(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Add) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_in(ir, p0);
+    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.b)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -2610,14 +2757,14 @@ _PyTraceRule_add_add_const(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *arg
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Add(v0.b, v.b);
-    n0.ins.rep = em->ir->ins[v0.b].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Add(v0.a, t1);
-    n2.ins.rep = em->ir->ins[v0.a].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -2626,12 +2773,13 @@ static _PyJitRef
 _PyTraceRule_add_add_const_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Add) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_in(ir, p0);
+    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.a)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -2640,14 +2788,14 @@ _PyTraceRule_add_add_const_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *a
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Add(v0.a, v.b);
-    n0.ins.rep = em->ir->ins[v0.a].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Add(v0.b, t1);
-    n2.ins.rep = em->ir->ins[v0.b].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -2656,12 +2804,13 @@ static _PyJitRef
 _PyTraceRule_add_add_const_2(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Add) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_in(ir, p0);
+    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.b)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -2670,14 +2819,14 @@ _PyTraceRule_add_add_const_2(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *a
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Add(v0.b, v.a);
-    n0.ins.rep = em->ir->ins[v0.b].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Add(v0.a, t1);
-    n2.ins.rep = em->ir->ins[v0.a].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -2686,12 +2835,13 @@ static _PyJitRef
 _PyTraceRule_add_add_const_3(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Add) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_in(ir, p0);
+    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.a)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -2700,14 +2850,14 @@ _PyTraceRule_add_add_const_3(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *a
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Add(v0.a, v.a);
-    n0.ins.rep = em->ir->ins[v0.a].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Add(v0.b, t1);
-    n2.ins.rep = em->ir->ins[v0.b].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -2716,12 +2866,13 @@ static _PyJitRef
 _PyTraceRule_sub_add_const(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Add) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_in(ir, p0);
+    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.b)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -2730,14 +2881,14 @@ _PyTraceRule_sub_add_const(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *arg
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Sub(v0.b, v.b);
-    n0.ins.rep = em->ir->ins[v0.b].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Add(v0.a, t1);
-    n2.ins.rep = em->ir->ins[v0.a].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -2746,12 +2897,13 @@ static _PyJitRef
 _PyTraceRule_sub_add_const_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Add) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_in(ir, p0);
+    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.a)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -2760,14 +2912,14 @@ _PyTraceRule_sub_add_const_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *a
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Sub(v0.a, v.b);
-    n0.ins.rep = em->ir->ins[v0.a].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Add(v0.b, t1);
-    n2.ins.rep = em->ir->ins[v0.b].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -2776,12 +2928,13 @@ static _PyJitRef
 _PyTraceRule_add_sub_const(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.b)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -2790,14 +2943,14 @@ _PyTraceRule_add_sub_const(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *arg
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Sub(v.b, v0.b);
-    n0.ins.rep = em->ir->ins[v.b].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v.b].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Add(v0.a, t1);
-    n2.ins.rep = em->ir->ins[v0.a].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -2806,12 +2959,13 @@ static _PyJitRef
 _PyTraceRule_add_sub_const_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.b)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -2820,14 +2974,14 @@ _PyTraceRule_add_sub_const_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *a
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Sub(v.a, v0.b);
-    n0.ins.rep = em->ir->ins[v.a].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v.a].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Add(v0.a, t1);
-    n2.ins.rep = em->ir->ins[v0.a].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -2836,12 +2990,13 @@ static _PyJitRef
 _PyTraceRule_sub_sub_const(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.b)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -2850,14 +3005,14 @@ _PyTraceRule_sub_sub_const(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *arg
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Add(v0.b, v.b);
-    n0.ins.rep = em->ir->ins[v0.b].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Sub(v0.a, t1);
-    n2.ins.rep = em->ir->ins[v0.a].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -2866,12 +3021,13 @@ static _PyJitRef
 _PyTraceRule_mul_mul_const(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Mul) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Mul v0 = _PyJitV_arith_Mul_in(ir, p0);
+    _PyJitV_arith_Mul v0 = _PyJitV_arith_Mul_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.b)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -2880,14 +3036,14 @@ _PyTraceRule_mul_mul_const(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *arg
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Mul(v0.b, v.b);
-    n0.ins.rep = em->ir->ins[v0.b].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Mul(v0.a, t1);
-    n2.ins.rep = em->ir->ins[v0.a].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -2896,12 +3052,13 @@ static _PyJitRef
 _PyTraceRule_mul_mul_const_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Mul) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Mul v0 = _PyJitV_arith_Mul_in(ir, p0);
+    _PyJitV_arith_Mul v0 = _PyJitV_arith_Mul_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.a)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -2910,14 +3067,14 @@ _PyTraceRule_mul_mul_const_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *a
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Mul(v0.a, v.b);
-    n0.ins.rep = em->ir->ins[v0.a].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Mul(v0.b, t1);
-    n2.ins.rep = em->ir->ins[v0.b].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -2926,12 +3083,13 @@ static _PyJitRef
 _PyTraceRule_mul_mul_const_2(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Mul) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Mul v0 = _PyJitV_arith_Mul_in(ir, p0);
+    _PyJitV_arith_Mul v0 = _PyJitV_arith_Mul_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.b)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -2940,14 +3098,14 @@ _PyTraceRule_mul_mul_const_2(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *a
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Mul(v0.b, v.a);
-    n0.ins.rep = em->ir->ins[v0.b].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Mul(v0.a, t1);
-    n2.ins.rep = em->ir->ins[v0.a].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -2956,12 +3114,13 @@ static _PyJitRef
 _PyTraceRule_mul_mul_const_3(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Mul) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Mul v0 = _PyJitV_arith_Mul_in(ir, p0);
+    _PyJitV_arith_Mul v0 = _PyJitV_arith_Mul_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.a)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -2970,14 +3129,14 @@ _PyTraceRule_mul_mul_const_3(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *a
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Mul(v0.a, v.a);
-    n0.ins.rep = em->ir->ins[v0.a].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Mul(v0.b, t1);
-    n2.ins.rep = em->ir->ins[v0.b].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -2986,12 +3145,13 @@ static _PyJitRef
 _PyTraceRule_and_and_const(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_And) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_And v0 = _PyJitV_arith_And_in(ir, p0);
+    _PyJitV_arith_And v0 = _PyJitV_arith_And_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.b)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -3000,14 +3160,14 @@ _PyTraceRule_and_and_const(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *arg
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_And(v0.b, v.b);
-    n0.ins.rep = em->ir->ins[v0.b].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_And(v0.a, t1);
-    n2.ins.rep = em->ir->ins[v0.a].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -3016,12 +3176,13 @@ static _PyJitRef
 _PyTraceRule_and_and_const_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_And) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_And v0 = _PyJitV_arith_And_in(ir, p0);
+    _PyJitV_arith_And v0 = _PyJitV_arith_And_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.a)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -3030,14 +3191,14 @@ _PyTraceRule_and_and_const_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *a
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_And(v0.a, v.b);
-    n0.ins.rep = em->ir->ins[v0.a].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_And(v0.b, t1);
-    n2.ins.rep = em->ir->ins[v0.b].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -3046,12 +3207,13 @@ static _PyJitRef
 _PyTraceRule_and_and_const_2(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_And) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_And v0 = _PyJitV_arith_And_in(ir, p0);
+    _PyJitV_arith_And v0 = _PyJitV_arith_And_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.b)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -3060,14 +3222,14 @@ _PyTraceRule_and_and_const_2(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *a
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_And(v0.b, v.a);
-    n0.ins.rep = em->ir->ins[v0.b].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_And(v0.a, t1);
-    n2.ins.rep = em->ir->ins[v0.a].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -3076,12 +3238,13 @@ static _PyJitRef
 _PyTraceRule_and_and_const_3(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_And) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_And v0 = _PyJitV_arith_And_in(ir, p0);
+    _PyJitV_arith_And v0 = _PyJitV_arith_And_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.a)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -3090,14 +3253,14 @@ _PyTraceRule_and_and_const_3(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *a
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_And(v0.a, v.a);
-    n0.ins.rep = em->ir->ins[v0.a].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_And(v0.b, t1);
-    n2.ins.rep = em->ir->ins[v0.b].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -3106,12 +3269,13 @@ static _PyJitRef
 _PyTraceRule_or_or_const(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Or) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Or v0 = _PyJitV_arith_Or_in(ir, p0);
+    _PyJitV_arith_Or v0 = _PyJitV_arith_Or_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.b)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -3120,14 +3284,14 @@ _PyTraceRule_or_or_const(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Or(v0.b, v.b);
-    n0.ins.rep = em->ir->ins[v0.b].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Or(v0.a, t1);
-    n2.ins.rep = em->ir->ins[v0.a].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -3136,12 +3300,13 @@ static _PyJitRef
 _PyTraceRule_or_or_const_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Or) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Or v0 = _PyJitV_arith_Or_in(ir, p0);
+    _PyJitV_arith_Or v0 = _PyJitV_arith_Or_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.a)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -3150,14 +3315,14 @@ _PyTraceRule_or_or_const_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *arg
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Or(v0.a, v.b);
-    n0.ins.rep = em->ir->ins[v0.a].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Or(v0.b, t1);
-    n2.ins.rep = em->ir->ins[v0.b].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -3166,12 +3331,13 @@ static _PyJitRef
 _PyTraceRule_or_or_const_2(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Or) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Or v0 = _PyJitV_arith_Or_in(ir, p0);
+    _PyJitV_arith_Or v0 = _PyJitV_arith_Or_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.b)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -3180,14 +3346,14 @@ _PyTraceRule_or_or_const_2(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *arg
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Or(v0.b, v.a);
-    n0.ins.rep = em->ir->ins[v0.b].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Or(v0.a, t1);
-    n2.ins.rep = em->ir->ins[v0.a].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -3196,12 +3362,13 @@ static _PyJitRef
 _PyTraceRule_or_or_const_3(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Or) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Or v0 = _PyJitV_arith_Or_in(ir, p0);
+    _PyJitV_arith_Or v0 = _PyJitV_arith_Or_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.a)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -3210,14 +3377,14 @@ _PyTraceRule_or_or_const_3(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *arg
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Or(v0.a, v.a);
-    n0.ins.rep = em->ir->ins[v0.a].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Or(v0.b, t1);
-    n2.ins.rep = em->ir->ins[v0.b].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -3226,12 +3393,13 @@ static _PyJitRef
 _PyTraceRule_xor_xor_const(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.b)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -3240,14 +3408,14 @@ _PyTraceRule_xor_xor_const(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *arg
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Xor(v0.b, v.b);
-    n0.ins.rep = em->ir->ins[v0.b].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Xor(v0.a, t1);
-    n2.ins.rep = em->ir->ins[v0.a].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -3256,12 +3424,13 @@ static _PyJitRef
 _PyTraceRule_xor_xor_const_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.a)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -3270,14 +3439,14 @@ _PyTraceRule_xor_xor_const_1(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *a
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Xor(v0.a, v.b);
-    n0.ins.rep = em->ir->ins[v0.a].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Xor(v0.b, t1);
-    n2.ins.rep = em->ir->ins[v0.b].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -3286,12 +3455,13 @@ static _PyJitRef
 _PyTraceRule_xor_xor_const_2(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.b)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -3300,14 +3470,14 @@ _PyTraceRule_xor_xor_const_2(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *a
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Xor(v0.b, v.a);
-    n0.ins.rep = em->ir->ins[v0.b].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Xor(v0.a, t1);
-    n2.ins.rep = em->ir->ins[v0.a].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -3316,12 +3486,13 @@ static _PyJitRef
 _PyTraceRule_xor_xor_const_3(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!is_const(ir, v0.a)) {
         return _PyTRACE_RULE_NEXT;
     }
@@ -3330,14 +3501,14 @@ _PyTraceRule_xor_xor_const_3(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *a
     }
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_Xor(v0.a, v.a);
-    n0.ins.rep = em->ir->ins[v0.a].rep;
+    n0.ins.rep = _PyJitIR_Span(em->ir).ins[v0.a].rep;
     n0.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef t1 = _PyTraceEmit(em, &n0.ins, n0.args);
     if (t1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
     _PyJitNode n2 = _PyJitB_arith_Xor(v0.b, t1);
-    n2.ins.rep = em->ir->ins[v0.b].rep;
+    n2.ins.rep = _PyJitIR_Span(em->ir).ins[v0.b].rep;
     n2.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n2.ins, n2.args);
 }
@@ -3346,13 +3517,14 @@ static _PyJitRef
 _PyTraceRule_neg_double_f64(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_NegDouble v = _PyJitV_arith_NegDouble_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_NegDouble) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_NegDouble v0 = _PyJitV_arith_NegDouble_in(ir, p0);
-    if (!(ir->ins[v0.a].rep == _PyJIT_REP_F64)) {
+    _PyJitV_arith_NegDouble v0 = _PyJitV_arith_NegDouble_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (!(sp.ins[v0.a].rep == _PyJIT_REP_F64)) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -3363,12 +3535,13 @@ static _PyJitRef
 _PyTraceRule_abs_of_neg_double(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_AbsDouble v = _PyJitV_arith_AbsDouble_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_NegDouble) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_NegDouble v0 = _PyJitV_arith_NegDouble_in(ir, p0);
+    _PyJitV_arith_NegDouble v0 = _PyJitV_arith_NegDouble_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_AbsDouble(v0.a);
     n0.ins.rep = _PyJIT_REP_F64;
@@ -3380,12 +3553,13 @@ static _PyJitRef
 _PyTraceRule_double_nonzero_neg(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_DoubleNonzero v = _PyJitV_arith_DoubleNonzero_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_NegDouble) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_NegDouble v0 = _PyJitV_arith_NegDouble_in(ir, p0);
+    _PyJitV_arith_NegDouble v0 = _PyJitV_arith_NegDouble_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_DoubleNonzero(v0.a);
     n0.ins.rep = _PyJIT_REP_BOOL;
@@ -3397,12 +3571,13 @@ static _PyJitRef
 _PyTraceRule_double_nonzero_abs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_DoubleNonzero v = _PyJitV_arith_DoubleNonzero_from(proto, args);
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_AbsDouble) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyJitV_arith_AbsDouble v0 = _PyJitV_arith_AbsDouble_in(ir, p0);
+    _PyJitV_arith_AbsDouble v0 = _PyJitV_arith_AbsDouble_from(p0, _PyJitSpan_Operands(sp, p0));
     em->stats.folds++;
     _PyJitNode n0 = _PyJitB_arith_DoubleNonzero(v0.a);
     n0.ins.rep = _PyJIT_REP_BOOL;
@@ -3470,11 +3645,12 @@ static _PyJitRef
 _PyTraceRule_eq_doubles_self_not_nan(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_EqDoubles v = _PyJitV_arith_EqDoubles_from(proto, args);
     if (_PyTraceRoots_Word(&em->roots, v.b) != _PyTraceRoots_Word(&em->roots, v.a)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_NOT_NAN, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_NOT_NAN, NULL, v.a, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -3485,11 +3661,12 @@ static _PyJitRef
 _PyTraceRule_le_doubles_self_not_nan(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_LeDoubles v = _PyJitV_arith_LeDoubles_from(proto, args);
     if (_PyTraceRoots_Word(&em->roots, v.b) != _PyTraceRoots_Word(&em->roots, v.a)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_NOT_NAN, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_NOT_NAN, NULL, v.a, sp.n) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;

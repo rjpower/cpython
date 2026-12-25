@@ -12,7 +12,6 @@
  */
 
 #include "Python.h"
-#include "manager.h"
 #include "pycore_ceval.h"           // _PyEvalActivation
 #include "pycore_finalizer_queue.h" // _PyValue_XCloseDraining()
 #include "pycore_instruments.h"     // _PyIR_ObserveSwitchBranch()
@@ -20,16 +19,18 @@
 #include "pycore_jit.h"
 #include "pycore_pystate.h"         // _PyThreadState_GET()
 #include "pycore_rop_rows.h"        // _PyRop_RetireFailedSrcs()
+#include "pycore_tstate.h"          // _PyThreadStateImpl
+#include "pycore_value.h"
+#ifdef _PY_JIT_SUPPORTED
+#include "pycore_ceval_jit.h"       // _PyEval_JitDispatch(), _PyEval_JitInterpret(), Py_MUSTTAIL
+#endif
+#include "manager.h"
 #include "jit_trace.h"
 #include "jit_ir.h"        // _PyTRACE_CONT_RETURNED
 #include "jit_target.h"    // _PyTraceExitState
-#include "pycore_tstate.h"          // _PyThreadStateImpl
-#include "pycore_value.h"
 
 
 #ifdef _PY_JIT_SUPPORTED
-
-#include "pycore_ceval_jit.h"             // _PyEval_JitDispatch(), _PyEval_JitInterpret(), Py_MUSTTAIL
 
 static uint64_t
 read_loc(const _PyCompiledTrace *trace, const _PyTraceExitState *state, _PyJitLoc loc)
@@ -587,7 +588,7 @@ _PyTrace_TestEnter(Py_IR_TAIL_PARAMS)
         /* JIT off: the exits go to the evaluator */
         _PyJit_Retire((_PyCodeExec *)frame->ir_words - 1);
     }
-    _PyIRTailFn entry = (_PyIRTailFn)armed->trace->base.entry;
+    _PyIRTailFn entry = (_PyIRTailFn)(uintptr_t)armed->trace->base.entry;
     Py_MUSTTAIL return entry(tstate, frame, next_instr, ir_word);
 }
 
@@ -628,7 +629,7 @@ _PyTrace_TestArm(_PyCompiledTrace *trace, _PyJitUnit *unit, uint32_t jump)
         armed->gate_slot = gate_slot;
     }
     else {
-        void *entry_code = (void *)unit->entries[jump];
+        void *entry_code = (void *)(uintptr_t)unit->entries[jump];
         if (_PyJitTarget_ArmTestEntry(entry_code,
                                       (const void *)_PyTrace_TestEnter,
                                       &armed->saved) < 0) {

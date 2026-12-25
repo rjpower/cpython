@@ -18,7 +18,8 @@
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_rop_metadata.h"    // ROP_HANDLER_GlobalRead_Builtin
 #include "pycore_tuple.h"           // PyTuple_GET_VALUE()
-#include "jit_trace_pass.h"
+#define PYJIT_ALLOW_TRACE_PASS_IMPL 1
+#include "pass_impl.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -29,6 +30,179 @@ typedef enum {
     TRACE_STAGE_WHOLE_OPT  = 1, /* whole-trace optimization passes */
     TRACE_STAGE_FINALIZE   = 2, /* mandatory compact + verify */
 } TracePassStage;
+
+/* ---- Opaque _PyTracePass accessors & lazy analyses ---- */
+
+const _PyJitIR *
+_PyTracePass_IR(const _PyTracePass *p)
+{
+    return p->ir;
+}
+
+JitInsSpan
+_PyTracePass_Span(const _PyTracePass *p)
+{
+    return p->span;
+}
+
+uint32_t
+_PyTracePass_NIns(const _PyTracePass *p)
+{
+    return p->n;
+}
+
+uint32_t
+_PyTracePass_Loop(const _PyTracePass *p)
+{
+    return p->loop;
+}
+
+unsigned
+_PyTracePass_Mask(const _PyTracePass *p)
+{
+    return p->mask;
+}
+
+_PyTraceOptStats *
+_PyTracePass_Stats(_PyTracePass *p)
+{
+    return p->stats;
+}
+
+JitRewriter *
+_PyTracePass_Rw(_PyTracePass *p)
+{
+    return p->rw;
+}
+
+const JitRewriter *
+_PyTracePass_RwConst(const _PyTracePass *p)
+{
+    return p->rw;
+}
+
+int
+_PyTracePass_HasAnalysis(const _PyTracePass *p, unsigned bit)
+{
+    return (p->built & bit) != 0;
+}
+
+static int
+trace_pass_begin(_PyTracePass *p, _PyJitIR *ir, unsigned mask,
+                 _PyTraceOptStats *stats)
+{
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    uint32_t n = sp.n;
+    memset(p, 0, sizeof(*p));
+    p->ir = ir;
+    p->span = sp;
+    p->n = n;
+    p->loop = UINT32_MAX;
+    p->mask = mask;
+    p->stats = stats;
+    JitRwHost host = {
+        .zone = _PyJitIR_Zone(ir),
+        .inplace = 0,
+        .copy_snaps = 0,
+        .track_work = 1,
+        .track_members = 1,
+        .target_ir = &p->out_ir,
+    };
+    p->rw = _PyJitRw_Begin(ir, JIT_RW_EDIT, &host);
+    if (p->rw == NULL) {
+        return -1;
+    }
+    for (uint32_t k = 0; k < n; k++) {
+        if (sp.ins[k].op == _PyJIT_OP_trace_Loop) {
+            p->loop = k;
+        }
+    }
+    return 0;
+}
+
+const _PyTraceRoots *
+_PyTracePass_Roots(_PyTracePass *p)
+{
+    if (!(p->built & _PyTRACE_AN_ROOTS)) {
+        if (_PyTraceRoots_Build(&p->roots, p->ir) < 0) {
+            return NULL;
+        }
+        p->built |= _PyTRACE_AN_ROOTS;
+    }
+    return &p->roots;
+}
+
+const _PyJitFacts *
+_PyTracePass_Facts(_PyTracePass *p)
+{
+    if (!(p->built & _PyTRACE_AN_FACTS)) {
+        if (_PyJitFacts_Build(&p->facts, p->ir) < 0) {
+            return NULL;
+        }
+        p->built |= _PyTRACE_AN_FACTS;
+    }
+    return &p->facts;
+}
+
+const _PyTraceWrites *
+_PyTracePass_Writes(_PyTracePass *p)
+{
+    if (!(p->built & _PyTRACE_AN_WRITES)) {
+        const _PyTraceRoots *roots = _PyTracePass_Roots(p);
+        if (roots == NULL || _PyTraceWrites_Build(&p->writes, p->ir, roots, 0) < 0) {
+            return NULL;
+        }
+        p->built |= _PyTRACE_AN_WRITES;
+    }
+    return &p->writes;
+}
+
+const _PyTraceDefUse *
+_PyTracePass_DefUse(_PyTracePass *p)
+{
+    if (!(p->built & _PyTRACE_AN_USES)) {
+        if (_PyTraceDefUse_Build(&p->uses, p->ir) < 0) {
+            return NULL;
+        }
+        p->built |= _PyTRACE_AN_USES;
+    }
+    return &p->uses;
+}
+
+void
+_PyTracePass_UsesOf(_PyTracePass *p, _PyTraceUsesOf *it, _PyJitRef v)
+{
+    it->p = p;
+    it->v = _PyJitRw_MemberHead(p->rw, v);
+    it->i = it->end = 0;
+    if (it->v != _PyJIT_NO_REF) {
+        it->i = p->uses.start[it->v];
+        it->end = p->uses.start[it->v + 1];
+    }
+}
+
+int
+_PyTracePass_NextUse(_PyTraceUsesOf *it, _PyTraceUseOf *u)
+{
+    const _PyTracePass *p = it->p;
+    for (;;) {
+        if (it->v == _PyJIT_NO_REF) {
+            return 0;
+        }
+        while (it->i < it->end) {
+            _PyTrace_Work.queries++;
+            *u = p->uses.uses[it->i++];
+            if (!_PyJitRw_IsErased(p->rw, u->ins)) {
+                return 1;
+            }
+        }
+        it->v = _PyJitRw_MemberNext(p->rw, it->v);
+        if (it->v != _PyJIT_NO_REF) {
+            it->i = p->uses.start[it->v];
+            it->end = p->uses.start[it->v + 1];
+        }
+    }
+}
 
 static int
 pass_verify(_PyTracePass *p)
@@ -198,7 +372,7 @@ run_pass_work(const _PyTracePassInfo *info, _PyJitIR **ir, unsigned mask,
     if (edited != NULL) {
         *edited = 0;
     }
-    if (_PyTracePass_Begin(&p, *ir, mask, stats) < 0) {
+    if (trace_pass_begin(&p, *ir, mask, stats) < 0) {
         PyOS_snprintf(why, size, "%s: out of memory", info->meta.name);
         return -1;
     }
@@ -218,21 +392,19 @@ run_pass_work(const _PyTracePassInfo *info, _PyJitIR **ir, unsigned mask,
     assert((p.built & ~(unsigned)_PyJitPassMeta_AllConsumed(&info->meta)) == 0);
     assert(!(p.built & _PyTRACE_AN_WRITES) || p.writes.skip_home_keepers == 0);
 #endif
+    int has_edits = _PyJitRw_HasEdits(p.rw);
     if (edited != NULL) {
-        *edited = p.edited;
+        *edited = has_edits;
     }
-    /* A pass that built a full replacement IR adopts it directly; a pass
-     * that queued rewrites, and the compaction, commit. */
-    if (p.replacement != NULL) {
-        *ir = p.replacement;
-    }
-    else if (p.edited || info->run == NULL) {
-        _PyJitIR *out = _PyTraceRw_Commit(&p);
-        if (out == NULL) {
+    /* A pass that built a full replacement IR or queued rewrites, and the
+     * mandatory compaction pass, commit through the unified JitRewriter. */
+    if (has_edits || info->run == NULL) {
+        JitChange ch = _PyJitRw_Commit(p.rw);
+        if ((ch & JIT_CHANGE_ERROR) != 0 || p.out_ir == NULL) {
             PyOS_snprintf(why, size, "%s: out of memory", info->meta.name);
             return -1;
         }
-        *ir = out;
+        *ir = p.out_ir;
     }
     return 0;
 }
@@ -267,12 +439,12 @@ dump_after(FILE *dump, const char *name, const _PyJitIR *ir,
     int ok;
     if (has_prev) {
         ok = fprintf(dump, "=== after %s: nins %u -> %u (edited=%d, snapshots=%u, work=%u) ===\n",
-                     name, (unsigned)prev_nins, (unsigned)ir->nins, edited,
-                     (unsigned)ir->nsnaps, (unsigned)work);
+                     name, (unsigned)prev_nins, (unsigned)_PyJitIR_NIns(ir), edited,
+                     (unsigned)_PyJitIR_NSnaps(ir), (unsigned)work);
     }
     else {
         ok = fprintf(dump, "=== after %s: nins %u (snapshots=%u, work=%u) ===\n",
-                     name, (unsigned)ir->nins, (unsigned)ir->nsnaps, (unsigned)work);
+                     name, (unsigned)_PyJitIR_NIns(ir), (unsigned)_PyJitIR_NSnaps(ir), (unsigned)work);
     }
     if (ok >= 0) {
         (void)_PyJitIR_WriteEx(dump, ir, 1);
@@ -286,26 +458,27 @@ dump_after(FILE *dump, const char *name, const _PyJitIR *ir,
 static int
 enumerate_pair_escapes(const _PyJitIR *in, uint32_t alloc_k)
 {
+    JitInsSpan sp = _PyJitIR_Span(in);
     _PyJitRef asobjs[8];
     _PyJitRef addrs[8];
     int nasobjs = 0, naddrs = 0;
     int closed = 0;
 
     for (uint32_t j = 0; j < alloc_k; j++) {
-        const _PyJitIns *ins = &in->ins[j];
+        const _PyJitIns *ins = &sp.ins[j];
         if (ins->op != _PyJIT_OP_core_Phi) {
             continue;
         }
-        const _PyJitRef *args = _PyJitIR_Operands(in, ins);
+        const _PyJitRef *args = _PyJitSpan_Operands(sp, ins);
         for (int a = 0; a < ins->nargs; a++) {
             if (args[a] == alloc_k) {
                 return 1;
             }
         }
     }
-    for (uint32_t j = alloc_k + 1; j < in->nins; j++) {
-        const _PyJitIns *ins = &in->ins[j];
-        const _PyJitRef *args = _PyJitIR_Operands(in, ins);
+    for (uint32_t j = alloc_k + 1; j < sp.n; j++) {
+        const _PyJitIns *ins = &sp.ins[j];
+        const _PyJitRef *args = _PyJitSpan_Operands(sp, ins);
         for (int a = 0; a < ins->nargs; a++) {
             _PyJitRef r = args[a];
             if (r == alloc_k) {
@@ -366,14 +539,16 @@ enumerate_pair_escapes(const _PyJitIR *in, uint32_t alloc_k)
     if (!closed) {
         return 1;
     }
-    for (uint32_t j = 0; j < in->nins; j++) {
-        uint16_t sid = in->ins[j].snap;
-        if (sid == _PyJIT_NO_SNAP || sid >= in->nsnaps) {
+    uint32_t nsnaps = _PyJitIR_NSnaps(in);
+    for (uint32_t j = 0; j < sp.n; j++) {
+        uint16_t sid = sp.ins[j].snap;
+        if (sid == _PyJIT_NO_SNAP || sid >= nsnaps) {
             continue;
         }
-        const _PyJitSnap *s = &in->snaps[sid];
+        const _PyJitSnap *s = _PyJitIR_Snap(in, sid);
+        const _PyJitHome *sh = _PyJitIR_SnapHomes(in, sid);
         for (uint32_t h = 0; h < s->nhomes; h++) {
-            if (in->homes[s->homes + h].value == alloc_k) {
+            if (sh[h].value == alloc_k) {
                 return 1;
             }
         }
@@ -389,32 +564,41 @@ enumerate_pair_escapes(const _PyJitIR *in, uint32_t alloc_k)
 static int
 is_no_pair_recycling_cond(const _PyJitIR *ir, _PyJitRef cond)
 {
-    if (cond >= ir->nins || ir->ins[cond].op != _PyJIT_OP_arith_And) {
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    if (cond >= sp.n || sp.ins[cond].op != _PyJIT_OP_arith_And) {
         return 0;
     }
-    const _PyJitRef *a = _PyJitIR_Operands(ir, &ir->ins[cond]);
+    const _PyJitRef *a = _PyJitSpan_Operands(sp, &sp.ins[cond]);
     for (int side = 0; side < 2; side++) {
         _PyJitRef u = a[side];
-        if (u >= ir->nins || ir->ins[u].op != _PyJIT_OP_val_IsUncounted) {
+        if (u >= sp.n || sp.ins[u].op != _PyJIT_OP_val_IsUncounted) {
             return 0;
         }
-        _PyJitRef nonnull = _PyJitIR_Operands(ir, &ir->ins[u])[0];
-        if (nonnull >= ir->nins || ir->ins[nonnull].op != _PyJIT_OP_arith_Or) {
+        _PyJitRef nonnull = _PyJitSpan_Operands(sp, &sp.ins[u])[0];
+        if (nonnull >= sp.n || sp.ins[nonnull].op != _PyJIT_OP_arith_Or) {
             return 0;
         }
-        _PyJitRef ld = _PyJitIR_Operands(ir, &ir->ins[nonnull])[0];
-        if (ld >= ir->nins || ir->ins[ld].op != _PyJIT_OP_mem_Load64) {
+        _PyJitRef ld = _PyJitSpan_Operands(sp, &sp.ins[nonnull])[0];
+        if (ld >= sp.n || sp.ins[ld].op != _PyJIT_OP_mem_Load64) {
             return 0;
         }
-        _PyJitRef held = _PyJitIR_Operands(ir, &ir->ins[ld])[0];
-        if (held >= ir->nins ||
-            ir->ins[held].op != _PyJIT_OP_obj_LoadField ||
-            ir->ins[held].field != _PyJIT_FIELD_Enumerate_result)
+        _PyJitRef held = _PyJitSpan_Operands(sp, &sp.ins[ld])[0];
+        if (held >= sp.n ||
+            sp.ins[held].op != _PyJIT_OP_obj_LoadField ||
+            sp.ins[held].field != _PyJIT_FIELD_Enumerate_result)
         {
             return 0;
         }
     }
     return 1;
+}
+
+static int
+keep_non_pair_recycling_elided(const _PyJitIR *ir, const _PyTraceElided *e,
+                               void *ctx)
+{
+    (void)ctx;
+    return !is_no_pair_recycling_cond(ir, e->cond);
 }
 
 /* Return non-zero when the enumerate iterator `en_obj` lives exclusively in a
@@ -431,46 +615,50 @@ static int
 enumerate_iter_is_unescaped_temp(const _PyJitIR *in, _PyJitRef en_obj,
                                  uint32_t step_k)
 {
-    if (in->ncodes == 0 || in->codes[0] == NULL || en_obj >= in->nins) {
+    JitInsSpan sp = _PyJitIR_Span(in);
+    if (_PyJitIR_NCodes(in) == 0 || _PyJitIR_CodeAt(in, 0) == NULL ||
+        en_obj >= sp.n)
+    {
         return 0;
     }
-    PyCodeObject *root = (PyCodeObject *)in->codes[0];
+    PyCodeObject *root = (PyCodeObject *)_PyJitIR_CodeAt(in, 0);
     if (root->_co_exec == NULL || root->_co_ir == NULL ||
         root->co_exceptiontable == NULL ||
         PyBytes_GET_SIZE(root->co_exceptiontable) != 0)
     {
         return 0;
     }
-    if (in->ins[en_obj].op != _PyJIT_OP_val_AsObject) {
+    if (sp.ins[en_obj].op != _PyJIT_OP_val_AsObject) {
         return 0;
     }
-    _PyJitRef slot_load = _PyJitIR_Operands(in, &in->ins[en_obj])[0];
-    if (slot_load >= in->nins ||
-        in->ins[slot_load].op != _PyJIT_OP_frame_LoadSlot)
+    _PyJitRef slot_load = _PyJitSpan_Operands(sp, &sp.ins[en_obj])[0];
+    if (slot_load >= sp.n ||
+        sp.ins[slot_load].op != _PyJIT_OP_frame_LoadSlot)
     {
         return 0;
     }
-    _PyJitRef fr = _PyJitIR_Operands(in, &in->ins[slot_load])[0];
-    if (fr >= in->nins || in->ins[fr].op != _PyJIT_OP_core_Frame) {
+    _PyJitRef fr = _PyJitSpan_Operands(sp, &sp.ins[slot_load])[0];
+    if (fr >= sp.n || sp.ins[fr].op != _PyJIT_OP_core_Frame) {
         return 0;
     }
-    int iter_slot = (int)in->ins[slot_load].imm;
+    int iter_slot = (int)sp.ins[slot_load].imm;
     int nfixed = _PyCode_IRFixed(root);
     if (iter_slot < nfixed) {
         return 0;
     }
-    for (uint32_t j = 0; j < in->nins; j++) {
-        uint16_t eff = _PyJit_Ops[in->ins[j].op].effects;
+    for (uint32_t j = 0; j < sp.n; j++) {
+        uint16_t eff = _PyJit_Ops[sp.ins[j].op].effects;
         if ((eff & (_PyJIT_EFFECT_runs_python | _PyJIT_EFFECT_switches_frame)) != 0) {
             return 0;
         }
     }
     /* Find the ForIter word in root from the nearest preceding guard snapshot. */
     uint32_t for_w = UINT32_MAX;
+    uint32_t nsnaps = _PyJitIR_NSnaps(in);
     for (uint32_t j = step_k; j > 0; j--) {
-        uint16_t sid = in->ins[j - 1].snap;
-        if (sid != _PyJIT_NO_SNAP && sid < in->nsnaps) {
-            for_w = in->snaps[sid].word;
+        uint16_t sid = sp.ins[j - 1].snap;
+        if (sid != _PyJIT_NO_SNAP && sid < nsnaps) {
+            for_w = _PyJitIR_Snap(in, sid)->word;
             break;
         }
     }
@@ -659,15 +847,16 @@ find_enumerate_step_values(const _PyJitIR *in, uint32_t k,
                            _PyJitRef *out_n, _PyJitRef *out_item,
                            _PyJitRef *out_seq, _PyJitRef *out_idx)
 {
+    JitInsSpan sp = _PyJitIR_Span(in);
     *out_n = _PyJIT_NO_REF;
     *out_item = _PyJIT_NO_REF;
     *out_seq = _PyJIT_NO_REF;
     *out_idx = _PyJIT_NO_REF;
-    _PyJitRef m = _PyJitV_obj_StoreField_in(in, &in->ins[k]).value;
-    if (m >= k || in->ins[m].op != _PyJIT_OP_arith_Add) {
+    _PyJitRef m = _PyJitV_obj_StoreField_sp(sp, k).value;
+    if (m >= k || sp.ins[m].op != _PyJIT_OP_arith_Add) {
         return 0;
     }
-    _PyJitRef n = _PyJitIR_Operands(in, &in->ins[m])[0];
+    _PyJitRef n = _PyJitSpan_Operands(sp, &sp.ins[m])[0];
     if (n >= m) {
         return 0;
     }
@@ -677,7 +866,7 @@ find_enumerate_step_values(const _PyJitIR *in, uint32_t k,
     uint32_t pos_li = UINT32_MAX;
     for (uint32_t j = k; j > 0; j--) {
         uint32_t pos = j - 1;
-        const _PyJitIns *ins = &in->ins[pos];
+        const _PyJitIns *ins = &sp.ins[pos];
         if (ins->op == _PyJIT_OP_trace_Loop ||
             (ins->op == _PyJIT_OP_obj_StoreField &&
              ins->field == _PyJIT_FIELD_Enumerate_index))
@@ -688,20 +877,20 @@ find_enumerate_step_values(const _PyJitIR *in, uint32_t k,
             ins->op == _PyJIT_OP_obj_StoreField &&
             ins->field == _PyJIT_FIELD_ListIter_index)
         {
-            _PyJitRef next_i = _PyJitV_obj_StoreField_in(in, ins).value;
-            if (next_i < pos && in->ins[next_i].op == _PyJIT_OP_arith_Add) {
-                idx = _PyJitIR_Operands(in, &in->ins[next_i])[0];
-                listiter = _PyJitV_obj_StoreField_in(in, ins).obj;
+            _PyJitRef next_i = _PyJitV_obj_StoreField_sp(sp, pos).value;
+            if (next_i < pos && sp.ins[next_i].op == _PyJIT_OP_arith_Add) {
+                idx = _PyJitSpan_Operands(sp, &sp.ins[next_i])[0];
+                listiter = _PyJitV_obj_StoreField_sp(sp, pos).obj;
                 pos_li = pos;
                 /* Locate ListIter.seq (which may be hoisted before trace.Loop)
                  * so List.items matching verifies list identity. */
                 for (uint32_t s = pos_li; s > 0; s--) {
                     uint32_t spos = s - 1;
-                    const _PyJitIns *sins = &in->ins[spos];
+                    const _PyJitIns *sins = &sp.ins[spos];
                     if (sins->op == _PyJIT_OP_obj_LoadField &&
                         sins->field == _PyJIT_FIELD_ListIter_seq &&
                         sins->nargs >= 1 &&
-                        _PyJitIR_Operands(in, sins)[0] == listiter)
+                        _PyJitSpan_Operands(sp, sins)[0] == listiter)
                     {
                         seq = spos;
                         break;
@@ -716,8 +905,8 @@ find_enumerate_step_values(const _PyJitIR *in, uint32_t k,
         if (ins->op == _PyJIT_OP_obj_LoadField &&
             ins->field == _PyJIT_FIELD_List_items &&
             ins->nargs == 2 &&
-            _PyJitIR_Operands(in, ins)[0] == seq &&
-            _PyJitIR_Operands(in, ins)[1] == idx)
+            _PyJitSpan_Operands(sp, ins)[0] == seq &&
+            _PyJitSpan_Operands(sp, ins)[1] == idx)
         {
             *out_n = n;
             *out_item = pos;
@@ -726,11 +915,11 @@ find_enumerate_step_values(const _PyJitIR *in, uint32_t k,
         if (ins->op == _PyJIT_OP_obj_StoreField &&
             ins->field == _PyJIT_FIELD_List_items &&
             ins->nargs == 3 &&
-            _PyJitIR_Operands(in, ins)[0] == seq &&
-            _PyJitIR_Operands(in, ins)[1] == idx)
+            _PyJitSpan_Operands(sp, ins)[0] == seq &&
+            _PyJitSpan_Operands(sp, ins)[1] == idx)
         {
             *out_n = n;
-            *out_item = _PyJitIR_Operands(in, ins)[2];
+            *out_item = _PyJitSpan_Operands(sp, ins)[2];
             return 1;
         }
     }
@@ -761,12 +950,13 @@ emit_enumerate_result_sync(_PyTracePass *p, uint32_t at, _PyJitRef en_obj,
                            _PyJitRef step_n, _PyJitRef step_item,
                            _PyJitRef step_seq, _PyJitRef step_idx)
 {
+    JitRewriter *rw = p->rw;
     if (step_item == _PyJIT_NO_REF) {
         _PyJitNode rel_n = _PyJitB_obj_LoadField(
             step_seq, step_idx, _PyJIT_FIELD_List_items, -1);
         rel_n.ins.rep = _PyJIT_REP_WORD;
         rel_n.ins.own = _PyJIT_OWN_UNCOUNTED;
-        step_item = _PyTraceRw_InsertBefore(p, at, &rel_n.ins, rel_n.args);
+        step_item = _PyJitRw_InsertBefore(rw, at, &rel_n.ins, rel_n.args);
         if (step_item == _PyJIT_NO_REF) {
             return -1;
         }
@@ -774,72 +964,72 @@ emit_enumerate_result_sync(_PyTracePass *p, uint32_t at, _PyJitRef en_obj,
     _PyJitNode ld_n = _PyJitB_obj_LoadField(
         en_obj, _PyJIT_NO_REF, _PyJIT_FIELD_Enumerate_result, -1);
     ld_n.ins.rep = _PyJIT_REP_PTR;
-    _PyJitRef held = _PyTraceRw_InsertBefore(p, at, &ld_n.ins, ld_n.args);
+    _PyJitRef held = _PyJitRw_InsertBefore(rw, at, &ld_n.ins, ld_n.args);
     _PyJitNode o0_n = _PyJitB_mem_Load64(held, (int64_t)offsetof(PyTupleObject, ob_item));
     o0_n.ins.rep = _PyJIT_REP_WORD;
-    _PyJitRef old0 = _PyTraceRw_InsertBefore(p, at, &o0_n.ins, o0_n.args);
+    _PyJitRef old0 = _PyJitRw_InsertBefore(rw, at, &o0_n.ins, o0_n.args);
     _PyJitNode o1_n = _PyJitB_mem_Load64(
         held, (int64_t)(offsetof(PyTupleObject, ob_item) + sizeof(PyValue)));
     o1_n.ins.rep = _PyJIT_REP_WORD;
-    _PyJitRef old1 = _PyTraceRw_InsertBefore(p, at, &o1_n.ins, o1_n.args);
+    _PyJitRef old1 = _PyJitRw_InsertBefore(rw, at, &o1_n.ins, o1_n.args);
     _PyJitNode idle_n = _PyJitB_obj_PairIdle(held);
     idle_n.ins.rep = _PyJIT_REP_BOOL;
-    _PyJitRef idle = _PyTraceRw_InsertBefore(p, at, &idle_n.ins, idle_n.args);
+    _PyJitRef idle = _PyJitRw_InsertBefore(rw, at, &idle_n.ins, idle_n.args);
     _PyJitNode z_n = _PyJitB_core_Const(0);
     z_n.ins.rep = _PyJIT_REP_I64;
-    _PyJitRef zero = _PyTraceRw_InsertBefore(p, at, &z_n.ins, z_n.args);
+    _PyJitRef zero = _PyJitRw_InsertBefore(rw, at, &z_n.ins, z_n.args);
     _PyJitNode mask_n = _PyJitB_arith_Sub(zero, idle);
     mask_n.ins.rep = _PyJIT_REP_I64;
-    _PyJitRef sel = _PyTraceRw_InsertBefore(p, at, &mask_n.ins, mask_n.args);
+    _PyJitRef sel = _PyJitRw_InsertBefore(rw, at, &mask_n.ins, mask_n.args);
     _PyJitNode idx_n = _PyJitB_val_FromInlineInt(step_n);
     idx_n.ins.rep = _PyJIT_REP_WORD;
     idx_n.ins.own = _PyJIT_OWN_UNCOUNTED;
-    _PyJitRef new0 = _PyTraceRw_InsertBefore(p, at, &idx_n.ins, idx_n.args);
+    _PyJitRef new0 = _PyJitRw_InsertBefore(rw, at, &idx_n.ins, idx_n.args);
     _PyJitNode d0_n = _PyJitB_arith_Xor(old0, new0);
     d0_n.ins.rep = _PyJIT_REP_WORD;
-    _PyJitRef d0 = _PyTraceRw_InsertBefore(p, at, &d0_n.ins, d0_n.args);
+    _PyJitRef d0 = _PyJitRw_InsertBefore(rw, at, &d0_n.ins, d0_n.args);
     _PyJitNode m0_n = _PyJitB_arith_And(d0, sel);
     m0_n.ins.rep = _PyJIT_REP_WORD;
-    _PyJitRef m0 = _PyTraceRw_InsertBefore(p, at, &m0_n.ins, m0_n.args);
+    _PyJitRef m0 = _PyJitRw_InsertBefore(rw, at, &m0_n.ins, m0_n.args);
     _PyJitNode w0_n = _PyJitB_arith_Xor(old0, m0);
     w0_n.ins.rep = _PyJIT_REP_WORD;
     w0_n.ins.own = _PyJIT_OWN_UNCOUNTED;
-    _PyJitRef w0 = _PyTraceRw_InsertBefore(p, at, &w0_n.ins, w0_n.args);
+    _PyJitRef w0 = _PyJitRw_InsertBefore(rw, at, &w0_n.ins, w0_n.args);
     _PyJitNode d1_n = _PyJitB_arith_Xor(old1, step_item);
     d1_n.ins.rep = _PyJIT_REP_WORD;
-    _PyJitRef d1 = _PyTraceRw_InsertBefore(p, at, &d1_n.ins, d1_n.args);
+    _PyJitRef d1 = _PyJitRw_InsertBefore(rw, at, &d1_n.ins, d1_n.args);
     _PyJitNode m1_n = _PyJitB_arith_And(d1, sel);
     m1_n.ins.rep = _PyJIT_REP_WORD;
-    _PyJitRef m1 = _PyTraceRw_InsertBefore(p, at, &m1_n.ins, m1_n.args);
+    _PyJitRef m1 = _PyJitRw_InsertBefore(rw, at, &m1_n.ins, m1_n.args);
     _PyJitNode w1_n = _PyJitB_arith_Xor(old1, m1);
     w1_n.ins.rep = _PyJIT_REP_WORD;
     w1_n.ins.own = _PyJIT_OWN_UNCOUNTED;
-    _PyJitRef w1 = _PyTraceRw_InsertBefore(p, at, &w1_n.ins, w1_n.args);
+    _PyJitRef w1 = _PyJitRw_InsertBefore(rw, at, &w1_n.ins, w1_n.args);
     _PyJitNode s0_n = _PyJitB_obj_StoreField(
         held, _PyJIT_NO_REF, w0, _PyJIT_FIELD_Tuple_items, 0);
     s0_n.ins.rep = _PyJIT_REP_NONE;
     s0_n.ins.own = _PyJIT_OWN_NONE;
-    _PyJitRef s0 = _PyTraceRw_InsertBefore(p, at, &s0_n.ins, s0_n.args);
+    _PyJitRef s0 = _PyJitRw_InsertBefore(rw, at, &s0_n.ins, s0_n.args);
     _PyJitNode s1_n = _PyJitB_obj_StoreField(
         held, _PyJIT_NO_REF, w1, _PyJIT_FIELD_Tuple_items, 1);
     s1_n.ins.rep = _PyJIT_REP_NONE;
     s1_n.ins.own = _PyJIT_OWN_NONE;
-    _PyJitRef s1 = _PyTraceRw_InsertBefore(p, at, &s1_n.ins, s1_n.args);
+    _PyJitRef s1 = _PyJitRw_InsertBefore(rw, at, &s1_n.ins, s1_n.args);
     /* Reset cached ob_hash = -1 whenever idle == 1 (sel == -1), preserving
      * ob_hash unchanged when idle == 0 (sel == 0).  Use typed Tuple.hash
      * field ops so unrelated field borrows (e.g. UnicodeEntry.value) stay valid. */
     _PyJitNode oh_n = _PyJitB_obj_LoadField(
         held, _PyJIT_NO_REF, _PyJIT_FIELD_Tuple_hash, -1);
     oh_n.ins.rep = _PyJIT_REP_SIZE;
-    _PyJitRef old_h = _PyTraceRw_InsertBefore(p, at, &oh_n.ins, oh_n.args);
+    _PyJitRef old_h = _PyJitRw_InsertBefore(rw, at, &oh_n.ins, oh_n.args);
     _PyJitNode wh_n = _PyJitB_arith_Or(old_h, sel);
     wh_n.ins.rep = _PyJIT_REP_SIZE;
-    _PyJitRef new_h = _PyTraceRw_InsertBefore(p, at, &wh_n.ins, wh_n.args);
+    _PyJitRef new_h = _PyJitRw_InsertBefore(rw, at, &wh_n.ins, wh_n.args);
     _PyJitNode sh_n = _PyJitB_obj_StoreField(
         held, _PyJIT_NO_REF, new_h, _PyJIT_FIELD_Tuple_hash, -1);
     sh_n.ins.rep = _PyJIT_REP_NONE;
     sh_n.ins.own = _PyJIT_OWN_NONE;
-    _PyJitRef sh = _PyTraceRw_InsertBefore(p, at, &sh_n.ins, sh_n.args);
+    _PyJitRef sh = _PyJitRw_InsertBefore(rw, at, &sh_n.ins, sh_n.args);
     if (held == _PyJIT_NO_REF || old0 == _PyJIT_NO_REF || old1 == _PyJIT_NO_REF ||
         idle == _PyJIT_NO_REF || zero == _PyJIT_NO_REF || sel == _PyJIT_NO_REF ||
         new0 == _PyJIT_NO_REF || d0 == _PyJIT_NO_REF || m0 == _PyJIT_NO_REF ||
@@ -856,16 +1046,18 @@ static int
 guard_escaped_enumerate_pairs(_PyJitIR **ir, unsigned mask,
                               _PyTraceOptStats *stats, char *why, size_t size)
 {
-    const _PyJitIR *in = *ir;
-    if (in->kernel) {
+    _PyJitIR *in = *ir;
+    if (_PyJitIR_IsKernel(in)) {
         return 0;
     }
+    JitInsSpan sp = _PyJitIR_Span(in);
+    uint32_t nsnaps = _PyJitIR_NSnaps(in);
     _PyTracePass p;
     int started = 0;
     int synced_en_result = 0;
     _PyJitRef guarded_unescaped_en = _PyJIT_NO_REF;
-    for (uint32_t k = 0; k < in->nins; k++) {
-        const _PyJitIns *ins = &in->ins[k];
+    for (uint32_t k = 0; k < sp.n; k++) {
+        const _PyJitIns *ins = &sp.ins[k];
         if (ins->op != _PyJIT_OP_obj_StoreField ||
             ins->field != _PyJIT_FIELD_Enumerate_index)
         {
@@ -874,28 +1066,28 @@ guard_escaped_enumerate_pairs(_PyJitIR **ir, unsigned mask,
         uint32_t alloc_k = UINT32_MAX;
         for (uint32_t j = k; j > 0; j--) {
             uint32_t idx = j - 1;
-            uint16_t op = in->ins[idx].op;
+            uint16_t op = sp.ins[idx].op;
             if (op == _PyJIT_OP_obj_AllocTuple) {
                 alloc_k = idx;
                 break;
             }
             if (op == _PyJIT_OP_trace_Loop || op == _PyJIT_OP_core_Guard ||
                 (op == _PyJIT_OP_obj_StoreField &&
-                 in->ins[idx].field == _PyJIT_FIELD_Enumerate_index))
+                 sp.ins[idx].field == _PyJIT_FIELD_Enumerate_index))
             {
                 break;
             }
         }
-        _PyJitRef en_obj = _PyJitV_obj_StoreField_in(in, ins).obj;
+        _PyJitRef en_obj = _PyJitV_obj_StoreField_sp(sp, k).obj;
         if (alloc_k != UINT32_MAX && enumerate_pair_escapes(in, alloc_k)) {
-            uint16_t snap = in->ins[alloc_k].snap;
+            uint16_t snap = sp.ins[alloc_k].snap;
             if (en_obj >= alloc_k || snap == _PyJIT_NO_SNAP) {
                 PyOS_snprintf(why, size,
                               "enumerate pair escapes without pre-effect snapshot");
                 return -1;
             }
             if (!started) {
-                if (_PyTracePass_Begin(&p, in, mask, stats) < 0) {
+                if (trace_pass_begin(&p, in, mask, stats) < 0) {
                     PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
                     return -1;
                 }
@@ -904,28 +1096,28 @@ guard_escaped_enumerate_pairs(_PyJitIR **ir, unsigned mask,
             _PyJitNode ld_n = _PyJitB_obj_LoadField(
                 en_obj, _PyJIT_NO_REF, _PyJIT_FIELD_Enumerate_result, -1);
             ld_n.ins.rep = _PyJIT_REP_PTR;
-            _PyJitRef held = _PyTraceRw_InsertBefore(&p, alloc_k, &ld_n.ins, ld_n.args);
+            _PyJitRef held = _PyJitRw_InsertBefore(p.rw, alloc_k, &ld_n.ins, ld_n.args);
             if (held == _PyJIT_NO_REF) {
                 PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
                 return -1;
             }
             _PyJitNode idle_n = _PyJitB_obj_PairIdle(held);
             idle_n.ins.rep = _PyJIT_REP_BOOL;
-            _PyJitRef idle = _PyTraceRw_InsertBefore(&p, alloc_k, &idle_n.ins, idle_n.args);
+            _PyJitRef idle = _PyJitRw_InsertBefore(p.rw, alloc_k, &idle_n.ins, idle_n.args);
             if (idle == _PyJIT_NO_REF) {
                 PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
                 return -1;
             }
             _PyJitNode z_n = _PyJitB_core_Const(0);
             z_n.ins.rep = _PyJIT_REP_BOOL;
-            _PyJitRef zero = _PyTraceRw_InsertBefore(&p, alloc_k, &z_n.ins, z_n.args);
+            _PyJitRef zero = _PyJitRw_InsertBefore(p.rw, alloc_k, &z_n.ins, z_n.args);
             if (zero == _PyJIT_NO_REF) {
                 PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
                 return -1;
             }
             _PyJitNode eq_n = _PyJitB_arith_Eq(idle, zero);
             eq_n.ins.rep = _PyJIT_REP_BOOL;
-            _PyJitRef not_idle = _PyTraceRw_InsertBefore(&p, alloc_k, &eq_n.ins, eq_n.args);
+            _PyJitRef not_idle = _PyJitRw_InsertBefore(p.rw, alloc_k, &eq_n.ins, eq_n.args);
             if (not_idle == _PyJIT_NO_REF) {
                 PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
                 return -1;
@@ -933,7 +1125,7 @@ guard_escaped_enumerate_pairs(_PyJitIR **ir, unsigned mask,
             _PyJitNode g_n = _PyJitB_core_Guard(not_idle);
             g_n.ins.rep = _PyJIT_REP_NONE;
             g_n.ins.snap = snap;
-            if (_PyTraceRw_InsertBefore(&p, alloc_k, &g_n.ins, g_n.args) == _PyJIT_NO_REF) {
+            if (_PyJitRw_InsertBefore(p.rw, alloc_k, &g_n.ins, g_n.args) == _PyJIT_NO_REF) {
                 PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
                 return -1;
             }
@@ -956,22 +1148,22 @@ guard_escaped_enumerate_pairs(_PyJitIR **ir, unsigned mask,
             uint32_t guard_at = UINT32_MAX;
             uint16_t guard_snap = _PyJIT_NO_SNAP;
             for (uint32_t j = en_obj + 1; j < k; j++) {
-                if (in->ins[j].op == _PyJIT_OP_trace_Loop) {
+                if (sp.ins[j].op == _PyJIT_OP_trace_Loop) {
                     break;
                 }
-                if (in->ins[j].op == _PyJIT_OP_core_Guard &&
-                    in->ins[j].snap != _PyJIT_NO_SNAP &&
-                    in->ins[j].snap < in->nsnaps &&
-                    in->snaps[in->ins[j].snap].kind == _PyJIT_SNAP_BEFORE)
+                if (sp.ins[j].op == _PyJIT_OP_core_Guard &&
+                    sp.ins[j].snap != _PyJIT_NO_SNAP &&
+                    sp.ins[j].snap < nsnaps &&
+                    _PyJitIR_Snap(in, sp.ins[j].snap)->kind == _PyJIT_SNAP_BEFORE)
                 {
                     guard_at = j;
-                    guard_snap = in->ins[j].snap;
+                    guard_snap = sp.ins[j].snap;
                     break;
                 }
             }
             if (guard_at != UINT32_MAX) {
                 if (!started) {
-                    if (_PyTracePass_Begin(&p, in, mask, stats) < 0) {
+                    if (trace_pass_begin(&p, in, mask, stats) < 0) {
                         PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
                         return -1;
                     }
@@ -979,13 +1171,13 @@ guard_escaped_enumerate_pairs(_PyJitIR **ir, unsigned mask,
                 }
                 _PyJitNode en_idle_n = _PyJitB_obj_PairIdle(en_obj);
                 en_idle_n.ins.rep = _PyJIT_REP_BOOL;
-                _PyJitRef en_idle = _PyTraceRw_InsertBefore(
-                    &p, guard_at, &en_idle_n.ins, en_idle_n.args);
+                _PyJitRef en_idle = _PyJitRw_InsertBefore(
+                    p.rw, guard_at, &en_idle_n.ins, en_idle_n.args);
                 _PyJitNode eg_n = _PyJitB_core_Guard(en_idle);
                 eg_n.ins.rep = _PyJIT_REP_NONE;
                 eg_n.ins.snap = guard_snap;
-                _PyJitRef eg = _PyTraceRw_InsertBefore(
-                    &p, guard_at, &eg_n.ins, eg_n.args);
+                _PyJitRef eg = _PyJitRw_InsertBefore(
+                    p.rw, guard_at, &eg_n.ins, eg_n.args);
                 if (en_idle == _PyJIT_NO_REF || eg == _PyJIT_NO_REF) {
                     PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
                     return -1;
@@ -1007,7 +1199,7 @@ guard_escaped_enumerate_pairs(_PyJitIR **ir, unsigned mask,
             return -1;
         }
         if (!started) {
-            if (_PyTracePass_Begin(&p, in, mask, stats) < 0) {
+            if (trace_pass_begin(&p, in, mask, stats) < 0) {
                 PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
                 return -1;
             }
@@ -1024,20 +1216,14 @@ guard_escaped_enumerate_pairs(_PyJitIR **ir, unsigned mask,
     if (!started) {
         return 0;
     }
-    _PyJitIR *out = _PyTraceRw_Commit(&p);
-    if (out == NULL) {
+    JitChange ch = _PyJitRw_Commit(p.rw);
+    if ((ch & JIT_CHANGE_ERROR) != 0 || p.out_ir == NULL) {
         PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
         return -1;
     }
-    if (synced_en_result && out->nelided > 0) {
-        uint32_t dst = 0;
-        for (uint32_t i = 0; i < out->nelided; i++) {
-            if (is_no_pair_recycling_cond(out, out->elided[i].cond)) {
-                continue;
-            }
-            out->elided[dst++] = out->elided[i];
-        }
-        out->nelided = dst;
+    _PyJitIR *out = p.out_ir;
+    if (synced_en_result) {
+        _PyJitIR_FilterElided(out, keep_non_pair_recycling_elided, NULL);
     }
     *ir = out;
     return 0;
@@ -1049,7 +1235,7 @@ _PyTracePasses_Run(_PyJitIR **ir, unsigned mask, _PyTraceOptStats *stats, FILE *
 {
     trace_validate_pass_registry_once();
     why[0] = '\0';
-    dump_after(dump, "emission", *ir, 0, (*ir)->nins, 0, stats->emit_work);
+    dump_after(dump, "emission", *ir, 0, _PyJitIR_NIns(*ir), 0, stats->emit_work);
     if (verify_after("emission", *ir, why, size) < 0) {
         return -1;
     }
@@ -1059,7 +1245,7 @@ _PyTracePasses_Run(_PyJitIR **ir, unsigned mask, _PyTraceOptStats *stats, FILE *
             continue;
         }
         if (_PyJitPassMeta_Enabled(&info->meta, mask)) {
-            uint32_t prev_nins = (*ir)->nins;
+            uint32_t prev_nins = _PyJitIR_NIns(*ir);
             int edited = 0;
             if (run_pass(info, ir, mask, stats, &edited, why, size) < 0) {
                 return -1;

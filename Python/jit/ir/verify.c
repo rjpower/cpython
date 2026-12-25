@@ -18,7 +18,8 @@
 #include "pycore_ir.h"              // _PyCode_IR(), IR_HANDLER()
 #include "pycore_lock.h"            // PyMutex
 #include "jit_facts.h"              // _PyJitFacts_Build(), _PyJitFacts_CheckOperands()
-#include "jit_ir.h"
+#define PYJIT_ALLOW_IR_IMPL 1
+#include "ir_impl.h"
 #include "jit_template.h"           // template_of()
 
 #ifdef _PY_JIT_SUPPORTED

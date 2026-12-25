@@ -20,7 +20,8 @@
 #ifdef _PY_JIT_SUPPORTED
 
 #include "jit_asm.h"
-#include "jit_ir.h"
+#define PYJIT_ALLOW_IR_IMPL 1
+#include "ir_impl.h"
 #include "jit_method_target.h"
 #include "jit_target.h"
 #include "jit_trace_target.h"

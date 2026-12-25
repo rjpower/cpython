@@ -155,10 +155,10 @@ REGCFG_CFLAGS=		-I$(srcdir)/Python/regcfg
 JIT_CORE_INFRA_CFLAGS=	-I$(srcdir)/Python/jit/core $(JIT_CORE_API_INC)
 JIT_CORE_DISPATCH_CFLAGS=$(JIT_CORE_API_INC) $(JIT_IR_API_INC) $(JIT_TARGET_API_INC) $(JIT_METHOD_API_INC) $(JIT_TRACE_API_INC)
 JIT_IR_CFLAGS=		-I$(srcdir)/Python/jit/ir $(JIT_CORE_API_INC) $(JIT_IR_API_INC)
-JIT_TARGET_CFLAGS=	-I$(srcdir)/Python/jit/target $(JIT_CORE_API_INC) $(JIT_IR_API_INC) $(JIT_TARGET_API_INC)
+JIT_TARGET_CFLAGS=	-I$(srcdir)/Python/jit/target -I$(srcdir)/Python/jit/ir $(JIT_CORE_API_INC) $(JIT_IR_API_INC) $(JIT_TARGET_API_INC)
 JIT_METHOD_CFLAGS=	-I$(srcdir)/Python/jit/method $(JIT_CORE_API_INC) $(JIT_IR_API_INC) $(JIT_TARGET_API_INC) $(JIT_METHOD_API_INC)
 JIT_TRACE_CFLAGS=	-I$(srcdir)/Python/jit/trace $(JIT_CORE_API_INC) $(JIT_IR_API_INC) $(JIT_TARGET_API_INC) $(JIT_TRACE_API_INC)
-JIT_BACKEND_CFLAGS=	-I$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH) -I$(srcdir)/Python/jit/core $(JIT_CORE_API_INC) $(JIT_IR_API_INC) $(JIT_TARGET_API_INC)
+JIT_BACKEND_CFLAGS=	-I$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH) -I$(srcdir)/Python/jit/core -I$(srcdir)/Python/jit/ir $(JIT_CORE_API_INC) $(JIT_IR_API_INC) $(JIT_TARGET_API_INC)
 MODULE__TESTINTERNALCAPI_CFLAGS=$(JIT_CORE_API_INC) $(JIT_IR_API_INC) $(JIT_TARGET_API_INC) $(JIT_TRACE_API_INC)
 
 
@@ -612,7 +612,6 @@ PYTHON_OBJS=	\
 		Python/jit/trace/passes/nan.o \
 		Python/jit/trace/passes/pass.o \
 		Python/jit/trace/passes/rc.o \
-		Python/jit/trace/passes/rewrite.o \
 		Python/jit/trace/passes/share.o \
 		Python/jit/trace/passes/sink.o \
 		Python/jit/trace/passes/unroll.o \
@@ -3560,6 +3559,7 @@ JIT_CORE_API_HEADERS= \
 
 JIT_IR_API_HEADERS= \
 		$(srcdir)/Python/jit/ir/api/jit_ir.h \
+		$(srcdir)/Python/jit/ir/api/jit_pass_poison.h \
 		$(srcdir)/Python/jit/ir/api/jit_effects.h \
 		$(srcdir)/Python/jit/ir/api/jit_loc.h \
 		$(srcdir)/Python/jit/ir/api/jit_rewrite.h \
@@ -3650,6 +3650,7 @@ Python/jit/core/zone.o: $(srcdir)/Python/jit/core/zone.c $(JIT_CORE_API_HEADERS)
 
 # JIT IR (core/api + ir/api + generated only)
 Python/jit/ir/ir.o: $(srcdir)/Python/jit/ir/ir.c \
+		$(srcdir)/Python/jit/ir/ir_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(srcdir)/Python/jit/generated/generated_jit_ops.c.h
 	@$(MKDIR_P) $(@D)
@@ -3659,23 +3660,28 @@ Python/jit/ir/loc.o: $(srcdir)/Python/jit/ir/loc.c \
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 Python/jit/ir/rewrite.o: $(srcdir)/Python/jit/ir/rewrite.c \
+		$(srcdir)/Python/jit/ir/ir_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 Python/jit/ir/analysis.o: $(srcdir)/Python/jit/ir/analysis.c \
+		$(srcdir)/Python/jit/ir/ir_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 Python/jit/ir/facts.o: $(srcdir)/Python/jit/ir/facts.c \
+		$(srcdir)/Python/jit/ir/ir_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 Python/jit/ir/simplify.o: $(srcdir)/Python/jit/ir/simplify.c \
+		$(srcdir)/Python/jit/ir/ir_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(srcdir)/Python/jit/generated/generated_jit_patterns.c.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 Python/jit/ir/intrinsics.o: $(srcdir)/Python/jit/ir/intrinsics.c \
+		$(srcdir)/Python/jit/ir/ir_impl.h \
 		$(srcdir)/Python/jit/ir/intrinsics.def \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
 	@$(MKDIR_P) $(@D)
@@ -3685,6 +3691,7 @@ Python/jit/ir/intrinsic_emit.o: $(srcdir)/Python/jit/ir/intrinsic_emit.c \
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 Python/jit/ir/verify.o: $(srcdir)/Python/jit/ir/verify.c \
+		$(srcdir)/Python/jit/ir/ir_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TEMPLATE_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
@@ -3695,14 +3702,17 @@ Python/jit/target/abi.o: $(srcdir)/Python/jit/target/abi.c \
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<
 Python/jit/target/alloc.o: $(srcdir)/Python/jit/target/alloc.c \
+		$(srcdir)/Python/jit/ir/ir_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TARGET_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<
 Python/jit/target/annot.o: $(srcdir)/Python/jit/target/annot.c \
+		$(srcdir)/Python/jit/ir/ir_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TARGET_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<
 Python/jit/target/backend.o: $(srcdir)/Python/jit/target/backend.c \
+		$(srcdir)/Python/jit/ir/ir_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS) \
 		$(JIT_METHOD_TARGET_HEADERS) \
@@ -3710,6 +3720,7 @@ Python/jit/target/backend.o: $(srcdir)/Python/jit/target/backend.c \
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<
 Python/jit/target/lower_plan.o: $(srcdir)/Python/jit/target/lower_plan.c \
+		$(srcdir)/Python/jit/ir/ir_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS) \
 		$(JIT_METHOD_TARGET_HEADERS)
@@ -3723,6 +3734,7 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.o: \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/asm.h \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.h \
 		$(srcdir)/Python/jit/core/asm_impl.h \
+		$(srcdir)/Python/jit/ir/ir_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TARGET_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_BACKEND_CFLAGS) -o $@ $<
@@ -3735,6 +3747,7 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/method.o: \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/asm.h \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.h \
 		$(srcdir)/Python/jit/core/asm_impl.h \
+		$(srcdir)/Python/jit/ir/ir_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_METHOD_TARGET_HEADERS)
 	@$(MKDIR_P) $(@D)
@@ -3744,6 +3757,7 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/trace.o: \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/asm.h \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.h \
 		$(srcdir)/Python/jit/core/asm_impl.h \
+		$(srcdir)/Python/jit/ir/ir_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS)
 	@$(MKDIR_P) $(@D)
@@ -3753,6 +3767,7 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/lower.o: \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/asm.h \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.h \
 		$(srcdir)/Python/jit/core/asm_impl.h \
+		$(srcdir)/Python/jit/ir/ir_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS) \
 		$(srcdir)/Python/jit/generated/generated_jit_x64.c.h \
@@ -3910,9 +3925,9 @@ Python/jit/method/passes/switch.o: $(srcdir)/Python/jit/method/passes/switch.c $
 Python/jit/method/passes/pea.o: $(srcdir)/Python/jit/method/passes/pea.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/opt.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/verify.o: $(srcdir)/Python/jit/method/passes/verify.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/snap.h $(srcdir)/Python/jit/method/cfg_impl.h
+Python/jit/method/passes/verify.o: $(srcdir)/Python/jit/method/passes/verify.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/snap.h $(srcdir)/Python/jit/method/cfg_impl.h $(srcdir)/Python/jit/ir/ir_impl.h
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -I$(srcdir)/Python/jit/ir -o $@ $<
 
 # Trace JIT (trace/*.h + core/api + ir/api + target/api + trace/api ONLY;
 # compile-time blocked from ALL method/**, ALL backends/**, and Python/*.h)
@@ -3985,13 +4000,10 @@ Python/jit/trace/passes/mem.o: $(srcdir)/Python/jit/trace/passes/mem.c $(JIT_TRA
 Python/jit/trace/passes/nan.o: $(srcdir)/Python/jit/trace/passes/nan.c $(JIT_TRACE_BASE_DEPS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/passes/pass.o: $(srcdir)/Python/jit/trace/passes/pass.c $(JIT_TRACE_BASE_DEPS)
+Python/jit/trace/passes/pass.o: $(srcdir)/Python/jit/trace/passes/pass.c $(JIT_TRACE_BASE_DEPS) $(srcdir)/Python/jit/trace/pass_impl.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
 Python/jit/trace/passes/rc.o: $(srcdir)/Python/jit/trace/passes/rc.c $(JIT_TRACE_BASE_DEPS)
-	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/passes/rewrite.o: $(srcdir)/Python/jit/trace/passes/rewrite.c $(JIT_TRACE_BASE_DEPS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
 Python/jit/trace/passes/share.o: $(srcdir)/Python/jit/trace/passes/share.c $(JIT_TRACE_BASE_DEPS)
@@ -4006,9 +4018,9 @@ Python/jit/trace/passes/unroll.o: $(srcdir)/Python/jit/trace/passes/unroll.c $(J
 Python/jit/trace/passes/vframe.o: $(srcdir)/Python/jit/trace/passes/vframe.c $(JIT_TRACE_BUILD_DEPS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/passes/verify.o: $(srcdir)/Python/jit/trace/passes/verify.c $(JIT_TRACE_BASE_DEPS)
+Python/jit/trace/passes/verify.o: $(srcdir)/Python/jit/trace/passes/verify.c $(JIT_TRACE_BASE_DEPS) $(srcdir)/Python/jit/ir/ir_impl.h
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -I$(srcdir)/Python/jit/ir -o $@ $<
 
 # Run reindent on the library
 .PHONY: reindent

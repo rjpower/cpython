@@ -108,17 +108,20 @@ enum {
 static inline int
 is_const_zero_word(compiler *c, _PyJitRef r)
 {
-    return r < c->ir->nins && is_const(c, r) &&
-           c->ir->ins[r].rep == _PyJIT_REP_WORD && const_value(c, r) == 0;
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    return r < sp.n && sp.ins[r].op == _PyJIT_OP_core_Const &&
+           sp.ins[r].rep == _PyJIT_REP_WORD &&
+           _PyJitV_core_Const_sp(sp, r).value == 0;
 }
 
 static int
 is_dse_safe_val(compiler *c, _PyJitRef r)
 {
-    if (r == _PyJIT_NO_REF || r >= c->ir->nins) {
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    if (r == _PyJIT_NO_REF || r >= sp.n) {
         return 0;
     }
-    if (c->ir->ins[r].rep != _PyJIT_REP_WORD || !uncounted(c, r)) {
+    if (sp.ins[r].rep != _PyJIT_REP_WORD || !uncounted(c, r)) {
         return 0;
     }
     int k = kind_of(c, r);
@@ -129,17 +132,19 @@ is_dse_safe_val(compiler *c, _PyJitRef r)
 static int
 same_dse_val(compiler *c, _PyJitRef a, _PyJitRef b)
 {
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
     if (a == _PyJIT_NO_REF || b == _PyJIT_NO_REF ||
-        a >= c->ir->nins || b >= c->ir->nins)
+        a >= sp.n || b >= sp.n)
     {
         return 0;
     }
     if (a == b) {
         return 1;
     }
-    return is_const(c, a) && is_const(c, b) &&
-           c->ir->ins[a].rep == c->ir->ins[b].rep &&
-           const_value(c, a) == const_value(c, b);
+    return sp.ins[a].op == _PyJIT_OP_core_Const &&
+           sp.ins[b].op == _PyJIT_OP_core_Const &&
+           sp.ins[a].rep == sp.ins[b].rep &&
+           _PyJitV_core_Const_sp(sp, a).value == _PyJitV_core_Const_sp(sp, b).value;
 }
 
 static void
@@ -225,11 +230,12 @@ _PyTraceState_Begin(compiler *c)
 {
     c->act.depth = 0;
     sync_act(c);
-    if (c->ir->loctab != NULL) {
+    JitLocTable *loctab = _PyJitIR_LocTab(c->ir);
+    if (loctab != NULL) {
         uint32_t root_cw = (c->lp.side && c->log != NULL && c->log->side_depth > 0)
             ? c->log->side_frames[0].call_word
             : c->lp.start;
-        _PyJitLocCursor_Init(&c->loc, c->ir->loctab, 0, root_cw);
+        _PyJitLocCursor_Init(&c->loc, loctab, 0, root_cw);
     }
     (void)_PyJitIR_Code(c->ir, c->act.code);
     (void)_PyJitIR_LFrame(c->ir, &(_PyTraceLFrame){
@@ -294,8 +300,9 @@ _PyTraceState_DirtyLevelHome(compiler *c, int lev, int slot)
     }
     l->dirty[slot] = HOME_DIRTY;
     _PyJitRef hv = l->home[slot];
-    if (hv < c->ir->nins && c->ir->ins[hv].rep == _PyJIT_REP_WORD &&
-        c->ir->ins[hv].own == _PyJIT_OWN_OWNED)
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    if (hv < sp.n && sp.ins[hv].rep == _PyJIT_REP_WORD &&
+        sp.ins[hv].own == _PyJIT_OWN_OWNED)
     {
         l->had_dirty_owner = 1;
     }
@@ -408,8 +415,9 @@ _PyTraceState_SetHome(compiler *c, int slot, _PyJitRef r)
     }
     l->dirty[slot] = HOME_DIRTY;
     _PyJitRef hv = l->home[slot];
-    if (hv < c->ir->nins && c->ir->ins[hv].rep == _PyJIT_REP_WORD &&
-        c->ir->ins[hv].own == _PyJIT_OWN_OWNED)
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    if (hv < sp.n && sp.ins[hv].rep == _PyJIT_REP_WORD &&
+        sp.ins[hv].own == _PyJIT_OWN_OWNED)
     {
         l->had_dirty_owner = 1;
     }
@@ -449,8 +457,7 @@ _PyTraceState_LoadHomeOf(compiler *c, int lev, int slot, int tag, int owned, uin
      * wherever the value is used, so an inline value owns no count */
     if (kind != _PyJIT_KIND_ANY) {
         if (kind != _PyJIT_KIND_OBJECT) {
-            c->ir->ins[r].own = _PyJIT_OWN_UNCOUNTED;
-            c->ir->ins[r].keeper = _PyJIT_NO_REF;
+            _PyJitIR_SetInsOwn(c->ir, r, _PyJIT_OWN_UNCOUNTED, _PyJIT_NO_REF);
         }
     }
     return r;
@@ -593,7 +600,9 @@ _PyTraceState_SnapshotOf(compiler *c, _PyJitSnapKind kind, uint32_t word, int re
          * pointer, and its function is a home */
         frames[d] = (_PyJitSnapFrame){
             l->virt ? _PyJIT_NO_REF : l->frame, l->lframe,
-            d < c->act.depth ? c->ir->lframes[c->fs->lv[d + 1].lframe].call_word : word};
+            d < c->act.depth
+                ? _PyJitIR_LFrameAt(c->ir, c->fs->lv[d + 1].lframe)->call_word
+                : word};
         if (nhomes + l->ndirty + 1 > (int)Py_ARRAY_LENGTH(homes)) {
             (void)refuse(c, "more than %d dirty homes", (int)Py_ARRAY_LENGTH(homes));
             return _PyJIT_NO_SNAP;
@@ -680,7 +689,7 @@ flush(compiler *c, int window)
                 if (failed(c)) {
                     return -1;
                 }
-                if (c->ir->ins[l->home[slot]].rep != _PyJIT_REP_WORD) {
+                if (_PyJitIR_Span(c->ir).ins[l->home[slot]].rep != _PyJIT_REP_WORD) {
                     return refuse(c, "a flush of slot %d of frame %d, whose value is not "
                                   "a word", slot, d);
                 }
@@ -791,13 +800,14 @@ _PyTraceState_AfterPython(compiler *c, uint16_t snap)
         if (failed(c)) {
             return -1;
         }
-        _PyJitRef mask = konst(c, c->ir->ins[d].rep, _PyFRAME_F_DISTURBED);
+        uint8_t drep = _PyJitIR_Span(c->ir).ins[d].rep;
+        _PyJitRef mask = konst(c, drep, _PyFRAME_F_DISTURBED);
         _PyJitRef bit = emit_node(c, _PyJitB_arith_And(d, mask), _PyJIT_REP_NONE, 0,
                                   _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         if (failed(c)) {
             return -1;
         }
-        _PyJitRef zero = konst(c, c->ir->ins[d].rep, 0);
+        _PyJitRef zero = konst(c, drep, 0);
         _PyJitRef test = emit_node(c, _PyJitB_arith_Eq(bit, zero), _PyJIT_REP_NONE, 0,
                                      _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         if (failed(c)) {
@@ -903,8 +913,9 @@ _PyTraceState_PushFunction(compiler *c, _PyJitRef func)
     if (!c->fs->push_virtual || c->fs->push_func != _PyJIT_NO_REF) {
         return refuse(c, "a function of a frame that is not a virtual push");
     }
-    if (c->ir->ins[func].rep != _PyJIT_REP_WORD ||
-        (c->ir->ins[func].own != _PyJIT_OWN_OWNED && !uncounted(c, func))) {
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    if (sp.ins[func].rep != _PyJIT_REP_WORD ||
+        (sp.ins[func].own != _PyJIT_OWN_OWNED && !uncounted(c, func))) {
         return refuse(c, "a virtual frame's function that the trace does not own");
     }
     pending_add(c, func);
@@ -960,7 +971,7 @@ _PyTraceState_MaterializeLevel(compiler *c, int d)
     level *l = &c->fs->lv[d];
     const level *caller = &c->fs->lv[d - 1];
     assert(l->virt && !caller->virt);
-    const _PyTraceLFrame *lf = &c->ir->lframes[l->lframe];
+    const _PyTraceLFrame *lf = _PyJitIR_LFrameAt(c->ir, l->lframe);
     _PyJitRef code = konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)l->code);
     _PyJitRef f = emit_node(c, _PyJitB_frame_Materialize(c->thread, caller->frame, l->func,
                                                              code),
@@ -987,8 +998,9 @@ _PyTraceState_MaterializeLevel(compiler *c, int d)
     if (failed(c)) {
         return -1;
     }
-    if (c->ir->opt != NULL) {
-        c->ir->opt->materialized++;
+    _PyTraceOptStats *opt = _PyJitIR_Opt(c->ir);
+    if (opt != NULL) {
+        opt->materialized++;
     }
     _PyJitRef marker = l->frame;
     l->frame = f;
@@ -1035,13 +1047,14 @@ retire_virtual(compiler *c)
     level *l = TOP(c);
     struct frame_state *fs = c->fs;
     fs->nretired = 0;
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
     for (int s = l->nslots; s-- > 0; ) {
         if (l->dirty[s] != HOME_DIRTY) {
             continue;
         }
         _PyJitRef v = l->home[s];
-        if (v == _PyJIT_NO_REF || c->ir->ins[v].rep != _PyJIT_REP_WORD ||
-            c->ir->ins[v].own != _PyJIT_OWN_OWNED || uncounted(c, v)) {
+        if (v == _PyJIT_NO_REF || sp.ins[v].rep != _PyJIT_REP_WORD ||
+            sp.ins[v].own != _PyJIT_OWN_OWNED || uncounted(c, v)) {
             continue;
         }
         if (fs->nretired == MAX_PENDING) {
@@ -1050,8 +1063,8 @@ retire_virtual(compiler *c)
         fs->retired[fs->nretired++] = v;
         pending_add(c, v);
     }
-    if (l->func != _PyJIT_NO_REF && c->ir->ins[l->func].rep == _PyJIT_REP_WORD &&
-        c->ir->ins[l->func].own == _PyJIT_OWN_OWNED && !uncounted(c, l->func))
+    if (l->func != _PyJIT_NO_REF && sp.ins[l->func].rep == _PyJIT_REP_WORD &&
+        sp.ins[l->func].own == _PyJIT_OWN_OWNED && !uncounted(c, l->func))
     {
         if (fs->nretired == MAX_PENDING) {
             return refuse(c, "a virtual frame of more than %d owners", MAX_PENDING);
@@ -1061,7 +1074,7 @@ retire_virtual(compiler *c)
     }
     c->act.depth--;
     sync_act(c);
-    if (c->ir->loctab != NULL) {
+    if (_PyJitIR_LocTab(c->ir) != NULL) {
         const level *popped = &c->fs->lv[c->act.depth + 1];
         uint16_t cur_tpl = c->loc.cur.tpl;
         uint16_t cur_macro = c->loc.cur.macro;
@@ -1083,8 +1096,9 @@ retire_virtual(compiler *c)
 static _PyJitRef
 unwrap_dup(const _PyJitIR *ir, _PyJitRef r)
 {
-    while (r < ir->nins && ir->ins[r].op == _PyJIT_OP_own_Dup) {
-        r = _PyJitV_own_Dup_of(ir, r).value;
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    while (r < sp.n && sp.ins[r].op == _PyJIT_OP_own_Dup) {
+        r = _PyJitV_own_Dup_sp(sp, r).value;
     }
     return r;
 }
@@ -1112,15 +1126,16 @@ home_held_by_outer_level(compiler *c, _PyJitRef ref)
 static int
 ref_pinned_in_caller(compiler *c, _PyJitRef ref, _PyJitRef since)
 {
-    if (ref == _PyJIT_NO_REF || ref >= c->ir->nins) {
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    if (ref == _PyJIT_NO_REF || ref >= sp.n) {
         return 0;
     }
     if (home_held_by_outer_level(c, ref)) {
         return 1;
     }
-    if (c->ir->ins[ref].op == _PyJIT_OP_core_Const &&
-        (c->ir->ins[ref].rep == _PyJIT_REP_WORD ||
-         c->ir->ins[ref].rep == _PyJIT_REP_PTR))
+    if (sp.ins[ref].op == _PyJIT_OP_core_Const &&
+        (sp.ins[ref].rep == _PyJIT_REP_WORD ||
+         sp.ins[ref].rep == _PyJIT_REP_PTR))
     {
         /* A constant object word (e.g. a folded class method or module global
          * function) stays pinned by its owning table/code object as long as no
@@ -1129,8 +1144,8 @@ ref_pinned_in_caller(compiler *c, _PyJitRef ref, _PyJitRef since)
          * rather than ref+1 so CSE-hoisted core.Const defs from a peeled
          * iteration do not falsely alias earlier iteration closes/polls. */
         int safe = 1;
-        for (uint32_t j = since + 1; j < c->ir->nins; j++) {
-            const _PyJitIns *ji = &c->ir->ins[j];
+        for (uint32_t j = since + 1; j < sp.n; j++) {
+            const _PyJitIns *ji = &sp.ins[j];
             const _PyJitOpInfo *jinfo = &_PyJit_Ops[ji->op];
             _PyJitMemAccess jma;
             if (_PyJitOp_MayRunPython(jinfo) ||
@@ -1149,14 +1164,14 @@ ref_pinned_in_caller(compiler *c, _PyJitRef ref, _PyJitRef since)
         }
     }
     _PyJitRef load_ref = ref;
-    if (load_ref < c->ir->nins &&
-        (c->ir->ins[load_ref].op == _PyJIT_OP_val_FromObject ||
-         c->ir->ins[load_ref].op == _PyJIT_OP_val_AsObject))
+    if (load_ref < sp.n &&
+        (sp.ins[load_ref].op == _PyJIT_OP_val_FromObject ||
+         sp.ins[load_ref].op == _PyJIT_OP_val_AsObject))
     {
-        load_ref = _PyJitIR_Operands(c->ir, &c->ir->ins[load_ref])[0];
+        load_ref = _PyJitSpan_Operands(sp, &sp.ins[load_ref])[0];
     }
-    if (load_ref < c->ir->nins && c->ir->ins[load_ref].op == _PyJIT_OP_obj_LoadField) {
-        uint16_t field = c->ir->ins[load_ref].field;
+    if (load_ref < sp.n && sp.ins[load_ref].op == _PyJIT_OP_obj_LoadField) {
+        uint16_t field = sp.ins[load_ref].field;
         if (field == _PyJIT_FIELD_UnicodeEntry_value ||
             field == _PyJIT_FIELD_DictKeyEntry_value ||
             field == _PyJIT_FIELD_HeapType_getitem ||
@@ -1165,7 +1180,7 @@ ref_pinned_in_caller(compiler *c, _PyJitRef ref, _PyJitRef since)
             _PyJitMemAccess ma;
             if (_PyJitIR_MemAccess(c->ir, load_ref, &ma) &&
                 _PyTraceWrites_MemBetween(&c->em->writes, &ma, load_ref, load_ref,
-                                          c->ir->nins, UINT32_MAX, NULL) == UINT32_MAX)
+                                          sp.n, UINT32_MAX, NULL) == UINT32_MAX)
             {
                 return 1;
             }
@@ -1181,30 +1196,31 @@ ref_pinned_in_caller(compiler *c, _PyJitRef ref, _PyJitRef since)
 static int
 owner_kept_alive_by_caller(compiler *c, _PyJitRef v)
 {
-    if (v >= c->ir->nins || c->ir->ins[v].op != _PyJIT_OP_own_Dup) {
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    if (v >= sp.n || sp.ins[v].op != _PyJIT_OP_own_Dup) {
         return 0;
     }
     _PyJitRef root_dup = v;
-    _PyJitRef src = _PyJitV_own_Dup_of(c->ir, v).value;
-    while (src < c->ir->nins && c->ir->ins[src].op == _PyJIT_OP_own_Dup) {
+    _PyJitRef src = _PyJitV_own_Dup_sp(sp, v).value;
+    while (src < sp.n && sp.ins[src].op == _PyJIT_OP_own_Dup) {
         root_dup = src;
-        src = _PyJitV_own_Dup_of(c->ir, src).value;
+        src = _PyJitV_own_Dup_sp(sp, src).value;
     }
     if (ref_pinned_in_caller(c, src, root_dup)) {
         return 1;
     }
-    if (src < c->ir->nins && c->ir->ins[src].op == _PyJIT_OP_obj_LoadField &&
-        c->ir->ins[src].field == _PyJIT_FIELD_Tuple_items)
+    if (src < sp.n && sp.ins[src].op == _PyJIT_OP_obj_LoadField &&
+        sp.ins[src].field == _PyJIT_FIELD_Tuple_items)
     {
-        _PyJitRef keeper = c->ir->ins[src].keeper;
+        _PyJitRef keeper = sp.ins[src].keeper;
         if (keeper != _PyJIT_NO_REF &&
             ref_pinned_in_caller(c, unwrap_dup(c->ir, keeper), root_dup))
         {
             return 1;
         }
-        _PyJitRef base = _PyJitIR_Operands(c->ir, &c->ir->ins[src])[0];
-        if (base < c->ir->nins && c->ir->ins[base].op == _PyJIT_OP_val_AsObject) {
-            _PyJitRef tw = unwrap_dup(c->ir, _PyJitV_val_AsObject_of(c->ir, base).v);
+        _PyJitRef base = _PyJitSpan_Operands(sp, &sp.ins[src])[0];
+        if (base < sp.n && sp.ins[base].op == _PyJIT_OP_val_AsObject) {
+            _PyJitRef tw = unwrap_dup(c->ir, _PyJitV_val_AsObject_sp(sp, base).v);
             if (ref_pinned_in_caller(c, tw, root_dup)) {
                 return 1;
             }
@@ -1223,7 +1239,7 @@ emit_eval_switch_guard(compiler *c, uint16_t snap)
     if (failed(c)) {
         return -1;
     }
-    uint8_t brk_rep = c->ir->ins[brk].rep;
+    uint8_t brk_rep = _PyJitIR_Span(c->ir).ins[brk].rep;
     _PyJitRef sw_mask = konst(c, brk_rep, _PY_EVAL_LOOP_SWITCH_BIT);
     _PyJitRef sw_bit = emit_node(c, _PyJitB_arith_And(brk, sw_mask),
                                  brk_rep, _PyJIT_OWN_NONE,
@@ -1257,15 +1273,16 @@ retire_level(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n)
     }
     if (TOP(c)->virt) {
         const level *l = TOP(c);
-        const _PyTraceLFrame *lf = &c->ir->lframes[l->lframe];
-        const _PyTraceLFrame *caller_lf = &c->ir->lframes[lf->caller];
+        const _PyTraceLFrame *lf = _PyJitIR_LFrameAt(c->ir, l->lframe);
+        const _PyTraceLFrame *caller_lf = _PyJitIR_LFrameAt(c->ir, lf->caller);
         int observable = lf->complete || lf->return_slot < caller_lf->nlocals;
         int has_dying_local = 0;
         if (observable) {
+            JitInsSpan sp = _PyJitIR_Span(c->ir);
             for (int i = 0; i <= l->ndirty; i++) {
                 _PyJitRef v = i < l->ndirty ? l->home[l->dirty_list[i]] : l->func;
-                if (v != _PyJIT_NO_REF && c->ir->ins[v].rep == _PyJIT_REP_WORD &&
-                    c->ir->ins[v].own == _PyJIT_OWN_OWNED && !uncounted(c, v) &&
+                if (v != _PyJIT_NO_REF && sp.ins[v].rep == _PyJIT_REP_WORD &&
+                    sp.ins[v].own == _PyJIT_OWN_OWNED && !uncounted(c, v) &&
                     !owner_kept_alive_by_caller(c, v))
                 {
                     has_dying_local = 1;
@@ -1310,7 +1327,7 @@ retire_level(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n)
     }
     c->act.depth--;
     sync_act(c);
-    if (c->ir->loctab != NULL) {
+    if (_PyJitIR_LocTab(c->ir) != NULL) {
         const level *popped = &c->fs->lv[c->act.depth + 1];
         uint16_t cur_tpl = c->loc.cur.tpl;
         uint16_t cur_macro = c->loc.cur.macro;
@@ -1347,7 +1364,7 @@ retire_level(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n)
 const _PyTraceLFrame *
 _PyTraceState_ReturnedLFrame(compiler *c)
 {
-    return &c->ir->lframes[c->fs->lv[c->act.depth + 1].lframe];
+    return _PyJitIR_LFrameAt(c->ir, c->fs->lv[c->act.depth + 1].lframe);
 }
 
 /* The rules for the ops of an inlined call's push and return: 1 with *r
@@ -1414,7 +1431,7 @@ _PyTraceState_FrameRule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int
     if (op->op == _PyJIT_OP_obj_LoadField && n == 1 &&
         field == _PyJIT_FIELD_Type_basicsize)
     {
-        uint32_t tv = _PyJitFacts_TypeVersion(&c->em->facts, obj, c->ir->nins);
+        uint32_t tv = _PyJitFacts_TypeVersion(&c->em->facts, obj, _PyJitIR_NIns(c->ir));
         if (tv != 0) {
             PyTypeObject *known_tp = _PyType_LookupByVersion(tv);
             if (known_tp != NULL && known_tp->tp_basicsize > 0) {
@@ -1433,7 +1450,7 @@ _PyTraceState_FrameRule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int
     if (c->w.returned && obj == c->act.frame && op->op == _PyJIT_OP_frame_LoadHdr) {
         /* The callee's continuation: its level, above the caller's, is
          * the one the word retired */
-        const _PyTraceLFrame *l = &c->ir->lframes[c->fs->lv[c->act.depth + 1].lframe];
+        const _PyTraceLFrame *l = _PyJitIR_LFrameAt(c->ir, c->fs->lv[c->act.depth + 1].lframe);
         if (field == _PyJIT_FIELD_Frame_return_slot) {
             *r = konst(c, op->rep, l->return_slot);
             return failed(c) ? -1 : 1;
@@ -1461,7 +1478,7 @@ _PyTraceState_FrameRule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int
         if (failed(c)) {
             return -1;
         }
-        if (!uncounted(c, old) && c->ir->ins[old].own != _PyJIT_OWN_OWNED) {
+        if (!uncounted(c, old) && _PyJitIR_Span(c->ir).ins[old].own != _PyJIT_OWN_OWNED) {
             return refuse(c, "a write of a home the trace does not own");
         }
         _PyJitRef v = args[1];
@@ -1489,9 +1506,10 @@ _PyTraceState_FrameRule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int
             return failed(c) ? -1 : 1;
         }
         _PyJitRef v = args[n - 1];
-        if (_PyJit_Fields[field].owned && c->ir->ins[v].rep == _PyJIT_REP_WORD) {
+        JitInsSpan sp = _PyJitIR_Span(c->ir);
+        if (_PyJit_Fields[field].owned && sp.ins[v].rep == _PyJIT_REP_WORD) {
             /* The header takes the owner (an Own<Ptr<...>> field) */
-            if (c->ir->ins[v].own != _PyJIT_OWN_OWNED && !uncounted(c, v)) {
+            if (sp.ins[v].own != _PyJIT_OWN_OWNED && !uncounted(c, v)) {
                 return refuse(c, "a frame header field takes a value the trace does not own");
             }
             pending_remove(c, v);
@@ -1523,15 +1541,15 @@ enter_lframe(compiler *c, const _PyTraceLFrame *lf)
 {
     struct frame_state *fs = c->fs;
     uint32_t n = fs->nenters++;
-    if (c->ir->peeled && !fs->peeling && n < fs->npeel_lframes &&
-        same_lframe(&c->ir->lframes[fs->peel_lframes[n]], lf)) {
+    if (_PyJitIR_IsPeeled(c->ir) && !fs->peeling && n < fs->npeel_lframes &&
+        same_lframe(_PyJitIR_LFrameAt(c->ir, fs->peel_lframes[n]), lf)) {
         return fs->peel_lframes[n];
     }
     int lframe = _PyJitIR_LFrame(c->ir, lf);
     if (lframe >= 0 && fs->peeling) {
         if (_PyJitZone_Reserve(c->zone, (void **)&fs->peel_lframes, &fs->peel_lframes_cap,
                                  fs->npeel_lframes, 1, sizeof(uint16_t)) < 0) {
-            c->ir->error = 1;
+            _PyJitIR_SetError(c->ir);
             return -1;
         }
         fs->peel_lframes[fs->npeel_lframes++] = (uint16_t)lframe;
@@ -1573,8 +1591,9 @@ push_level(compiler *c, _PyJitRef f, PyCodeObject *code, int bound,
         (void)refuse(c, "no memory");
         return NULL;
     }
-    if (c->ir->loctab != NULL) {
-        uint16_t loc_code = _PyJitLocTable_AddCode(c->ir->loctab, code);
+    JitLocTable *loctab = _PyJitIR_LocTab(c->ir);
+    if (loctab != NULL) {
+        uint16_t loc_code = _PyJitLocTable_AddCode(loctab, code);
         if (loc_code == JIT_LOC_NO_CODE) {
             c->act.depth--;
             (void)refuse(c, "no memory");
@@ -1605,7 +1624,8 @@ _PyTraceState_EnterSideFrames(compiler *c)
     }
     _PyJitRef frames[MAX_LEVELS];
     JitLocScope side_hdr = {0};
-    if (c->ir->loctab != NULL) {
+    int has_loctab = _PyJitIR_LocTab(c->ir) != NULL;
+    if (has_loctab) {
         side_hdr = _PyJitLoc_Enter(&c->loc, JIT_LOC_SYNTHETIC, JIT_LOC_NO_AUX);
         sync_loc(c);
     }
@@ -1618,7 +1638,7 @@ _PyTraceState_EnterSideFrames(compiler *c)
                               _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
                               _PyJIT_NO_SNAP);
     }
-    if (c->ir->loctab != NULL) {
+    if (has_loctab) {
         _PyJitLoc_Leave(&c->loc, side_hdr);
     }
     if (failed(c)) {
@@ -1642,7 +1662,7 @@ _PyTraceState_EnterSideFrames(compiler *c)
         nl->preexisting = 1;
         nl->call_entry = -1;
     }
-    if (c->ir->loctab != NULL) {
+    if (has_loctab) {
         _PyJitLoc_SetWord(&c->loc, c->lp.start);
         sync_loc(c);
     }
@@ -1753,7 +1773,7 @@ _PyTraceState_ReturnHeadGuard(compiler *c)
         return 0;
     }
     level *l = &c->fs->lv[c->act.depth - 1];
-    const _PyTraceLFrame *lf = &c->ir->lframes[TOP(c)->lframe];
+    const _PyTraceLFrame *lf = _PyJitIR_LFrameAt(c->ir, TOP(c)->lframe);
     uint32_t ret_word = lf->ret_word;
     _PyJitRef head = emit_node(
         c, _PyJitB_frame_LoadHdr(l->frame, _PyJIT_NO_REF,

@@ -2055,7 +2055,7 @@ static inline int
 mj_block_is_zero_tpl_exit(const MJMethod *m, JitBlockId bid)
 {
     MJFastRetInfo fr = _PyMethodCfg_FastRet(m, bid);
-    return _PyMethodCfg_BlockIR(m, bid)->nins == 0 && fr.kind == 0 &&
+    return _PyJitIR_NIns(_PyMethodCfg_BlockIR(m, bid)) == 0 && fr.kind == 0 &&
            (mj_term_spec(_PyMethodCfg_TermKind(m, bid))->effects & MJ_TE_PURE_EXIT) != 0;
 }
 
@@ -2077,8 +2077,9 @@ static inline void
 mj_block_scan_use_kill(const _PyJitIR *ir, uint64_t *out_use, uint64_t *out_kill)
 {
     uint64_t use = 0, kill = 0;
-    const _PyJitIns *ins_arr = ir->ins;
-    for (int32_t k = (int32_t)ir->nins - 1; k >= 0; k--) {
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    const _PyJitIns *ins_arr = sp.ins;
+    for (int32_t k = (int32_t)sp.n - 1; k >= 0; k--) {
         uint16_t op = ins_arr[k].op;
         if (Py_UNLIKELY((uint32_t)(op - _PyJIT_OP_tpl_Load) <= 1u)) {
             uint64_t sl = (uint64_t)ins_arr[k].imm;
@@ -2102,9 +2103,9 @@ static uint64_t
 mj_block_scan_tpl_with_guards(const MJMethod *m, JitBlockId bid, uint64_t live,
                               const uint64_t *tpl_live_in)
 {
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
-    const _PyJitIns *ins_arr = ir->ins;
-    for (int32_t k = (int32_t)ir->nins - 1; k >= 0; k--) {
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(m, bid));
+    const _PyJitIns *ins_arr = sp.ins;
+    for (int32_t k = (int32_t)sp.n - 1; k >= 0; k--) {
         const _PyJitIns *ins = &ins_arr[k];
         if (ins->snap != _PyJIT_NO_SNAP) {
             assert(ins->snap < _PyMethodCfg_NumGuards(m, bid));

@@ -187,13 +187,13 @@ ebb_invalidate_on_close(MJBlockEmit *be)
     }
     int nfixed = (be->m->code != NULL)
         ? _PyCode_IRFixed(be->m->code) : MJ_EBB_MAX_SLOTS;
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
     uint8_t new_used = 0;
     for (uint8_t s = 0; s < ebb->nslots_used; s++) {
         _PyJitRef r = ebb->slot_val[s];
-        if ((int)s >= nfixed && r != _PyJIT_NO_REF && r < ir->nins &&
-            (ir->ins[r].op == _PyJIT_OP_core_Const ||
-             (ir->ins[r].own == _PyJIT_OWN_NONE &&
+        if ((int)s >= nfixed && r != _PyJIT_NO_REF && r < sp.n &&
+            (sp.ins[r].op == _PyJIT_OP_core_Const ||
+             (sp.ins[r].own == _PyJIT_OWN_NONE &&
               (_PyMethodJit_EbbFlags(ebb, r) & MJ_FACT_UNCOUNTED) != 0)))
         {
             new_used = (uint8_t)(s + 1);
@@ -234,15 +234,16 @@ ebb_record_const(MJEbbState *ebb, _PyJitRef r, uint8_t rep, int64_t val)
 static void
 ebb_record_guard_true(MJEbbState *ebb, const _PyJitIR *ir, _PyJitRef cond)
 {
-    if (ebb == NULL || cond >= ir->nins) {
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    if (ebb == NULL || cond >= sp.n) {
         return;
     }
     if (cond < MJ_EBB_MAX_REFS) {
         _PyMethodJit_EbbInitRef(ebb, cond);
         ebb->known_true[cond] = 1;
     }
-    const _PyJitIns *ci = &ir->ins[cond];
-    const _PyJitRef *ca = _PyJitIR_Operands(ir, ci);
+    const _PyJitIns *ci = &sp.ins[cond];
+    const _PyJitRef *ca = _PyJitSpan_Operands(sp, ci);
     switch (ci->op) {
         case _PyJIT_OP_val_ExactInt:
             if (ci->nargs >= 1 && ca[0] < MJ_EBB_MAX_REFS) {
@@ -345,15 +346,16 @@ _PyMethodJit_BeEmit(MJBlockEmit *be, const _PyJitIns *proto, const _PyJitRef *ar
     }
     _PyJitRef dummy = 0;
     _PyJitIR *ir = _PyMethodCfg_BlockIRMut(be->m, jit_block_id(be->bid));
-    if (ir->loctab != NULL) {
-        ir->loc = _PyJitLoc_Id(&be->loc);
-        if (ir->loc == JIT_LOC_NONE) {
+    if (_PyJitIR_LocTab(ir) != NULL) {
+        JitLocId loc = _PyJitLoc_Id(&be->loc);
+        _PyJitIR_SetCurLoc(ir, loc);
+        if (loc == JIT_LOC_NONE) {
             be->m->failed = 1;
             return _PyJIT_NO_REF;
         }
     }
     _PyJitRef r = _PyJitIR_Emit(ir, proto, args != NULL ? args : &dummy);
-    if (r == _PyJIT_NO_REF || ir->error) {
+    if (r == _PyJIT_NO_REF || _PyJitIR_Error(ir)) {
         be->m->failed = 1;
         return _PyJIT_NO_REF;
     }
@@ -391,11 +393,11 @@ _PyMethodJit_BeConst(MJBlockEmit *be, uint8_t rep, int64_t val)
     if (rep == _PyJIT_REP_NONE || rep == _PyJIT_REP_ANY) {
         rep = _PyJIT_REP_I64;
     }
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
-    uint32_t n = ir->nins;
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
+    uint32_t n = sp.n;
     uint32_t lo = (n > 64u) ? (n - 64u) : 0u;
     for (uint32_t k = n; k-- > lo; ) {
-        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitIns *ins = &sp.ins[k];
         if (ins->op == _PyJIT_OP_core_Const && ins->rep == rep &&
             ins->imm == val && ins->snap == _PyJIT_NO_SNAP &&
             mj_const_origin(ins) == MJ_CONST_IMMEDIATE)
@@ -431,8 +433,8 @@ _PyMethodJit_BeLoadTpl(MJBlockEmit *be, uint16_t slot, uint8_t rep)
     if (be->ebb != NULL && slot < be->ebb->ntpl_used &&
         be->ebb->tpl_val[slot] != _PyJIT_NO_REF) {
         _PyJitRef cached = be->ebb->tpl_val[slot];
-        const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
-        if (cached < ir->nins && ir->ins[cached].rep == want_rep) {
+        JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
+        if (cached < sp.n && sp.ins[cached].rep == want_rep) {
             return cached;
         }
     }
@@ -492,11 +494,11 @@ _PyMethodJit_BeStoreHome(MJBlockEmit *be, int slot, _PyJitRef val)
         if (prev == val) {
             return;
         }
-        const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
-        if (prev < ir->nins && val < ir->nins &&
-            ir->ins[prev].op == _PyJIT_OP_core_Const &&
-            ir->ins[val].op == _PyJIT_OP_core_Const &&
-            ir->ins[prev].imm == ir->ins[val].imm) {
+        JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
+        if (prev < sp.n && val < sp.n &&
+            sp.ins[prev].op == _PyJIT_OP_core_Const &&
+            sp.ins[val].op == _PyJIT_OP_core_Const &&
+            sp.ins[prev].imm == sp.ins[val].imm) {
             return;
         }
     }
@@ -537,9 +539,9 @@ _PyMethodJit_BeDup(MJBlockEmit *be, _PyJitRef v)
     if (be->ebb != NULL && (_PyMethodJit_EbbFlags(be->ebb, v) & MJ_FACT_UNCOUNTED)) {
         return v;
     }
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
-    if (v < ir->nins) {
-        const _PyJitIns *vi = &ir->ins[v];
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
+    if (v < sp.n) {
+        const _PyJitIns *vi = &sp.ins[v];
         if (vi->op == _PyJIT_OP_thread_Load &&
             vi->field == _PyJIT_FIELD_Interp_common_consts) {
             return v;
@@ -570,9 +572,9 @@ _PyMethodJit_BeCloseEx(MJBlockEmit *be, _PyJitRef v, int nodrain)
     if (be->ebb != NULL && (_PyMethodJit_EbbFlags(be->ebb, v) & MJ_FACT_UNCOUNTED)) {
         return;
     }
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
-    if (v < ir->nins) {
-        const _PyJitIns *vi = &ir->ins[v];
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
+    if (v < sp.n) {
+        const _PyJitIns *vi = &sp.ins[v];
         if (vi->op == _PyJIT_OP_thread_Load &&
             vi->field == _PyJIT_FIELD_Interp_common_consts) {
             return;
@@ -615,18 +617,18 @@ static _PyJitRef
 be_try_fold_const_op(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t field,
                      int64_t imm, const _PyJitRef *args, int nargs)
 {
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
     const _PyJitOpInfo *pinfo = &_PyJit_Ops[op];
     if (pinfo->pure && pinfo->ncases == 1 &&
         nargs > 0 && nargs <= _PyJIT_MAX_ARGS) {
         int all_const = 1;
         uint64_t cv[_PyJIT_MAX_ARGS] = {0};
         for (int i = 0; i < nargs; i++) {
-            if (args[i] >= ir->nins || ir->ins[args[i]].op != _PyJIT_OP_core_Const) {
+            if (args[i] >= sp.n || sp.ins[args[i]].op != _PyJIT_OP_core_Const) {
                 all_const = 0;
                 break;
             }
-            cv[i] = (uint64_t)ir->ins[args[i]].imm;
+            cv[i] = (uint64_t)sp.ins[args[i]].imm;
         }
         int64_t out = 0;
         if (all_const && _PyJitFold_EvalPureOp(op, cv, nargs, &out)) {
@@ -640,27 +642,27 @@ be_try_fold_const_op(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t field,
             for (int ci = 0; ci < 2; ci++) {
                 _PyJitRef cref = args[ci];
                 _PyJitRef oref = args[1 - ci];
-                if (cref < ir->nins && oref < ir->nins &&
-                    ir->ins[cref].op == _PyJIT_OP_core_Const &&
-                    ir->ins[oref].op == _PyJIT_OP_arith_Add &&
-                    ir->ins[oref].nargs == 2 && ir->ins[oref].rep == rep)
+                if (cref < sp.n && oref < sp.n &&
+                    sp.ins[cref].op == _PyJIT_OP_core_Const &&
+                    sp.ins[oref].op == _PyJIT_OP_arith_Add &&
+                    sp.ins[oref].nargs == 2 && sp.ins[oref].rep == rep)
                 {
-                    const _PyJitRef *oa = _PyJitIR_Operands(ir, &ir->ins[oref]);
+                    const _PyJitRef *oa = _PyJitSpan_Operands(sp, &sp.ins[oref]);
                     int inner_ci = -1;
-                    if (oa[1] < oref && ir->ins[oa[1]].op == _PyJIT_OP_core_Const) {
+                    if (oa[1] < oref && sp.ins[oa[1]].op == _PyJIT_OP_core_Const) {
                         inner_ci = 1;
                     }
-                    else if (oa[0] < oref && ir->ins[oa[0]].op == _PyJIT_OP_core_Const) {
+                    else if (oa[0] < oref && sp.ins[oa[0]].op == _PyJIT_OP_core_Const) {
                         inner_ci = 0;
                     }
                     if (inner_ci >= 0) {
                         _PyJitRef base = oa[1 - inner_ci];
-                        int64_t sum = (int64_t)((uint64_t)ir->ins[oa[inner_ci]].imm +
-                                                (uint64_t)ir->ins[cref].imm);
+                        int64_t sum = (int64_t)((uint64_t)sp.ins[oa[inner_ci]].imm +
+                                                (uint64_t)sp.ins[cref].imm);
                         if (sum == 0) {
                             return base;
                         }
-                        _PyJitRef new_c = _PyMethodJit_BeConst(be, ir->ins[cref].rep, sum);
+                        _PyJitRef new_c = _PyMethodJit_BeConst(be, sp.ins[cref].rep, sum);
                         _PyJitRef na[2] = {base, new_c};
                         return _PyMethodJit_BeEmitOp(be, op, rep, field, imm, na, 2);
                     }
@@ -676,8 +678,8 @@ be_try_fold_const_op(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t field,
                                         (int64_t)(uintptr_t)be->m->code);
         }
         if (field == _PyJIT_FIELD_Code_consts && nargs == 1 &&
-            args[0] < ir->nins && ir->ins[args[0]].op == _PyJIT_OP_core_Const &&
-            (uintptr_t)ir->ins[args[0]].imm == (uintptr_t)be->m->code &&
+            args[0] < sp.n && sp.ins[args[0]].op == _PyJIT_OP_core_Const &&
+            (uintptr_t)sp.ins[args[0]].imm == (uintptr_t)be->m->code &&
             be->m->code->co_consts != NULL &&
             PyTuple_CheckExact(be->m->code->co_consts)) {
             return _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
@@ -686,13 +688,13 @@ be_try_fold_const_op(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t field,
         if (field == _PyJIT_FIELD_Tuple_items &&
             be->m->code->co_consts != NULL &&
             PyTuple_CheckExact(be->m->code->co_consts) &&
-            nargs >= 1 && args[0] < ir->nins &&
-            ir->ins[args[0]].op == _PyJIT_OP_core_Const &&
-            (uintptr_t)ir->ins[args[0]].imm == (uintptr_t)be->m->code->co_consts) {
+            nargs >= 1 && args[0] < sp.n &&
+            sp.ins[args[0]].op == _PyJIT_OP_core_Const &&
+            (uintptr_t)sp.ins[args[0]].imm == (uintptr_t)be->m->code->co_consts) {
             int64_t idx = -1;
-            if (nargs == 2 && args[1] < ir->nins &&
-                ir->ins[args[1]].op == _PyJIT_OP_core_Const) {
-                idx = ir->ins[args[1]].imm;
+            if (nargs == 2 && args[1] < sp.n &&
+                sp.ins[args[1]].op == _PyJIT_OP_core_Const) {
+                idx = sp.ins[args[1]].imm;
             }
             else if (nargs == 1 && imm >= 0) {
                 idx = imm;
@@ -712,12 +714,12 @@ mj_ebb_fact_query(const void *ctx, uint8_t fact, const void *type,
 {
     (void)out_from_in;
     const MJBlockEmit *be = (const MJBlockEmit *)ctx;
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
     uint8_t f = (be->ebb != NULL) ? _PyMethodJit_EbbFlags(be->ebb, ref) : 0;
     int is_tagged_idx = 0;
     int not_nan = 0;
     const void *exact_tp = NULL;
-    const _PyJitIns *ins = (ref < ir->nins) ? &ir->ins[ref] : NULL;
+    const _PyJitIns *ins = (ref < sp.n) ? &sp.ins[ref] : NULL;
     if (ins != NULL) {
         if (ins->op == _PyJIT_OP_core_Const && ins->rep == _PyJIT_REP_WORD) {
             PyValueBorrow cv = {.bits = (uint64_t)ins->imm};
@@ -898,10 +900,10 @@ be_rewrite_can_apply(void *ctx, const _PyJitRewrite *rw, uint32_t need_ins)
         return -1;
     }
     const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
-    if (ir->error) {
+    if (_PyJitIR_Error(ir)) {
         return -1;
     }
-    if (need_ins > 0 && ir->nins + need_ins > _PyJIT_MAX_INS) {
+    if (need_ins > 0 && _PyJitIR_NIns(ir) + need_ins > _PyJIT_MAX_INS) {
         return 0;
     }
     return 1;
@@ -959,16 +961,17 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
     }
 
     if (nargs == 2 && (_PyJitFold_IsCompareOp(op) || op == _PyJIT_OP_obj_AddressAt)) {
+        JitInsSpan sp = _PyJitIR_Span(ir);
         int is_cmp = _PyJitFold_IsCompareOp(op);
-        int c0 = ir->ins[args[0]].op == _PyJIT_OP_core_Const;
-        int c1 = ir->ins[args[1]].op == _PyJIT_OP_core_Const;
+        int c0 = sp.ins[args[0]].op == _PyJIT_OP_core_Const;
+        int c1 = sp.ins[args[1]].op == _PyJIT_OP_core_Const;
         for (uint16_t i = 0; i < ebb->nexprs; i++) {
             const MJEbbExpr *e = &ebb->exprs[i];
             if (e->op != op) {
                 continue;
             }
-            int m0 = (e->a0 == args[0]) || (c0 && e->has_c0 && e->c0 == ir->ins[args[0]].imm);
-            int m1 = (e->a1 == args[1]) || (c1 && e->has_c1 && e->c1 == ir->ins[args[1]].imm);
+            int m0 = (e->a0 == args[0]) || (c0 && e->has_c0 && e->c0 == sp.ins[args[0]].imm);
+            int m1 = (e->a1 == args[1]) || (c1 && e->has_c1 && e->c1 == sp.ins[args[1]].imm);
             if (m0 && m1) {
                 if (is_cmp && e->val < ebb->nrefs && ebb->known_true[e->val]) {
                     return _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1);
@@ -1024,13 +1027,14 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
             if (_PyJitOp_IsFieldOp(op) && _PyJitOp_IsLoad(op) &&
                 nargs == 1 && ebb_field_is_cacheable(field, imm))
             {
-                int oc = ir->ins[args[0]].op == _PyJIT_OP_core_Const;
-                int64_t ocv = oc ? ir->ins[args[0]].imm : 0;
+                JitInsSpan sp = _PyJitIR_Span(ir);
+                int oc = sp.ins[args[0]].op == _PyJIT_OP_core_Const;
+                int64_t ocv = oc ? sp.ins[args[0]].imm : 0;
                 for (uint16_t i = 0; i < ebb->nfields; i++) {
                     const MJEbbField *f = &ebb->fields[i];
                     if (f->field == field && f->imm == imm &&
                         (f->obj == args[0] || (oc && f->obj_is_const && f->obj_const == ocv)) &&
-                        ir->ins[f->val].rep == rep) {
+                        sp.ins[f->val].rep == rep) {
                         return f->val;
                     }
                 }
@@ -1047,7 +1051,7 @@ _PyMethodJit_BeRecordOpResult(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_
     if (ebb == NULL || r == _PyJIT_NO_REF) {
         return;
     }
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
     if (_PyJitOp_IsStore(op)) {
         if (_PyJitOp_IsTplSlot(op)) {
             if (nargs == 1 && imm >= 0 && imm < MJ_EBB_MAX_TPL) {
@@ -1078,11 +1082,11 @@ _PyMethodJit_BeRecordOpResult(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_
                  * invalidating any other cached entries for this field on alias. */
                 ebb_invalidate_field(ebb, field);
                 if (ebb->nfields < MJ_EBB_MAX_FIELDS) {
-                    int oc = ir->ins[args[0]].op == _PyJIT_OP_core_Const;
+                    int oc = sp.ins[args[0]].op == _PyJIT_OP_core_Const;
                     ebb->fields[ebb->nfields++] = (MJEbbField){
                         .field = field,
                         .obj = args[0],
-                        .obj_const = oc ? ir->ins[args[0]].imm : 0,
+                        .obj_const = oc ? sp.ins[args[0]].imm : 0,
                         .obj_is_const = (uint8_t)oc,
                         .imm = imm,
                         .val = args[1],
@@ -1097,15 +1101,15 @@ _PyMethodJit_BeRecordOpResult(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_
     }
     if (nargs == 2 && (_PyJitFold_IsCompareOp(op) || op == _PyJIT_OP_obj_AddressAt)) {
         if (ebb->nexprs < MJ_EBB_MAX_EXPRS) {
-            int c0 = ir->ins[args[0]].op == _PyJIT_OP_core_Const;
-            int c1 = ir->ins[args[1]].op == _PyJIT_OP_core_Const;
+            int c0 = sp.ins[args[0]].op == _PyJIT_OP_core_Const;
+            int c1 = sp.ins[args[1]].op == _PyJIT_OP_core_Const;
             ebb->exprs[ebb->nexprs++] = (MJEbbExpr){
                 .op = op,
                 .rep = rep,
                 .a0 = args[0],
                 .a1 = args[1],
-                .c0 = c0 ? ir->ins[args[0]].imm : 0,
-                .c1 = c1 ? ir->ins[args[1]].imm : 0,
+                .c0 = c0 ? sp.ins[args[0]].imm : 0,
+                .c1 = c1 ? sp.ins[args[1]].imm : 0,
                 .has_c0 = (uint8_t)c0,
                 .has_c1 = (uint8_t)c1,
                 .val = r,
@@ -1120,11 +1124,11 @@ _PyMethodJit_BeRecordOpResult(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_
         }
         if (nargs == 1 && ebb_field_is_cacheable(field, imm) &&
             ebb->nfields < MJ_EBB_MAX_FIELDS) {
-            int oc = ir->ins[args[0]].op == _PyJIT_OP_core_Const;
+            int oc = sp.ins[args[0]].op == _PyJIT_OP_core_Const;
             ebb->fields[ebb->nfields++] = (MJEbbField){
                 .field = field,
                 .obj = args[0],
-                .obj_const = oc ? ir->ins[args[0]].imm : 0,
+                .obj_const = oc ? sp.ins[args[0]].imm : 0,
                 .obj_is_const = (uint8_t)oc,
                 .imm = imm,
                 .val = r,
@@ -1302,9 +1306,9 @@ _PyMethodJit_BeEmitGuard(MJBlockEmit *be, _PyJitRef cond, int32_t target_bid)
     if (be->m->failed || cond == _PyJIT_NO_REF) {
         return -1;
     }
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
-    if (cond < ir->nins && ir->ins[cond].op == _PyJIT_OP_core_Const &&
-        ir->ins[cond].imm != 0) {
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
+    if (cond < sp.n && sp.ins[cond].op == _PyJIT_OP_core_Const &&
+        sp.ins[cond].imm != 0) {
         be->m->const_guards_folded++;
         _PyMethodCfg_OrAnnotFlags(be->m, jit_block_id(be->bid),
                                   MJ_ANNOT_F_CONST_GUARD_FOLD);
@@ -1478,8 +1482,8 @@ _PyMethodJit_BeStoreOwnedAtOff(MJBlockEmit *be, _PyJitRef base_ptr, int64_t byte
     _PyJitRef ref = ebb_emit_node(
         be, _PyJitB_mem_Store64(base_ptr, val, byte_off), _PyJIT_REP_NONE);
     _PyJitIR *ir = _PyMethodCfg_BlockIRMut(be->m, jit_block_id(be->bid));
-    if (ref < ir->nins) {
-        ir->ins[ref].own = _PyJIT_OWN_OWNED;
+    if (ref < _PyJitIR_NIns(ir)) {
+        _PyJitIR_SetInsOwn(ir, ref, _PyJIT_OWN_OWNED, _PyJIT_NO_REF);
     }
 }
 

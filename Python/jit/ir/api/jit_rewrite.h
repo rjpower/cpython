@@ -1,17 +1,14 @@
 /*
- * Shared IR copy-rewriter (JitIRCopy), DCE liveness marking (_PyJitIR_MarkDead),
- * in-place compaction, block splitting, and two-phase tier boundary remapping
- * (JitBoundaryOps).
+ * Unified IR rewriter (JitRewriter), DCE liveness marking (_PyJitIR_MarkDead),
+ * lockstep compaction (_PyJitIR_CompactInPlace), IR splitting (_PyJitIR_Split),
+ * and two-phase tier boundary remapping (JitBoundaryOps).
  *
- * JitRemap separates value substitution (values[]) from physical instruction
- * relocation (positions[]). Eliminating an instruction via _PyJitIRCopy_Alias()
- * sets values[k] to the surviving SSA ref while leaving positions[k] as
- * JIT_POS_ERASED so semantic instruction-site attachments (close sites, guards,
- * drains, witness positions) are never mis-attached to an unrelated instruction.
- *
- * JitBoundaryOps splits tier-owned metadata updates into a fallible
- * prepare_remap step and an infallible commit_remap step so OOM or validation
- * failure leaves both the IR body and the tier boundary unchanged.
+ * JitRewriter unifies Method-JIT and Trace-JIT IR mutations behind a single
+ * opaque handle supporting both JIT_RW_EDIT (deferred compaction for Trace or
+ * in-place block edits for Method) and JIT_RW_REBUILD (streaming a fresh IR
+ * with automatic JitRemap values[] vs positions[] separation). Every mutation
+ * automatically preserves JitLocId provenance, keeper remapping, snapshot
+ * npre_releases, dirty flags, and JitChange accounting.
  */
 
 #ifndef Py_JIT_IR_API_REWRITE_H
@@ -27,10 +24,11 @@ extern "C" {
 #include <stdint.h>
 #include "jit_ir.h"
 #include "jit_loc.h"
+#include "jit_pipeline.h"
 
 #define JIT_POS_ERASED UINT32_MAX
 
-/* Remapping table produced by JitIRCopy, _PyJitIR_CompactInPlace, or
+/* Remapping table produced by JitRewriter, _PyJitIR_CompactInPlace, or
  * _PyJitIR_Split. Semantic instruction sites must index positions[];
  * SSA operand and keeper rewrites index values[]. */
 typedef struct {
@@ -54,39 +52,94 @@ typedef int (*JitVisitRefFn)(void *ctx, _PyJitRef ref, JitRootKind kind);
 
 /* Two-phase boundary contract for tier-owned external references and sites.
  * prepare_remap performs all allocation and validation without mutating owner;
- * commit_remap publishes prepared state infallibly after IR replacement. */
+ * commit_remap publishes prepared state infallibly after IR replacement.
+ * replace_ref (optional) updates external references during in-place edits.
+ * publish_ir and mark_dirty (optional) let owners whose block storage can
+ * relocate during a rewrite resolve the block by ID at commit/edit time. */
 typedef struct JitBoundaryOps {
     int  (*visit_roots)(const void *owner, JitVisitRefFn visit, void *ctx);
     int  (*prepare_remap)(const void *owner, const JitRemap *remap,
                           void **out_prepared);
     void (*commit_remap)(void *owner, void *prepared);
     void (*abort_remap)(void *owner, void *prepared);
+    void (*replace_ref)(void *owner, _PyJitRef old_ref, _PyJitRef new_ref);
+    void (*publish_ir)(void *owner, _PyJitIR *new_ir);
+    void (*mark_dirty)(void *owner);
 } JitBoundaryOps;
 
-/* Eager copy-rewriter building a replacement _PyJitIR from an immutable input. */
+/* ---- Unified opaque IR rewriter (JitRewriter) ---- */
+
+typedef struct JitRewriter JitRewriter;
+
+typedef enum {
+    JIT_RW_EDIT    = 0,  /* edits recorded against input; applied on Commit */
+    JIT_RW_REBUILD = 1,  /* stream a fresh IR from input */
+} JitRwMode;
+
 typedef struct {
-    const _PyJitIR *in;
-    _PyJitIR       *out;
-    JitRemap        map;
-    uint8_t         error;
-} JitIRCopy;
+    const JitBoundaryOps *boundary;  /* external roots and remap callbacks */
+    void *boundary_ctx;
+    JitAnalysisState *an;            /* optional: receives JitChange on Commit */
+    _PyJitZone *zone;                /* defaults to _PyJitIR_Zone(ir) if NULL */
+    uint8_t inplace;                 /* 1: JIT_RW_EDIT edits block in-place */
+    uint8_t copy_snaps;              /* 1: JIT_RW_REBUILD copies input snaps/frames */
+    uint8_t track_work;              /* 1: account steps/edits to _PyTrace_Work */
+    uint8_t track_members;           /* 1: maintain def-use equivalence classes */
+    uint8_t *dirty_flag;             /* optional: auto-set to 1 on any edit */
+    _PyJitIR **target_ir;            /* optional: Commit publishes new IR here */
+} JitRwHost;
 
-/* ---- Copy rewriter ---- */
+PyAPI_FUNC(JitRewriter *) _PyJitRw_Begin(_PyJitIR *ir, JitRwMode mode,
+                                         const JitRwHost *host);
+PyAPI_FUNC(JitInsSpan) _PyJitRw_Input(const JitRewriter *rw);
+PyAPI_FUNC(JitChange) _PyJitRw_Commit(JitRewriter *rw) JIT_MUST_USE;
+PyAPI_FUNC(void) _PyJitRw_Abort(JitRewriter *rw);
 
-PyAPI_FUNC(int) _PyJitIRCopy_Begin(JitIRCopy *cp, _PyJitZone *zone,
-                                   const _PyJitIR *in);
-PyAPI_FUNC(_PyJitRef) _PyJitIRCopy_Ins(JitIRCopy *cp, uint32_t k);
-PyAPI_FUNC(_PyJitRef) _PyJitIRCopy_InsWithSnap(JitIRCopy *cp, uint32_t k,
-                                               uint16_t snap);
-PyAPI_FUNC(_PyJitRef) _PyJitIRCopy_Emit(JitIRCopy *cp, JitLocId loc,
-                                        const _PyJitIns *proto,
-                                        const _PyJitRef *args);
-PyAPI_FUNC(void) _PyJitIRCopy_Alias(JitIRCopy *cp, uint32_t k, _PyJitRef to);
-PyAPI_FUNC(_PyJitIR *) _PyJitIRCopy_Commit(JitIRCopy *cp);
-PyAPI_FUNC(int) _PyJitIRCopy_CommitWithBoundary(JitIRCopy *cp,
-                                                const JitBoundaryOps *ops,
-                                                void *owner,
-                                                _PyJitIR **out_ir);
+/* Cursor and emission (EDIT deferred and REBUILD modes) */
+PyAPI_FUNC(void) _PyJitRw_Seek(JitRewriter *rw, uint32_t k);
+PyAPI_FUNC(void) _PyJitRw_SeekLoc(JitRewriter *rw, JitLocId loc);
+PyAPI_FUNC(_PyJitRef) _PyJitRw_Insert(JitRewriter *rw, const _PyJitNode *node);
+PyAPI_FUNC(_PyJitRef) _PyJitRw_InsertBefore(JitRewriter *rw, uint32_t k,
+                                            const _PyJitIns *proto,
+                                            const _PyJitRef *args);
+PyAPI_FUNC(_PyJitRef) _PyJitRw_Emit(JitRewriter *rw, JitLocId loc,
+                                    const _PyJitIns *proto,
+                                    const _PyJitRef *args);
+
+/* Cloning and aliasing (REBUILD mode) */
+PyAPI_FUNC(_PyJitRef) _PyJitRw_Clone(JitRewriter *rw, uint32_t k);
+PyAPI_FUNC(_PyJitRef) _PyJitRw_CloneWithSnap(JitRewriter *rw, uint32_t k,
+                                             uint16_t snap);
+PyAPI_FUNC(void) _PyJitRw_Alias(JitRewriter *rw, uint32_t k, _PyJitRef to);
+PyAPI_FUNC(_PyJitRef) _PyJitRw_MapRef(const JitRewriter *rw, _PyJitRef old_ref);
+PyAPI_FUNC(const JitRemap *) _PyJitRw_Remap(const JitRewriter *rw);
+PyAPI_FUNC(_PyJitIR *) _PyJitRw_OutIR(JitRewriter *rw);
+
+/* Edits (EDIT mode: deferred Trace and in-place Method) */
+PyAPI_FUNC(void) _PyJitRw_Replace(JitRewriter *rw, _PyJitRef old_ref,
+                                  _PyJitRef new_ref);
+PyAPI_FUNC(void) _PyJitRw_Erase(JitRewriter *rw, uint32_t k);
+PyAPI_FUNC(void) _PyJitRw_ReplaceIns(JitRewriter *rw, uint32_t k,
+                                     const _PyJitIns *proto,
+                                     const _PyJitRef *args);
+PyAPI_FUNC(void) _PyJitRw_SetCloseMode(JitRewriter *rw, uint32_t k,
+                                       JitCloseMode mode);
+PyAPI_FUNC(void) _PyJitRw_SetCloseTypeHint(JitRewriter *rw, uint32_t k,
+                                           uint8_t type_hint);
+PyAPI_FUNC(void) _PyJitRw_ShareSnap(JitRewriter *rw, uint32_t k, uint16_t snap);
+PyAPI_FUNC(uint16_t) _PyJitRw_EditSnap(JitRewriter *rw, uint16_t base_snap,
+                                       const JitReleaseEdit *edit);
+PyAPI_FUNC(void) _PyJitRw_SetReplacement(JitRewriter *rw, _PyJitIR *replacement);
+
+/* Deferred-edit queries */
+PyAPI_FUNC(_PyJitRef) _PyJitRw_Resolve(const JitRewriter *rw, _PyJitRef v);
+PyAPI_FUNC(int) _PyJitRw_IsErased(const JitRewriter *rw, uint32_t k);
+PyAPI_FUNC(const uint8_t *) _PyJitRw_ErasedMask(const JitRewriter *rw);
+PyAPI_FUNC(uint16_t) _PyJitRw_SnapOf(const JitRewriter *rw, uint32_t k);
+PyAPI_FUNC(int) _PyJitRw_HasEdits(const JitRewriter *rw);
+PyAPI_FUNC(int) _PyJitRw_HasReplacement(const JitRewriter *rw);
+PyAPI_FUNC(_PyJitRef) _PyJitRw_MemberHead(const JitRewriter *rw, _PyJitRef v);
+PyAPI_FUNC(_PyJitRef) _PyJitRw_MemberNext(const JitRewriter *rw, _PyJitRef v);
 
 /* ---- Shared DCE liveness marking ---- */
 
@@ -129,12 +182,6 @@ _PyJitRemap_Position(const JitRemap *remap, uint32_t old_idx)
         return JIT_POS_ERASED;
     }
     return remap->positions[old_idx];
-}
-
-static inline _PyJitRef
-_PyJitIRCopy_MapRef(const JitIRCopy *cp, _PyJitRef old_ref)
-{
-    return _PyJitRemap_Value(&cp->map, old_ref);
 }
 
 #ifdef __cplusplus

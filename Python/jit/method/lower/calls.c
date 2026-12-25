@@ -1591,15 +1591,16 @@ cfunc_resolve_callee_target(const MJMethod *m, MJBlockEmit *ebb_be,
     memset(out, 0, sizeof(*out));
     MJEbbState *ebb = (ebb_be != NULL) ? ebb_be->ebb : NULL;
     const _PyJitIR *ebb_ir = (ebb_be != NULL) ? _PyMethodCfg_BlockIR(ebb_be->m, jit_block_id(ebb_be->bid)) : NULL;
+    JitInsSpan ebb_sp = (ebb_ir != NULL) ? _PyJitIR_Span(ebb_ir) : (JitInsSpan){0};
 
     if (ebb != NULL && fn_slot >= 0 && fn_slot < MJ_EBB_MAX_SLOTS) {
         if (fn_slot < (int)ebb->nslots_used &&
             ebb->slot_val[fn_slot] != _PyJIT_NO_REF && ebb_ir != NULL &&
-            ebb->slot_val[fn_slot] < ebb_ir->nins &&
-            ebb_ir->ins[ebb->slot_val[fn_slot]].op == _PyJIT_OP_core_Const &&
-            ebb_ir->ins[ebb->slot_val[fn_slot]].rep == _PyJIT_REP_WORD)
+            ebb->slot_val[fn_slot] < ebb_sp.n &&
+            ebb_sp.ins[ebb->slot_val[fn_slot]].op == _PyJIT_OP_core_Const &&
+            ebb_sp.ins[ebb->slot_val[fn_slot]].rep == _PyJIT_REP_WORD)
         {
-            out->cf_word = ebb_ir->ins[ebb->slot_val[fn_slot]].imm;
+            out->cf_word = ebb_sp.ins[ebb->slot_val[fn_slot]].imm;
             out->is_const_cf = 1;
         }
         else if (ebb->baked_hint_mask & (UINT64_C(1) << fn_slot)) {
@@ -1648,16 +1649,16 @@ cfunc_resolve_callee_target(const MJMethod *m, MJBlockEmit *ebb_be,
             ebb->slot_val[fn_slot] != _PyJIT_NO_REF)
         {
             _PyJitRef r = ebb->slot_val[fn_slot];
-            if (r < ebb_ir->nins && ebb_ir->ins[r].op == _PyJIT_OP_own_Dup &&
-                ebb_ir->ins[r].nargs == 1)
+            if (r < ebb_sp.n && ebb_sp.ins[r].op == _PyJIT_OP_own_Dup &&
+                ebb_sp.ins[r].nargs == 1)
             {
-                r = _PyJitIR_Operands(ebb_ir, &ebb_ir->ins[r])[0];
+                r = _PyJitSpan_Operands(ebb_sp, &ebb_sp.ins[r])[0];
             }
-            if (r < ebb_ir->nins &&
-                ebb_ir->ins[r].op == _PyJIT_OP_frame_LoadSlot &&
-                ebb_ir->ins[r].imm >= 0 && ebb_ir->ins[r].imm < 64)
+            if (r < ebb_sp.n &&
+                ebb_sp.ins[r].op == _PyJIT_OP_frame_LoadSlot &&
+                ebb_sp.ins[r].imm >= 0 && ebb_sp.ins[r].imm < 64)
             {
-                src_slot = (int)ebb_ir->ins[r].imm;
+                src_slot = (int)ebb_sp.ins[r].imm;
             }
         }
         if (src_slot >= 0 && src_slot < 64) {

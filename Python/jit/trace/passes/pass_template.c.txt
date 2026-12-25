@@ -17,15 +17,17 @@
 #ifdef _PY_JIT_SUPPORTED
 
 /* A pass reaches instructions only through _PyTracePass_ForIns() and the
- * walker (_PyTraceUses), and asks the analyses for anything else.  The
- * scaling test (Lib/test/test_trace_passes.py) counts only those
- * primitives: a loop over ir->ins, or over a snapshot's arrays, escapes it,
- * and a quadratic pass written that way passes the test and stalls on the
- * first long trace. */
+ * walker (_PyTraceUses), reads instructions via hoisted const JitInsSpan,
+ * and asks the analyses for anything else.  The scaling test
+ * (Lib/test/test_trace_passes.py) counts only those primitives: a loop over
+ * sp.ins, or over a snapshot's arrays, escapes it, and a quadratic pass
+ * written that way passes the test and stalls on the first long trace. */
 int
 _PyTracePass_NAME(_PyTracePass *p)
 {
-    const _PyJitIR *ir = p->ir;
+    const _PyJitIR *ir = _PyTracePass_IR(p);
+    JitInsSpan sp = _PyTracePass_Span(p);
+    JitRewriter *rw = _PyTracePass_Rw(p);
     /* The analyses the registry row lists in `requires`, built on first
      * request; NULL on memory failure.  They stay valid for the whole pass:
      * the trace does not change until the driver commits. */
@@ -34,8 +36,8 @@ _PyTracePass_NAME(_PyTracePass *p)
         return -1;
     }
     _PyTracePass_ForIns(p, k) {
-        const _PyJitIns *ins = &ir->ins[k];
-        if (_PyTraceRw_Erased(p, k)) {
+        const _PyJitIns *ins = &sp.ins[k];
+        if (_PyJitRw_IsErased(rw, k)) {
             continue;
         }
         /* Decide from the op table's row, not the op's name */
@@ -48,14 +50,14 @@ _PyTracePass_NAME(_PyTracePass *p)
         _PyTraceUse u;
         _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_ALL);
         while (_PyTraceUses_Next(&it, &u)) {
-            _PyJitRef v = _PyTraceRw_Resolve(p, u.value);
+            _PyJitRef v = _PyJitRw_Resolve(rw, u.value);
             (void)v;
         }
-        /* Edits go to side tables and take effect at the commit:
-         *   _PyTraceRw_Replace(p, (_PyJitRef)k, earlier);
-         *   _PyTraceRw_Erase(p, k);
-         *   _PyTraceRw_InsertBefore(p, k, &proto, args);
-         * Count each in the pass's fields of _PyTraceOptStats. */
+        /* Edits go through JitRewriter side tables and take effect at commit:
+         *   _PyJitRw_Replace(rw, (_PyJitRef)k, earlier);
+         *   _PyJitRw_Erase(rw, k);
+         *   _PyJitRw_InsertBefore(rw, k, &proto, args);
+         * Count each in the pass's fields of _PyTraceOptStats (_PyTracePass_Stats(p)). */
     }
     return 0;
 }

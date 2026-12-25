@@ -170,7 +170,7 @@ extern int32_t mj_dom_facts_before_ins(MJMethod *m, JitBlockId bid,
                                        MJDomFacts *out_f);
 
 /* ---- entry_adapters.c ---- */
-extern void mj_dom_collect_fc_edges(const MJMethod *m, const MJDomTree *dt,
+extern void mj_dom_collect_fc_edges(MJMethod *m, const MJDomTree *dt,
                                     MJFcMap *fc);
 extern int mj_dom_mark_no_ext_entries(MJMethod *m, const MJDomTree *dt,
                                       const MJDomFacts *in_f,

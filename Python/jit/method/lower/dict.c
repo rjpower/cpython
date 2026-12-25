@@ -432,18 +432,18 @@ _PyMethodSpecial_DictClassifyKey(const MJBlockEmit *be, _PyJitRef key_ref,
 {
     *out_ko = NULL;
     *out_hash = -1;
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
-    if (key_ref >= ir->nins) {
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
+    if (key_ref >= sp.n) {
         return MJ_DKEY_DYNAMIC;
     }
-    uint16_t kop = ir->ins[key_ref].op;
+    uint16_t kop = sp.ins[key_ref].op;
     if (kop == _PyJIT_OP_val_FromInlineInt || kop == _PyJIT_OP_val_FromIntScaled) {
         return MJ_DKEY_KNOWN_INT;
     }
-    if (kop != _PyJIT_OP_core_Const || ir->ins[key_ref].rep != _PyJIT_REP_WORD) {
+    if (kop != _PyJIT_OP_core_Const || sp.ins[key_ref].rep != _PyJIT_REP_WORD) {
         return MJ_DKEY_DYNAMIC;
     }
-    PyValueBorrow kv = { (uintptr_t)ir->ins[key_ref].imm };
+    PyValueBorrow kv = { (uintptr_t)sp.ins[key_ref].imm };
     if (PyValue_IsInlineInt(kv)) {
         *out_hash = _PyLong_WordHash(PyValue_InlineInt64(kv));
         return MJ_DKEY_CONST_INT;
@@ -497,7 +497,8 @@ mj_dict_store_reload_dkv(void *cb_ctx, _PyJitRef *out_d,
 _PyJitRef
 _PyMethodJit_BeMixHash(MJBlockEmit *be, _PyJitRef hash)
 {
-    uint8_t rep = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid))->ins[hash].rep;
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
+    uint8_t rep = sp.ins[hash].rep;
     _PyJitRef h1 = mj_emit_node(
                        be,
                        _PyJitB_arith_ShrU(hash, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 17)),
@@ -1937,12 +1938,12 @@ _PyMethodLower_TryInlineDictContains(const MJInlineSite *site, MJBlockEmit *be,
 static int
 dict_store_val_is_const_non_gc(const MJBlockEmit *be, _PyJitRef val_ref)
 {
-    const _PyJitIR *ir = _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid));
-    if (val_ref >= ir->nins || ir->ins[val_ref].op != _PyJIT_OP_core_Const ||
-        ir->ins[val_ref].rep != _PyJIT_REP_WORD) {
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
+    if (val_ref >= sp.n || sp.ins[val_ref].op != _PyJIT_OP_core_Const ||
+        sp.ins[val_ref].rep != _PyJIT_REP_WORD) {
         return 0;
     }
-    PyValueBorrow v = { (uintptr_t)ir->ins[val_ref].imm };
+    PyValueBorrow v = { (uintptr_t)sp.ins[val_ref].imm };
     if (!PyValue_IsObject(v)) {
         return 1;
     }

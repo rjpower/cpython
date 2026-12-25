@@ -92,25 +92,31 @@ static int
 add_reanchor_guard(const _PyTracePass *p, const _PyTraceVirtual *v,
                    sink_reanchor *re, uint32_t ins_idx, uint8_t kind)
 {
-    const _PyJitIR *ir = p->ir;
-    const _PyJitIns *ins = &ir->ins[ins_idx];
-    if (ir->kernel || ins_idx <= v->alloc ||
+    const _PyJitIR *ir = _PyTracePass_IR(p);
+    JitInsSpan sp = _PyTracePass_Span(p);
+    const JitRewriter *rw = _PyTracePass_RwConst(p);
+    const _PyJitIns *ins = &sp.ins[ins_idx];
+    if (_PyJitIR_IsKernel(ir) || ins_idx <= v->alloc ||
         ins->op == _PyJIT_OP_trace_Flush)
     {
         return 0;
     }
-    uint16_t gsnap = p->snap_of[ins_idx];
+    uint16_t gsnap = _PyJitRw_SnapOf(rw, ins_idx);
     if (gsnap == _PyJIT_NO_SNAP) {
         return 0;
     }
     if (kind == 2) {
-        if (re->alloc_snap == _PyJIT_NO_SNAP ||
-            ir->snaps[re->alloc_snap].kind != _PyJIT_SNAP_BEFORE ||
-            ir->snaps[re->alloc_snap].nframes == 0 ||
-            (ir->snaps[gsnap].kind != _PyJIT_SNAP_BEFORE &&
-             ir->snaps[gsnap].kind != _PyJIT_SNAP_AT &&
-             ir->snaps[gsnap].kind != _PyJIT_SNAP_COMPLETE &&
-             ir->snaps[gsnap].kind != _PyJIT_SNAP_CONT))
+        if (re->alloc_snap == _PyJIT_NO_SNAP) {
+            return 0;
+        }
+        const _PyJitSnap *as = _PyJitIR_Snap(ir, re->alloc_snap);
+        const _PyJitSnap *gs = _PyJitIR_Snap(ir, gsnap);
+        if (as->kind != _PyJIT_SNAP_BEFORE ||
+            as->nframes == 0 ||
+            (gs->kind != _PyJIT_SNAP_BEFORE &&
+             gs->kind != _PyJIT_SNAP_AT &&
+             gs->kind != _PyJIT_SNAP_COMPLETE &&
+             gs->kind != _PyJIT_SNAP_CONT))
         {
             return 0;
         }
@@ -145,9 +151,11 @@ static int
 visit_use(_PyTracePass *p, _PyTraceVirtual *v, sink_reanchor *re,
           uint32_t i, const _PyTraceUseOf *u)
 {
-    const _PyJitIR *ir = p->ir;
-    const _PyJitIns *ins = &ir->ins[u->ins];
-    const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+    const _PyJitIR *ir = _PyTracePass_IR(p);
+    JitInsSpan sp = _PyTracePass_Span(p);
+    const JitRewriter *rw = _PyTracePass_RwConst(p);
+    const _PyJitIns *ins = &sp.ins[u->ins];
+    const _PyJitRef *args = _PyJitSpan_Operands(sp, ins);
     _PyJitRef view = v->view[i];
     if (u->role == _PyTRACE_USE_KEEPER) {
         /* A heap load of the object keeps its word by the object */
@@ -167,8 +175,8 @@ visit_use(_PyTracePass *p, _PyTraceVirtual *v, sink_reanchor *re,
     if (_PyJitIR_MemAccess(ir, (_PyJitRef)u->ins, &ma)) {
         if (ma.role == _PyJIT_MEM_INIT) {
             if (ma.index != _PyJIT_NO_REF ||
-                _PyTraceRw_Resolve(p, ma.base) != view ||
-                _PyTraceRw_Resolve(p, ma.value) == view ||
+                _PyJitRw_Resolve(rw, ma.base) != view ||
+                _PyJitRw_Resolve(rw, ma.value) == view ||
                 v->nstores == _PyTRACE_VIRTUAL_MAX_STORES) {
                 return 0;
             }
@@ -177,7 +185,7 @@ visit_use(_PyTracePass *p, _PyTraceVirtual *v, sink_reanchor *re,
                 return 0;
             }
             v->stores[v->nstores++] = (_PyTraceVirtualStore){
-                u->ins, at, ma.field, _PyTraceRw_Resolve(p, ma.value)};
+                u->ins, at, ma.field, _PyJitRw_Resolve(rw, ma.value)};
             return 1;
         }
         if (ma.role == _PyJIT_MEM_LOAD) {
@@ -195,17 +203,17 @@ visit_use(_PyTracePass *p, _PyTraceVirtual *v, sink_reanchor *re,
         case _PyJIT_OP_val_AsObject:
             return add_view(v, (_PyJitRef)u->ins, offset);
         case _PyJIT_OP_obj_AddressAt: {
-            _PyJitRef at = _PyTraceRw_Resolve(p, args[1]);
-            if (_PyTraceRw_Resolve(p, args[0]) != view || at == view ||
-                ir->ins[at].op != _PyJIT_OP_core_Const) {
+            _PyJitRef at = _PyJitRw_Resolve(rw, args[1]);
+            if (_PyJitRw_Resolve(rw, args[0]) != view || at == view ||
+                sp.ins[at].op != _PyJIT_OP_core_Const) {
                 return 0;
             }
             return add_view(v, (_PyJitRef)u->ins,
-                            offset + _PyJitV_core_Const_of(ir, at).value);
+                            offset + _PyJitV_core_Const_sp(sp, at).value);
         }
         case _PyJIT_OP_own_Dup:
-            if (re == NULL || i != 0 || ir->kernel ||
-                _PyTraceRw_Resolve(p, args[0]) != view ||
+            if (re == NULL || i != 0 || _PyJitIR_IsKernel(ir) ||
+                _PyJitRw_Resolve(rw, args[0]) != view ||
                 re->nvdups == SINK_MAX_VIRTUAL_DUPS)
             {
                 return 0;
@@ -222,7 +230,7 @@ visit_use(_PyTracePass *p, _PyTraceVirtual *v, sink_reanchor *re,
             return 1;
         default:
             if (_PyJitOp_IsLinkWriter(ins->op) && ins->nargs == 1 && v->nlinks < 4 &&
-                _PyTraceRw_Resolve(p, args[0]) == view) {
+                _PyJitRw_Resolve(rw, args[0]) == view) {
                 v->links[v->nlinks++] = u->ins;
                 return 1;
             }
@@ -235,16 +243,18 @@ visit_use(_PyTracePass *p, _PyTraceVirtual *v, sink_reanchor *re,
 static _PyJitRef
 loaded_value(const _PyTracePass *p, const _PyTraceVirtual *v, uint32_t n)
 {
-    const _PyJitIR *ir = p->ir;
-    const _PyJitIns *ld = &ir->ins[v->loads[n]];
-    const _PyJitIns *alloc = &ir->ins[v->alloc];
+    const _PyJitIR *ir = _PyTracePass_IR(p);
+    JitInsSpan sp = _PyTracePass_Span(p);
+    const JitRewriter *rw = _PyTracePass_RwConst(p);
+    const _PyJitIns *ld = &sp.ins[v->loads[n]];
+    const _PyJitIns *alloc = &sp.ins[v->alloc];
     _PyJitMemAccess ma;
     if (!_PyJitIR_MemAccess(ir, (_PyJitRef)v->loads[n], &ma)) {
         return _PyJIT_NO_REF;
     }
     if (ma.kind == _PyJIT_MEMKIND_FIELD &&
         ma.field == _PyJit_Ops[alloc->op].sets && ld->imm == -1) {
-        return _PyTraceRw_Resolve(p, _PyJitIR_Operands(ir, alloc)[0]);
+        return _PyJitRw_Resolve(rw, _PyJitSpan_Operands(sp, alloc)[0]);
     }
     if (v->load_offset[n] < 0) {
         return _PyJIT_NO_REF;
@@ -263,7 +273,7 @@ loaded_value(const _PyTracePass *p, const _PyTraceVirtual *v, uint32_t n)
         }
         found = s->value;
     }
-    if (found == _PyJIT_NO_REF || ir->ins[found].rep != ld->rep) {
+    if (found == _PyJIT_NO_REF || sp.ins[found].rep != ld->rep) {
         return _PyJIT_NO_REF;
     }
     return found;
@@ -273,14 +283,16 @@ static int
 find_virtual(_PyTracePass *p, uint32_t alloc, _PyTraceVirtual *v,
              sink_reanchor *re)
 {
-    const _PyJitIR *ir = p->ir;
-    const _PyJitIns *a = &ir->ins[alloc];
+    JitInsSpan sp = _PyTracePass_Span(p);
+    const JitRewriter *rw = _PyTracePass_RwConst(p);
+    uint32_t loop = _PyTracePass_Loop(p);
+    const _PyJitIns *a = &sp.ins[alloc];
     if (!_PyJit_Ops[a->op].fresh || a->rep != _PyJIT_REP_WORD) {
         return 0;
     }
     *v = (_PyTraceVirtual){.alloc = alloc, .close = UINT32_MAX};
     if (re != NULL) {
-        *re = (sink_reanchor){.alloc_snap = p->snap_of[alloc]};
+        *re = (sink_reanchor){.alloc_snap = _PyJitRw_SnapOf(rw, alloc)};
     }
     add_view(v, (_PyJitRef)alloc, 0);
     for (uint32_t i = 0; i < v->nviews; i++) {
@@ -297,7 +309,7 @@ find_virtual(_PyTracePass *p, uint32_t alloc, _PyTraceVirtual *v,
         return 0;
     }
     /* The object lives and dies on one side of the loop header */
-    if (p->loop != UINT32_MAX && (alloc < p->loop) != (v->close < p->loop)) {
+    if (loop != UINT32_MAX && (alloc < loop) != (v->close < loop)) {
         return 0;
     }
     if (re != NULL && re->nvdups > 0) {
@@ -307,7 +319,7 @@ find_virtual(_PyTracePass *p, uint32_t alloc, _PyTraceVirtual *v,
             _PyTraceUseOf u;
             _PyTracePass_UsesOf(p, &it, (_PyJitRef)dup_ins);
             while (_PyTracePass_NextUse(&it, &u)) {
-                const _PyJitIns *uins = &ir->ins[u.ins];
+                const _PyJitIns *uins = &sp.ins[u.ins];
                 if (u.role == _PyTRACE_USE_ARG &&
                     uins->op == _PyJIT_OP_own_Close && u.takes)
                 {
@@ -333,9 +345,9 @@ find_virtual(_PyTracePass *p, uint32_t alloc, _PyTraceVirtual *v,
             {
                 return 0;
             }
-            if (p->loop != UINT32_MAX &&
-                ((dup_ins < p->loop) != (alloc < p->loop) ||
-                 (re->vdup_closes[di] < p->loop) != (alloc < p->loop)))
+            if (loop != UINT32_MAX &&
+                ((dup_ins < loop) != (alloc < loop) ||
+                 (re->vdup_closes[di] < loop) != (alloc < loop)))
             {
                 return 0;
             }
@@ -424,7 +436,9 @@ validate_reanchor_window(_PyTracePass *p, const _PyTraceVirtual *v,
                          const sink_reanchor *re, const sink_plan *plan,
                          sink_snap_override *out_ov, uint32_t *out_nov)
 {
-    const _PyJitIR *ir = p->ir;
+    const _PyJitIR *ir = _PyTracePass_IR(p);
+    JitInsSpan sp = _PyTracePass_Span(p);
+    const JitRewriter *rw = _PyTracePass_RwConst(p);
     const _PyJitFacts *facts = _PyTracePass_Facts(p);
     if (facts == NULL || re->nguards == 0) {
         return 0;
@@ -453,11 +467,11 @@ validate_reanchor_window(_PyTracePass *p, const _PyTraceVirtual *v,
         uint32_t g = re->guards[i];
         sink_snap_override *ov = &out_ov[nov++];
         ov->guard = g;
-        ov->base_snap = p->snap_of[g];
+        ov->base_snap = _PyJitRw_SnapOf(rw, g);
         ov->nextra = 0;
         for (uint32_t s = 0; s < v->nstores; s++) {
             const _PyTraceVirtualStore *st = &v->stores[s];
-            const _PyJitIns *val = &ir->ins[st->value];
+            const _PyJitIns *val = &sp.ins[st->value];
             if (!_PyJit_Fields[st->field].owned ||
                 val->rep != _PyJIT_REP_WORD ||
                 val->own != _PyJIT_OWN_OWNED ||
@@ -481,10 +495,16 @@ validate_reanchor_window(_PyTracePass *p, const _PyTraceVirtual *v,
     if (plan->guard_override[v->alloc] >= 0) {
         return 0;
     }
-    const _PyJitSnap *asnap = &ir->snaps[re->alloc_snap];
-    for (uint32_t r = 0; r < asnap->nreleases; r++) {
-        _PyJitRef rv = ir->releases[asnap->releases + r];
-        if (_PyTraceRw_Resolve(p, rv) != rv || p->erased[rv]) {
+    JitReleaseList arel = _PyJitIR_SnapReleases(ir, re->alloc_snap);
+    for (uint32_t r = 0; r < arel.npre; r++) {
+        _PyJitRef rv = arel.pre[r];
+        if (_PyJitRw_Resolve(rw, rv) != rv || _PyJitRw_IsErased(rw, rv)) {
+            return 0;
+        }
+    }
+    for (uint32_t r = 0; r < arel.npost; r++) {
+        _PyJitRef rv = arel.post[r];
+        if (_PyJitRw_Resolve(rw, rv) != rv || _PyJitRw_IsErased(rw, rv)) {
             return 0;
         }
     }
@@ -512,9 +532,9 @@ validate_reanchor_window(_PyTracePass *p, const _PyTraceVirtual *v,
             /* Match verify.c: check_snapshot() runs AFTER instruction j spends
              * its own taken operands (e.g., own.Close %x excludes %x). */
             _PyJitRef closed_here = _PyJIT_NO_REF;
-            if (!p->erased[j] && ir->ins[j].op == _PyJIT_OP_own_Close) {
-                closed_here = _PyTraceRw_Resolve(
-                    p, _PyJitV_own_Close_of(ir, j).value);
+            if (!_PyJitRw_IsErased(rw, j) && sp.ins[j].op == _PyJIT_OP_own_Close) {
+                closed_here = _PyJitRw_Resolve(
+                    rw, _PyJitV_own_Close_sp(sp, j).value);
             }
             sink_snap_override *ov = &out_ov[nov++];
             ov->guard = j;
@@ -529,10 +549,10 @@ validate_reanchor_window(_PyTracePass *p, const _PyTraceVirtual *v,
                 }
             }
         }
-        if (p->erased[j] || is_virtual_init_or_link(v, re, j)) {
+        if (_PyJitRw_IsErased(rw, j) || is_virtual_init_or_link(v, re, j)) {
             continue;
         }
-        const _PyJitIns *ins = &ir->ins[j];
+        const _PyJitIns *ins = &sp.ins[j];
         const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
         if (ins->op == _PyJIT_OP_trace_Flush ||
             ins->op == _PyJIT_OP_trace_Loop ||
@@ -555,8 +575,8 @@ validate_reanchor_window(_PyTracePass *p, const _PyTraceVirtual *v,
             return 0;
         }
         if (ins->op == _PyJIT_OP_own_Close) {
-            _PyJitRef val = _PyTraceRw_Resolve(
-                p, _PyJitV_own_Close_in(ir, ins).value);
+            _PyJitRef val = _PyJitRw_Resolve(
+                rw, _PyJitV_own_Close_sp(sp, j).value);
             if (_PyJitFacts_Uncounted(facts, val, j)) {
                 continue;
             }
@@ -572,14 +592,14 @@ validate_reanchor_window(_PyTracePass *p, const _PyTraceVirtual *v,
             }
             /* Closing a duplicate created after v->alloc cannot invoke
              * tp_dealloc as long as its source stays alive through j. */
-            _PyJitRef src = _PyTraceRw_Resolve(
-                p, _PyJitV_own_Dup_of(ir, val).value);
+            _PyJitRef src = _PyJitRw_Resolve(
+                rw, _PyJitV_own_Dup_sp(sp, val).value);
             if (src == v->alloc) {
                 return 0;
             }
             if (src > v->alloc && !_PyJitFacts_Uncounted(facts, src, j)) {
                 int src_alive = 0;
-                if (ir->ins[src].own == _PyJIT_OWN_BORROWED) {
+                if (sp.ins[src].own == _PyJIT_OWN_BORROWED) {
                     /* Inside this write-free window, a borrowed value not
                      * loaded from v itself remains kept by its container. */
                     src_alive = 1;
@@ -608,9 +628,9 @@ validate_reanchor_window(_PyTracePass *p, const _PyTraceVirtual *v,
         _PyTraceUses_Ins(&it, ir, j, _PyTRACE_USES_OPERANDS);
         while (_PyTraceUses_Next(&it, &u)) {
             if (u.role == _PyTRACE_USE_ARG && u.takes) {
-                _PyJitRef rv = _PyTraceRw_Resolve(p, u.value);
-                if (ir->ins[rv].rep == _PyJIT_REP_WORD &&
-                    ir->ins[rv].own == _PyJIT_OWN_OWNED &&
+                _PyJitRef rv = _PyJitRw_Resolve(rw, u.value);
+                if (sp.ins[rv].rep == _PyJIT_REP_WORD &&
+                    sp.ins[rv].own == _PyJIT_OWN_OWNED &&
                     !_PyJitFacts_Uncounted(facts, rv, j))
                 {
                     return 0;
@@ -625,8 +645,8 @@ validate_reanchor_window(_PyTracePass *p, const _PyTraceVirtual *v,
             {
                 return 0;
             }
-            _PyJitRef src = _PyTraceRw_Resolve(
-                p, _PyJitV_own_Dup_in(ir, ins).value);
+            _PyJitRef src = _PyJitRw_Resolve(
+                rw, _PyJitV_own_Dup_sp(sp, j).value);
             if (src == v->alloc) {
                 return 0;
             }
@@ -680,32 +700,36 @@ static int
 sink(_PyTracePass *p, const _PyTraceVirtual *v, const sink_reanchor *re,
      sink_plan *plan)
 {
-    const _PyJitIR *ir = p->ir;
+    const _PyJitIR *ir = _PyTracePass_IR(p);
+    JitInsSpan sp = _PyTracePass_Span(p);
+    JitRewriter *rw = _PyTracePass_Rw(p);
+    _PyTraceOptStats *stats = _PyTracePass_Stats(p);
+    _PyJitZone *zone = _PyJitIR_Zone(ir);
     const _PyJitFacts *facts = _PyTracePass_Facts(p);
     if (facts == NULL) {
         return -1;
     }
     for (uint32_t n = 0; n < v->nloads; n++) {
-        _PyTraceRw_Replace(p, (_PyJitRef)v->loads[n], loaded_value(p, v, n));
-        _PyTraceRw_Erase(p, v->loads[n]);
+        _PyJitRw_Replace(rw, (_PyJitRef)v->loads[n], loaded_value(p, v, n));
+        _PyJitRw_Erase(rw, v->loads[n]);
     }
     /* The owners that the object held, each closed where the object was.
      * Tuples deallocate ob_item[n-1..0] in reverse order (tuple_dealloc in
      * Objects/tupleobject.c), so emit sunk tuple element closes in descending
      * field offset order to preserve exact __del__ finalizer ordering. */
-    _PyJitIns close = ir->ins[v->close];
+    _PyJitIns close = sp.ins[v->close];
     uint32_t close_order[_PyTRACE_VIRTUAL_MAX_STORES];
     uint32_t nclose_order = 0;
     for (uint32_t i = 0; i < v->nstores; i++) {
         const _PyTraceVirtualStore *s = &v->stores[i];
-        const _PyJitIns *value = &ir->ins[s->value];
+        const _PyJitIns *value = &sp.ins[s->value];
         if (!_PyJit_Fields[s->field].owned || value->rep != _PyJIT_REP_WORD ||
             _PyJitFacts_Uncounted(facts, s->value, v->close)) {
             continue;
         }
         close_order[nclose_order++] = i;
     }
-    if (v->nviews > 0 && ir->ins[v->view[0]].op == _PyJIT_OP_obj_AllocTuple) {
+    if (v->nviews > 0 && sp.ins[v->view[0]].op == _PyJIT_OP_obj_AllocTuple) {
         for (uint32_t i = 1; i < nclose_order; i++) {
             uint32_t idx = close_order[i];
             int64_t off = v->stores[idx].offset;
@@ -720,27 +744,27 @@ sink(_PyTracePass *p, const _PyTraceVirtual *v, const sink_reanchor *re,
     for (uint32_t ci = 0; ci < nclose_order; ci++) {
         const _PyTraceVirtualStore *s = &v->stores[close_order[ci]];
         close.nargs = 1;
-        if (plan_add_close(ir->zone, plan, v->close, &close, s->value) < 0) {
+        if (plan_add_close(zone, plan, v->close, &close, s->value) < 0) {
             return -1;
         }
     }
     for (uint32_t i = 0; i < v->nstores; i++) {
-        _PyTraceRw_Erase(p, v->stores[i].at);
+        _PyJitRw_Erase(rw, v->stores[i].at);
     }
     for (uint32_t i = 0; i < v->nlinks; i++) {
-        _PyTraceRw_Erase(p, v->links[i]);
+        _PyJitRw_Erase(rw, v->links[i]);
     }
     if (re != NULL) {
         for (uint32_t i = 0; i < re->nvdups; i++) {
-            _PyTraceRw_Erase(p, re->vdups[i]);
-            _PyTraceRw_Erase(p, re->vdup_closes[i]);
+            _PyJitRw_Erase(rw, re->vdups[i]);
+            _PyJitRw_Erase(rw, re->vdup_closes[i]);
         }
     }
     for (uint32_t i = v->nviews; i-- > 0;) {
-        _PyTraceRw_Erase(p, v->view[i]);
+        _PyJitRw_Erase(rw, v->view[i]);
     }
-    _PyTraceRw_Erase(p, v->close);
-    p->stats->sunk++;
+    _PyJitRw_Erase(rw, v->close);
+    stats->sunk++;
     return 0;
 }
 
@@ -750,15 +774,16 @@ sink(_PyTracePass *p, const _PyTraceVirtual *v, const sink_reanchor *re,
 static _PyJitRef
 sunk_fact_arg(const _PyTracePass *p, _PyJitRef a, int *changed)
 {
-    const _PyJitIR *ir = p->ir;
-    _PyJitRef r = _PyTraceRw_Resolve(p, a);
+    JitInsSpan sp = _PyTracePass_Span(p);
+    const JitRewriter *rw = _PyTracePass_RwConst(p);
+    _PyJitRef r = _PyJitRw_Resolve(rw, a);
     if (r != a) {
         *changed = 1;
     }
     a = r;
-    for (int depth = 0; depth < 8 && a < p->n && ir->ins[a].op == _PyJIT_OP_own_Dup; depth++) {
-        _PyJitRef inner = _PyJitV_own_Dup_of(ir, a).value;
-        r = _PyTraceRw_Resolve(p, inner);
+    for (int depth = 0; depth < 8 && a < sp.n && sp.ins[a].op == _PyJIT_OP_own_Dup; depth++) {
+        _PyJitRef inner = _PyJitV_own_Dup_sp(sp, a).value;
+        r = _PyJitRw_Resolve(rw, inner);
         if (r != inner) {
             *changed = 1;
         }
@@ -773,13 +798,13 @@ static int
 sunk_test_proven(const _PyTracePass *p, const _PyJitFacts *facts, _PyJitRef cond,
                  uint32_t at)
 {
-    const _PyJitIR *ir = p->ir;
-    const _PyJitIns *c = &ir->ins[cond];
+    JitInsSpan sp = _PyTracePass_Span(p);
+    const _PyJitIns *c = &sp.ins[cond];
     const _PyJitOpInfo *info = &_PyJit_Ops[c->op];
     if (!info->pure || (info->ntests == 0 && info->nsufficient == 0)) {
         return 0;
     }
-    const _PyJitRef *args = _PyJitIR_Operands(ir, c);
+    const _PyJitRef *args = _PyJitSpan_Operands(sp, c);
     int replaced = 0;
     for (int i = 0; i < c->nargs; i++) {
         (void)sunk_fact_arg(p, args[i], &replaced);
@@ -831,32 +856,39 @@ sunk_test_proven(const _PyTracePass *p, const _PyJitFacts *facts, _PyJitRef cond
 static int
 elide_sunk_guards(_PyTracePass *p)
 {
-    const _PyJitIR *ir = p->ir;
+    const _PyJitIR *ir = _PyTracePass_IR(p);
+    JitInsSpan sp = _PyTracePass_Span(p);
+    JitRewriter *rw = _PyTracePass_Rw(p);
+    _PyTraceOptStats *stats = _PyTracePass_Stats(p);
     const _PyJitFacts *facts = _PyTracePass_Facts(p);
-    uint8_t *pinned = _PyJitZone_Alloc(ir->zone, p->n + 1);
+    uint8_t *pinned = _PyJitZone_Alloc(_PyJitIR_Zone(ir), sp.n + 1);
     if (pinned == NULL) {
         return -1;
     }
-    memset(pinned, 0, p->n + 1);
-    for (uint32_t i = 0; i < ir->nelided; i++) {
-        if (ir->elided[i].cond < p->n) {
-            pinned[ir->elided[i].cond] = 1;
+    memset(pinned, 0, sp.n + 1);
+    uint32_t nelided = 0;
+    const _PyTraceElided *elided = _PyJitIR_Elided(ir, &nelided);
+    for (uint32_t i = 0; i < nelided; i++) {
+        if (elided[i].cond < sp.n) {
+            pinned[elided[i].cond] = 1;
         }
     }
-    for (uint32_t i = 0; i < ir->ndeps; i++) {
-        if (ir->deps[i].by < p->n) {
-            pinned[ir->deps[i].by] = 1;
+    uint32_t ndeps = 0;
+    const _PyTraceDep *deps = _PyJitIR_Deps(ir, &ndeps);
+    for (uint32_t i = 0; i < ndeps; i++) {
+        if (deps[i].by < sp.n) {
+            pinned[deps[i].by] = 1;
         }
     }
     _PyTracePass_ForIns(p, k) {
-        if (p->erased[k] || ir->ins[k].op != _PyJIT_OP_core_Guard) {
+        if (_PyJitRw_IsErased(rw, k) || sp.ins[k].op != _PyJIT_OP_core_Guard) {
             continue;
         }
-        _PyJitRef cond = _PyTraceRw_Resolve(p, _PyJitV_core_Guard_of(ir, k).cond);
-        if (cond < p->n && !p->erased[cond] && !pinned[cond] &&
+        _PyJitRef cond = _PyJitRw_Resolve(rw, _PyJitV_core_Guard_sp(sp, k).cond);
+        if (cond < sp.n && !_PyJitRw_IsErased(rw, cond) && !pinned[cond] &&
             sunk_test_proven(p, facts, cond, k)) {
-            _PyTraceRw_Erase(p, k);
-            p->stats->guards_elided++;
+            _PyJitRw_Erase(rw, k);
+            stats->guards_elided++;
         }
     }
     return 0;
@@ -865,19 +897,19 @@ elide_sunk_guards(_PyTracePass *p)
 /* Seed reach[] with the operands of elided guard `cond` that are NOT direct
  * operands of `at`, matching verify.c's elided_reads() stopping rule. */
 static void
-mark_elided_roots(const _PyJitIR *ir, uint8_t *reach, uint32_t at, _PyJitRef cond, uint32_t n)
+mark_elided_roots(JitInsSpan sp, uint8_t *reach, uint32_t at, _PyJitRef cond, uint32_t n)
 {
     if (cond >= n) {
         return;
     }
-    const _PyJitRef *at_args = at < n ? _PyJitIR_Operands(ir, &ir->ins[at]) : NULL;
-    int at_nargs = at < n ? ir->ins[at].nargs : 0;
+    const _PyJitRef *at_args = at < n ? _PyJitSpan_Operands(sp, &sp.ins[at]) : NULL;
+    int at_nargs = at < n ? sp.ins[at].nargs : 0;
     for (int j = 0; j < at_nargs; j++) {
         if (at_args[j] == cond) {
             return;
         }
     }
-    const _PyJitIns *c = &ir->ins[cond];
+    const _PyJitIns *c = &sp.ins[cond];
     if (_PyJitOp_IsHeapLoad(c->op)) {
         reach[cond] = 1;
         return;
@@ -885,7 +917,7 @@ mark_elided_roots(const _PyJitIR *ir, uint8_t *reach, uint32_t at, _PyJitRef con
     if (_PyJitIR_ElidedWalkStop(c)) {
         return;
     }
-    const _PyJitRef *c_args = _PyJitIR_Operands(ir, c);
+    const _PyJitRef *c_args = _PyJitSpan_Operands(sp, c);
     for (int i = 0; i < c->nargs; i++) {
         _PyJitRef a = c_args[i];
         if (a >= n) {
@@ -909,11 +941,12 @@ mark_elided_roots(const _PyJitIR *ir, uint8_t *reach, uint32_t at, _PyJitRef con
 static int
 is_dead_elided_cond(_PyTracePass *p, _PyJitRef cond, const uint8_t *is_dep)
 {
-    const _PyJitIR *ir = p->ir;
-    if (cond >= p->n || p->erased[cond] || is_dep[cond]) {
+    JitInsSpan sp = _PyTracePass_Span(p);
+    const JitRewriter *rw = _PyTracePass_RwConst(p);
+    if (cond >= sp.n || _PyJitRw_IsErased(rw, cond) || is_dep[cond]) {
         return 0;
     }
-    const _PyJitIns *ins = &ir->ins[cond];
+    const _PyJitIns *ins = &sp.ins[cond];
     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
     if (!info->pure || info->ncases > 1 || ins->snap != _PyJIT_NO_SNAP) {
         return 0;
@@ -934,43 +967,49 @@ static int
 build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty_load_out,
                     uint8_t **is_dep_out)
 {
-    const _PyJitIR *ir = p->ir;
+    const _PyJitIR *ir = _PyTracePass_IR(p);
+    JitInsSpan sp = _PyTracePass_Span(p);
+    uint32_t loop = _PyTracePass_Loop(p);
     *elided_reach_out = NULL;
     *dirty_load_out = NULL;
     *is_dep_out = NULL;
-    if (ir->nelided == 0 && ir->ndeps == 0) {
+    uint32_t nelided = 0, ndeps = 0;
+    const _PyTraceElided *elided = _PyJitIR_Elided(ir, &nelided);
+    const _PyTraceDep *deps = _PyJitIR_Deps(ir, &ndeps);
+    if (nelided == 0 && ndeps == 0) {
         return 0;
     }
-    uint32_t n = p->n;
-    uint8_t *reach = _PyJitZone_Alloc(ir->zone, n + 1);
-    uint8_t *dirty = _PyJitZone_Alloc(ir->zone, n + 1);
-    uint8_t *is_dep = _PyJitZone_Alloc(ir->zone, n + 1);
+    uint32_t n = sp.n;
+    _PyJitZone *zone = _PyJitIR_Zone(ir);
+    uint8_t *reach = _PyJitZone_Alloc(zone, n + 1);
+    uint8_t *dirty = _PyJitZone_Alloc(zone, n + 1);
+    uint8_t *is_dep = _PyJitZone_Alloc(zone, n + 1);
     if (reach == NULL || dirty == NULL || is_dep == NULL) {
         return -1;
     }
     memset(reach, 0, n + 1);
     memset(dirty, 0, n + 1);
     memset(is_dep, 0, n + 1);
-    for (uint32_t i = 0; i < ir->ndeps; i++) {
-        if (ir->deps[i].by < n) {
-            is_dep[ir->deps[i].by] = 1;
+    for (uint32_t i = 0; i < ndeps; i++) {
+        if (deps[i].by < n) {
+            is_dep[deps[i].by] = 1;
         }
-        mark_elided_roots(ir, reach, ir->deps[i].at, ir->deps[i].by, n);
+        mark_elided_roots(sp, reach, deps[i].at, deps[i].by, n);
     }
-    for (uint32_t i = 0; i < ir->nelided; i++) {
-        if (!is_dead_elided_cond(p, ir->elided[i].cond, is_dep)) {
-            mark_elided_roots(ir, reach, ir->elided[i].at, ir->elided[i].cond, n);
+    for (uint32_t i = 0; i < nelided; i++) {
+        if (!is_dead_elided_cond(p, elided[i].cond, is_dep)) {
+            mark_elided_roots(sp, reach, elided[i].at, elided[i].cond, n);
         }
     }
     for (uint32_t x = n; x-- > 0; ) {
         if (!reach[x]) {
             continue;
         }
-        const _PyJitIns *ins = &ir->ins[x];
+        const _PyJitIns *ins = &sp.ins[x];
         if (_PyJitIR_ElidedWalkStop(ins)) {
             continue;
         }
-        const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+        const _PyJitRef *args = _PyJitSpan_Operands(sp, ins);
         for (int i = 0; i < ins->nargs; i++) {
             if (args[i] < x) {
                 reach[args[i]] = 1;
@@ -981,7 +1020,7 @@ build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty
     uint32_t last_reentry = 0;
     uint32_t last_any = 0;
     for (uint32_t x = 0; x < n; x++) {
-        const _PyJitIns *ins = &ir->ins[x];
+        const _PyJitIns *ins = &sp.ins[x];
         const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
         _PyJitMemAccess ma;
         if (_PyJitIR_MemAccess(ir, (_PyJitRef)x, &ma) && ma.role >= _PyJIT_MEM_STORE) {
@@ -989,7 +1028,7 @@ build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty
                 last_write[ma.field] = x + 1;
                 last_any = x + 1;
             }
-            else if (ma.base >= n || ir->ins[ma.base].op != _PyJIT_OP_core_Slot) {
+            else if (ma.base >= n || sp.ins[ma.base].op != _PyJIT_OP_core_Slot) {
                 last_reentry = x + 1;
                 last_any = x + 1;
             }
@@ -1009,7 +1048,7 @@ build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty
         }
     }
     for (uint32_t x = 0; x < n; x++) {
-        const _PyJitIns *ins = &ir->ins[x];
+        const _PyJitIns *ins = &sp.ins[x];
         _PyJitMemAccess ma;
         if (_PyJitIR_MemAccess(ir, (_PyJitRef)x, &ma) && ma.role == _PyJIT_MEM_LOAD) {
             uint32_t lw;
@@ -1024,11 +1063,11 @@ build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty
                 }
             }
             else {
-                lw = (ma.base < n && ir->ins[ma.base].op == _PyJIT_OP_core_Slot)
+                lw = (ma.base < n && sp.ins[ma.base].op == _PyJIT_OP_core_Slot)
                     ? 0
                     : last_any;
             }
-            if (lw > x + 1 || (p->loop != UINT32_MAX && x < p->loop && lw > p->loop)) {
+            if (lw > x + 1 || (loop != UINT32_MAX && x < loop && lw > loop)) {
                 dirty[x] = 1;
             }
             continue;
@@ -1036,7 +1075,7 @@ build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty
         if (_PyJitIR_ElidedWalkStop(ins)) {
             continue;
         }
-        const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+        const _PyJitRef *args = _PyJitSpan_Operands(sp, ins);
         for (int i = 0; i < ins->nargs; i++) {
             if (args[i] < x && dirty[args[i]]) {
                 dirty[x] = 1;
@@ -1057,13 +1096,14 @@ sink_breaks_elided(const _PyTracePass *p, const _PyTraceVirtual *v,
     if (elided_reach == NULL) {
         return 0;
     }
+    uint32_t n = _PyTracePass_NIns(p);
     for (uint32_t i = 0; i < v->nloads; i++) {
         uint32_t ld = v->loads[i];
-        if (ld >= p->n || !elided_reach[ld]) {
+        if (ld >= n || !elided_reach[ld]) {
             continue;
         }
         _PyJitRef val = loaded_value(p, v, i);
-        if (val < p->n && dirty_load[val]) {
+        if (val < n && dirty_load[val]) {
             return 1;
         }
     }
@@ -1073,10 +1113,11 @@ sink_breaks_elided(const _PyTracePass *p, const _PyTraceVirtual *v,
 static int
 sink_apply_plan(_PyTracePass *p, const sink_plan *plan)
 {
-    const _PyJitIR *ir = p->ir;
+    const _PyJitIR *ir = _PyTracePass_IR(p);
+    JitRewriter *rw = _PyTracePass_Rw(p);
     for (uint32_t i = 0; i < plan->noverrides; i++) {
         const sink_snap_override *ov = &plan->overrides[i];
-        if (p->erased[ov->guard]) {
+        if (_PyJitRw_IsErased(rw, ov->guard)) {
             continue;
         }
         JitReleaseEdit edit = {
@@ -1084,21 +1125,22 @@ sink_apply_plan(_PyTracePass *p, const sink_plan *plan)
             .nadd = ov->nextra,
             .where = JIT_RELEASE_POST_DRAIN,
         };
-        uint16_t snap = _PyTraceRw_EditSnap(p, ov->base_snap, &edit);
+        uint16_t snap = _PyJitRw_EditSnap(rw, ov->base_snap, &edit);
         if (snap == _PyJIT_NO_SNAP) {
             return -1;
         }
-        _PyTraceRw_ShareSnap(p, ov->guard, snap);
+        _PyJitRw_ShareSnap(rw, ov->guard, snap);
     }
     if (plan->ncloses == 0) {
         return 0;
     }
-    uint32_t n = p->n;
-    uint32_t *close_at = _PyJitZone_Alloc(ir->zone, (n + 2) * sizeof(uint32_t));
+    uint32_t n = _PyTracePass_NIns(p);
+    _PyJitZone *zone = _PyJitIR_Zone(ir);
+    uint32_t *close_at = _PyJitZone_Alloc(zone, (n + 2) * sizeof(uint32_t));
     uint32_t *close_order = _PyJitZone_Alloc(
-        ir->zone, (plan->ncloses + 1) * sizeof(uint32_t));
+        zone, (plan->ncloses + 1) * sizeof(uint32_t));
     _PyJitRef *rem_buf = _PyJitZone_Alloc(
-        ir->zone, (plan->ncloses + 1) * sizeof(_PyJitRef));
+        zone, (plan->ncloses + 1) * sizeof(_PyJitRef));
     if (close_at == NULL || close_order == NULL || rem_buf == NULL) {
         return -1;
     }
@@ -1134,12 +1176,12 @@ sink_apply_plan(_PyTracePass *p, const sink_plan *plan)
                     .nadd = nrem,
                     .where = JIT_RELEASE_PRE_DRAIN,
                 };
-                proto.snap = _PyTraceRw_EditSnap(p, proto.snap, &edit);
+                proto.snap = _PyJitRw_EditSnap(rw, proto.snap, &edit);
                 if (proto.snap == _PyJIT_NO_SNAP) {
                     return -1;
                 }
             }
-            if (_PyTraceRw_InsertBefore(p, cl->at, &proto, &cl->arg) == _PyJIT_NO_REF) {
+            if (_PyJitRw_InsertBefore(rw, cl->at, &proto, &cl->arg) == _PyJIT_NO_REF) {
                 return -1;
             }
         }
@@ -1150,7 +1192,10 @@ sink_apply_plan(_PyTracePass *p, const sink_plan *plan)
 int
 _PyTracePass_Sink(_PyTracePass *p)
 {
-    const _PyJitIR *ir = p->ir;
+    const _PyJitIR *ir = _PyTracePass_IR(p);
+    JitInsSpan sp = _PyTracePass_Span(p);
+    JitRewriter *rw = _PyTracePass_Rw(p);
+    _PyJitZone *zone = _PyJitIR_Zone(ir);
     if (_PyTracePass_DefUse(p) == NULL || _PyTracePass_Facts(p) == NULL) {
         return -1;
     }
@@ -1161,15 +1206,15 @@ _PyTracePass_Sink(_PyTracePass *p)
         return -1;
     }
     sink_plan plan = {0};
-    plan.guard_override = _PyJitZone_Alloc(ir->zone,
-                                           (p->n + 1) * sizeof(int32_t));
+    plan.guard_override = _PyJitZone_Alloc(zone,
+                                           (sp.n + 1) * sizeof(int32_t));
     if (plan.guard_override == NULL) {
         return -1;
     }
-    memset(plan.guard_override, 0xFF, (p->n + 1) * sizeof(int32_t));
+    memset(plan.guard_override, 0xFF, (sp.n + 1) * sizeof(int32_t));
 
     _PyTracePass_ForIns(p, k) {
-        if (p->erased[k] || !_PyJit_Ops[ir->ins[k].op].fresh) {
+        if (_PyJitRw_IsErased(rw, k) || !_PyJit_Ops[sp.ins[k].op].fresh) {
             continue;
         }
         _PyTraceVirtual v;
@@ -1183,15 +1228,15 @@ _PyTracePass_Sink(_PyTracePass *p)
         /* A _PyJIT_SNAP_CONT snapshot forbids snapshot releases, so we cannot
          * replace a single close carrying a continuation snapshot with 2+
          * element closes (which must place the remaining owners in releases). */
-        uint16_t csnap = ir->ins[v.close].snap;
+        uint16_t csnap = sp.ins[v.close].snap;
         if (csnap != _PyJIT_NO_SNAP &&
-            ir->snaps[csnap].kind == _PyJIT_SNAP_CONT)
+            _PyJitIR_Snap(ir, csnap)->kind == _PyJIT_SNAP_CONT)
         {
             const _PyJitFacts *cfacts = _PyTracePass_Facts(p);
             uint32_t ncounted = 0;
             for (uint32_t si = 0; si < v.nstores; si++) {
                 const _PyTraceVirtualStore *st = &v.stores[si];
-                const _PyJitIns *sval = &ir->ins[st->value];
+                const _PyJitIns *sval = &sp.ins[st->value];
                 if (_PyJit_Fields[st->field].owned &&
                     sval->rep == _PyJIT_REP_WORD &&
                     !_PyJitFacts_Uncounted(cfacts, st->value, v.close))
@@ -1220,28 +1265,30 @@ _PyTracePass_Sink(_PyTracePass *p)
         {
             continue;
         }
-        if (plan_add_overrides(ir->zone, &plan, ovs, nov) < 0 ||
+        if (plan_add_overrides(zone, &plan, ovs, nov) < 0 ||
             sink(p, &v, &re, &plan) < 0)
         {
             return -1;
         }
     }
-    if (p->edited && is_dep != NULL) {
+    if (_PyJitRw_HasEdits(rw) && is_dep != NULL) {
         /* Drop dead pure elided conditions now so commit drops their stale
          * ir->elided entries before assert-mode post-sink verification. */
-        for (uint32_t i = 0; i < ir->nelided; i++) {
-            _PyJitRef cond = ir->elided[i].cond;
+        uint32_t nelided = 0;
+        const _PyTraceElided *elided = _PyJitIR_Elided(ir, &nelided);
+        for (uint32_t i = 0; i < nelided; i++) {
+            _PyJitRef cond = elided[i].cond;
             if (is_dead_elided_cond(p, cond, is_dep)) {
-                _PyTraceRw_Erase(p, cond);
+                _PyJitRw_Erase(rw, cond);
             }
         }
     }
-    if (p->edited && (p->mask & _PyTRACE_PASS_GUARDS)) {
+    if (_PyJitRw_HasEdits(rw) && (_PyTracePass_Mask(p) & _PyTRACE_PASS_GUARDS)) {
         if (elide_sunk_guards(p) < 0) {
             return -1;
         }
     }
-    if (!p->edited) {
+    if (!_PyJitRw_HasEdits(rw)) {
         return 0;
     }
     return sink_apply_plan(p, &plan);

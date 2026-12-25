@@ -24,7 +24,8 @@
 static int
 is_const(const _PyJitIR *ir, _PyJitRef r)
 {
-    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_core_Const;
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    return r < sp.n && sp.ins[r].op == _PyJIT_OP_core_Const;
 }
 
 /* A pure op on constants: 1 with *index (the case) and *value, or 0 */
@@ -35,19 +36,20 @@ fold_const(const _PyJitIR *ir, int op, const _PyJitRef *args, int nargs,
     if (!_PyJit_Ops[op].pure) {
         return 0;
     }
+    JitInsSpan sp = _PyJitIR_Span(ir);
     uint64_t v[_PyJIT_MAX_ARGS] = {0};
     int unwrap_dup = _PyJit_Ops[op].cases[0] != _PyJIT_REP_WORD;
     for (int i = 0; i < nargs; i++) {
         _PyJitRef a = args[i];
         if (unwrap_dup) {
-            while (a < ir->nins && ir->ins[a].op == _PyJIT_OP_own_Dup) {
-                a = _PyJitV_own_Dup_of(ir, a).value;
+            while (a < sp.n && sp.ins[a].op == _PyJIT_OP_own_Dup) {
+                a = _PyJitV_own_Dup_sp(sp, a).value;
             }
         }
-        if (!is_const(ir, a)) {
+        if (a >= sp.n || sp.ins[a].op != _PyJIT_OP_core_Const) {
             return 0;
         }
-        v[i] = (uint64_t)_PyJitV_core_Const_of(ir, a).value;
+        v[i] = (uint64_t)_PyJitV_core_Const_sp(sp, a).value;
     }
     *index = 0;
     return _PyJitFold_EvalPureCases((uint16_t)op, v, nargs, index, value);
@@ -72,7 +74,7 @@ result_rep(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
 {
     uint8_t rep = _PyJit_Ops[proto->op].cases[0];
     if (rep == _PyJIT_REP_ANY) {
-        rep = proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64;
+        rep = proto->nargs ? _PyJitIR_Span(ir).ins[args[0]].rep : _PyJIT_REP_I64;
     }
     return rep;
 }
@@ -108,10 +110,10 @@ trace_rewrite_can_apply(void *ctx, const _PyJitRewrite *rw, uint32_t need_ins)
 {
     (void)rw;
     _PyTraceEmitter *em = (_PyTraceEmitter *)ctx;
-    if (em->ir->error) {
+    if (_PyJitIR_Error(em->ir)) {
         return -1;
     }
-    if (need_ins > 0 && em->ir->nins + need_ins > _PyJIT_MAX_INS) {
+    if (need_ins > 0 && _PyJitIR_NIns(em->ir) + need_ins > _PyJIT_MAX_INS) {
         return 0;
     }
     return 1;
@@ -152,7 +154,7 @@ _PyTraceRule_FoldConst(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
     if (!_PyJitSimplify_OpHasPattern(proto->op)) {
         return _PyTRACE_RULE_NEXT;
     }
-    TraceFactQueryCtx qctx = {&em->facts, em->ir->nins};
+    TraceFactQueryCtx qctx = {&em->facts, _PyJitIR_NIns(em->ir)};
     _PyJitFactQuery fq = {trace_fact_query, &qctx, NULL};
     _PyJitRewrite rw;
     if (!_PyJitSimplify_Pattern(em->ir, proto, args, &fq, &rw)) {
@@ -264,7 +266,7 @@ _PyJitRef
 _PyTraceRule_FoldTest(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[proto->op];
-    TraceFactQueryCtx qctx = {&em->facts, em->ir->nins};
+    TraceFactQueryCtx qctx = {&em->facts, _PyJitIR_NIns(em->ir)};
     int known_arg = -1;
     int res = _PyJitFold_TestByFacts(info, args, proto->nargs,
                                      trace_fact_query, &qctx, NULL, &known_arg);
@@ -344,18 +346,19 @@ _PyTraceRule_Cse(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 static int
 guard_proven(const _PyTraceEmitter *em, _PyJitRef t, _PyJitRef *cond, int *want)
 {
-    const _PyJitIR *ir = em->ir;
-    uint32_t at = ir->nins;
+    JitInsSpan sp = _PyJitIR_Span(em->ir);
+    uint32_t at = sp.n;
     *cond = t;
     *want = 1;
     if (_PyJitFacts_Truth(&em->facts, t, at) == 1) {
         return 1;
     }
-    const _PyJitIns *ins = &ir->ins[t];
+    const _PyJitIns *ins = &sp.ins[t];
     if (ins->op == _PyJIT_OP_arith_Eq) {
-        _PyJitV_arith_Eq eq = _PyJitV_arith_Eq_of(ir, t);
-        if (is_const(ir, eq.b) && _PyJitV_core_Const_of(ir, eq.b).value == 0 &&
-            ir->ins[eq.a].rep == _PyJIT_REP_BOOL &&
+        _PyJitV_arith_Eq eq = _PyJitV_arith_Eq_sp(sp, t);
+        if (eq.b < sp.n && sp.ins[eq.b].op == _PyJIT_OP_core_Const &&
+            _PyJitV_core_Const_sp(sp, eq.b).value == 0 &&
+            sp.ins[eq.a].rep == _PyJIT_REP_BOOL &&
             _PyJitFacts_Truth(&em->facts, eq.a, at) == 0) {
             *cond = eq.a;
             *want = 0;
@@ -371,7 +374,8 @@ _PyTraceEmit_GuardKnown(const _PyTraceEmitter *em, _PyJitRef cond)
     if (!(em->passes & _PyTRACE_PASS_GUARDS)) {
         return -1;
     }
-    int truth = _PyJitFacts_Truth(&em->facts, cond, em->ir->nins);
+    JitInsSpan sp = _PyJitIR_Span(em->ir);
+    int truth = _PyJitFacts_Truth(&em->facts, cond, sp.n);
     if (truth >= 0) {
         return truth;
     }
@@ -379,15 +383,14 @@ _PyTraceEmit_GuardKnown(const _PyTraceEmitter *em, _PyJitRef cond)
      * rewrite Eq(cmp(a, b), 0) into the inverse integer comparison.  If that
      * inverse comparison already has a known truth value, cond has its
      * logical negation.  (Only integer arith.* ops — never float *Doubles.) */
-    const _PyJitIR *ir = em->ir;
-    if (cond < ir->nins && em->cse_cap != 0) {
-        const _PyJitIns *ins = &ir->ins[cond];
+    if (cond < sp.n && em->cse_cap != 0) {
+        const _PyJitIns *ins = &sp.ins[cond];
         uint16_t inv_op = 0;
         int swap = 0, comm = 0;
         if (ins->nargs == 2 &&
             _PyJitFold_InvertCompareOp(ins->op, &inv_op, &swap, &comm))
         {
-            const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+            const _PyJitRef *a = _PyJitSpan_Operands(sp, ins);
             _PyJitIns proto = {
                 .op = inv_op,
                 .rep = _PyJIT_REP_BOOL,
@@ -401,7 +404,7 @@ _PyTraceEmit_GuardKnown(const _PyTraceEmitter *em, _PyJitRef cond)
                 inv = trace_cse_find(em, &proto, rev_args);
             }
             if (inv != _PyJIT_NO_REF) {
-                int inv_truth = _PyJitFacts_Truth(&em->facts, inv, ir->nins);
+                int inv_truth = _PyJitFacts_Truth(&em->facts, inv, sp.n);
                 if (inv_truth >= 0) {
                     return !inv_truth;
                 }
@@ -445,16 +448,18 @@ static int
 loop_invariants(_PyTraceEmitter *em)
 {
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    _PyJitZone *zone = _PyJitIR_Zone(ir);
     uint32_t loop = em->loop;
-    em->inv = _PyJitZone_Alloc(ir->zone, loop + 1);
-    em->stack = _PyJitZone_Alloc(ir->zone, (loop + 1) * sizeof(_PyJitRef));
+    em->inv = _PyJitZone_Alloc(zone, loop + 1);
+    em->stack = _PyJitZone_Alloc(zone, (loop + 1) * sizeof(_PyJitRef));
     if (em->inv == NULL || em->stack == NULL) {
         return -1;
     }
     memset(em->inv, 0, loop + 1);
     for (uint32_t k = 0; k < loop; k++) {
         _PyTrace_Work.steps++;
-        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitIns *ins = &sp.ins[k];
         if (k < em->peel || _PyJitOp_IsConst(ins->op) || _PyJitOp_IsPinned(ins->op)) {
             em->inv[k] = _PyTRACE_INV_YES;
             continue;
@@ -463,7 +468,7 @@ loop_invariants(_PyTraceEmitter *em)
         if (!load && !_PyJit_Ops[ins->op].pure) {
             continue;
         }
-        const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+        const _PyJitRef *args = _PyJitSpan_Operands(sp, ins);
         int inv = 1;
         for (int i = 0; inv && i < ins->nargs; i++) {
             inv = em->inv[_PyTraceRoots_Word(&em->roots, args[i])] & _PyTRACE_INV_YES;
@@ -490,21 +495,23 @@ loop_takes(_PyTraceEmitter *em, _PyJitRef r)
         return 1;
     }
     const _PyJitIR *ir = em->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    _PyJitZone *zone = _PyJitIR_Zone(ir);
     em->inv[r] |= _PyTRACE_INV_READ;
     uint32_t n = 0;
     em->stack[n++] = r;
     while (n > 0) {
         _PyJitRef x = em->stack[--n];
-        const _PyJitIns *ins = &ir->ins[x];
+        const _PyJitIns *ins = &sp.ins[x];
         _PyTrace_Work.steps++;
         if (_PyJitOp_IsHeapLoad(ins->op)) {
-            if (_PyJitZone_Reserve(ir->zone, (void **)&em->hoisted, &em->hoisted_cap,
+            if (_PyJitZone_Reserve(zone, (void **)&em->hoisted, &em->hoisted_cap,
                                      em->nhoisted, 1, sizeof(_PyJitRef)) < 0) {
                 return -1;
             }
             em->hoisted[em->nhoisted++] = x;
         }
-        const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+        const _PyJitRef *args = _PyJitSpan_Operands(sp, ins);
         for (int i = 0; i < ins->nargs; i++) {
             _PyJitRef a = _PyTraceRoots_Word(&em->roots, args[i]);
             if (a < em->peel || (em->inv[a] & _PyTRACE_INV_READ)) {
@@ -521,7 +528,7 @@ loop_takes(_PyTraceEmitter *em, _PyJitRef r)
 void
 _PyTraceEmit_Peel(_PyTraceEmitter *em)
 {
-    em->peel = em->ir->nins;
+    em->peel = _PyJitIR_NIns(em->ir);
 }
 
 _PyJitRef
@@ -557,7 +564,7 @@ _PyTraceEmit_Rule(int op, int i)
 _PyTraceEmitter *
 _PyTraceEmit_New(_PyJitIR *ir, unsigned passes)
 {
-    _PyTraceEmitter *em = _PyJitZone_Alloc(ir->zone, sizeof(_PyTraceEmitter));
+    _PyTraceEmitter *em = _PyJitZone_Alloc(_PyJitIR_Zone(ir), sizeof(_PyTraceEmitter));
     if (em == NULL) {
         return NULL;
     }
@@ -587,13 +594,14 @@ run_rules(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args, int operands_o
             }
             em->depth++;
 #if !defined(NDEBUG) || defined(Py_DEBUG)
-            uint32_t before_nins = em->ir->nins;
+            uint32_t before_nins = _PyJitIR_NIns(em->ir);
 #endif
             r = rule->fn(em, proto, args);
 #if !defined(NDEBUG) || defined(Py_DEBUG)
             if (rule->operands_only) {
-                for (uint32_t k = before_nins; k < em->ir->nins; k++) {
-                    uint16_t eop = em->ir->ins[k].op;
+                JitInsSpan sp = _PyJitIR_Span(em->ir);
+                for (uint32_t k = before_nins; k < sp.n; k++) {
+                    uint16_t eop = sp.ins[k].op;
                     const _PyJitOpInfo *einfo = &_PyJit_Ops[eop];
                     assert(!_PyJitOp_IsMem(eop));
                     assert((einfo->effects &
@@ -649,7 +657,7 @@ append(_PyTraceEmitter *em, const _PyJitIns *proto, const _PyJitRef *args)
     if ((em->passes & _PyTRACE_PASS_CSE) && cseable(proto)) {
         JitCseTable tbl = {em->cse, em->cse_cap, em->cse_used};
         /* By the proto, as rule_cse looks it up (its rep may be NONE) */
-        _PyJitRef *slot = _PyJitCse_Slot(&tbl, ir->zone, ir, proto, args,
+        _PyJitRef *slot = _PyJitCse_Slot(&tbl, _PyJitIR_Zone(ir), ir, proto, args,
                                          em->roots.word, em->roots.n, 0);
         if (slot == NULL) {
             goto nomem;
@@ -669,14 +677,14 @@ append(_PyTraceEmitter *em, const _PyJitIns *proto, const _PyJitRef *args)
     }
     return r;
 nomem:
-    ir->error = 1;
+    _PyJitIR_SetError(ir);
     return _PyJIT_NO_REF;
 }
 
 _PyJitRef
 _PyTraceEmit(_PyTraceEmitter *em, const _PyJitIns *proto, const _PyJitRef *args)
 {
-    if (em->ir->error) {
+    if (_PyJitIR_Error(em->ir)) {
         return _PyJIT_NO_REF;
     }
     _PyJitIns p = *proto;
@@ -690,7 +698,7 @@ _PyTraceEmit(_PyTraceEmitter *em, const _PyJitIns *proto, const _PyJitRef *args)
         if (r != _PyTRACE_RULE_NEXT && em->inv != NULL && r < em->loop) {
             int takes = loop_takes(em, r);
             if (takes < 0) {
-                em->ir->error = 1;
+                _PyJitIR_SetError(em->ir);
                 return _PyJIT_NO_REF;
             }
             if (!takes) {
@@ -703,7 +711,7 @@ _PyTraceEmit(_PyTraceEmitter *em, const _PyJitIns *proto, const _PyJitRef *args)
     }
     if (r != _PyTRACE_RULE_NEXT) {
         if (r == _PyJIT_NO_REF) {
-            em->ir->error = 1;
+            _PyJitIR_SetError(em->ir);
         }
         return r;
     }
@@ -713,7 +721,7 @@ _PyTraceEmit(_PyTraceEmitter *em, const _PyJitIns *proto, const _PyJitRef *args)
 _PyJitRef
 _PyTraceEmit_Try(_PyTraceEmitter *em, const _PyJitIns *proto, const _PyJitRef *args)
 {
-    if (em->ir->error) {
+    if (_PyJitIR_Error(em->ir)) {
         return _PyJIT_NO_REF;
     }
     _PyJitIns p = *proto;
@@ -726,7 +734,7 @@ _PyTraceEmit_Try(_PyTraceEmitter *em, const _PyJitIns *proto, const _PyJitRef *a
         return _PyJIT_NO_REF;
     }
     if (r == _PyJIT_NO_REF) {
-        em->ir->error = 1;
+        _PyJitIR_SetError(em->ir);
     }
     return r;
 }

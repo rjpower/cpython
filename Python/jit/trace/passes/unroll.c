@@ -51,6 +51,7 @@ unroll_env_enabled(void)
 static int
 is_raw_buffer_data_store(const _PyJitIR *ir, _PyJitRef k)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitMemAccess ma;
     if (!_PyJitIR_MemAccess(ir, k, &ma) || ma.role < _PyJIT_MEM_STORE ||
         ma.kind != _PyJIT_MEMKIND_RAW)
@@ -58,10 +59,10 @@ is_raw_buffer_data_store(const _PyJitIR *ir, _PyJitRef k)
         return 0;
     }
     _PyJitRef root = _PyJitIR_ObjectRoot(ir, ma.base);
-    if (root >= ir->nins) {
+    if (root >= sp.n) {
         return 0;
     }
-    const _PyJitIns *rins = &ir->ins[root];
+    const _PyJitIns *rins = &sp.ins[root];
     if (rins->op == _PyJIT_OP_obj_LoadField) {
         return rins->field == _PyJIT_FIELD_MemoryView_buf ||
                rins->field == _PyJIT_FIELD_ByteArray_start;
@@ -70,8 +71,8 @@ is_raw_buffer_data_store(const _PyJitIR *ir, _PyJitRef k)
         rins->own == _PyJIT_OWN_NONE && rins->imm == (int64_t)sizeof(PyVarObject) &&
         rins->nargs == 1)
     {
-        _PyJitRef base = _PyJitIR_Operands(ir, rins)[0];
-        return base < ir->nins && ir->ins[base].op == _PyJIT_OP_val_AsObject;
+        _PyJitRef base = _PyJitSpan_Operands(sp, rins)[0];
+        return base < sp.n && sp.ins[base].op == _PyJIT_OP_val_AsObject;
     }
     return 0;
 }
@@ -91,17 +92,19 @@ static int
 body_is_unrollable(const _PyJitIR *ir, uint32_t loop, uint32_t body_start,
                    uint32_t *out_has_poll, uint32_t *out_body_snaps)
 {
-    uint32_t n = ir->nins;
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    uint32_t n = sp.n;
+    uint32_t ir_nsnaps = _PyJitIR_NSnaps(ir);
     uint32_t has_poll = 0;
     uint32_t has_ilp = 0;
     uint32_t nsnaps = 0;
 
     for (uint32_t p = loop + 1; p < body_start; p++) {
-        const _PyJitIns *phi = &ir->ins[p];
+        const _PyJitIns *phi = &sp.ins[p];
         if (phi->rep == _PyJIT_REP_WORD && phi->own == _PyJIT_OWN_OWNED) {
             return 0;
         }
-        _PyJitRef back = _PyJitV_core_Phi_in(ir, phi).back;
+        _PyJitRef back = _PyJitV_core_Phi_sp(sp, p).back;
         if (back >= n) {
             return 0;
         }
@@ -109,7 +112,7 @@ body_is_unrollable(const _PyJitIR *ir, uint32_t loop, uint32_t body_start,
 
     for (uint32_t k = body_start; k < n; k++) {
         _PyTrace_Work.steps++;
-        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitIns *ins = &sp.ins[k];
         const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
 
         if (ins->op == _PyJIT_OP_trace_PollGuard) {
@@ -153,15 +156,16 @@ body_is_unrollable(const _PyJitIR *ir, uint32_t loop, uint32_t body_start,
             }
         }
         if (ins->snap != _PyJIT_NO_SNAP) {
-            if (ins->snap >= ir->nsnaps) {
+            if (ins->snap >= ir_nsnaps) {
                 return 0;
             }
-            const _PyJitSnap *s = &ir->snaps[ins->snap];
+            const _PyJitSnap *s = _PyJitIR_Snap(ir, ins->snap);
             if (s->kind == _PyJIT_SNAP_CONT || s->nreleases != 0) {
                 return 0;
             }
+            const _PyJitHome *homes = _PyJitIR_SnapHomes(ir, ins->snap);
             for (uint32_t h = 0; h < s->nhomes; h++) {
-                if (ir->homes[s->homes + h].restore == _PyJIT_RESTORE_KEEP) {
+                if (homes[h].restore == _PyJIT_RESTORE_KEEP) {
                     return 0;
                 }
             }
@@ -183,8 +187,9 @@ static int
 estimate_pressure(const _PyJitIR *ir, uint32_t loop, uint32_t body_start,
                   uint32_t *out_peak_gpr, uint32_t *out_peak_fpr)
 {
-    uint32_t n = ir->nins;
-    uint32_t *last_use = _PyJitZone_Alloc(ir->zone, (n + 1) * sizeof(uint32_t));
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    uint32_t n = sp.n;
+    uint32_t *last_use = _PyJitZone_Alloc(_PyJitIR_Zone(ir), (n + 1) * sizeof(uint32_t));
     if (last_use == NULL) {
         return -1;
     }
@@ -201,7 +206,7 @@ estimate_pressure(const _PyJitIR *ir, uint32_t loop, uint32_t body_start,
         }
     }
     for (uint32_t p = loop + 1; p < body_start; p++) {
-        _PyJitRef back = _PyJitV_core_Phi_of(ir, p).back;
+        _PyJitRef back = _PyJitV_core_Phi_sp(sp, p).back;
         if (back < n) {
             last_use[back] = n + 1;
         }
@@ -209,8 +214,8 @@ estimate_pressure(const _PyJitIR *ir, uint32_t loop, uint32_t body_start,
 
     uint32_t live_gpr = 0, live_fpr = 0;
     for (uint32_t v = 0; v < body_start; v++) {
-        if (last_use[v] > 0 && is_reg_value(&ir->ins[v])) {
-            if (ir->ins[v].rep == _PyJIT_REP_F64) {
+        if (last_use[v] > 0 && is_reg_value(&sp.ins[v])) {
+            if (sp.ins[v].rep == _PyJIT_REP_F64) {
                 live_fpr++;
             }
             else {
@@ -222,7 +227,7 @@ estimate_pressure(const _PyJitIR *ir, uint32_t loop, uint32_t body_start,
     uint32_t peak_gpr = live_gpr;
     uint32_t peak_fpr = live_fpr;
     for (uint32_t k = body_start; k < n; k++) {
-        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitIns *ins = &sp.ins[k];
         if (last_use[k] > 0 && is_reg_value(ins)) {
             if (ins->rep == _PyJIT_REP_F64) {
                 live_fpr++;
@@ -243,8 +248,8 @@ estimate_pressure(const _PyJitIR *ir, uint32_t loop, uint32_t body_start,
         while (_PyTraceUses_Next(&it, &u)) {
             if (u.value >= loop && u.value < n && last_use[u.value] == k + 1) {
                 last_use[u.value] = 0;
-                if (is_reg_value(&ir->ins[u.value])) {
-                    if (ir->ins[u.value].rep == _PyJIT_REP_F64) {
+                if (is_reg_value(&sp.ins[u.value])) {
+                    if (sp.ins[u.value].rep == _PyJIT_REP_F64) {
                         if (live_fpr > 0) {
                             live_fpr--;
                         }
@@ -330,7 +335,7 @@ fwd_lookup(const unroll_fwd_table *ft, _PyJitRef obj, uint16_t field,
 
 static uint16_t
 clone_snapshot(_PyJitIR *out, const _PyJitIR *ir, uint16_t snap,
-               const _PyJitRef *val_map, uint16_t *snap_map)
+               const _PyJitRef *val_map, uint32_t val_map_n, uint16_t *snap_map)
 {
     if (snap == _PyJIT_NO_SNAP) {
         return _PyJIT_NO_SNAP;
@@ -338,41 +343,9 @@ clone_snapshot(_PyJitIR *out, const _PyJitIR *ir, uint16_t snap,
     if (snap_map[snap] != _PyJIT_NO_SNAP) {
         return snap_map[snap];
     }
-    const _PyJitSnap *s = &ir->snaps[snap];
-    uint16_t to_snap = _PyJitIR_SnapshotEx(out, s->kind, s->word, s->raise_entry,
-                                           &ir->frames[s->frames], s->nframes,
-                                           &ir->homes[s->homes], s->nhomes,
-                                           _PyJitIR_SnapReleases(ir, snap));
+    uint16_t to_snap = _PyJitIR_CloneSnapRemapped(out, ir, snap, val_map, val_map_n);
     if (to_snap == _PyJIT_NO_SNAP) {
         return _PyJIT_NO_SNAP;
-    }
-    if (s->kind == _PyJIT_SNAP_CONT) {
-        const _PyTraceCont *ct = &ir->conts[s->cont];
-        if (_PyJitIR_Continue(out, to_snap, ct, &ir->cont_values[ct->values],
-                              ct->nvalues) < 0)
-        {
-            return _PyJIT_NO_SNAP;
-        }
-    }
-    _PyTraceUses it;
-    _PyTraceUse u;
-    _PyTraceUses_Snap(&it, out, to_snap);
-    while (_PyTraceUses_Next(&it, &u)) {
-        if (u.value < ir->nins) {
-            *u.at = val_map[u.value];
-        }
-    }
-    const _PyJitSnap *ns = &out->snaps[to_snap];
-    for (uint32_t h = 0; h < ns->nhomes; h++) {
-        _PyJitHome *home = &out->homes[ns->homes + h];
-        if (home->restore != _PyJIT_RESTORE_KEEP &&
-            home->value < out->nins &&
-            !(home->restore == _PyJIT_RESTORE_DUP &&
-              out->ins[home->value].rep == _PyJIT_REP_WORD &&
-              out->ins[home->value].own == _PyJIT_OWN_OWNED))
-        {
-            home->restore = _PyJitIR_RestoreOf(out, home->value);
-        }
     }
     snap_map[snap] = to_snap;
     return to_snap;
@@ -382,24 +355,24 @@ static int
 emit_elided_at(_PyJitIR *out, const _PyJitIR *ir, uint32_t orig_at,
                uint32_t out_at, const _PyJitRef *val_map, uint32_t *e_idx)
 {
-    while (*e_idx < ir->nelided && ir->elided[*e_idx].at < orig_at) {
+    uint32_t nelided = 0;
+    const _PyTraceElided *elided = _PyJitIR_Elided(ir, &nelided);
+    uint32_t n = _PyJitIR_NIns(ir);
+    while (*e_idx < nelided && elided[*e_idx].at < orig_at) {
         (*e_idx)++;
     }
-    while (*e_idx < ir->nelided && ir->elided[*e_idx].at == orig_at) {
-        const _PyTraceElided *e = &ir->elided[(*e_idx)++];
-        if (e->cond >= ir->nins) {
+    while (*e_idx < nelided && elided[*e_idx].at == orig_at) {
+        const _PyTraceElided *e = &elided[(*e_idx)++];
+        if (e->cond >= n) {
             continue;
         }
         _PyJitRef cond = val_map[e->cond];
         if (cond == _PyJIT_NO_REF) {
             continue;
         }
-        if (_PyJitZone_Reserve(out->zone, (void **)&out->elided, &out->elided_cap,
-                               out->nelided, 1, sizeof(_PyTraceElided)) < 0)
-        {
+        if (_PyJitIR_AddElidedAt(out, out_at, cond, e->want) < 0) {
             return -1;
         }
-        out->elided[out->nelided++] = (_PyTraceElided){out_at, cond, e->want};
     }
     return 0;
 }
@@ -408,13 +381,16 @@ static int
 emit_deps_at(_PyJitIR *out, const _PyJitIR *ir, uint32_t orig_at,
              _PyJitRef out_at, const _PyJitRef *val_map, uint32_t *d_idx)
 {
-    while (*d_idx < ir->ndeps && ir->deps[*d_idx].at < orig_at) {
+    uint32_t ndeps = 0;
+    const _PyTraceDep *deps = _PyJitIR_Deps(ir, &ndeps);
+    uint32_t n = _PyJitIR_NIns(ir);
+    while (*d_idx < ndeps && deps[*d_idx].at < orig_at) {
         (*d_idx)++;
     }
-    while (*d_idx < ir->ndeps && ir->deps[*d_idx].at == orig_at) {
-        const _PyTraceDep *d = &ir->deps[(*d_idx)++];
-        _PyJitRef by = (d->by < ir->nins) ? val_map[d->by] : _PyJIT_NO_REF;
-        if (d->by < ir->nins && by == _PyJIT_NO_REF) {
+    while (*d_idx < ndeps && deps[*d_idx].at == orig_at) {
+        const _PyTraceDep *d = &deps[(*d_idx)++];
+        _PyJitRef by = (d->by < n) ? val_map[d->by] : _PyJIT_NO_REF;
+        if (d->by < n && by == _PyJIT_NO_REF) {
             continue;
         }
         if (_PyJitIR_Depend(out, out_at, by, d->want) < 0) {
@@ -452,17 +428,19 @@ unroll_update_fwd(const _PyJitIR *ir, uint32_t k, const _PyJitIns *src,
 int
 _PyTracePass_Unroll(_PyTracePass *p)
 {
-    const _PyJitIR *ir = p->ir;
-    uint32_t n = p->n;
-    if (!unroll_env_enabled() || ir->kernel || !ir->peeled ||
-        p->loop == UINT32_MAX || p->loop + 2 >= n)
+    const _PyJitIR *ir = _PyTracePass_IR(p);
+    JitInsSpan sp = _PyTracePass_Span(p);
+    JitRewriter *rw = _PyTracePass_Rw(p);
+    uint32_t n = sp.n;
+    uint32_t loop = _PyTracePass_Loop(p);
+    if (!unroll_env_enabled() || _PyJitIR_IsKernel(ir) || !_PyJitIR_IsPeeled(ir) ||
+        loop == UINT32_MAX || loop + 2 >= n)
     {
         return 0;
     }
 
-    uint32_t loop = p->loop;
     uint32_t body_start = loop + 1;
-    while (body_start < n && ir->ins[body_start].op == _PyJIT_OP_core_Phi) {
+    while (body_start < n && sp.ins[body_start].op == _PyJIT_OP_core_Phi) {
         body_start++;
     }
     uint32_t nphis = body_start - (loop + 1);
@@ -502,12 +480,13 @@ _PyTracePass_Unroll(_PyTracePass *p)
         return 0;
     }
 
+    uint32_t ir_nsnaps = _PyJitIR_NSnaps(ir);
     if (n + (factor - 1) * body_len >= _PyJIT_MAX_INS - 64 ||
-        ir->nsnaps + (factor - 1) * body_snaps >= UNROLL_MAX_SNAPS)
+        ir_nsnaps + (factor - 1) * body_snaps >= UNROLL_MAX_SNAPS)
     {
         if (factor == 4 &&
             n + body_len < _PyJIT_MAX_INS - 64 &&
-            ir->nsnaps + body_snaps < UNROLL_MAX_SNAPS)
+            ir_nsnaps + body_snaps < UNROLL_MAX_SNAPS)
         {
             factor = 2;
         }
@@ -516,12 +495,12 @@ _PyTracePass_Unroll(_PyTracePass *p)
         }
     }
 
-    _PyJitZone *zone = ir->zone;
-    _PyJitIR *out = _PyJitIR_New(zone, ir->kernel);
+    _PyJitZone *zone = _PyJitIR_Zone(ir);
+    _PyJitIR *out = _PyJitIR_New(zone, _PyJitIR_IsKernel(ir));
     _PyJitRef *cur_map = _PyJitZone_Alloc(zone, (n + 1) * sizeof(_PyJitRef));
     _PyJitRef *out_phis = _PyJitZone_Alloc(zone, (nphis + 1) * sizeof(_PyJitRef));
     _PyJitRef *next_phis = _PyJitZone_Alloc(zone, (nphis + 1) * sizeof(_PyJitRef));
-    uint16_t *snap_map = _PyJitZone_Alloc(zone, (ir->nsnaps + 1) * sizeof(uint16_t));
+    uint16_t *snap_map = _PyJitZone_Alloc(zone, (ir_nsnaps + 1) * sizeof(uint16_t));
     if (out == NULL || cur_map == NULL || out_phis == NULL ||
         next_phis == NULL || snap_map == NULL)
     {
@@ -530,22 +509,24 @@ _PyTracePass_Unroll(_PyTracePass *p)
     if (_PyJitIR_CopyFrames(out, ir) < 0) {
         return -1;
     }
-    out->loctab = ir->loctab;
-    out->opt = ir->opt;
+    JitLocTable *loctab = _PyJitIR_LocTab(ir);
+    int has_locs = _PyJitIR_HasLocs(ir);
+    _PyJitIR_SetLocTab(out, loctab);
+    _PyJitIR_SetOpt(out, _PyJitIR_Opt(ir));
     for (uint32_t v = 0; v < n; v++) {
         cur_map[v] = _PyJIT_NO_REF;
     }
-    memset(snap_map, 0xFF, (ir->nsnaps + 1) * sizeof(uint16_t));
+    memset(snap_map, 0xFF, (ir_nsnaps + 1) * sizeof(uint16_t));
 
     /* Copy prefix [0 .. body_start) verbatim; store unroll factor in trace.Loop.imm. */
     uint32_t pre_e = 0, pre_d = 0;
     for (uint32_t k = 0; k < body_start; k++) {
         _PyTrace_Work.steps++;
-        if (emit_elided_at(out, ir, k, out->nins, cur_map, &pre_e) < 0) {
+        if (emit_elided_at(out, ir, k, _PyJitIR_NIns(out), cur_map, &pre_e) < 0) {
             return -1;
         }
-        _PyJitIns proto = ir->ins[k];
-        const _PyJitRef *src_args = _PyJitIR_Operands(ir, &ir->ins[k]);
+        _PyJitIns proto = sp.ins[k];
+        const _PyJitRef *src_args = _PyJitSpan_Operands(sp, &sp.ins[k]);
         _PyJitRef nargs[_PyJIT_MAX_ARGS + 2];
         for (int i = 0; i < proto.nargs; i++) {
             int is_phi_back = (proto.op == _PyJIT_OP_core_Phi && i == 1);
@@ -557,8 +538,8 @@ _PyTracePass_Unroll(_PyTracePass *p)
         if (proto.op == _PyJIT_OP_trace_Loop) {
             proto.imm = (int64_t)factor;
         }
-        proto.snap = clone_snapshot(out, ir, proto.snap, cur_map, snap_map);
-        if (ir->ins[k].snap != _PyJIT_NO_SNAP && proto.snap == _PyJIT_NO_SNAP) {
+        proto.snap = clone_snapshot(out, ir, proto.snap, cur_map, n, snap_map);
+        if (sp.ins[k].snap != _PyJIT_NO_SNAP && proto.snap == _PyJIT_NO_SNAP) {
             return -1;
         }
         _PyJitRef nr = _PyJitIR_EmitLike(out, ir, k, &proto, nargs);
@@ -577,12 +558,15 @@ _PyTracePass_Unroll(_PyTracePass *p)
     }
 
     /* Find first elided/dep entry in the loop body [body_start .. n]. */
+    uint32_t nelided = 0, ndeps = 0;
+    const _PyTraceElided *elided = _PyJitIR_Elided(ir, &nelided);
+    const _PyTraceDep *deps = _PyJitIR_Deps(ir, &ndeps);
     uint32_t body_e_start = pre_e;
-    while (body_e_start < ir->nelided && ir->elided[body_e_start].at < body_start) {
+    while (body_e_start < nelided && elided[body_e_start].at < body_start) {
         body_e_start++;
     }
     uint32_t body_d_start = pre_d;
-    while (body_d_start < ir->ndeps && ir->deps[body_d_start].at < body_start) {
+    while (body_d_start < ndeps && deps[body_d_start].at < body_start) {
         body_d_start++;
     }
 
@@ -590,12 +574,12 @@ _PyTracePass_Unroll(_PyTracePass *p)
     fwd_clear(&ft);
 
     for (uint32_t u = 0; u < factor; u++) {
-        memset(snap_map, 0xFF, (ir->nsnaps + 1) * sizeof(uint16_t));
+        memset(snap_map, 0xFF, (ir_nsnaps + 1) * sizeof(uint16_t));
         if (u > 0) {
             /* Two-step update handles cyclic phi swaps (e.g. a, b = b, a). */
             for (uint32_t i = 0; i < nphis; i++) {
                 uint32_t p_idx = loop + 1 + i;
-                _PyJitRef orig_back = _PyJitV_core_Phi_of(ir, p_idx).back;
+                _PyJitRef orig_back = _PyJitV_core_Phi_sp(sp, p_idx).back;
                 next_phis[i] = orig_back < loop ? orig_back : cur_map[orig_back];
             }
             for (uint32_t i = 0; i < nphis; i++) {
@@ -608,15 +592,15 @@ _PyTracePass_Unroll(_PyTracePass *p)
 
         for (uint32_t k = body_start; k < n; k++) {
             _PyTrace_Work.steps++;
-            if (emit_elided_at(out, ir, k, out->nins, cur_map, &cur_e) < 0) {
+            if (emit_elided_at(out, ir, k, _PyJitIR_NIns(out), cur_map, &cur_e) < 0) {
                 return -1;
             }
-            const _PyJitIns *src = &ir->ins[k];
+            const _PyJitIns *src = &sp.ins[k];
             if (src->op == _PyJIT_OP_trace_PollGuard && u + 1 < factor) {
                 cur_map[k] = _PyJIT_NO_REF;
                 continue;
             }
-            const _PyJitRef *src_args = _PyJitIR_Operands(ir, src);
+            const _PyJitRef *src_args = _PyJitSpan_Operands(sp, src);
             _PyJitRef nargs[_PyJIT_MAX_ARGS + 2];
             for (int i = 0; i < src->nargs; i++) {
                 nargs[i] = cur_map[src_args[i]];
@@ -641,15 +625,15 @@ _PyTracePass_Unroll(_PyTracePass *p)
             if (proto.keeper != _PyJIT_NO_REF) {
                 proto.keeper = cur_map[proto.keeper];
             }
-            proto.snap = clone_snapshot(out, ir, proto.snap, cur_map, snap_map);
+            proto.snap = clone_snapshot(out, ir, proto.snap, cur_map, n, snap_map);
             if (src->snap != _PyJIT_NO_SNAP && proto.snap == _PyJIT_NO_SNAP) {
                 return -1;
             }
-            JitLocId loc = ir->locs != NULL ? ir->locs[k] : JIT_LOC_NONE;
-            if (u > 0 && ir->loctab != NULL && loc != JIT_LOC_NONE) {
-                loc = _PyJitLoc_Derive(ir->loctab, loc, JIT_LOC_F_CLONED);
+            JitLocId loc = has_locs ? _PyJitIR_InsLoc(ir, k) : JIT_LOC_NONE;
+            if (u > 0 && loctab != NULL && loc != JIT_LOC_NONE) {
+                loc = _PyJitLoc_Derive(loctab, loc, JIT_LOC_F_CLONED);
             }
-            out->loc = loc;
+            _PyJitIR_SetCurLoc(out, loc);
             _PyJitRef nr = _PyJitIR_Emit(out, &proto, nargs);
             if (nr == _PyJIT_NO_REF) {
                 return -1;
@@ -663,7 +647,7 @@ _PyTracePass_Unroll(_PyTracePass *p)
             /* Update scalar forwarding table on stores. */
             unroll_update_fwd(ir, k, src, nargs, &ft);
         }
-        if (emit_elided_at(out, ir, n, out->nins, cur_map, &cur_e) < 0) {
+        if (emit_elided_at(out, ir, n, _PyJitIR_NIns(out), cur_map, &cur_e) < 0) {
             return -1;
         }
     }
@@ -671,18 +655,17 @@ _PyTracePass_Unroll(_PyTracePass *p)
     /* Wire phi backedges to the final unrolled iteration's outputs. */
     for (uint32_t i = 0; i < nphis; i++) {
         uint32_t p_idx = loop + 1 + i;
-        _PyJitRef orig_back = _PyJitV_core_Phi_of(ir, p_idx).back;
+        _PyJitRef orig_back = _PyJitV_core_Phi_sp(sp, p_idx).back;
         _PyJitRef final_back = cur_map[orig_back];
         _PyJitIR_SetPhiBack(out, out_phis[i], final_back);
     }
 
-    if (out->error) {
+    if (_PyJitIR_Error(out)) {
         return -1;
     }
-    out->opt = ir->opt;
-    out->peeled = ir->peeled;
-    p->replacement = out;
-    p->edited = 1;
+    _PyJitIR_SetOpt(out, _PyJitIR_Opt(ir));
+    _PyJitIR_SetPeeled(out, _PyJitIR_IsPeeled(ir));
+    _PyJitRw_SetReplacement(rw, out);
     return 0;
 }
 

@@ -610,23 +610,14 @@ typedef uint16_t _PyJitRef;
 #define _PyJIT_REF_VFRAME_BASE 0xFF40u
 #define _PyJIT_REF_SENTINEL_BASE 0xFFFCu
 
-/* Named own.Close immediate flags:
- *   bit 0: _PyJIT_CLOSE_NODRAIN — close without draining the finalizer queue
- *          (used inside Return.* before a subsequent drain point). Note: this
- *          does NOT prevent synchronous C tp_dealloc (which can release the
- *          GIL, e.g. mmap_object_dealloc) or guarantee frame/heap stability.
- *   bits 1..2: optional proven exact-type hint for typed freelist close stubs
- *              (_PyJIT_CLOSE_TYPE_SHIFT / _PyJIT_CLOSE_TYPE_MASK / _PyJIT_CLOSE_TYPE_*).
- *   bit 3: _PyJIT_CLOSE_SAFE_DEALLOC — proven that this own.Close cannot invoke
- *          a GIL-releasing, Python-running, or frame/heap-mutating tp_dealloc
- *          (either proven refcnt >= 2 or proven exact leaf no-finalizer builtin).
- *          Always implies _PyJIT_CLOSE_NODRAIN. */
-#define _PyJIT_CLOSE_NODRAIN      1
+/* Named own.Close immediate type-hint encoding (raw drain/dealloc flag bits
+ * live in private ir/ir_impl.h and are poisoned outside the kernel tier;
+ * callers use JitCloseMode, _PyJitClose_Mode, _PyJitClose_EncodeImm, and
+ * _PyJitRw_SetCloseMode). */
 #define _PyJIT_CLOSE_TYPE_SHIFT   1
 #define _PyJIT_CLOSE_TYPE_MASK    0x3
 #define _PyJIT_CLOSE_TYPE_TUPLE   1
 #define _PyJIT_CLOSE_TYPE_UNICODE 2
-#define _PyJIT_CLOSE_SAFE_DEALLOC 8
 
 /* Canonical own.Close mode covering every valid combination of drain and
  * dealloc-safety flags. Makes the invalid state (SAFE_DEALLOC without
@@ -690,12 +681,7 @@ PyAPI_FUNC(JitCloseMode) _PyJitClose_Mode(const _PyJitIns *ins);
 
 /* Single source of truth for whether an own.Close instruction may invoke a C
  * tp_dealloc that releases the GIL or mutates frame/heap state. */
-static inline int
-_PyJitClose_MayInvokeDealloc(const _PyJitIns *ins)
-{
-    assert(ins != NULL && ins->op == _PyJIT_OP_own_Close);
-    return (ins->imm & _PyJIT_CLOSE_SAFE_DEALLOC) == 0;
-}
+PyAPI_FUNC(int) _PyJitClose_MayInvokeDealloc(const _PyJitIns *ins);
 
 /* The interpreter state an exit restores */
 typedef enum {
@@ -860,65 +846,91 @@ typedef struct _PyTraceOptStats {
     uint32_t work[_PyTRACE_MAX_PASSES];
 } _PyTraceOptStats;
 
-typedef struct _PyJitIR {
-    /* The compilation's memory (Python/jit/core/api/jit_zone.h) */
-    _PyJitZone *zone;
-    _PyJitIns *ins;
-    uint32_t nins, ins_cap;
-    _PyJitRef *operands;
-    uint32_t noperands, operands_cap;
-    _PyJitSnap *snaps;
-    uint32_t nsnaps, snaps_cap;
-    _PyJitSnapFrame *frames;
-    uint32_t nframes, frames_cap;
-    _PyTraceLFrame *lframes;
-    uint32_t nlframes, lframes_cap;
-    _PyJitHome *homes;
-    uint32_t nhomes, homes_cap;
-    _PyJitRef *releases;
-    uint32_t nreleases, releases_cap;
-    _PyTraceCont *conts;
-    uint32_t nconts, conts_cap;
-    _PyTraceContValue *cont_values;
-    uint32_t ncont_values, cont_values_cap;
-    _PyTraceElided *elided;
-    uint32_t nelided, elided_cap;
-    /* The rows' witnesses, in the order of their instructions */
-    _PyTraceDep *deps;
-    uint32_t ndeps, deps_cap;
-    /* The codes of its logical frames, the root's first
-     * (PyCodeObject *, borrowed: the log holds them while it compiles; a
-     * compiled trace holds the others, the codes it inlines) */
-    void **codes;
-    uint32_t ncodes, codes_cap;
-    /* The feedback entries that the calls of observed callees stand on
-     * (_PyTraceReduce, the log's callee records): the constants of the trace
-     * point into them, and they are read when it runs.  A block of the zone's
-     * that the compiled trace takes (_PyJitZone_AllocOwned); the code of
-     * each callee owns the executing copy that a record names, and the trace
-     * holds that code (ir->codes) */
-    _PyFbCall *callees;
-    uint32_t ncallees;
-    /* Each instruction's provenance ID (JitLocId in loctab), captured from
-     * ir->loc when emitted; 0 (JIT_LOC_NONE) when no location table is attached. */
-    JitLocTable *loctab;
-    uint32_t *locs;
-    uint32_t locs_cap, loc;
-    /* Optional optimizer statistics (allocated for Trace IR; NULL in Method blocks). */
-    _PyTraceOptStats *opt;
-    /* The frameless form that tests compile: int fn(const uint64_t *in,
-     * uint64_t *out), with trace.Arg, trace.Result and trace.Return */
-    int kernel;
-    /* The loop is peeled: the iteration runs once before trace.Loop
-     * (jit.md 6.8), and the trace counts that pass of the header at its
-     * entry */
-    int peeled;
-    /* A build step ran out of memory or past _PyJIT_MAX_INS */
-    int error;
-    /* Synthetic test-only IR (Modules/_testinternalcapi/trace_backend.c) that
-     * may intentionally emit invalid refs to test _PyJitIR_Verify() */
-    int unchecked;
-} _PyJitIR;
+/* Opaque SSA IR container; full layout lives in private ir/ir_impl.h
+ * (kernel tier only). Non-kernel consumers read instructions via hoisted
+ * const JitInsSpan views and mutate via JitRewriter or _PyJitIR_* builders. */
+typedef struct _PyJitIR _PyJitIR;
+
+/* Zero-cost hoisted const read view over an IR's instruction and operand
+ * streams. Obtain once per block or trace via _PyJitIR_Span(ir). */
+typedef struct {
+    const _PyJitIns *ins;
+    const _PyJitRef *operands;
+    uint32_t n;
+} JitInsSpan;
+
+PyAPI_FUNC(JitInsSpan) _PyJitIR_Span(const _PyJitIR *ir);
+
+static inline const _PyJitRef *
+_PyJitSpan_Operands(JitInsSpan sp, const _PyJitIns *ins)
+{
+    return &sp.operands[ins->args];
+}
+
+/* Basic container, provenance, and metadata accessors for opaque _PyJitIR. */
+PyAPI_FUNC(uint32_t) _PyJitIR_NIns(const _PyJitIR *ir);
+PyAPI_FUNC(_PyJitZone *) _PyJitIR_Zone(const _PyJitIR *ir);
+PyAPI_FUNC(int) _PyJitIR_Error(const _PyJitIR *ir);
+PyAPI_FUNC(void) _PyJitIR_SetError(_PyJitIR *ir);
+PyAPI_FUNC(int) _PyJitIR_IsKernel(const _PyJitIR *ir);
+PyAPI_FUNC(int) _PyJitIR_IsPeeled(const _PyJitIR *ir);
+PyAPI_FUNC(void) _PyJitIR_SetPeeled(_PyJitIR *ir, int peeled);
+PyAPI_FUNC(void) _PyJitIR_SetUnchecked(_PyJitIR *ir, int unchecked);
+
+PyAPI_FUNC(JitLocTable *) _PyJitIR_LocTab(const _PyJitIR *ir);
+PyAPI_FUNC(void) _PyJitIR_SetLocTab(_PyJitIR *ir, JitLocTable *loctab);
+PyAPI_FUNC(JitLocId) _PyJitIR_CurLoc(const _PyJitIR *ir);
+PyAPI_FUNC(void) _PyJitIR_SetCurLoc(_PyJitIR *ir, JitLocId loc);
+PyAPI_FUNC(JitLocId) _PyJitIR_InsLoc(const _PyJitIR *ir, uint32_t k);
+PyAPI_FUNC(void) _PyJitIR_SetInsLoc(_PyJitIR *ir, uint32_t k, JitLocId loc);
+PyAPI_FUNC(int) _PyJitIR_HasLocs(const _PyJitIR *ir);
+
+PyAPI_FUNC(uint32_t) _PyJitIR_NSnaps(const _PyJitIR *ir);
+PyAPI_FUNC(const _PyJitSnap *) _PyJitIR_Snap(const _PyJitIR *ir, uint16_t snap);
+PyAPI_FUNC(_PyJitSnap *) _PyJitIR_SnapMut(_PyJitIR *ir, uint16_t snap);
+PyAPI_FUNC(const _PyJitSnapFrame *) _PyJitIR_SnapFrames(const _PyJitIR *ir, uint16_t snap);
+PyAPI_FUNC(const _PyJitHome *) _PyJitIR_SnapHomes(const _PyJitIR *ir, uint16_t snap);
+PyAPI_FUNC(const _PyTraceCont *) _PyJitIR_SnapCont(const _PyJitIR *ir, uint16_t snap);
+PyAPI_FUNC(const _PyTraceContValue *) _PyJitIR_ContValues(const _PyJitIR *ir, const _PyTraceCont *ct);
+PyAPI_FUNC(uint32_t) _PyJitIR_NHomes(const _PyJitIR *ir);
+PyAPI_FUNC(uint32_t) _PyJitIR_NReleases(const _PyJitIR *ir);
+PyAPI_FUNC(const _PyJitHome *) _PyJitIR_Homes(const _PyJitIR *ir, uint32_t *out_n);
+PyAPI_FUNC(int) _PyJitIR_SetSnapHomes(_PyJitIR *ir, uint16_t snap,
+                                      const _PyJitHome *homes, uint32_t nhomes);
+PyAPI_FUNC(int) _PyJitIR_AppendSnapHome(_PyJitIR *ir, uint16_t snap, _PyJitHome home);
+PyAPI_FUNC(void) _PyJitIR_SetHomeValue(_PyJitIR *ir, uint32_t home_idx, _PyJitRef value);
+PyAPI_FUNC(void) _PyJitIR_SetSnapRaiseEntry(_PyJitIR *ir, uint16_t snap, uint32_t raise_entry);
+PyAPI_FUNC(uint16_t) _PyJitIR_CloneSnapRemapped(_PyJitIR *out, const _PyJitIR *in,
+                                                uint16_t snap, const _PyJitRef *val_map,
+                                                uint32_t val_map_n);
+PyAPI_FUNC(int) _PyJitIR_CopySnaps(_PyJitIR *dst, const _PyJitIR *src,
+                                   int include_homes_and_releases);
+PyAPI_FUNC(void) _PyJitIR_RemoveSnap(_PyJitIR *ir, uint16_t snap);
+PyAPI_FUNC(void) _PyJitIR_CompactGuardSnaps(_PyJitIR *ir, uint32_t keep_nins,
+                                            uint16_t *out_new_ng, uint16_t *out_remap);
+PyAPI_FUNC(void) _PyJitIR_RemapGuardSnaps(_PyJitIR *ir, const uint16_t *remap,
+                                          uint16_t remap_len, uint16_t new_n);
+PyAPI_FUNC(void) _PyJitIR_Truncate(_PyJitIR *ir, uint32_t new_nins);
+PyAPI_FUNC(void) _PyJitIR_RemapTplSlots(_PyJitIR *ir, const int16_t *remap,
+                                        uint32_t remap_len);
+PyAPI_FUNC(void) _PyJitIR_SetInsOwn(_PyJitIR *ir, uint32_t k, uint8_t own,
+                                    _PyJitRef keeper);
+
+PyAPI_FUNC(uint32_t) _PyJitIR_NLFrames(const _PyJitIR *ir);
+PyAPI_FUNC(const _PyTraceLFrame *) _PyJitIR_LFrameAt(const _PyJitIR *ir, uint16_t lf);
+PyAPI_FUNC(uint32_t) _PyJitIR_NCodes(const _PyJitIR *ir);
+PyAPI_FUNC(void *) _PyJitIR_CodeAt(const _PyJitIR *ir, uint16_t idx);
+PyAPI_FUNC(_PyTraceOptStats *) _PyJitIR_Opt(const _PyJitIR *ir);
+PyAPI_FUNC(void) _PyJitIR_SetOpt(_PyJitIR *ir, _PyTraceOptStats *opt);
+PyAPI_FUNC(void) _PyJitIR_SetCallees(_PyJitIR *ir, _PyFbCall *callees, uint32_t ncallees);
+PyAPI_FUNC(const _PyTraceElided *) _PyJitIR_Elided(const _PyJitIR *ir, uint32_t *out_n);
+PyAPI_FUNC(int) _PyJitIR_AddElidedAt(_PyJitIR *ir, uint32_t at, _PyJitRef cond, uint8_t want);
+PyAPI_FUNC(void) _PyJitIR_FilterElided(
+    _PyJitIR *ir,
+    int (*keep_fn)(const _PyJitIR *ir, const _PyTraceElided *e, void *ctx),
+    void *ctx);
+PyAPI_FUNC(const _PyTraceDep *) _PyJitIR_Deps(const _PyJitIR *ir, uint32_t *out_n);
+PyAPI_FUNC(void) _PyJitIR_FixupTestSnaps(_PyJitIR *ir, _PyJitRef root_frame);
 
 /* A trace in zone, which holds its arrays (and the trace itself) until the
  * zone is reset; NULL when out of memory */
@@ -1350,13 +1362,10 @@ _PyJitOp_IsInlineCases(uint16_t op)
 
 /* The operands of an instruction, in order, whatever its op: for the walker,
  * the rewriter, compaction, dumps and the out-of-line call, which treat
- * every op alike.  Code that reads an op's operands takes its view
- * (_PyJitV_<op>_of, generated_jit_views.h) and reads them by name. */
-static inline const _PyJitRef *
-_PyJitIR_Operands(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return &ir->operands[ins->args];
-}
+ * every op alike.  Hot read loops hoist JitInsSpan sp = _PyJitIR_Span(ir)
+ * and call _PyJitSpan_Operands(sp, ins) or _PyJitV_<op>_sp(sp, k). */
+PyAPI_FUNC(const _PyJitRef *) _PyJitIR_Operands(const _PyJitIR *ir,
+                                                const _PyJitIns *ins);
 
 /* Whether instruction k takes the owner of its operand i: own.Close, a
  * spent operand of a row, the value of a store into a field that owns */
@@ -1390,15 +1399,17 @@ typedef struct {
 } JitUseIter;
 
 static inline void
-_PyJitUseIter_Init(JitUseIter *it, const _PyJitIR *ir, uint32_t k)
+_PyJitUseIter_Span(JitUseIter *it, JitInsSpan sp, uint32_t k)
 {
-    assert(ir != NULL && k < ir->nins);
-    const _PyJitIns *ins = &ir->ins[k];
+    assert(k < sp.n);
+    const _PyJitIns *ins = &sp.ins[k];
     *it = (JitUseIter){
-        &ir->operands[ins->args], ins->keeper, ins->nargs, 0,
+        &sp.operands[ins->args], ins->keeper, ins->nargs, 0,
         (uint8_t)(ins->keeper == _PyJIT_NO_REF),
     };
 }
+
+PyAPI_FUNC(void) _PyJitUseIter_Init(JitUseIter *it, const _PyJitIR *ir, uint32_t k);
 
 static inline int
 _PyJitUseIter_Next(JitUseIter *it, JitUse *out)
@@ -1455,7 +1466,6 @@ typedef struct {
     uint8_t takes;          // an operand whose owner the instruction takes (a
                             // spent operand, a phi's operand)
     uint32_t index;
-    _PyJitRef *at;        // where the trace stores the reference
 } _PyTraceUse;
 
 /* The uses an instruction makes */
@@ -1465,20 +1475,19 @@ enum {
     _PyTRACE_USES_ALL = 3,
 };
 
-/* The one enumeration of every value an instruction holds, which every
- * consumer walks (naming, refcount pairing, dead code, compaction,
- * allocation, use counts, and IR/ownership verification): its operands, its keeper,
- * then its snapshot's frame pointers, homes, releases, and a continuation's
- * payload and captures, in that order.  An absent payload is skipped.
+/* The one const-correct enumeration of every value an instruction holds, which
+ * every consumer walks (naming, refcount pairing, dead code, compaction,
+ * allocation, use counts, and IR/ownership verification): its operands, its
+ * keeper, then its snapshot's frame pointers, homes, releases, and a
+ * continuation's payload and captures, in that order.  An absent payload is
+ * skipped.
 
        _PyTraceUses it;
        _PyTraceUse u;
        _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_ALL);
        while (_PyTraceUses_Next(&it, &u)) { ... }
 
-   _PyTraceUses_Snap() walks one snapshot (a shared one is remapped once).
-   u.at points into the trace's arrays: a pass that owns a trace may store
-   through it; an append to the trace moves it. */
+   _PyTraceUses_Snap() walks one snapshot. */
 typedef struct {
     const _PyJitIR *ir;
     uint32_t k;             // the instruction, or UINT32_MAX for a snapshot
@@ -1499,130 +1508,11 @@ enum {
     _PyTRACE_USES_STAGE_DONE,
 };
 
-static inline void
-_PyTraceUses_Ins(_PyTraceUses *it, const _PyJitIR *ir, uint32_t k, unsigned roles)
-{
-    const _PyJitIns *ins = &ir->ins[k];
-    *it = (_PyTraceUses){
-        ir, k,
-        (roles & _PyTRACE_USES_SNAPSHOT) && ins->snap != _PyJIT_NO_SNAP
-            ? &ir->snaps[ins->snap] : NULL,
-        (uint8_t)((roles & _PyTRACE_USES_OPERANDS) ? _PyTRACE_USES_STAGE_ARGS
-                                                   : _PyTRACE_USES_STAGE_FRAMES),
-        0,
-    };
-}
-
-static inline void
-_PyTraceUses_Snap(_PyTraceUses *it, const _PyJitIR *ir, uint16_t snap)
-{
-    *it = (_PyTraceUses){ir, UINT32_MAX, &ir->snaps[snap], _PyTRACE_USES_STAGE_FRAMES, 0};
-}
-
-static inline int
-_PyTraceUses_Yield(_PyTraceUse *u, _PyJitRef *at, uint8_t role, uint32_t index, int takes)
-{
-    *u = (_PyTraceUse){*at, role, (uint8_t)takes, index, at};
-    _PyTrace_Work.visits++;
-    return 1;
-}
-
-static inline int
-_PyTraceUses_Next(_PyTraceUses *it, _PyTraceUse *u)
-{
-    /* The trace's owner may store through u->at */
-    _PyJitIR *ir = (_PyJitIR *)it->ir;
-    const _PyJitSnap *s = it->snap;
-    for (;;) {
-        switch (it->stage) {
-            case _PyTRACE_USES_STAGE_ARGS: {
-                _PyJitIns *ins = &ir->ins[it->k];
-                if (it->i < ins->nargs) {
-                    uint32_t i = it->i++;
-                    return _PyTraceUses_Yield(
-                        u, &ir->operands[ins->args + i], _PyTRACE_USE_ARG, i,
-                        ins->op == _PyJIT_OP_core_Phi || _PyJitIR_Spends(ir, it->k, (int)i));
-                }
-                it->stage = _PyTRACE_USES_STAGE_KEEPER;
-                continue;
-            }
-            case _PyTRACE_USES_STAGE_KEEPER: {
-                _PyJitIns *ins = &ir->ins[it->k];
-                it->stage = _PyTRACE_USES_STAGE_FRAMES;
-                it->i = 0;
-                if (ins->keeper != _PyJIT_NO_REF) {
-                    return _PyTraceUses_Yield(u, &ins->keeper, _PyTRACE_USE_KEEPER, 0, 0);
-                }
-                continue;
-            }
-            case _PyTRACE_USES_STAGE_FRAMES:
-                if (s == NULL) {
-                    it->stage = _PyTRACE_USES_STAGE_DONE;
-                    return 0;
-                }
-                while (it->i < s->nframes) {
-                    uint32_t i = it->i++;
-                    /* A virtual frame has no pointer */
-                    if (ir->frames[s->frames + i].frame != _PyJIT_NO_REF) {
-                        return _PyTraceUses_Yield(u, &ir->frames[s->frames + i].frame,
-                                                  _PyTRACE_USE_FRAME, i, 0);
-                    }
-                }
-                it->stage = _PyTRACE_USES_STAGE_HOMES;
-                it->i = 0;
-                continue;
-            case _PyTRACE_USES_STAGE_HOMES:
-                if (it->i < s->nhomes) {
-                    _PyJitHome *h = &ir->homes[s->homes + it->i];
-                    return _PyTraceUses_Yield(
-                        u, &h->value, h->restore == _PyJIT_RESTORE_KEEP
-                                      ? _PyTRACE_USE_COMMITTED : _PyTRACE_USE_HOME,
-                        it->i++, 0);
-                }
-                it->stage = _PyTRACE_USES_STAGE_RELEASES;
-                it->i = 0;
-                continue;
-            case _PyTRACE_USES_STAGE_RELEASES:
-                if (it->i < s->nreleases) {
-                    uint32_t i = it->i++;
-                    return _PyTraceUses_Yield(u, &ir->releases[s->releases + i],
-                                              _PyTRACE_USE_RELEASE, i, 0);
-                }
-                it->stage = s->kind == _PyJIT_SNAP_CONT ? _PyTRACE_USES_STAGE_PAYLOAD
-                                                          : _PyTRACE_USES_STAGE_DONE;
-                it->i = 0;
-                continue;
-            case _PyTRACE_USES_STAGE_PAYLOAD: {
-                _PyTraceCont *c = &ir->conts[s->cont];
-                it->stage = _PyTRACE_USES_STAGE_OUT;
-                if (c->payload != _PyJIT_NO_REF) {
-                    return _PyTraceUses_Yield(u, &c->payload, _PyTRACE_USE_PAYLOAD, 0, 0);
-                }
-                continue;
-            }
-            case _PyTRACE_USES_STAGE_OUT: {
-                _PyTraceCont *c = &ir->conts[s->cont];
-                it->stage = _PyTRACE_USES_STAGE_CAPTURES;
-                if (c->out != _PyJIT_NO_REF) {
-                    return _PyTraceUses_Yield(u, &c->out, _PyTRACE_USE_OUT, 0, 0);
-                }
-                continue;
-            }
-            case _PyTRACE_USES_STAGE_CAPTURES: {
-                _PyTraceCont *c = &ir->conts[s->cont];
-                if (it->i < c->nvalues) {
-                    uint32_t i = it->i++;
-                    return _PyTraceUses_Yield(u, &ir->cont_values[c->values + i].value,
-                                              _PyTRACE_USE_CAPTURE, i, 0);
-                }
-                it->stage = _PyTRACE_USES_STAGE_DONE;
-                return 0;
-            }
-            default:
-                return 0;
-        }
-    }
-}
+PyAPI_FUNC(void) _PyTraceUses_Ins(_PyTraceUses *it, const _PyJitIR *ir,
+                                  uint32_t k, unsigned roles);
+PyAPI_FUNC(void) _PyTraceUses_Snap(_PyTraceUses *it, const _PyJitIR *ir,
+                                   uint16_t snap);
+PyAPI_FUNC(int) _PyTraceUses_Next(_PyTraceUses *it, _PyTraceUse *u);
 
 /* ---- Fields, for the optimizer and the verifier ---- */
 
@@ -1896,12 +1786,7 @@ PyAPI_FUNC(_PyJitNode) _PyJitB_FieldInit(_PyJitRef obj, _PyJitRef index,
                                          int64_t at);
 
 /* Set the backedge value of phi k, which is known when the loop is done */
-static inline void
-_PyJitIR_SetPhiBack(_PyJitIR *ir, uint32_t k, _PyJitRef back)
-{
-    assert(ir->ins[k].op == _PyJIT_OP_core_Phi);
-    ir->operands[ir->ins[k].args + 1] = back;
-}
+PyAPI_FUNC(void) _PyJitIR_SetPhiBack(_PyJitIR *ir, uint32_t k, _PyJitRef back);
 
 /* True when an instance whose ob_type is tp can never have its ob_type
  * changed by __class__ assignment. Mirrors object_set_class_world_stopped()

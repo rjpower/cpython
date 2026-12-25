@@ -161,14 +161,15 @@ mj_dom_compute_rc_slot_mask(const MJMethod *m, const MJDomTree *dt)
     uint32_t bi;
     while (mj_rpo_next(&rit, &bi)) {
         const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, jit_block_id((int32_t)bi));
-        for (uint32_t k = 0; k < ir->nins; k++) {
-            const _PyJitIns *ins = &ir->ins[k];
+        JitInsSpan sp = _PyJitIR_Span(ir);
+        for (uint32_t k = 0; k < sp.n; k++) {
+            const _PyJitIns *ins = &sp.ins[k];
             if ((ins->op == _PyJIT_OP_own_Close || ins->op == _PyJIT_OP_own_Dup) &&
                 ins->nargs == 1)
             {
-                _PyJitRef v = _PyJitIR_Operands(ir, ins)[0];
+                _PyJitRef v = _PyJitSpan_Operands(sp, ins)[0];
                 int sl = -1;
-                if (v < k && mj_is_cur_frame_slot_load(ir, &ir->ins[v], &sl) &&
+                if (v < k && mj_is_cur_frame_slot_load(ir, &sp.ins[v], &sl) &&
                     sl >= 0 && sl < MJ_DOM_MAX_SLOTS)
                 {
                     mask |= (1ULL << sl);
@@ -191,7 +192,7 @@ mj_dom_compute_rc_slot_mask(const MJMethod *m, const MJDomTree *dt)
 }
 
 static void
-mj_dom_meet_preds(const MJMethod *m, const MJDomTree *dt, uint32_t bi,
+mj_dom_meet_preds(MJMethod *m, const MJDomTree *dt, uint32_t bi,
                   const MJDomFacts *in_f, const MJDomFacts *out_f,
                   const int32_t *br_idx, const MJDomBranchOut *br_out,
                   const MJDomInitSet *init_in, const MJDomInitSet *init_out,
@@ -251,7 +252,7 @@ mj_dom_meet_preds(const MJMethod *m, const MJDomTree *dt, uint32_t bi,
             }
         }
         else if (dt->cold_rejoin_dom_k != NULL && dt->cold_rejoin_dom_k[bi] > 0) {
-            if (!mj_dom_facts_before_ins((MJMethod *)m,
+            if (!mj_dom_facts_before_ins(m,
                                          jit_block_id((int32_t)d),
                                          &in_f[d], dt->cold_rejoin_dom_k[bi],
                                          ro_slots, &cold_f))
@@ -588,7 +589,7 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
         uint32_t bi;
         while (mj_rpo_next(&rit, &bi)) {
             if ((dt.is_must_ext[bi] || dt.is_cold_rejoin[bi]) &&
-                _PyMethodCfg_BlockIR(m, jit_block_id((int32_t)bi))->nins + 4u >= _PyJIT_MAX_INS) {
+                _PyJitIR_NIns(_PyMethodCfg_BlockIR(m, jit_block_id((int32_t)bi))) + 4u >= _PyJIT_MAX_INS) {
                 ro_slots = 0;
                 break;
             }

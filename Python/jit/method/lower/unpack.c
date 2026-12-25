@@ -291,8 +291,9 @@ unpack_allow_inline_tuple2_recycle(const MJMethod *m, int32_t bid)
         }
         const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, b_id);
         if (ir != NULL) {
-            for (uint32_t k = 0; k < ir->nins; k++) {
-                uint16_t op = ir->ins[k].op;
+            JitInsSpan sp = _PyJitIR_Span(ir);
+            for (uint32_t k = 0; k < sp.n; k++) {
+                uint16_t op = sp.ins[k].op;
                 if (op == _PyJIT_OP_obj_AllocTuple) {
                     return 0;
                 }

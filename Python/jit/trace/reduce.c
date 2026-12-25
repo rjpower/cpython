@@ -700,7 +700,7 @@ _PyTraceReduce_PrepareWord(compiler *c)
             if (failed(c)) {
                 return -1;
             }
-            uint8_t frep = c->ir->ins[flags].rep;
+            uint8_t frep = _PyJitIR_Span(c->ir).ins[flags].rep;
             _PyJitRef heap_bit = emit_node(
                 c, _PyJitB_arith_And(flags, konst(c, frep, Py_TPFLAGS_HEAPTYPE)),
                 _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
@@ -897,11 +897,11 @@ _PyTrace_ClassifyLogged(int arm, _PyInterpreterFrame *frame, const _PyInstr *wor
     if (first == NULL) {
         return 0;
     }
-    typedef int (*classify_fn)(_PyInstr *, _PyFbCall *, PyValueBorrow, const _PyIRWord *);
-    classify_fn classify = (classify_fn)first->classify;
+    typedef int (*classify_fn)(const _PyInstr *, _PyFbCall *, PyValueBorrow, const _PyIRWord *);
+    classify_fn classify = (classify_fn)(uintptr_t)first->classify;
     fb_call_snapshot snap = fb_call_snapshot_take(frame, word);
     PyValue fn = frame->slots[IR_B(word[0])];
-    int k = classify((_PyInstr *)word, entry, PyValue_Borrow(fn), word);
+    int k = classify(word, entry, PyValue_Borrow(fn), word);
     fb_call_assert_unchanged(&snap);
     for (int i = 0; i < _PyJIT_TPL_NLOGGED; i++) {
         if (_PyJit_TplLogged[i].generic == arm && _PyJit_TplLogged[i].case_index == k) {

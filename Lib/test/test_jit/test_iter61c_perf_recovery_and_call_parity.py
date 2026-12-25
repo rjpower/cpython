@@ -531,18 +531,19 @@ class TestFix3TraceEnumeratePureInlinedCall(unittest.TestCase):
 
 
 class TestFix4MjBlkEraseInsHygiene(unittest.TestCase):
-    """Pit-of-success _PyMethodCfg_EraseIns() sets b->ir_dirty = 1."""
+    """Pit-of-success _PyMethodCfg_BeginRewrite() wires mj_block_rw_ops mark_dirty."""
 
     def test_mj_blk_erase_ins_helper_and_pass_callers(self):
         cfg_c = (REPO_ROOT / "Python/jit/method/passes/cfg.c").read_text()
         m = re.search(
-            r"_PyMethodCfg_EraseIns\(MJMethod \*m,\s*JitBlockId bid,\s*uint32_t k\)\s*\{(.*?)\}",
+            r"_PyMethodCfg_BeginRewrite\(MJMethod \*m,\s*JitBlockId bid,\s*JitRwMode mode\)\s*\{(.*?)\n\}",
             cfg_c,
             re.DOTALL,
         )
-        self.assertIsNotNone(m, "_PyMethodCfg_EraseIns helper missing from passes/cfg.c")
-        self.assertIn("mj_erase_ins(b->ir, k)", m.group(1))
-        self.assertIn("b->ir_dirty = 1", m.group(1))
+        self.assertIsNotNone(m, "_PyMethodCfg_BeginRewrite helper missing from passes/cfg.c")
+        self.assertIn("&mj_block_rw_ops", m.group(1))
+        self.assertIn("b->ir_dirty = 1", cfg_c)
+        self.assertNotIn("mj_erase_ins(", cfg_c)
 
         for rel in (
             "Python/jit/method/passes/fwd_slots.c",
@@ -552,8 +553,9 @@ class TestFix4MjBlkEraseInsHygiene(unittest.TestCase):
             "Python/jit/method/passes/sink_copies.c",
         ):
             src = (REPO_ROOT / rel).read_text()
-            self.assertIn("_PyMethodCfg_EraseIns(", src, f"{rel} should use _PyMethodCfg_EraseIns")
+            self.assertIn("_PyJitRw_Erase(", src, f"{rel} should use _PyJitRw_Erase")
             self.assertNotIn("mj_erase_ins(", src, f"{rel} still calls raw mj_erase_ins")
+            self.assertNotIn("_PyMethodCfg_EraseIns(", src, f"{rel} still calls removed _PyMethodCfg_EraseIns")
 
 
 if __name__ == "__main__":

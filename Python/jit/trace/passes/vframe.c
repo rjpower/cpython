@@ -212,11 +212,12 @@ function_object(compiler *c, int d)
 {
     _PyJitRef fn = _PyTraceState_LevelFunction(c, d);
     _PyJitRef cur = fn;
-    if (cur < c->ir->nins && c->ir->ins[cur].op == _PyJIT_OP_own_Dup) {
-        cur = _PyJitV_own_Dup_of(c->ir, cur).value;
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    if (cur < sp.n && sp.ins[cur].op == _PyJIT_OP_own_Dup) {
+        cur = _PyJitV_own_Dup_sp(sp, cur).value;
     }
-    if (cur < c->ir->nins && c->ir->ins[cur].op == _PyJIT_OP_val_FromObject) {
-        return _PyJitV_val_FromObject_of(c->ir, cur).o;
+    if (cur < sp.n && sp.ins[cur].op == _PyJIT_OP_val_FromObject) {
+        return _PyJitV_val_FromObject_sp(sp, cur).o;
     }
     return emit_node(c, _PyJitB_val_AsObject(fn),
                      _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);

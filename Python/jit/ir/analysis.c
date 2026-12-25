@@ -17,7 +17,8 @@
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "jit_effects.h"
-#include "jit_ir.h"
+#define PYJIT_ALLOW_IR_IMPL 1
+#include "ir_impl.h"
 
 #ifdef _PY_JIT_SUPPORTED
 

@@ -24,6 +24,8 @@
 #include "pycore_rop_bind.h"
 #include "pycore_rop_metadata.h"
 #include "pycore_value.h"
+#define PYJIT_ALLOW_IR_IMPL 1
+#include "ir_impl.h"
 #include "jit_intrinsics.h"
 
 #ifdef _PY_JIT_SUPPORTED

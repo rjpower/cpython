@@ -19,19 +19,19 @@
 #include "pycore_interpframe.h"   // _PyFrame_GetCode()
 #include "pycore_ir.h"            // IR_HANDLER()
 #include "pycore_jit.h"           // _PyJitUnit_CanRejoin()
-#include "jit_log.h"       // _PyJitLog_*, JIT_LOG_CONT()
 #include "pycore_object.h"        // _PyObject_InlineValues()
 #include "pycore_pyerrors.h"      // _PyErr_GetRaisedException()
 #include "pycore_pystate.h"       // _PyThreadState_GET()
 #include "pycore_rop_metadata.h"  // _PyRop_ArmLog
+#include "pycore_tstate.h"        // _PyThreadStateImpl
+#include "pycore_value.h"         // PyValue
+#include "jit_log.h"       // _PyJitLog_*, JIT_LOG_CONT()
 #include "jit_trace.h"
 #include "internal.h"
 #include "jit_ir.h"       // _PyJitIR
 #include "jit_intrinsic_emit.h" // _PyJitIntrinsic_ClassifyMemViewFormat()
 #include "jit_simplify.h"  // _PyJitFold_CallRow()
 #include "jit_zone.h"     // _PyJitZone
-#include "pycore_tstate.h"        // _PyThreadStateImpl
-#include "pycore_value.h"         // PyValue
 
 #include <stdio.h>
 

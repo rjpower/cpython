@@ -17,6 +17,8 @@
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_ir.h"              // IR_B(), _PyIRWord
 #include "pycore_object.h"          // _Py_IsImmortal()
+#define PYJIT_ALLOW_IR_IMPL 1
+#include "ir_impl.h"
 #include "jit_facts.h"              // _PyJitFacts, _PyTrace_Work
 #include "pycore_value.h"
 

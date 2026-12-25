@@ -56,10 +56,11 @@ typedef struct {
 } MJSinkGroup;
 
 static int
-mj_sink_slot_unmodified_after(const _PyJitIR *pir, uint32_t after_k, int ssl)
+mj_sink_slot_unmodified_after(const _PyJitIR *pir, JitInsSpan psp,
+                              uint32_t after_k, int ssl)
 {
-    for (uint32_t j = after_k; j < pir->nins; j++) {
-        const _PyJitIns *ji = &pir->ins[j];
+    for (uint32_t j = after_k; j < psp.n; j++) {
+        const _PyJitIns *ji = &psp.ins[j];
         int jsl = -1;
         if (mj_is_cur_frame_slot_store(pir, ji, &jsl)) {
             if (jsl == ssl) {
@@ -84,16 +85,17 @@ mj_sink_collect_p_cands(const MJMethod *m, uint32_t pi, uint32_t bi,
     JitBlockId p_id = jit_block_id((int32_t)pi);
     JitBlockId b_id = jit_block_id((int32_t)bi);
     const _PyJitIR *pir = _PyMethodCfg_BlockIR(m, p_id);
+    JitInsSpan psp = _PyJitIR_Span(pir);
     uint64_t unc_mask = _PyMethodCfg_SlotMasks(m, p_id).uncounted |
                         _PyMethodCfg_SlotMasks(m, b_id).uncounted;
     uint16_t p_ng = _PyMethodCfg_NumGuards(m, p_id);
     uint64_t touched_after[2] = {0, 0};
     grp->n = 0;
 
-    for (int32_t pk = (int32_t)pir->nins - 1;
+    for (int32_t pk = (int32_t)psp.n - 1;
          pk >= 0 && grp->n < MJ_MAX_SUNK_COPIES; pk--)
     {
-        const _PyJitIns *pins = &pir->ins[pk];
+        const _PyJitIns *pins = &psp.ins[pk];
         if (pins->op == _PyJIT_OP_own_Close) {
             break;
         }
@@ -114,13 +116,13 @@ mj_sink_collect_p_cands(const MJMethod *m, uint32_t pi, uint32_t bi,
             if (wsl >= nfixed && wsl < MJ_DEAD_STORE_SLOTS &&
                 (touched_after[wsl >> 6] & wbit) == 0)
             {
-                _PyJitRef v = _PyJitIR_Operands(pir, pins)[1];
+                _PyJitRef v = _PyJitSpan_Operands(psp, pins)[1];
                 int ssl = -1;
                 if (v < (uint32_t)pk &&
-                    mj_is_cur_frame_slot_load(pir, &pir->ins[v], &ssl) &&
+                    mj_is_cur_frame_slot_load(pir, &psp.ins[v], &ssl) &&
                     ssl >= 0 && ssl < 64 && ssl != wsl &&
                     (unc_mask & (UINT64_C(1) << ssl)) != 0 &&
-                    mj_sink_slot_unmodified_after(pir, (uint32_t)v + 1, ssl))
+                    mj_sink_slot_unmodified_after(pir, psp, (uint32_t)v + 1, ssl))
                 {
                     int idx = grp->n++;
                     grp->st[idx] = (uint32_t)pk;
@@ -153,9 +155,10 @@ static int
 mj_sink_b_allows_cand(const _PyJitIR *bir, uint16_t T, uint16_t S,
                       uint64_t tpl_may_alias_frame)
 {
+    JitInsSpan bsp = _PyJitIR_Span(bir);
     int32_t last_need_s = -1;
-    for (uint32_t bk = 0; bk < bir->nins; bk++) {
-        const _PyJitIns *bins = &bir->ins[bk];
+    for (uint32_t bk = 0; bk < bsp.n; bk++) {
+        const _PyJitIns *bins = &bsp.ins[bk];
         int bsl = -1;
         if (bins->snap != _PyJIT_NO_SNAP) {
             last_need_s = (int32_t)bk;
@@ -177,17 +180,17 @@ mj_sink_b_allows_cand(const _PyJitIR *bir, uint16_t T, uint16_t S,
         }
         if (_PyJitOp_IsRawMem(bins->op)) {
             if (!_PyJitOp_IsStore(bins->op) && bins->nargs >= 1) {
-                _PyJitRef base = _PyJitIR_Operands(bir, bins)[0];
-                if (base < bir->nins &&
-                    bir->ins[base].op == _PyJIT_OP_obj_AddressAt &&
-                    bir->ins[base].field != _PyJIT_FIELD_Frame_slots &&
-                    bir->ins[base].nargs >= 1)
+                _PyJitRef base = _PyJitSpan_Operands(bsp, bins)[0];
+                if (base < bsp.n &&
+                    bsp.ins[base].op == _PyJIT_OP_obj_AddressAt &&
+                    bsp.ins[base].field != _PyJIT_FIELD_Frame_slots &&
+                    bsp.ins[base].nargs >= 1)
                 {
-                    _PyJitRef b0 = _PyJitIR_Operands(bir, &bir->ins[base])[0];
+                    _PyJitRef b0 = _PyJitSpan_Operands(bsp, &bsp.ins[base])[0];
                     if (b0 < base &&
-                        bir->ins[b0].op == _PyJIT_OP_tpl_Load &&
-                        bir->ins[b0].imm >= 0 && bir->ins[b0].imm < 64 &&
-                        (tpl_may_alias_frame & (UINT64_C(1) << bir->ins[b0].imm)) == 0)
+                        bsp.ins[b0].op == _PyJIT_OP_tpl_Load &&
+                        bsp.ins[b0].imm >= 0 && bsp.ins[b0].imm < 64 &&
+                        (tpl_may_alias_frame & (UINT64_C(1) << bsp.ins[b0].imm)) == 0)
                     {
                         continue;
                     }
@@ -203,7 +206,7 @@ mj_sink_b_allows_cand(const _PyJitIR *bir, uint16_t T, uint16_t S,
         }
     }
     for (int32_t bk = 0; bk <= last_need_s; bk++) {
-        const _PyJitIns *bins = &bir->ins[bk];
+        const _PyJitIns *bins = &bsp.ins[bk];
         int bsl = -1;
         if (mj_is_cur_frame_slot_store(bir, bins, &bsl) ||
             mj_is_cur_frame_slot_load(bir, bins, &bsl))
@@ -220,8 +223,9 @@ mj_sink_b_allows_cand(const _PyJitIR *bir, uint16_t T, uint16_t S,
 static uint32_t
 mj_sink_find_r_zero(const _PyJitIR *rir, uint16_t T)
 {
-    for (uint32_t rk = 0; rk < rir->nins; rk++) {
-        const _PyJitIns *rins = &rir->ins[rk];
+    JitInsSpan rsp = _PyJitIR_Span(rir);
+    for (uint32_t rk = 0; rk < rsp.n; rk++) {
+        const _PyJitIns *rins = &rsp.ins[rk];
         if (rins->snap != _PyJIT_NO_SNAP ||
             rins->op == _PyJIT_OP_own_Close ||
             mj_is_frame_slot_addr(rins))
@@ -237,9 +241,9 @@ mj_sink_find_r_zero(const _PyJitIR *rir, uint16_t T)
         }
         if (mj_is_cur_frame_slot_store(rir, rins, &rsl)) {
             if (rsl == (int)T) {
-                _PyJitRef cv = _PyJitIR_Operands(rir, rins)[1];
-                if (cv < rk && rir->ins[cv].op == _PyJIT_OP_core_Const &&
-                    rir->ins[cv].imm == 0)
+                _PyJitRef cv = _PyJitSpan_Operands(rsp, rins)[1];
+                if (cv < rk && rsp.ins[cv].op == _PyJIT_OP_core_Const &&
+                    rsp.ins[cv].imm == 0)
                 {
                     return rk;
                 }
@@ -292,6 +296,7 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
     JitBlockId b_id = jit_block_id((int32_t)bi);
     JitBlockId r_id = jit_block_id((int32_t)ri);
     const _PyJitIR *pir = _PyMethodCfg_BlockIR(m, p_id);
+    JitInsSpan psp = _PyJitIR_Span(pir);
     int b_guards_cold_exit = 1;
     MJEdgeIter git = mj_edge_iter_init_kinds(m, b_id, MJ_EDGE_GUARD);
     int32_t bgt;
@@ -308,8 +313,8 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
         uint32_t p_snap_mask[MJ_MAX_BLOCK_GUARDS];
         memset(p_snap_seen, 0, sizeof(p_snap_seen));
         uint32_t bad_cands = 0;
-        for (uint32_t pk = 0; pk < pir->nins; pk++) {
-            uint16_t g = pir->ins[pk].snap;
+        for (uint32_t pk = 0; pk < psp.n; pk++) {
+            uint16_t g = psp.ins[pk].snap;
             if (g == _PyJIT_NO_SNAP || g >= p_ng) {
                 continue;
             }
@@ -347,7 +352,7 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
     }
 
     uint64_t pkz[2] = { kz_in_p[0], kz_in_p[1] };
-    for (uint32_t pk = 0; pk < pir->nins; pk++) {
+    for (uint32_t pk = 0; pk < psp.n; pk++) {
         for (int ci = 0; ci < grp->n; ci++) {
             if (grp->st[ci] == pk && b_guards_cold_exit) {
                 uint16_t T = grp->dst[ci];
@@ -356,16 +361,15 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
                 }
             }
         }
-        _PyMethodOpt_KnownZeroTransferIns(pir, &pir->ins[pk], nfixed, pkz);
+        _PyMethodOpt_KnownZeroTransferIns(pir, &psp.ins[pk], nfixed, pkz);
     }
 
     uint16_t png = _PyMethodCfg_NumGuards(m, p_id);
     if (png > 0) {
         uint8_t p_snap_done[MJ_MAX_BLOCK_GUARDS];
         memset(p_snap_done, 0, sizeof(p_snap_done));
-        uint32_t pir_nins = _PyMethodCfg_BlockIR(m, p_id)->nins;
-        for (uint32_t pk = 0; pk < pir_nins; pk++) {
-            uint16_t g = _PyMethodCfg_BlockIR(m, p_id)->ins[pk].snap;
+        for (uint32_t pk = 0; pk < psp.n; pk++) {
+            uint16_t g = psp.ins[pk].snap;
             if (g == _PyJIT_NO_SNAP || g >= png || p_snap_done[g]) {
                 continue;
             }
@@ -389,26 +393,44 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
         }
     }
 
-    _PyJitIR *bir_mut = _PyMethodCfg_BlockIRMut(m, b_id);
+    const _PyJitIR *bir = _PyMethodCfg_BlockIR(m, b_id);
+    JitInsSpan bsp = _PyJitIR_Span(bir);
+    JitRewriter *b_rw = _PyMethodCfg_BeginRewrite(m, b_id, JIT_RW_EDIT);
+    JitRewriter *p_rw = _PyMethodCfg_BeginRewrite(m, p_id, JIT_RW_EDIT);
+    JitRewriter *r_rw = _PyMethodCfg_BeginRewrite(m, r_id, JIT_RW_EDIT);
+    if (b_rw == NULL || p_rw == NULL || r_rw == NULL) {
+        _PyJitRw_Abort(b_rw);
+        _PyJitRw_Abort(p_rw);
+        _PyJitRw_Abort(r_rw);
+        return -1;
+    }
     for (int ci = 0; ci < grp->n; ci++) {
         uint16_t T = grp->dst[ci];
         uint16_t S = grp->src[ci];
-        for (uint32_t bk = 0; bk < bir_mut->nins; bk++) {
+        for (uint32_t bk = 0; bk < bsp.n; bk++) {
             int bsl = -1;
-            if (mj_is_cur_frame_slot_load(bir_mut, &bir_mut->ins[bk], &bsl) &&
+            if (mj_is_cur_frame_slot_load(bir, &bsp.ins[bk], &bsl) &&
                 bsl == (int)T)
             {
-                bir_mut->ins[bk].imm = (int64_t)S;
+                _PyJitIns repl = bsp.ins[bk];
+                repl.imm = (int64_t)S;
+                _PyJitRw_ReplaceIns(b_rw, bk, &repl,
+                                    _PyJitSpan_Operands(bsp, &bsp.ins[bk]));
             }
         }
-        _PyMethodCfg_EraseIns(m, p_id, grp->st[ci]);
+        _PyJitRw_Erase(p_rw, grp->st[ci]);
         m->dead_stores_elided++;
         m->sunk_temp_copies++;
         if (grp->was_zero[ci]) {
-            _PyMethodCfg_EraseIns(m, r_id, grp->clr[ci]);
+            _PyJitRw_Erase(r_rw, grp->clr[ci]);
             m->dead_stores_elided++;
         }
         _PyMethodCfg_AddSunkCopy(m, b_id, T, S);
+    }
+    if ((_PyJitRw_Commit(b_rw) | _PyJitRw_Commit(p_rw) | _PyJitRw_Commit(r_rw)) &
+        JIT_CHANGE_ERROR)
+    {
+        return -1;
     }
     _PyMethodCfg_OrAnnotFlags(m, p_id, MJ_ANNOT_F_DEAD_STORE_ELIDED);
     _PyMethodCfg_OrAnnotFlags(m, b_id, MJ_ANNOT_F_SUNK_TEMP_COPY);
@@ -460,13 +482,14 @@ mj_sink_compute_tpl_alias_mask(const MJMethod *m, const uint8_t *reach,
         }
         JitBlockId bid = jit_block_id((int32_t)bi);
         const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
-        for (uint32_t k = 0; k < ir->nins; k++) {
-            const _PyJitIns *ins = &ir->ins[k];
+        JitInsSpan sp = _PyJitIR_Span(ir);
+        for (uint32_t k = 0; k < sp.n; k++) {
+            const _PyJitIns *ins = &sp.ins[k];
             if (ins->op == _PyJIT_OP_tpl_Store && ins->nargs == 1 &&
                 ins->imm >= 0 && ins->imm < 64)
             {
-                _PyJitRef v = _PyJitIR_Operands(ir, ins)[0];
-                if (v < ir->nins && ir->ins[v].rep == _PyJIT_REP_PTR &&
+                _PyJitRef v = _PyJitSpan_Operands(sp, ins)[0];
+                if (v < sp.n && sp.ins[v].rep == _PyJIT_REP_PTR &&
                     _PyJitIR_PtrMayAliasFrameSlots(ir, v))
                 {
                     tpl_may_alias_frame |= UINT64_C(1) << ins->imm;

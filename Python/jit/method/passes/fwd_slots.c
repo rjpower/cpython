@@ -36,10 +36,16 @@ static int
 mj_forward_block_frame_slots(MJMethod *m, JitBlockId bid, uint64_t lmask_lo,
                              uint64_t lmask_hi, int *has_frame_store)
 {
-    _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, bid);
-    uint32_t nins = ir->nins;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    uint32_t nins = sp.n;
     *has_frame_store = 0;
     if (nins < 2) {
+        return 0;
+    }
+    JitRewriter *rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
+    if (rw == NULL) {
+        m->failed = 1;
         return 0;
     }
     uint64_t known[2] = {0, 0};
@@ -47,12 +53,12 @@ mj_forward_block_frame_slots(MJMethod *m, JitBlockId bid, uint64_t lmask_lo,
     int changed = 0;
 
     for (uint32_t k = 0; k < nins; k++) {
-        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitIns *ins = &sp.ins[k];
         int sl = -1;
         if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
             *has_frame_store = 1;
-            _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
-            if (val < k && ir->ins[val].rep == _PyJIT_REP_WORD &&
+            _PyJitRef val = _PyJitSpan_Operands(sp, ins)[1];
+            if (val < k && sp.ins[val].rep == _PyJIT_REP_WORD &&
                 !_PyMethodEffects_RefCarriesOwned(ir, val))
             {
                 sval[sl] = val;
@@ -67,11 +73,11 @@ mj_forward_block_frame_slots(MJMethod *m, JitBlockId bid, uint64_t lmask_lo,
             uint64_t bit = UINT64_C(1) << (sl & 63);
             if ((known[sl >> 6] & bit) != 0) {
                 _PyJitRef prev = sval[sl];
-                if (prev < k && ir->ins[prev].rep == _PyJIT_REP_WORD &&
+                if (prev < k && sp.ins[prev].rep == _PyJIT_REP_WORD &&
                     !_PyMethodEffects_RefCarriesOwned(ir, prev))
                 {
-                    _PyMethodCfg_ReplaceRef(m, bid, (_PyJitRef)k, prev);
-                    _PyMethodCfg_EraseIns(m, bid, k);
+                    _PyJitRw_Replace(rw, (_PyJitRef)k, prev);
+                    _PyJitRw_Erase(rw, k);
                     changed = 1;
                     continue;
                 }
@@ -81,13 +87,13 @@ mj_forward_block_frame_slots(MJMethod *m, JitBlockId bid, uint64_t lmask_lo,
             continue;
         }
         if (ins->op == _PyJIT_OP_own_Close && ins->nargs == 1) {
-            _PyJitRef v = _PyJitIR_Operands(ir, ins)[0];
-            if (v < k && ir->ins[v].op == _PyJIT_OP_core_Const &&
-                ir->ins[v].rep == _PyJIT_REP_WORD) {
+            _PyJitRef v = _PyJitSpan_Operands(sp, ins)[0];
+            if (v < k && sp.ins[v].op == _PyJIT_OP_core_Const &&
+                sp.ins[v].rep == _PyJIT_REP_WORD) {
                 const void *ign = NULL;
-                if (_PyMethodOpt_DomConstInsFacts(m, &ir->ins[v], &ign) &
+                if (_PyMethodOpt_DomConstInsFacts(m, &sp.ins[v], &ign) &
                     _PyJIT_FACTS_UNCOUNTED) {
-                    _PyMethodCfg_EraseIns(m, bid, k);
+                    _PyJitRw_Erase(rw, k);
                     changed = 1;
                     continue;
                 }
@@ -145,6 +151,9 @@ mj_forward_block_frame_slots(MJMethod *m, JitBlockId bid, uint64_t lmask_lo,
             }
         }
     }
+    if (_PyJitRw_Commit(rw) & JIT_CHANGE_ERROR) {
+        m->failed = 1;
+    }
     return changed;
 }
 
@@ -179,10 +188,11 @@ static int
 mj_rebuild_block_with_rewrite(MJMethod *m, JitBlockId bid, uint32_t target_k,
                               const _PyJitRewrite *rw, uint32_t *out_new_k)
 {
-    _PyJitIR *old_ir = _PyMethodCfg_BlockIRMut(m, bid);
-    uint32_t old_n = old_ir->nins;
+    const _PyJitIR *old_ir = _PyMethodCfg_BlockIR(m, bid);
+    JitInsSpan old_sp = _PyJitIR_Span(old_ir);
+    uint32_t old_n = old_sp.n;
     if (rw->kind != _PyJIT_REWRITE_OPS || rw->nops == 0 || rw->nops > 2 ||
-        rw->ops[rw->nops - 1].rep != old_ir->ins[target_k].rep)
+        rw->ops[rw->nops - 1].rep != old_sp.ins[target_k].rep)
     {
         return 0;
     }
@@ -198,45 +208,54 @@ mj_rebuild_block_with_rewrite(MJMethod *m, JitBlockId bid, uint32_t target_k,
     {
         return 0;
     }
-    JitIRCopy cp;
-    if (_PyJitIRCopy_Begin(&cp, &m->zone, old_ir) < 0) {
+    JitRewriter *rb = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_REBUILD);
+    if (rb == NULL) {
         return 0;
     }
+    _PyJitIR *out_ir = _PyJitRw_OutIR(rb);
+    const JitRemap *remap = _PyJitRw_Remap(rb);
     const JitRewriteSink rebuild_sink = {
-        .ctx = cp.out,
+        .ctx = out_ir,
         .constant = mj_ir_rw_const,
         .emit = mj_ir_rw_emit,
-        .ref_map = cp.map.values,
+        .ref_map = remap->values,
         .ref_limit = target_k,
         .flags = _PyJIT_REWRITE_F_REF_LIMIT,
     };
     for (uint32_t k = 0; k < old_n; k++) {
         if (k == target_k) {
-            cp.out->loc = (old_ir->locs != NULL && old_ir->locs[k] != JIT_LOC_NONE)
-                ? old_ir->locs[k] : mj_block_default_loc(m, bid);
+            JitLocId loc = _PyJitIR_InsLoc(old_ir, k);
+            if (loc == JIT_LOC_NONE) {
+                loc = mj_block_default_loc(m, bid);
+            }
+            _PyJitIR_SetCurLoc(out_ir, loc);
             _PyJitRef out_ref = _PyJIT_NO_REF;
             if (_PyJitSimplify_ApplyRewrite(rw, &rebuild_sink, &out_ref) != 1 ||
-                cp.out->error)
+                _PyJitIR_Error(out_ir))
             {
+                _PyJitRw_Abort(rb);
                 return 0;
             }
-            _PyJitIRCopy_Alias(&cp, k, out_ref);
+            _PyJitRw_Alias(rb, k, out_ref);
             continue;
         }
-        if (_PyJitIRCopy_Ins(&cp, k) == _PyJIT_NO_REF) {
+        if (_PyJitRw_Clone(rb, k) == _PyJIT_NO_REF) {
+            _PyJitRw_Abort(rb);
             return 0;
         }
     }
-    if (_PyMethodCfg_CommitCopy(m, bid, &cp) < 0) {
+    _PyJitRef mapped_k = _PyJitRw_MapRef(rb, (_PyJitRef)target_k);
+    if (_PyJitRw_Commit(rb) & JIT_CHANGE_ERROR) {
         return 0;
     }
-    *out_new_k = _PyJitRemap_Value(&cp.map, (_PyJitRef)target_k);
+    *out_new_k = mapped_k;
     return 1;
 }
 
 typedef struct {
     const MJMethod *m;
     const _PyJitIR *ir;
+    JitInsSpan sp;
 } MJConstFactQueryCtx;
 
 static int
@@ -245,11 +264,10 @@ mj_const_fact_query(const void *ctx, uint8_t fact, const void *type,
 {
     (void)out_from_in;
     const MJConstFactQueryCtx *qctx = (const MJConstFactQueryCtx *)ctx;
-    const _PyJitIR *ir = qctx->ir;
-    if (ref >= ir->nins) {
+    if (ref >= qctx->sp.n) {
         return -1;
     }
-    const _PyJitIns *ins = &ir->ins[ref];
+    const _PyJitIns *ins = &qctx->sp.ins[ref];
     _PyJitFactSet fs = 0;
     const void *tp = NULL;
     if (ins->op == _PyJIT_OP_core_Const && ins->rep == _PyJIT_REP_WORD) {
@@ -312,17 +330,16 @@ mj_const_fact_query(const void *ctx, uint8_t fact, const void *type,
 }
 
 typedef struct {
-    MJMethod  *m;
-    JitBlockId bid;
-    uint32_t   k;
+    JitRewriter *rw;
+    uint32_t     k;
 } MJFwdReplaceCtx;
 
 static int
 mj_fwd_rw_replace_ref(void *ctx, _PyJitRef ref, _PyJitRef *out_ref)
 {
     const MJFwdReplaceCtx *rc = (const MJFwdReplaceCtx *)ctx;
-    _PyMethodCfg_ReplaceRef(rc->m, rc->bid, (_PyJitRef)rc->k, ref);
-    _PyMethodCfg_EraseIns(rc->m, rc->bid, rc->k);
+    _PyJitRw_Replace(rc->rw, (_PyJitRef)rc->k, ref);
+    _PyJitRw_Erase(rc->rw, rc->k);
     *out_ref = ref;
     return 1;
 }
@@ -331,31 +348,37 @@ static int
 mj_simplify_block_patterns(MJMethod *m, JitBlockId bid)
 {
     _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, bid);
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    JitRewriter *rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
+    if (rw == NULL) {
+        m->failed = 1;
+        return 0;
+    }
     int changed = 0;
     int rebuilds = 0;
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        _PyJitIns *ins = &ir->ins[k];
+    for (uint32_t k = 0; k < sp.n; k++) {
+        const _PyJitIns *ins = &sp.ins[k];
         uint16_t op = ins->op;
         if (op == _PyJIT_OP_core_Const || ins->own != _PyJIT_OWN_NONE ||
             !_PyJit_Ops[op].pure || _PyJit_Ops[op].ncases != 1)
         {
             continue;
         }
-        const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+        const _PyJitRef *a = _PyJitSpan_Operands(sp, ins);
         if (ins->nargs > 0 && ins->nargs <= _PyJIT_MAX_ARGS) {
             uint64_t cv[_PyJIT_MAX_ARGS] = {0};
             int all_c = 1;
             for (int j = 0; j < ins->nargs; j++) {
-                if (a[j] >= k || ir->ins[a[j]].op != _PyJIT_OP_core_Const) {
+                if (a[j] >= k || sp.ins[a[j]].op != _PyJIT_OP_core_Const) {
                     all_c = 0;
                     break;
                 }
-                cv[j] = (uint64_t)ir->ins[a[j]].imm;
+                cv[j] = (uint64_t)sp.ins[a[j]].imm;
             }
             int64_t out = 0;
             if (all_c && _PyJitFold_EvalPureOp(op, cv, ins->nargs, &out)) {
                 uint8_t rep = ins->rep;
-                *ins = (_PyJitIns){
+                _PyJitIns cins = {
                     .op = _PyJIT_OP_core_Const,
                     .rep = rep,
                     .nargs = 0,
@@ -365,6 +388,7 @@ mj_simplify_block_patterns(MJMethod *m, JitBlockId bid)
                     .field = _PyJIT_FIELD_COUNT,
                     .imm = out,
                 };
+                _PyJitRw_ReplaceIns(rw, k, &cins, NULL);
                 changed = 1;
                 continue;
             }
@@ -373,29 +397,43 @@ mj_simplify_block_patterns(MJMethod *m, JitBlockId bid)
         if (!_PyJitSimplify_OpHasPattern(ins->op)) {
             continue;
         }
-        MJConstFactQueryCtx qctx = {m, ir};
+        MJConstFactQueryCtx qctx = {m, ir, sp};
         _PyJitFactQuery fq = {mj_const_fact_query, &qctx, NULL};
-        _PyJitRewrite rw;
-        if (!_PyJitSimplify_Pattern(ir, ins, a, &fq, &rw)) {
+        _PyJitRewrite pat_rw;
+        if (!_PyJitSimplify_Pattern(ir, ins, a, &fq, &pat_rw)) {
             continue;
         }
-        MJFwdReplaceCtx rctx = {m, bid, k};
+        MJFwdReplaceCtx rctx = {rw, k};
         int was_same = 0;
         _PyJitRef out_ref = _PyJIT_NO_REF;
-        if (_PyJitSimplify_ApplyInPlace(ir, k, &rw, mj_fwd_rw_replace_ref,
+        if (_PyJitSimplify_ApplyInPlace(ir, k, &pat_rw, mj_fwd_rw_replace_ref,
                                         &rctx, &was_same, &out_ref) == 1)
         {
+            _PyMethodCfg_MarkIRDirty(m, bid);
             changed = 1;
         }
-        else if (rw.kind == _PyJIT_REWRITE_OPS && !was_same && rebuilds < 8) {
+        else if (pat_rw.kind == _PyJIT_REWRITE_OPS && !was_same && rebuilds < 8) {
+            if (_PyJitRw_Commit(rw) & JIT_CHANGE_ERROR) {
+                m->failed = 1;
+                return changed;
+            }
             uint32_t new_k = k;
-            if (mj_rebuild_block_with_rewrite(m, bid, k, &rw, &new_k)) {
+            if (mj_rebuild_block_with_rewrite(m, bid, k, &pat_rw, &new_k)) {
                 ir = _PyMethodCfg_BlockIRMut(m, bid);
+                sp = _PyJitIR_Span(ir);
                 k = new_k;
                 rebuilds++;
                 changed = 1;
             }
+            rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
+            if (rw == NULL) {
+                m->failed = 1;
+                return changed;
+            }
         }
+    }
+    if (_PyJitRw_Commit(rw) & JIT_CHANGE_ERROR) {
+        m->failed = 1;
     }
     return changed;
 }
@@ -411,19 +449,20 @@ mj_find_writeslot_retire_close(const MJMethod *m, JitBlockId bid, uint32_t k,
                                uint32_t *out_close)
 {
     const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
-    uint32_t nins = ir->nins;
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    uint32_t nins = sp.n;
     uint32_t k_ld = UINT32_MAX;
     uint32_t k_clr = UINT32_MAX;
     uint32_t k_close = UINT32_MAX;
 
     for (uint32_t j = k + 1; j < nins; j++) {
-        const _PyJitIns *ji = &ir->ins[j];
+        const _PyJitIns *ji = &sp.ins[j];
         if (ji->snap != _PyJIT_NO_SNAP) {
             return 0;
         }
         if (ji->op == _PyJIT_OP_own_Close && ji->nargs == 1) {
             if (k_ld != UINT32_MAX && k_clr != UINT32_MAX &&
-                _PyJitIR_Operands(ir, ji)[0] == (_PyJitRef)k_ld)
+                _PyJitSpan_Operands(sp, ji)[0] == (_PyJitRef)k_ld)
             {
                 k_close = j;
                 break;
@@ -444,10 +483,10 @@ mj_find_writeslot_retire_close(const MJMethod *m, JitBlockId bid, uint32_t k,
             if (jsl != sl) {
                 continue;
             }
-            _PyJitRef cv = _PyJitIR_Operands(ir, ji)[1];
+            _PyJitRef cv = _PyJitSpan_Operands(sp, ji)[1];
             if (k_ld != UINT32_MAX && k_clr == UINT32_MAX &&
-                cv < j && ir->ins[cv].op == _PyJIT_OP_core_Const &&
-                ir->ins[cv].imm == 0)
+                cv < j && sp.ins[cv].op == _PyJIT_OP_core_Const &&
+                sp.ins[cv].imm == 0)
             {
                 k_clr = j;
                 continue;
@@ -475,7 +514,7 @@ mj_find_writeslot_retire_close(const MJMethod *m, JitBlockId bid, uint32_t k,
     for (uint32_t j = k_ld + 1; j < nins && ld_uses <= 1; j++) {
         JitUseIter uit;
         JitUse u;
-        _PyJitUseIter_Init(&uit, ir, j);
+        _PyJitUseIter_Span(&uit, sp, j);
         while (_PyJitUseIter_Next(&uit, &u)) {
             if (u.value == (_PyJitRef)k_ld) {
                 ld_uses++;
@@ -495,30 +534,37 @@ static int
 mj_elide_writeslot_retire_close(MJMethod *m, JitBlockId bid, int nfixed,
                                 const uint64_t kz_in[2])
 {
-    _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, bid);
-    uint32_t nins = ir->nins;
+    const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    uint32_t nins = sp.n;
     if (nins < 4) {
+        return 0;
+    }
+    JitRewriter *rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
+    if (rw == NULL) {
+        m->failed = 1;
         return 0;
     }
     uint64_t kz[2] = { kz_in[0], kz_in[1] };
     int changed = 0;
 
     for (uint32_t k = 0; k < nins; k++) {
-        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitIns *ins = &sp.ins[k];
         int sl = -1;
         if (mj_is_cur_frame_slot_store(ir, ins, &sl) &&
             sl >= nfixed && sl < MJ_DEAD_STORE_SLOTS &&
             (kz[sl >> 6] & (UINT64_C(1) << (sl & 63))) != 0)
         {
-            _PyJitRef res = _PyJitIR_Operands(ir, ins)[1];
+            _PyJitRef res = _PyJitSpan_Operands(sp, ins)[1];
             uint32_t k_ld = 0, k_clr = 0, k_close = 0;
-            if (res < k && ir->ins[res].rep == _PyJIT_REP_WORD &&
+            if (res < k && sp.ins[res].rep == _PyJIT_REP_WORD &&
                 mj_find_writeslot_retire_close(m, bid, k, sl, &k_ld, &k_clr, &k_close))
             {
-                ir->operands[ir->ins[k_close].args] = res;
-                _PyMethodCfg_EraseIns(m, bid, k);
-                _PyMethodCfg_EraseIns(m, bid, k_ld);
-                _PyMethodCfg_EraseIns(m, bid, k_clr);
+                _PyJitIns close_ins = sp.ins[k_close];
+                _PyJitRw_ReplaceIns(rw, k_close, &close_ins, &res);
+                _PyJitRw_Erase(rw, k);
+                _PyJitRw_Erase(rw, k_ld);
+                _PyJitRw_Erase(rw, k_clr);
                 m->dead_stores_elided += 2;
                 _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_DEAD_STORE_ELIDED);
                 changed = 1;
@@ -526,7 +572,10 @@ mj_elide_writeslot_retire_close(MJMethod *m, JitBlockId bid, int nfixed,
                 continue;
             }
         }
-        _PyMethodOpt_KnownZeroTransferIns(ir, &ir->ins[k], nfixed, kz);
+        _PyMethodOpt_KnownZeroTransferIns(ir, &sp.ins[k], nfixed, kz);
+    }
+    if (_PyJitRw_Commit(rw) & JIT_CHANGE_ERROR) {
+        m->failed = 1;
     }
     return changed;
 }
@@ -538,9 +587,10 @@ static int
 mj_block_has_temp_writeslot_close(const MJMethod *m, JitBlockId bid, int nfixed)
 {
     const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
+    JitInsSpan sp = _PyJitIR_Span(ir);
     int saw_temp_store = 0;
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        const _PyJitIns *ins = &ir->ins[k];
+    for (uint32_t k = 0; k < sp.n; k++) {
+        const _PyJitIns *ins = &sp.ins[k];
         if (!saw_temp_store) {
             int sl = -1;
             if (mj_is_cur_frame_slot_store(ir, ins, &sl) &&
@@ -611,12 +661,19 @@ _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
             uint8_t *skip = NULL;
             _PyMethodJit_MarkDeadFrameStores(&m->zone, bir, &skip);
             if (skip != NULL) {
-                uint32_t bnins = bir->nins;
+                uint32_t bnins = _PyJitIR_NIns(bir);
+                JitRewriter *erw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
+                if (erw == NULL) {
+                    return -1;
+                }
                 for (uint32_t k = 0; k < bnins; k++) {
                     if (skip[k]) {
-                        _PyMethodCfg_EraseIns(m, bid, k);
+                        _PyJitRw_Erase(erw, k);
                         bchg = 1;
                     }
+                }
+                if (_PyJitRw_Commit(erw) & JIT_CHANGE_ERROR) {
+                    return -1;
                 }
             }
         }

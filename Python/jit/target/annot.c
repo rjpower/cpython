@@ -15,6 +15,8 @@
 #include "pycore_ir.h"              // _PyCode_WordOffset()
 #include "pycore_list.h"            // PyList_SET_VALUE
 #include "pycore_value.h"           // PyValue_PrepareOwned
+#define PYJIT_ALLOW_IR_IMPL 1
+#include "ir_impl.h"
 #include "jit_annot.h"
 
 #ifdef _PY_JIT_SUPPORTED

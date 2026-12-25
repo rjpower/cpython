@@ -31,10 +31,10 @@ requires_not_nan(int op, int arg)
 }
 
 static void
-mark(const _PyTracePass *p, uint8_t *word, _PyJitRef v)
+mark(const JitRewriter *rw, uint32_t n, uint8_t *word, _PyJitRef v)
 {
-    v = _PyTraceRw_Resolve(p, v);
-    if (v < p->n) {
+    v = _PyJitRw_Resolve(rw, v);
+    if (v < n) {
         word[v] = 1;
     }
 }
@@ -42,45 +42,48 @@ mark(const _PyTracePass *p, uint8_t *word, _PyJitRef v)
 int
 _PyTracePass_Nan(_PyTracePass *p)
 {
-    const _PyJitIR *ir = p->ir;
+    const _PyJitIR *ir = _PyTracePass_IR(p);
+    JitInsSpan sp = _PyTracePass_Span(p);
+    JitRewriter *rw = _PyTracePass_Rw(p);
+    _PyTraceOptStats *stats = _PyTracePass_Stats(p);
     /* word[v]: the double v needs val.NotNaN; used[v]: something uses v */
-    uint8_t *word = _PyJitZone_Alloc(ir->zone, p->n + 1);
-    uint8_t *used = _PyJitZone_Alloc(ir->zone, p->n + 1);
+    uint8_t *word = _PyJitZone_Alloc(_PyJitIR_Zone(ir), sp.n + 1);
+    uint8_t *used = _PyJitZone_Alloc(_PyJitIR_Zone(ir), sp.n + 1);
     if (word == NULL || used == NULL) {
         return -1;
     }
     _PyTracePass_ForIns(p, k) {
-        const _PyJitIns *ins = &ir->ins[k];
-        if (p->erased[k]) {
+        const _PyJitIns *ins = &sp.ins[k];
+        if (_PyJitRw_IsErased(rw, k)) {
             continue;
         }
-        if (ins->op == _PyJIT_OP_core_Phi && _PyJitV_core_Phi_in(ir, ins).not_nan) {
-            _PyJitV_core_Phi phi = _PyJitV_core_Phi_in(ir, ins);
-            mark(p, word, phi.entry);
-            mark(p, word, phi.back);
+        if (ins->op == _PyJIT_OP_core_Phi && _PyJitV_core_Phi_sp(sp, k).not_nan) {
+            _PyJitV_core_Phi phi = _PyJitV_core_Phi_sp(sp, k);
+            mark(rw, sp.n, word, phi.entry);
+            mark(rw, sp.n, word, phi.back);
         }
         _PyTraceUses it;
         _PyTraceUse u;
         _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_ALL);
         while (_PyTraceUses_Next(&it, &u)) {
-            mark(p, used, u.value);
+            mark(rw, sp.n, used, u.value);
             if (u.role == _PyTRACE_USE_ARG && requires_not_nan(ins->op, (int)u.index)) {
-                mark(p, word, u.value);
+                mark(rw, sp.n, word, u.value);
             }
         }
     }
     _PyTracePass_ForIns(p, k) {
-        const _PyJitIns *ins = &ir->ins[k];
-        if (p->erased[k] || ins->op != _PyJIT_OP_val_FloatWord || used[k] ||
+        const _PyJitIns *ins = &sp.ins[k];
+        if (_PyJitRw_IsErased(rw, k) || ins->op != _PyJIT_OP_val_FloatWord || used[k] ||
             _PyJitIR_Case(ins) != 0) {
             continue;
         }
-        _PyJitRef z = _PyTraceRw_Resolve(p, _PyJitV_val_FloatWord_in(ir, ins).z);
-        if (z < p->n && word[z]) {
+        _PyJitRef z = _PyJitRw_Resolve(rw, _PyJitV_val_FloatWord_sp(sp, k).z);
+        if (z < sp.n && word[z]) {
             continue;
         }
-        _PyTraceRw_Erase(p, k);
-        p->stats->nan_checks++;
+        _PyJitRw_Erase(rw, k);
+        stats->nan_checks++;
     }
     return 0;
 }

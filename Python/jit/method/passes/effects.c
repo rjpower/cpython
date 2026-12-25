@@ -286,8 +286,9 @@ mj_ensure_skip_buf(_PyJitZone *zone, uint8_t **skip_ptr, uint32_t nins)
 int
 _PyMethodEffects_RefCarriesOwned(const _PyJitIR *ir, _PyJitRef r)
 {
-    while (r < ir->nins) {
-        const _PyJitIns *ins = &ir->ins[r];
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    while (r < sp.n) {
+        const _PyJitIns *ins = &sp.ins[r];
         if (ins->own == _PyJIT_OWN_OWNED) {
             return 1;
         }
@@ -295,7 +296,7 @@ _PyMethodEffects_RefCarriesOwned(const _PyJitIR *ir, _PyJitRef r)
              ins->op == _PyJIT_OP_val_FromObject) &&
             ins->nargs == 1)
         {
-            _PyJitRef next = _PyJitIR_Operands(ir, ins)[0];
+            _PyJitRef next = _PyJitSpan_Operands(sp, ins)[0];
             if (next >= r) {
                 return 1;
             }
@@ -313,14 +314,14 @@ _PyMethodEffects_RefCarriesOwned(const _PyJitIR *ir, _PyJitRef r)
  * Frame.slots[s] = 0 across them would leave slot s still owning the temp
  * when `k` consumes it. */
 static int
-mj_ins_is_owned_ssa_barrier(const _PyJitIR *ir, uint32_t k)
+mj_ins_is_owned_ssa_barrier(const _PyJitIR *ir, JitInsSpan sp, uint32_t k)
 {
-    const _PyJitIns *ins = &ir->ins[k];
+    const _PyJitIns *ins = &sp.ins[k];
     if (ins->op == _PyJIT_OP_own_Close) {
         return 1;
     }
     if (ins->op == _PyJIT_OP_tpl_Store && ins->nargs >= 1) {
-        _PyJitRef val = _PyJitIR_Operands(ir, ins)[0];
+        _PyJitRef val = _PyJitSpan_Operands(sp, ins)[0];
         if (val < k && _PyMethodEffects_RefCarriesOwned(ir, val)) {
             return 1;
         }
@@ -331,7 +332,7 @@ mj_ins_is_owned_ssa_barrier(const _PyJitIR *ir, uint32_t k)
          ins->field == _PyJIT_FIELD_Object_type) &&
         ins->nargs >= 2)
     {
-        _PyJitRef val = _PyJitIR_Operands(ir, ins)[ins->nargs - 1];
+        _PyJitRef val = _PyJitSpan_Operands(sp, ins)[ins->nargs - 1];
         if (val < k && _PyMethodEffects_RefCarriesOwned(ir, val)) {
             return 1;
         }
@@ -339,16 +340,16 @@ mj_ins_is_owned_ssa_barrier(const _PyJitIR *ir, uint32_t k)
     if (ins->op == _PyJIT_OP_mem_Store64 && ins->nargs >= 2 &&
         _PyJitIR_Spends(ir, k, 1))
     {
-        _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
+        _PyJitRef val = _PyJitSpan_Operands(sp, ins)[1];
         if (val < k && _PyMethodEffects_RefCarriesOwned(ir, val)) {
             return 1;
         }
     }
-    uint8_t sp = _PyJit_Ops[ins->op].spends;
-    if (sp != 0) {
-        const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+    uint8_t spends = _PyJit_Ops[ins->op].spends;
+    if (spends != 0) {
+        const _PyJitRef *args = _PyJitSpan_Operands(sp, ins);
         for (int i = 0; i < ins->nargs; i++) {
-            if ((sp & (1u << i)) != 0 && args[i] < k &&
+            if ((spends & (1u << i)) != 0 && args[i] < k &&
                 _PyMethodEffects_RefCarriesOwned(ir, args[i]))
             {
                 return 1;
@@ -362,7 +363,8 @@ void
 _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone, const _PyJitIR *ir,
                                  uint8_t **skip_ptr)
 {
-    uint32_t nins = ir->nins;
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    uint32_t nins = sp.n;
     if (nins < 2) {
         return;
     }
@@ -377,7 +379,7 @@ _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone, const _PyJitIR *ir,
         if (*skip_ptr != NULL && (*skip_ptr)[k]) {
             continue;
         }
-        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitIns *ins = &sp.ins[k];
         int slot = -1;
         if (mj_is_cur_frame_slot_store(ir, ins, &slot)) {
             nstores++;
@@ -385,7 +387,7 @@ _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone, const _PyJitIR *ir,
                 overwritten[0] = 0;
                 overwritten[1] = 0;
             }
-            _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
+            _PyJitRef val = _PyJitSpan_Operands(sp, ins)[1];
             int val_owned = (val < (uint32_t)k &&
                              _PyMethodEffects_RefCarriesOwned(ir, val));
             uint64_t bit = UINT64_C(1) << (slot & 63);
@@ -426,7 +428,7 @@ _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone, const _PyJitIR *ir,
              * frame contents: eliding a preceding slot-clearing store
              * (Frame.slots[s] = 0) across them leaves slot s still owning the
              * transferred/closed ref. */
-            if (mj_ins_is_owned_ssa_barrier(ir, (uint32_t)k) ||
+            if (mj_ins_is_owned_ssa_barrier(ir, sp, (uint32_t)k) ||
                 mj_ins_may_observe_frame(ir, ins))
             {
                 overwritten[0] = 0;
@@ -450,18 +452,18 @@ _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone, const _PyJitIR *ir,
         if (*skip_ptr != NULL && (*skip_ptr)[k]) {
             continue;
         }
-        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitIns *ins = &sp.ins[k];
         int slot = -1;
         if (mj_is_cur_frame_slot_store(ir, ins, &slot)) {
-            _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
+            _PyJitRef val = _PyJitSpan_Operands(sp, ins)[1];
             uint64_t bit = UINT64_C(1) << (slot & 63);
             if (known[slot >> 6] & bit) {
                 _PyJitRef prev = slot_val[slot];
                 if (prev == val ||
                     (prev < nins && val < nins &&
-                     _PyJitOp_IsConst(ir->ins[prev].op) &&
-                     _PyJitOp_IsConst(ir->ins[val].op) &&
-                     ir->ins[prev].imm == ir->ins[val].imm)) {
+                     _PyJitOp_IsConst(sp.ins[prev].op) &&
+                     _PyJitOp_IsConst(sp.ins[val].op) &&
+                     sp.ins[prev].imm == sp.ins[val].imm)) {
                     uint8_t *sk = mj_ensure_skip_buf(zone, skip_ptr, nins);
                     if (sk != NULL) {
                         sk[k] = 1;
@@ -495,11 +497,12 @@ _PyMethodOpt_SlotConsumedBeforeGuard(const MJMethod *m, JitBlockId bid,
                                      int32_t *out_clear_k)
 {
     const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
+    JitInsSpan sp = _PyJitIR_Span(ir);
     int32_t load_k = -1;
     int32_t clear_k = -1;
 
-    for (uint32_t k = start_k; k < ir->nins; k++) {
-        const _PyJitIns *ins = &ir->ins[k];
+    for (uint32_t k = start_k; k < sp.n; k++) {
+        const _PyJitIns *ins = &sp.ins[k];
         int sl = -1;
         if (mj_is_cur_frame_slot_store(ir, ins, &sl) && sl == slot) {
             clear_k = (int32_t)k;

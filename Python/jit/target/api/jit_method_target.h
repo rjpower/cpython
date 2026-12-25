@@ -325,8 +325,9 @@ mj_is_cur_frame_slot_store(const _PyJitIR *ir, const _PyJitIns *ins, int *out_sl
         ins->nargs != 2 || ins->imm < 0 || ins->imm >= MJ_DEAD_STORE_SLOTS) {
         return 0;
     }
-    const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-    if (a[0] >= ir->nins || ir->ins[a[0]].op != _PyJIT_OP_core_Frame) {
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    const _PyJitRef *a = _PyJitSpan_Operands(sp, ins);
+    if (a[0] >= sp.n || sp.ins[a[0]].op != _PyJIT_OP_core_Frame) {
         return 0;
     }
     *out_slot = (int)ins->imm;
@@ -340,8 +341,9 @@ mj_is_cur_frame_slot_load(const _PyJitIR *ir, const _PyJitIns *ins, int *out_slo
         ins->nargs != 1 || ins->imm < 0 || ins->imm >= MJ_DEAD_STORE_SLOTS) {
         return 0;
     }
-    const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-    if (a[0] >= ir->nins || ir->ins[a[0]].op != _PyJIT_OP_core_Frame) {
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    const _PyJitRef *a = _PyJitSpan_Operands(sp, ins);
+    if (a[0] >= sp.n || sp.ins[a[0]].op != _PyJIT_OP_core_Frame) {
         return 0;
     }
     *out_slot = (int)ins->imm;

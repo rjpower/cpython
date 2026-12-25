@@ -35,7 +35,7 @@ _PyTraceRoots_Add(_PyTraceRoots *r, uint32_t k)
         while (cap <= k) {
             cap *= 2;
         }
-        _PyJitZone *zone = r->ir->zone;
+        _PyJitZone *zone = _PyJitIR_Zone(r->ir);
         size_t old = (size_t)r->cap * sizeof(_PyJitRef);
         size_t new = (size_t)cap * sizeof(_PyJitRef);
         _PyJitRef *word = _PyJitZone_Grow(zone, r->word, old, new);
@@ -56,10 +56,11 @@ _PyTraceRoots_Add(_PyTraceRoots *r, uint32_t k)
         r->cap = cap;
     }
     const _PyJitIR *ir = r->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     r->word[k] = r->object[k] = r->source[k] = (_PyJitRef)k;
-    switch (ir->ins[k].op) {
+    switch (sp.ins[k].op) {
         case _PyJIT_OP_own_Dup: {
-            _PyJitRef v = _PyJitV_own_Dup_of(ir, k).value;
+            _PyJitRef v = _PyJitV_own_Dup_sp(sp, k).value;
             r->word[k] = v < k ? r->word[v] : (_PyJitRef)k;
             /* The same word views the same object. */
             r->object[k] = v < k ? r->object[v] : (_PyJitRef)k;
@@ -68,26 +69,26 @@ _PyTraceRoots_Add(_PyTraceRoots *r, uint32_t k)
         case _PyJIT_OP_obj_StoreField:
         case _PyJIT_OP_frame_WriteSlot: {
             /* The old owner whose word is a known load. */
-            _PyJitRef v = ir->ins[k].keeper;
-            if (v < k && ir->ins[k].rep == _PyJIT_REP_WORD &&
-                ir->ins[k].own == _PyJIT_OWN_OWNED) {
+            _PyJitRef v = sp.ins[k].keeper;
+            if (v < k && sp.ins[k].rep == _PyJIT_REP_WORD &&
+                sp.ins[k].own == _PyJIT_OWN_OWNED) {
                 r->word[k] = r->word[v];
                 r->object[k] = r->object[v];
             }
             break;
         }
         case _PyJIT_OP_val_AsObject: {
-            _PyJitRef v = _PyJitV_val_AsObject_of(ir, k).v;
+            _PyJitRef v = _PyJitV_val_AsObject_sp(sp, k).v;
             r->object[k] = v < k ? r->object[v] : (_PyJitRef)k;
             break;
         }
         case _PyJIT_OP_obj_AddressAt: {
-            _PyJitRef v = _PyJitV_obj_AddressAt_of(ir, k).obj;
+            _PyJitRef v = _PyJitV_obj_AddressAt_sp(sp, k).obj;
             r->object[k] = v < k ? r->object[v] : (_PyJitRef)k;
             break;
         }
         case _PyJIT_OP_val_FromObject: {
-            _PyJitRef v = _PyJitV_val_FromObject_of(ir, k).o;
+            _PyJitRef v = _PyJitV_val_FromObject_sp(sp, k).o;
             r->source[k] = v < k ? r->source[v] : (_PyJitRef)k;
             break;
         }
@@ -100,7 +101,8 @@ int
 _PyTraceRoots_Build(_PyTraceRoots *r, const _PyJitIR *ir)
 {
     _PyTraceRoots_Begin(r, ir);
-    for (uint32_t k = 0; k < ir->nins; k++) {
+    uint32_t n = _PyJitIR_NIns(ir);
+    for (uint32_t k = 0; k < n; k++) {
         _PyTrace_Work.steps++;
         if (_PyTraceRoots_Add(r, k) < 0) {
             return -1;
@@ -114,11 +116,13 @@ _PyTraceRoots_Build(_PyTraceRoots *r, const _PyJitIR *ir)
 int
 _PyTraceDefUse_Build(_PyTraceDefUse *du, const _PyJitIR *ir)
 {
-    uint32_t n = ir->nins;
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    uint32_t n = sp.n;
+    _PyJitZone *zone = _PyJitIR_Zone(ir);
     du->ir = ir;
     du->n = n;
     du->uses = NULL;
-    du->start = _PyJitZone_Alloc(ir->zone, (n + 2) * sizeof(uint32_t));
+    du->start = _PyJitZone_Alloc(zone, (n + 2) * sizeof(uint32_t));
     if (du->start == NULL) {
         return -1;
     }
@@ -132,15 +136,15 @@ _PyTraceDefUse_Build(_PyTraceDefUse *du, const _PyJitIR *ir)
      * snapshot/continuation uses follow via _PyTraceUses_Snap. */
     for (uint32_t k = 0; k < n; k++) {
         _PyTrace_Work.steps++;
-        _PyJitUseIter_Init(&uit, ir, k);
+        _PyJitUseIter_Span(&uit, sp, k);
         while (_PyJitUseIter_Next(&uit, &iu)) {
             _PyTrace_Work.visits++;
             if (iu.value < n) {
                 du->start[iu.value + 1]++;
             }
         }
-        if (ir->ins[k].snap != _PyJIT_NO_SNAP) {
-            _PyTraceUses_Snap(&it, ir, ir->ins[k].snap);
+        if (sp.ins[k].snap != _PyJIT_NO_SNAP) {
+            _PyTraceUses_Snap(&it, ir, sp.ins[k].snap);
             while (_PyTraceUses_Next(&it, &u)) {
                 if (u.value < n) {
                     du->start[u.value + 1]++;
@@ -151,15 +155,15 @@ _PyTraceDefUse_Build(_PyTraceDefUse *du, const _PyJitIR *ir)
     for (uint32_t v = 0; v < n; v++) {
         du->start[v + 1] += du->start[v];
     }
-    du->uses = _PyJitZone_Alloc(ir->zone, (du->start[n] + 1) * sizeof(_PyTraceUseOf));
+    du->uses = _PyJitZone_Alloc(zone, (du->start[n] + 1) * sizeof(_PyTraceUseOf));
     if (du->uses == NULL) {
         return -1;
     }
     for (uint32_t k = 0; k < n; k++) {
         _PyTrace_Work.steps++;
-        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitIns *ins = &sp.ins[k];
         int is_phi = (ins->op == _PyJIT_OP_core_Phi);
-        _PyJitUseIter_Init(&uit, ir, k);
+        _PyJitUseIter_Span(&uit, sp, k);
         while (_PyJitUseIter_Next(&uit, &iu)) {
             _PyTrace_Work.visits++;
             if (iu.value < n) {
@@ -253,9 +257,10 @@ static int
 key_append(_PyTraceWrites *w, uint16_t field, uint8_t kind, _PyJitRef obj, int64_t at,
            uint32_t k)
 {
+    _PyJitZone *zone = _PyJitIR_Zone(w->ir);
     if (2 * (w->nkeys + 1) > w->keys_cap) {
         uint32_t cap = w->keys_cap ? 2 * w->keys_cap : 64;
-        _PyTraceWriteKey *keys = _PyJitZone_Alloc(w->ir->zone, cap * sizeof(_PyTraceWriteKey));
+        _PyTraceWriteKey *keys = _PyJitZone_Alloc(zone, cap * sizeof(_PyTraceWriteKey));
         if (keys == NULL) {
             return -1;
         }
@@ -273,7 +278,7 @@ key_append(_PyTraceWrites *w, uint16_t field, uint8_t kind, _PyJitRef obj, int64
         *e = (_PyTraceWriteKey){field, kind, obj, at, {NULL, 0, 0}};
         w->nkeys++;
     }
-    return list_append(w->ir->zone, &e->list, k);
+    return list_append(zone, &e->list, k);
 }
 
 void
@@ -292,7 +297,7 @@ field_append(_PyTraceWrites *w, uint16_t f, uint32_t k, _PyJitRef obj)
 {
     _PyTraceFieldWrites *fw = &w->field[f];
     uint32_t i = fw->all.n;
-    _PyJitZone *zone = w->ir->zone;
+    _PyJitZone *zone = _PyJitIR_Zone(w->ir);
     if (_PyJitZone_Reserve(zone, (void **)&fw->obj, &fw->obj_cap, i, 1,
                              sizeof(_PyJitRef)) < 0 ||
         list_append(zone, &fw->all, k) < 0) {
@@ -327,7 +332,9 @@ keeps_homes(const _PyJitIns *ins)
 int
 _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k)
 {
-    const _PyJitIns *ins = &w->ir->ins[k];
+    JitInsSpan sp = _PyJitIR_Span(w->ir);
+    _PyJitZone *zone = _PyJitIR_Zone(w->ir);
+    const _PyJitIns *ins = &sp.ins[k];
     _PyJitMemAccess ma;
     if (_PyJitIR_MemAccess(w->ir, (_PyJitRef)k, &ma) && ma.role >= _PyJIT_MEM_STORE) {
         if (ma.kind == _PyJIT_MEMKIND_FIELD) {
@@ -342,10 +349,10 @@ _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k)
             return key_append(w, a.field, KEY_IMM, a.obj, a.at, k);
         }
         _PyJitRef root = _PyJitIR_ObjectRoot(w->ir, ma.base);
-        if (root < w->ir->nins && w->ir->ins[root].op == _PyJIT_OP_core_Slot) {
+        if (root < sp.n && sp.ins[root].op == _PyJIT_OP_core_Slot) {
             return 0;
         }
-        if (list_append(w->ir->zone, &w->raw_writes, k) < 0) {
+        if (list_append(zone, &w->raw_writes, k) < 0) {
             return -1;
         }
         /* Stores through proven raw element-buffer pointers (MemoryView.buf,
@@ -373,14 +380,14 @@ _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k)
     }
     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
     if (_PyJitIR_InsWritesRaw(w->ir, ins) &&
-        list_append(w->ir->zone, &w->raw_writes, k) < 0)
+        list_append(zone, &w->raw_writes, k) < 0)
     {
         return -1;
     }
     /* A row whose writes are of one operand's object writes any index of
      * its fields there; any other row's reach every object. */
     _PyJitRef obj = info->writes_through
-                      ? _PyJitIR_Operands(w->ir, ins)[info->writes_through - 1]
+                      ? _PyJitSpan_Operands(sp, ins)[info->writes_through - 1]
                       : _PyJIT_NO_REF;
     for (int i = 0; i < _PyJIT_FIELD_WORDS; i++) {
         for (uint64_t bits = info->writes[i]; bits != 0; bits &= bits - 1) {
@@ -407,7 +414,8 @@ _PyTraceWrites_Build(_PyTraceWrites *w, const _PyJitIR *ir, const _PyTraceRoots 
                      int skip_home_keepers)
 {
     _PyTraceWrites_Begin(w, ir, roots, skip_home_keepers);
-    for (uint32_t k = 0; k < ir->nins; k++) {
+    uint32_t n = _PyJitIR_NIns(ir);
+    for (uint32_t k = 0; k < n; k++) {
         _PyTrace_Work.steps++;
         if (_PyTraceWrites_Add(w, k) < 0) {
             return -1;
@@ -521,7 +529,8 @@ _PyTraceWrites_MemBetween(const _PyTraceWrites *w, const _PyJitMemAccess *ma, ui
         _PyTraceAccess a = _PyJitIR_Access(w->ir, ins);
         return _PyTraceWrites_Between(w, &a, from, to, loop, removed);
     }
-    if (ma->base < w->ir->nins && w->ir->ins[ma->base].op == _PyJIT_OP_core_Slot) {
+    JitInsSpan sp = _PyJitIR_Span(w->ir);
+    if (ma->base < sp.n && sp.ins[ma->base].op == _PyJIT_OP_core_Slot) {
         return UINT32_MAX;
     }
     int rclass = _PyJitIR_ClassifyRawAccess(w->ir, ma, ins);

@@ -63,14 +63,14 @@ SCALARS = frozenset((Rep.I64, Rep.BOOL, Rep.SCALED, Rep.SIZE, Rep.F64, Rep.ANY))
 INTEGERS = frozenset((Rep.I64, Rep.BOOL, Rep.SCALED, Rep.SIZE, Rep.ANY))
 CONST_OPS = frozenset(("const", "==", "!=", ">=", "<=", ">", "<"))
 REP_CHECKS = {
-    "Bool": "ir->ins[{r}].rep == _PyJIT_REP_BOOL",
-    "I64": "ir->ins[{r}].rep == _PyJIT_REP_I64",
-    "Size": "ir->ins[{r}].rep == _PyJIT_REP_SIZE",
-    "Scaled51": "ir->ins[{r}].rep == _PyJIT_REP_SCALED",
-    "F64": "ir->ins[{r}].rep == _PyJIT_REP_F64",
-    "Ptr": "ir->ins[{r}].rep == _PyJIT_REP_PTR",
-    "Word": "ir->ins[{r}].rep == _PyJIT_REP_WORD",
-    "Int": "_PyJitRep_IsInt(ir->ins[{r}].rep)",
+    "Bool": "sp.ins[{r}].rep == _PyJIT_REP_BOOL",
+    "I64": "sp.ins[{r}].rep == _PyJIT_REP_I64",
+    "Size": "sp.ins[{r}].rep == _PyJIT_REP_SIZE",
+    "Scaled51": "sp.ins[{r}].rep == _PyJIT_REP_SCALED",
+    "F64": "sp.ins[{r}].rep == _PyJIT_REP_F64",
+    "Ptr": "sp.ins[{r}].rep == _PyJIT_REP_PTR",
+    "Word": "sp.ins[{r}].rep == _PyJIT_REP_WORD",
+    "Int": "_PyJitRep_IsInt(sp.ins[{r}].rep)",
 }
 
 
@@ -556,14 +556,14 @@ class Matcher(_PatternMatcherBase):
             return
         k = self.nviews
         self.nviews += 1
-        self.emit(f"const _PyJitIns *p{k} = &ir->ins[{ref}];")
+        self.emit(f"const _PyJitIns *p{k} = &sp.ins[{ref}];")
         self.miss(f"p{k}->op != {op_id(term.op)}")
         case = self.case_of(term)
         if case is not None:
             self.miss(f"p{k}->imm != {case}")
         if self.view_needed(term):
             self.emit(f"_PyJitV_{view_name(term.op)} v{k} = "
-                      f"_PyJitV_{view_name(term.op)}_in(ir, p{k});")
+                      f"_PyJitV_{view_name(term.op)}_from(p{k}, _PyJitSpan_Operands(sp, p{k}));")
             self.match_args(term, f"v{k}")
 
     def cond(self, cond) -> None:
@@ -572,7 +572,7 @@ class Matcher(_PatternMatcherBase):
             ty = f"(const void *)&{f.type_arg.value}" if f.type_arg is not None else "NULL"
             fact = f"_PyJIT_FACT_{FACTS[f.fact].name}"
             self.miss(f"_PyJitFacts_Decide(&em->facts, {fact}, {ty}, "
-                      f"{self.refs[f.subjects[0]]}, ir->nins) != 1")
+                      f"{self.refs[f.subjects[0]]}, sp.n) != 1")
         elif isinstance(cond, ConstCond):
             r = self.refs[cond.var]
             if cond.op == "const":
@@ -583,7 +583,7 @@ class Matcher(_PatternMatcherBase):
                 self.miss(f"!rule_is_const_other(ir, {r}, {cond.value})")
             else:
                 self.miss(f"!(is_const(ir, {r}) && "
-                          f"_PyJitV_core_Const_of(ir, {r}).value {cond.op} {cond.value}LL)")
+                          f"_PyJitV_core_Const_sp(sp, {r}).value {cond.op} {cond.value}LL)")
         elif isinstance(cond, RepCond):
             r = self.refs[cond.var]
             self.miss(f"!({REP_CHECKS[cond.rep].format(r=r)})")
@@ -619,7 +619,7 @@ class Matcher(_PatternMatcherBase):
         n = f"n{self.ntemps}"
         self.ntemps += 1
         rep = (f"_PyJIT_REP_{e.cases[0].name}" if e.cases[0] is not Rep.ANY
-               else f"em->ir->ins[{names[0]}].rep")
+               else f"_PyJitIR_Span(em->ir).ins[{names[0]}].rep")
         self.emit(f"_PyJitNode {n} = _PyJitB_{view_name(term.op)}({', '.join(names)});")
         self.emit(f"{n}.ins.rep = {rep};")
         self.emit(f"{n}.ins.own = _PyJIT_OWN_NONE;")
@@ -638,13 +638,19 @@ class Matcher(_PatternMatcherBase):
             root_rep = result_rep(self.entries[self.pattern.op], case)
             if root_rep in (Rep.WORD, Rep.ANY):
                 r = self.refs[self.rule.result.name]
-                self.miss(f"proto->own != _PyJIT_OWN_NONE && ir->ins[{r}].own != proto->own")
+                self.miss(f"proto->own != _PyJIT_OWN_NONE && sp.ins[{r}].own != proto->own")
         self.emit("em->stats.folds++;")
         result = self.build(self.rule.result, "result_rep(ir, proto, args)")
         self.emit(f"return {result};")
         body = "\n".join(self.lines)
-        if re.search(r"\bir\b", body):
-            body = "    const _PyJitIR *ir = em->ir;\n" + body
+        prefix = ""
+        needs_sp = re.search(r"\bsp\b", body) is not None
+        needs_ir = needs_sp or re.search(r"\bir\b", body) is not None
+        if needs_ir:
+            prefix += "    const _PyJitIR *ir = em->ir;\n"
+        if needs_sp:
+            prefix += "    JitInsSpan sp = _PyJitIR_Span(ir);\n"
+        body = prefix + body
         return ("static _PyJitRef\n"
                 f"{name}(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)\n{{\n"
                 + body + "\n}\n")
@@ -807,15 +813,15 @@ class PurePatternMatcher(_PatternMatcherBase):
             return
         k = self.nviews
         self.nviews += 1
-        self.miss(f"{ref} >= ir->nins")
-        self.emit(f"const _PyJitIns *p{k} = &ir->ins[{ref}];")
+        self.miss(f"{ref} >= sp.n")
+        self.emit(f"const _PyJitIns *p{k} = &sp.ins[{ref}];")
         self.miss(f"p{k}->op != {op_id(term.op)}")
         case = self.case_of(term)
         if case is not None:
             self.miss(f"p{k}->imm != {case}")
         if self.view_needed(term):
             self.emit(f"_PyJitV_{view_name(term.op)} v{k} = "
-                      f"_PyJitV_{view_name(term.op)}_in(ir, p{k});")
+                      f"_PyJitV_{view_name(term.op)}_from(p{k}, _PyJitSpan_Operands(sp, p{k}));")
             self.match_args(term, f"v{k}")
 
     def cond(self, cond) -> None:
@@ -851,7 +857,7 @@ class PurePatternMatcher(_PatternMatcherBase):
                           f"_PyJitV_core_Const_of(ir, {r}).value {cond.op} {cond.value}LL)")
         elif isinstance(cond, RepCond):
             r = self.refs[cond.var]
-            self.miss(f"{r} >= ir->nins || !({REP_CHECKS[cond.rep].format(r=r)})")
+            self.miss(f"{r} >= sp.n || !({REP_CHECKS[cond.rep].format(r=r)})")
         elif isinstance(cond, NonNegCond):
             r = self.refs[cond.var]
             self.miss(f"!_PyJitSimplify_IsNonNeg(ir, {r})")
@@ -878,7 +884,7 @@ class PurePatternMatcher(_PatternMatcherBase):
         for arg, want_rep in zip(app.args, e.args):
             if isinstance(arg, PatternVar):
                 r = self.refs[arg.name]
-                self.miss(f"{r} >= ir->nins")
+                self.miss(f"{r} >= sp.n")
                 if first_var_ref is None:
                     first_var_ref = r
                 arg_exprs.append(r)
@@ -899,11 +905,11 @@ class PurePatternMatcher(_PatternMatcherBase):
         if e.cases[0] is not Rep.ANY:
             rep_expr = f"_PyJIT_REP_{e.cases[0].name}"
         elif is_root:
-            fallback = (f"ir->ins[{first_var_ref}].rep" if first_var_ref is not None
+            fallback = (f"sp.ins[{first_var_ref}].rep" if first_var_ref is not None
                         else ("out->ops[0].rep" if out_ops else "_PyJIT_REP_I64"))
             rep_expr = f"(proto->rep != _PyJIT_REP_NONE ? proto->rep : {fallback})"
         else:
-            rep_expr = (f"ir->ins[{first_var_ref}].rep" if first_var_ref is not None
+            rep_expr = (f"sp.ins[{first_var_ref}].rep" if first_var_ref is not None
                         else "_PyJIT_REP_I64")
         while len(arg_exprs) < 2:
             arg_exprs.append("_PyJIT_NO_REF")
@@ -935,23 +941,23 @@ class PurePatternMatcher(_PatternMatcherBase):
             r = self.refs[res.name]
             is_const_var = any(isinstance(c, ConstCond) and c.var == res.name
                                for c in self.rule.conds)
-            self.miss(f"{r} >= ir->nins")
+            self.miss(f"{r} >= sp.n")
             root_rep = result_rep(self.entries[self.pattern.op], case)
             if root_rep in (Rep.WORD, Rep.ANY):
-                self.miss(f"proto->own != _PyJIT_OWN_NONE && ir->ins[{r}].own != proto->own")
+                self.miss(f"proto->own != _PyJIT_OWN_NONE && sp.ins[{r}].own != proto->own")
             if is_const_var:
-                self.emit(f"if (proto->rep != _PyJIT_REP_NONE && ir->ins[{r}].rep != proto->rep) {{")
+                self.emit(f"if (proto->rep != _PyJIT_REP_NONE && sp.ins[{r}].rep != proto->rep) {{")
                 if self.has_facts:
                     self.emit("    if (fq->out_from_in != NULL && used_in) {")
                     self.emit("        *fq->out_from_in = 1;")
                     self.emit("    }")
                 self.emit("    out->kind = _PyJIT_REWRITE_CONST;")
                 self.emit("    out->rep = proto->rep;")
-                self.emit(f"    out->imm = _PyJitV_core_Const_of(ir, {r}).value;")
+                self.emit(f"    out->imm = _PyJitV_core_Const_sp(sp, {r}).value;")
                 self.emit("    return 1;")
                 self.emit("}")
             else:
-                self.miss(f"proto->rep != _PyJIT_REP_NONE && ir->ins[{r}].rep != proto->rep")
+                self.miss(f"proto->rep != _PyJIT_REP_NONE && sp.ins[{r}].rep != proto->rep")
             self.commit_fact_used_in()
             self.emit("out->kind = _PyJIT_REWRITE_REF;")
             self.emit(f"out->ref = {r};")
@@ -961,7 +967,7 @@ class PurePatternMatcher(_PatternMatcherBase):
             root_rep = result_rep(root_e, case)
             rep_expr = (f"_PyJIT_REP_{root_rep.name}" if root_rep is not Rep.ANY
                         else "(proto->rep != _PyJIT_REP_NONE ? proto->rep : "
-                             "(proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64))")
+                             "(proto->nargs ? sp.ins[args[0]].rep : _PyJIT_REP_I64))")
             self.commit_fact_used_in()
             self.emit("out->kind = _PyJIT_REWRITE_CONST;")
             self.emit(f"out->rep = {rep_expr};")
@@ -978,10 +984,13 @@ class PurePatternMatcher(_PatternMatcherBase):
             self.commit_fact_used_in()
             self.emit("return 1;")
         fq_param = ", const _PyJitFactQuery *fq" if self.has_facts else ""
+        body = "\n".join(self.lines)
+        if re.search(r"\bsp\b", body) is not None:
+            body = "    JitInsSpan sp = _PyJitIR_Span(ir);\n" + body
         return ("static inline int\n"
                 f"{name}(const _PyJitIR *ir, const _PyJitIns *proto, "
                 f"const _PyJitRef *args{fq_param}, _PyJitRewrite *out)\n{{\n"
-                + "\n".join(self.lines) + "\n}\n")
+                + body + "\n}\n")
 
 
 def write_patterns(out: TextIO, program: Program, sources: list[str]) -> None:

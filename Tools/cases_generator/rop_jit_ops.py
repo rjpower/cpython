@@ -2790,10 +2790,13 @@ def view_lines(e: Entry) -> list[str]:
     else:
         init = [f"x[{i}]" for i in range(n)] + (["ins->imm"] if e.imm else [])
     out += [f"    return ({v}){{{', '.join(init)}}};", "}",
+            f"static inline {v}", f"{v}_sp(JitInsSpan sp, uint32_t k)", "{",
+            f"    const _PyJitIns *ins = &sp.ins[k];",
+            f"    return {v}_from(ins, &sp.operands[ins->args]);", "}",
             f"static inline {v}", f"{v}_in(const _PyJitIR *ir, const _PyJitIns *ins)", "{",
-            f"    return {v}_from(ins, &ir->operands[ins->args]);", "}",
+            f"    return {v}_from(ins, _PyJitIR_Operands(ir, ins));", "}",
             f"static inline {v}", f"{v}_of(const _PyJitIR *ir, uint32_t k)", "{",
-            f"    return {v}_in(ir, &ir->ins[k]);", "}"]
+            f"    return {v}_sp(_PyJitIR_Span(ir), k);", "}"]
     return out
 
 
@@ -2844,7 +2847,7 @@ def write_views(out: TextIO, program: Program, sources: list[str]) -> None:
               "/* The views and builders of the trace ops, which pycore_jit_ir.h\n"
               " * includes after the IR's types (rop_jit_ops.write_views).\n"
               " *\n"
-              " * _PyJitV_<op>_of(ir, k), _in(ir, ins) and _from(ins, operands) read an\n"
+              " * _PyJitV_<op>_sp(sp, k), _of(ir, k), _in(ir, ins) and _from(ins, operands) read an\n"
               " * instruction as that op: its operands and its immediate by name, and\n"
               " * in an assert build a check that the instruction is that op.  An op\n"
               " * with neither has no view.  A field op's `index` is _PyJIT_NO_REF\n"

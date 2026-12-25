@@ -476,15 +476,15 @@ refuse(compiler *c, const char *format, ...)
 static inline void
 sync_loc(compiler *c)
 {
-    if (c->ir != NULL && c->ir->loctab != NULL) {
-        c->ir->loc = _PyJitLoc_Id(&c->loc);
+    if (c->ir != NULL && _PyJitIR_LocTab(c->ir) != NULL) {
+        _PyJitIR_SetCurLoc(c->ir, _PyJitLoc_Id(&c->loc));
     }
 }
 
 static inline int
 failed(compiler *c)
 {
-    if (c->ir->error && c->why[0] == '\0') {
+    if (_PyJitIR_Error(c->ir) && c->why[0] == '\0') {
         (void)refuse(c, "the trace could not be built (memory or length)");
     }
     return c->why[0] != '\0';
@@ -495,18 +495,18 @@ emit(compiler *c, int op, uint8_t rep, uint8_t own, _PyJitRef keeper,
      uint16_t snap, uint16_t field, int64_t imm, const _PyJitRef *args, int nargs)
 {
     if (failed(c)) {
-        c->ir->error = 1;
+        _PyJitIR_SetError(c->ir);
         return _PyJIT_NO_REF;
     }
     if (is_vframe(keeper)) {
         (void)refuse(c, "%s takes a virtual frame", _PyJit_Ops[op].name);
-        c->ir->error = 1;
+        _PyJitIR_SetError(c->ir);
         return _PyJIT_NO_REF;
     }
     for (int i = 0; i < nargs; i++) {
         if (is_vframe(args[i])) {
             (void)refuse(c, "%s takes a virtual frame", _PyJit_Ops[op].name);
-            c->ir->error = 1;
+            _PyJitIR_SetError(c->ir);
             return _PyJIT_NO_REF;
         }
     }
@@ -516,7 +516,7 @@ emit(compiler *c, int op, uint8_t rep, uint8_t own, _PyJitRef keeper,
     /* The emitter's rules may make it an earlier value, or drop a guard */
     _PyJitRef r = _PyTraceEmit(c->em, &proto, args);
     if (r == _PyJIT_NO_REF) {
-        c->ir->error = 1;
+        _PyJitIR_SetError(c->ir);
     }
     return r;
 }
@@ -533,24 +533,24 @@ emit_node(compiler *c, _PyJitNode n, uint8_t rep, uint8_t own, _PyJitRef keeper,
     n.ins.keeper = keeper;
     n.ins.snap = snap;
     if (failed(c)) {
-        c->ir->error = 1;
+        _PyJitIR_SetError(c->ir);
         return _PyJIT_NO_REF;
     }
     if (is_vframe(keeper)) {
         (void)refuse(c, "%s takes a virtual frame", _PyJit_Ops[n.ins.op].name);
-        c->ir->error = 1;
+        _PyJitIR_SetError(c->ir);
         return _PyJIT_NO_REF;
     }
     for (int i = 0; i < n.ins.nargs; i++) {
         if (is_vframe(n.args[i])) {
             (void)refuse(c, "%s takes a virtual frame", _PyJit_Ops[n.ins.op].name);
-            c->ir->error = 1;
+            _PyJitIR_SetError(c->ir);
             return _PyJIT_NO_REF;
         }
     }
     _PyJitRef r = _PyTraceEmit(c->em, &n.ins, n.args);
     if (r == _PyJIT_NO_REF) {
-        c->ir->error = 1;
+        _PyJitIR_SetError(c->ir);
     }
     return r;
 }
@@ -567,20 +567,21 @@ emit_guard(compiler *c, _PyJitRef cond, uint16_t snap)
 static inline uint8_t
 kind_of(compiler *c, _PyJitRef r)
 {
-    return (uint8_t)_PyJitFacts_Kind(_PyTraceEmit_Facts(c->em), r, c->ir->nins);
+    return (uint8_t)_PyJitFacts_Kind(_PyTraceEmit_Facts(c->em), r, _PyJitIR_NIns(c->ir));
 }
 
 /* The truth of Bool r at the trace's end: 1, 0, or -1 */
 static inline int
 truth_of(compiler *c, _PyJitRef r)
 {
-    return _PyJitFacts_Truth(_PyTraceEmit_Facts(c->em), r, c->ir->nins);
+    return _PyJitFacts_Truth(_PyTraceEmit_Facts(c->em), r, _PyJitIR_NIns(c->ir));
 }
 
 static inline int
 is_const(compiler *c, _PyJitRef r)
 {
-    return r < c->ir->nins && c->ir->ins[r].op == _PyJIT_OP_core_Const;
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    return r < sp.n && sp.ins[r].op == _PyJIT_OP_core_Const;
 }
 
 static inline int64_t
@@ -611,10 +612,11 @@ konst(compiler *c, uint8_t rep, int64_t v)
 static inline int
 uncounted(compiler *c, _PyJitRef r)
 {
-    if (r == _PyJIT_NO_REF || r >= c->ir->nins) {
+    uint32_t n = _PyJitIR_NIns(c->ir);
+    if (r == _PyJIT_NO_REF || r >= n) {
         return 0;
     }
-    return _PyJitFacts_Uncounted(_PyTraceEmit_Facts(c->em), r, c->ir->nins);
+    return _PyJitFacts_Uncounted(_PyTraceEmit_Facts(c->em), r, n);
 }
 
 /* The word of home value r: r, or its rep's box of it (pure, so a read of
@@ -625,14 +627,15 @@ word_of(compiler *c, _PyJitRef r)
     if (r == _PyJIT_NO_REF || failed(c)) {
         return r;
     }
-    const _PyJitRepInfo *ri = _PyJitIR_RepInfo(c->ir->ins[r].rep);
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    const _PyJitRepInfo *ri = _PyJitIR_RepInfo(sp.ins[r].rep);
     if (ri == NULL) {
         return r;
     }
     /* The rep's unbox of a word of its kind: that word (a home the loop
      * only reads, unboxed at the entry) */
-    if (c->ir->ins[r].op == ri->unbox) {
-        _PyJitRef w = _PyJitIR_Operands(c->ir, &c->ir->ins[r])[0];
+    if (sp.ins[r].op == ri->unbox) {
+        _PyJitRef w = _PyJitSpan_Operands(sp, &sp.ins[r])[0];
         if (kind_of(c, w) == ri->kind) {
             return w;
         }
@@ -645,10 +648,11 @@ word_of(compiler *c, _PyJitRef r)
 static inline uint8_t
 home_kind(compiler *c, _PyJitRef r)
 {
-    if (r >= c->ir->nins) {
+    JitInsSpan sp = _PyJitIR_Span(c->ir);
+    if (r >= sp.n) {
         return kind_of(c, r);
     }
-    const _PyJitRepInfo *ri = _PyJitIR_RepInfo(c->ir->ins[r].rep);
+    const _PyJitRepInfo *ri = _PyJitIR_RepInfo(sp.ins[r].rep);
     return ri != NULL ? ri->kind : kind_of(c, r);
 }
 
@@ -801,5 +805,7 @@ extern int _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyJitTplOp *op,
                                              const _PyJitRef *args, int n,
                                              int chosen, _PyJitRef *out_payload,
                                              _PyJitRef *out_second);
+
+#include "jit_pass_poison.h"
 
 #endif /* !Py_JIT_TRACE_BUILD_H */

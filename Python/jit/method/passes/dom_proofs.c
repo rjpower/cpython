@@ -88,7 +88,7 @@ mj_dom_clear_mutable_rtp(MJDomBlockState *st, uint32_t limit)
 int
 mj_dom_ref_is_live_slot(const MJDomBlockState *st, _PyJitRef r)
 {
-    if (r >= st->ir->nins) {
+    if (r >= _PyJitIR_NIns(st->ir)) {
         return -1;
     }
     int sl = st->rslot[r];
@@ -101,7 +101,7 @@ mj_dom_ref_is_live_slot(const MJDomBlockState *st, _PyJitRef r)
 static int
 mj_dom_ref_is_live_tpl(const MJDomBlockState *st, _PyJitRef r)
 {
-    if (r >= st->ir->nins || st->rtpl == NULL) {
+    if (r >= _PyJitIR_NIns(st->ir) || st->rtpl == NULL) {
         return -1;
     }
     int tl = st->rtpl[r];
@@ -167,9 +167,10 @@ mj_dom_sync_ref_to_homes(MJDomBlockState *st, _PyJitRef a,
 _PyJitRef
 _PyMethodOpt_DomUnwrapAsObj(const _PyJitIR *ir, _PyJitRef r)
 {
-    if (r < ir->nins && ir->ins[r].op == _PyJIT_OP_val_AsObject &&
-        ir->ins[r].nargs == 1) {
-        return _PyJitIR_Operands(ir, &ir->ins[r])[0];
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    if (r < sp.n && sp.ins[r].op == _PyJIT_OP_val_AsObject &&
+        sp.ins[r].nargs == 1) {
+        return _PyJitSpan_Operands(sp, &sp.ins[r])[0];
     }
     return r;
 }
@@ -179,7 +180,7 @@ mj_dom_fact_query(const void *ctx, uint8_t fact, const void *type,
                   _PyJitRef ref, int *out_from_in)
 {
     const MJDomBlockState *st = (const MJDomBlockState *)ctx;
-    if (ref >= st->ir->nins) {
+    if (ref >= _PyJitIR_NIns(st->ir)) {
         return -1;
     }
     if (fact == _PyJIT_FACT_EXACT) {
@@ -228,17 +229,18 @@ int
 mj_dom_cond_proven_true(const MJDomBlockState *st, _PyJitRef cond, int *out_from_in)
 {
     const _PyJitIR *ir = st->ir;
-    if (cond >= ir->nins) {
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    if (cond >= sp.n) {
         return 0;
     }
-    const _PyJitIns *ci = &ir->ins[cond];
+    const _PyJitIns *ci = &sp.ins[cond];
     if (ci->op == _PyJIT_OP_core_Const && ci->imm != 0) {
         if (out_from_in != NULL) {
             *out_from_in = st->rfrom_in[cond];
         }
         return 1;
     }
-    const _PyJitRef *ca = _PyJitIR_Operands(ir, ci);
+    const _PyJitRef *ca = _PyJitSpan_Operands(sp, ci);
     return _PyJitFold_TestByFacts(&_PyJit_Ops[ci->op], ca, ci->nargs,
                                   mj_dom_fact_query, st, out_from_in, NULL) == 1;
 }
@@ -250,18 +252,19 @@ _PyMethodOpt_DomExtractCmpConst(const _PyJitIR *ir, const _PyJitIns *ci,
     if (ci->nargs != 2) {
         return 0;
     }
-    const _PyJitRef *ca = _PyJitIR_Operands(ir, ci);
-    if (ca[0] >= ir->nins || ca[1] >= ir->nins) {
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    const _PyJitRef *ca = _PyJitSpan_Operands(sp, ci);
+    if (ca[0] >= sp.n || ca[1] >= sp.n) {
         return 0;
     }
-    if (ir->ins[ca[1]].op == _PyJIT_OP_core_Const) {
+    if (sp.ins[ca[1]].op == _PyJIT_OP_core_Const) {
         *out_lhs = ca[0];
-        *out_imm = ir->ins[ca[1]].imm;
+        *out_imm = sp.ins[ca[1]].imm;
         return 1;
     }
-    if (ir->ins[ca[0]].op == _PyJIT_OP_core_Const) {
+    if (sp.ins[ca[0]].op == _PyJIT_OP_core_Const) {
         *out_lhs = ca[1];
-        *out_imm = ir->ins[ca[0]].imm;
+        *out_imm = sp.ins[ca[0]].imm;
         return 1;
     }
     return 0;
@@ -271,22 +274,23 @@ int
 mj_dom_cond_proven_false(const MJDomBlockState *st, _PyJitRef cond, int *out_from_in)
 {
     const _PyJitIR *ir = st->ir;
-    if (cond >= ir->nins) {
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    if (cond >= sp.n) {
         return 0;
     }
-    const _PyJitIns *ci = &ir->ins[cond];
+    const _PyJitIns *ci = &sp.ins[cond];
     if (ci->op == _PyJIT_OP_core_Const && ci->imm == 0) {
         if (out_from_in != NULL) {
             *out_from_in = st->rfrom_in[cond];
         }
         return 1;
     }
-    const _PyJitRef *ca = _PyJitIR_Operands(ir, ci);
+    const _PyJitRef *ca = _PyJitSpan_Operands(sp, ci);
     if (ci->op == _PyJIT_OP_arith_Eq && ci->nargs == 2) {
         MJGuardFact gf;
         if (_PyMethodOpt_ParseGuardFact(st->m, ir, cond, &gf) &&
             gf.kind == MJ_GFACT_EXACT_TYPE &&
-            gf.val_ref < ir->nins && st->rtp[gf.val_ref] != NULL &&
+            gf.val_ref < sp.n && st->rtp[gf.val_ref] != NULL &&
             (uint64_t)(uintptr_t)st->rtp[gf.val_ref] != gf.uval)
         {
             *out_from_in = st->rfrom_in[gf.val_ref];
@@ -447,9 +451,10 @@ mj_dom_arith_guard_check(MJDomBlockState *st, _PyJitRef cond, int record,
                 return 0;
             }
             int16_t sl = -2;
-            if (gf.val_ref < ir->nins &&
-                (ir->ins[gf.val_ref].op == _PyJIT_OP_core_Frame ||
-                 ir->ins[gf.val_ref].op == _PyJIT_OP_core_Thread))
+            JitInsSpan sp = _PyJitIR_Span(ir);
+            if (gf.val_ref < sp.n &&
+                (sp.ins[gf.val_ref].op == _PyJIT_OP_core_Frame ||
+                 sp.ins[gf.val_ref].op == _PyJIT_OP_core_Thread))
             {
                 sl = -1;
             }
@@ -488,19 +493,20 @@ mj_dom_block_has_later_type_guard(const MJDomBlockState *st, uint32_t start_k,
                                   int want_sl)
 {
     const _PyJitIR *ir = st->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     const MJSlotObjFact *so = _PyMethodOpt_DomFindObjConst(&st->cur, want_sl);
     if (so == NULL || (so->type_ver == 0 && so->exact_tp == NULL)) {
         return 0;
     }
-    for (uint32_t j = start_k; j < ir->nins; j++) {
-        const _PyJitIns *ins = &ir->ins[j];
+    for (uint32_t j = start_k; j < sp.n; j++) {
+        const _PyJitIns *ins = &sp.ins[j];
         if ((_PyMethodOpt_InsHeapEffects(ins) & MJ_HEAP_PYTHON) != 0) {
             break;
         }
         if (ins->op != _PyJIT_OP_core_Guard || ins->nargs != 1) {
             continue;
         }
-        _PyJitRef cond = _PyJitIR_Operands(ir, ins)[0];
+        _PyJitRef cond = _PyJitSpan_Operands(sp, ins)[0];
         if (cond >= j) {
             continue;
         }
@@ -524,7 +530,7 @@ mj_dom_block_has_later_type_guard(const MJDomBlockState *st, uint32_t start_k,
         }
         if (v >= start_k && v < j) {
             int lsl = -1;
-            if (mj_is_cur_frame_slot_load(ir, &ir->ins[v], &lsl) && lsl == want_sl) {
+            if (mj_is_cur_frame_slot_load(ir, &sp.ins[v], &lsl) && lsl == want_sl) {
                 return 1;
             }
         }
@@ -537,10 +543,11 @@ mj_dom_guard_matches_tentative(const MJDomBlockState *st, uint32_t k,
                                _PyJitRef cond)
 {
     const _PyJitIR *ir = st->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     if (st->cur.slot_epoch_tentative == 0 || cond >= k) {
         return 0;
     }
-    const _PyJitIns *ci = &ir->ins[cond];
+    const _PyJitIns *ci = &sp.ins[cond];
     if (ci->op == _PyJIT_OP_arith_Eq) {
         MJGuardFact gf;
         if (_PyMethodOpt_ParseGuardFact(st->m, ir, cond, &gf)) {
@@ -569,7 +576,7 @@ mj_dom_guard_matches_tentative(const MJDomBlockState *st, uint32_t k,
     if (!info->tests_decide || info->ntests != 1 || info->tests[0].arg >= ci->nargs) {
         return 0;
     }
-    _PyJitRef a = _PyJitIR_Operands(ir, ci)[info->tests[0].arg];
+    _PyJitRef a = _PyJitSpan_Operands(sp, ci)[info->tests[0].arg];
     int sl = mj_dom_ref_is_live_slot(st, a);
     if (sl < 0 || !(st->cur.slot_epoch_tentative & (1ULL << sl))) {
         return 0;
@@ -620,8 +627,9 @@ mj_dom_promote_tentative(MJDomBlockState *st, uint32_t k, int *used_in)
 _PyJitRef
 _PyMethodOpt_DomUnwrapBoolCond(const _PyJitIR *ir, _PyJitRef cond, int *truth_io)
 {
-    for (int depth = 0; depth < 4 && cond < ir->nins; depth++) {
-        const _PyJitIns *ci = &ir->ins[cond];
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    for (int depth = 0; depth < 4 && cond < sp.n; depth++) {
+        const _PyJitIns *ci = &sp.ins[cond];
         if ((ci->op == _PyJIT_OP_arith_Eq || ci->op == _PyJIT_OP_arith_Ne ||
              ci->op == _PyJIT_OP_arith_Xor) &&
             ci->nargs == 2)
@@ -629,7 +637,7 @@ _PyMethodOpt_DomUnwrapBoolCond(const _PyJitIR *ir, _PyJitRef cond, int *truth_io
             _PyJitRef lhs = _PyJIT_NO_REF;
             int64_t imm = 0;
             if (_PyMethodOpt_DomExtractCmpConst(ir, ci, &lhs, &imm) &&
-                lhs < cond && ir->ins[lhs].rep == _PyJIT_REP_BOOL)
+                lhs < cond && sp.ins[lhs].rep == _PyJIT_REP_BOOL)
             {
                 if (ci->op == _PyJIT_OP_arith_Xor && imm == 1) {
                     cond = lhs;
@@ -660,16 +668,16 @@ _PyMethodOpt_DomUnwrapBoolCond(const _PyJitIR *ir, _PyJitRef cond, int *truth_io
 static int
 mj_dom_ref_is_local_owned(const MJDomBlockState *st, _PyJitRef v)
 {
-    const _PyJitIR *ir = st->ir;
-    if (v >= ir->nins) {
+    JitInsSpan sp = _PyJitIR_Span(st->ir);
+    if (v >= sp.n) {
         return 0;
     }
-    if (ir->ins[v].own == _PyJIT_OWN_OWNED) {
+    if (sp.ins[v].own == _PyJIT_OWN_OWNED) {
         return 1;
     }
     int sl = mj_dom_ref_is_live_slot(st, v);
-    if (sl >= 0 && st->slot_src[sl] < ir->nins &&
-        ir->ins[st->slot_src[sl]].own == _PyJIT_OWN_OWNED)
+    if (sl >= 0 && st->slot_src[sl] < sp.n &&
+        sp.ins[st->slot_src[sl]].own == _PyJIT_OWN_OWNED)
     {
         return 1;
     }
@@ -681,12 +689,13 @@ mj_dom_record_cond_facts(MJDomBlockState *st, _PyJitRef cond,
                          int truth, int is_branch_edge)
 {
     const _PyJitIR *ir = st->ir;
+    JitInsSpan sp = _PyJitIR_Span(ir);
     cond = _PyMethodOpt_DomUnwrapBoolCond(ir, cond, &truth);
-    if (cond >= ir->nins) {
+    if (cond >= sp.n) {
         return;
     }
-    const _PyJitIns *ci = &ir->ins[cond];
-    const _PyJitRef *ca = _PyJitIR_Operands(ir, ci);
+    const _PyJitIns *ci = &sp.ins[cond];
+    const _PyJitRef *ca = _PyJitSpan_Operands(sp, ci);
 
     if (!truth) {
         /* Negative branch/guard proofs: !val.IsObject(v) implies (v >> 48) != 0
@@ -710,7 +719,7 @@ mj_dom_record_cond_facts(MJDomBlockState *st, _PyJitRef cond,
             _PyJitRef lhs = _PyJIT_NO_REF;
             int64_t imm = 0;
             if (_PyMethodOpt_DomExtractCmpConst(ir, ci, &lhs, &imm) &&
-                imm == 0 && lhs < cond && ir->ins[lhs].rep == _PyJIT_REP_WORD)
+                imm == 0 && lhs < cond && sp.ins[lhs].rep == _PyJIT_REP_WORD)
             {
                 v = lhs;
                 extra_fs = _PyJIT_FACT_BIT(_PyJIT_FACT_IMMORTAL);
@@ -733,7 +742,7 @@ mj_dom_record_cond_facts(MJDomBlockState *st, _PyJitRef cond,
             continue;
         }
         _PyJitRef a = ca[info->tests[ti].arg];
-        if (a >= ir->nins) {
+        if (a >= sp.n) {
             continue;
         }
         const void *tp = NULL;
@@ -763,19 +772,19 @@ mj_dom_record_cond_facts(MJDomBlockState *st, _PyJitRef cond,
         for (int side = 0; side < 2; side++) {
             _PyJitRef lhs = ca[side];
             _PyJitRef rhs = ca[1 - side];
-            if (ir->ins[rhs].op != _PyJIT_OP_core_Const) {
+            if (sp.ins[rhs].op != _PyJIT_OP_core_Const) {
                 continue;
             }
             if (ci->op == _PyJIT_OP_arith_Eq &&
-                ir->ins[rhs].rep == _PyJIT_REP_PTR &&
-                ir->ins[lhs].op == _PyJIT_OP_val_AsObject &&
-                ir->ins[lhs].nargs == 1)
+                sp.ins[rhs].rep == _PyJIT_REP_PTR &&
+                sp.ins[lhs].op == _PyJIT_OP_val_AsObject &&
+                sp.ins[lhs].nargs == 1)
             {
-                uintptr_t ptr = (uintptr_t)ir->ins[rhs].imm;
+                uintptr_t ptr = (uintptr_t)sp.ins[rhs].imm;
                 if (ptr != 0 && (ptr & 7u) == 0 &&
                     _Py_IsImmortal((PyObject *)ptr))
                 {
-                    _PyJitRef v = _PyJitIR_Operands(ir, &ir->ins[lhs])[0];
+                    _PyJitRef v = _PyJitSpan_Operands(sp, &sp.ins[lhs])[0];
                     if (v < lhs &&
                         (is_branch_edge || !mj_dom_ref_is_local_owned(st, v)))
                     {
@@ -787,11 +796,11 @@ mj_dom_record_cond_facts(MJDomBlockState *st, _PyJitRef cond,
                     }
                 }
             }
-            else if (ir->ins[rhs].rep == _PyJIT_REP_WORD &&
-                     ir->ins[lhs].rep == _PyJIT_REP_WORD)
+            else if (sp.ins[rhs].rep == _PyJIT_REP_WORD &&
+                     sp.ins[lhs].rep == _PyJIT_REP_WORD)
             {
                 const void *ctp = NULL;
-                _PyJitFactSet cfs = _PyMethodOpt_DomConstInsFacts(st->m, &ir->ins[rhs], &ctp);
+                _PyJitFactSet cfs = _PyMethodOpt_DomConstInsFacts(st->m, &sp.ins[rhs], &ctp);
                 if (is_branch_edge && ctp != NULL && mj_type_is_mortal_safe_leaf(ctp)) {
                     ctp = NULL;
                     cfs &= ~_PyJIT_FACT_BIT(_PyJIT_FACT_EXACT);

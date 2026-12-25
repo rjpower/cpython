@@ -31,22 +31,23 @@ _pyjit_pat_is_const_other(const _PyJitIR *ir, _PyJitRef r, int64_t v)
 static inline int
 _PyJitPattern_floor_of_int_to_double(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_math_FloorDouble v = _PyJitV_math_FloorDouble_from(proto, args);
     if (proto->imm != 0) {
         return 0;
     }
-    if (v.x >= ir->nins) {
+    if (v.x >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.x];
+    const _PyJitIns *p0 = &sp.ins[v.x];
     if (p0->op != _PyJIT_OP_arith_IntToDouble) {
         return 0;
     }
-    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_in(ir, p0);
-    if (v0.a >= ir->nins) {
+    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -57,22 +58,23 @@ _PyJitPattern_floor_of_int_to_double(const _PyJitIR *ir, const _PyJitIns *proto,
 static inline int
 _PyJitPattern_ceil_of_int_to_double(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_math_CeilDouble v = _PyJitV_math_CeilDouble_from(proto, args);
     if (proto->imm != 0) {
         return 0;
     }
-    if (v.x >= ir->nins) {
+    if (v.x >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.x];
+    const _PyJitIns *p0 = &sp.ins[v.x];
     if (p0->op != _PyJIT_OP_arith_IntToDouble) {
         return 0;
     }
-    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_in(ir, p0);
-    if (v0.a >= ir->nins) {
+    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -83,19 +85,20 @@ _PyJitPattern_ceil_of_int_to_double(const _PyJitIR *ir, const _PyJitIns *proto, 
 static inline int
 _PyJitPattern_unscale_of_scale(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IntScaled v = _PyJitV_val_IntScaled_from(proto, args);
-    if (v.v >= ir->nins) {
+    if (v.v >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_FromIntScaled) {
         return 0;
     }
-    _PyJitV_val_FromIntScaled v0 = _PyJitV_val_FromIntScaled_in(ir, p0);
-    if (v0.s >= ir->nins) {
+    _PyJitV_val_FromIntScaled v0 = _PyJitV_val_FromIntScaled_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.s >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.s].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.s].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -106,16 +109,17 @@ _PyJitPattern_unscale_of_scale(const _PyJitIR *ir, const _PyJitIns *proto, const
 static inline int
 _PyJitPattern_scale_of_inline_int(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IntScaled v = _PyJitV_val_IntScaled_from(proto, args);
-    if (v.v >= ir->nins) {
+    if (v.v >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_FromInlineInt) {
         return 0;
     }
-    _PyJitV_val_FromInlineInt v0 = _PyJitV_val_FromInlineInt_in(ir, p0);
-    if (v0.v >= ir->nins) {
+    _PyJitV_val_FromInlineInt v0 = _PyJitV_val_FromInlineInt_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.v >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -127,16 +131,17 @@ _PyJitPattern_scale_of_inline_int(const _PyJitIR *ir, const _PyJitIns *proto, co
 static inline int
 _PyJitPattern_index_of_scale(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IntIndex v = _PyJitV_val_IntIndex_from(proto, args);
-    if (v.k >= ir->nins) {
+    if (v.k >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.k];
+    const _PyJitIns *p0 = &sp.ins[v.k];
     if (p0->op != _PyJIT_OP_val_FromIntScaled) {
         return 0;
     }
-    _PyJitV_val_FromIntScaled v0 = _PyJitV_val_FromIntScaled_in(ir, p0);
-    if (v0.s >= ir->nins) {
+    _PyJitV_val_FromIntScaled v0 = _PyJitV_val_FromIntScaled_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.s >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -148,22 +153,23 @@ _PyJitPattern_index_of_scale(const _PyJitIR *ir, const _PyJitIns *proto, const _
 static inline int
 _PyJitPattern_double_of_float_word(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_AsDouble v = _PyJitV_val_AsDouble_from(proto, args);
-    if (v.v >= ir->nins) {
+    if (v.v >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_FloatWord) {
         return 0;
     }
     if (p0->imm != 0) {
         return 0;
     }
-    _PyJitV_val_FloatWord v0 = _PyJitV_val_FloatWord_in(ir, p0);
-    if (v0.z >= ir->nins) {
+    _PyJitV_val_FloatWord v0 = _PyJitV_val_FloatWord_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.z >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.z].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.z].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -174,19 +180,20 @@ _PyJitPattern_double_of_float_word(const _PyJitIR *ir, const _PyJitIns *proto, c
 static inline int
 _PyJitPattern_double_of_double_word(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_AsDouble v = _PyJitV_val_AsDouble_from(proto, args);
-    if (v.v >= ir->nins) {
+    if (v.v >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_DoubleWord) {
         return 0;
     }
-    _PyJitV_val_DoubleWord v0 = _PyJitV_val_DoubleWord_in(ir, p0);
-    if (v0.z >= ir->nins) {
+    _PyJitV_val_DoubleWord v0 = _PyJitV_val_DoubleWord_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.z >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.z].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.z].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -197,16 +204,17 @@ _PyJitPattern_double_of_double_word(const _PyJitIR *ir, const _PyJitIns *proto, 
 static inline int
 _PyJitPattern_double_of_scale(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_AsDouble v = _PyJitV_val_AsDouble_from(proto, args);
-    if (v.v >= ir->nins) {
+    if (v.v >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_FromIntScaled) {
         return 0;
     }
-    _PyJitV_val_FromIntScaled v0 = _PyJitV_val_FromIntScaled_in(ir, p0);
-    if (v0.s >= ir->nins) {
+    _PyJitV_val_FromIntScaled v0 = _PyJitV_val_FromIntScaled_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.s >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -218,19 +226,20 @@ _PyJitPattern_double_of_scale(const _PyJitIR *ir, const _PyJitIns *proto, const 
 static inline int
 _PyJitPattern_untag_of_tag(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_UntagIndex v = _PyJitV_val_UntagIndex_from(proto, args);
-    if (v.c >= ir->nins) {
+    if (v.c >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.c];
+    const _PyJitIns *p0 = &sp.ins[v.c];
     if (p0->op != _PyJIT_OP_val_TagIndex) {
         return 0;
     }
-    _PyJitV_val_TagIndex v0 = _PyJitV_val_TagIndex_in(ir, p0);
-    if (v0.i >= ir->nins) {
+    _PyJitV_val_TagIndex v0 = _PyJitV_val_TagIndex_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.i >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.i].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.i].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -241,22 +250,23 @@ _PyJitPattern_untag_of_tag(const _PyJitIR *ir, const _PyJitIns *proto, const _Py
 static inline int
 _PyJitPattern_tag_of_untag(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_TagIndex v = _PyJitV_val_TagIndex_from(proto, args);
-    if (v.i >= ir->nins) {
+    if (v.i >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.i];
+    const _PyJitIns *p0 = &sp.ins[v.i];
     if (p0->op != _PyJIT_OP_val_UntagIndex) {
         return 0;
     }
-    _PyJitV_val_UntagIndex v0 = _PyJitV_val_UntagIndex_in(ir, p0);
-    if (v0.c >= ir->nins) {
+    _PyJitV_val_UntagIndex v0 = _PyJitV_val_UntagIndex_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.c >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.c].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.c].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.c].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.c].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -267,19 +277,20 @@ _PyJitPattern_tag_of_untag(const _PyJitIR *ir, const _PyJitIns *proto, const _Py
 static inline int
 _PyJitPattern_index_of_inline_int(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IntIndex v = _PyJitV_val_IntIndex_from(proto, args);
-    if (v.k >= ir->nins) {
+    if (v.k >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.k];
+    const _PyJitIns *p0 = &sp.ins[v.k];
     if (p0->op != _PyJIT_OP_val_FromInlineInt) {
         return 0;
     }
-    _PyJitV_val_FromInlineInt v0 = _PyJitV_val_FromInlineInt_in(ir, p0);
-    if (v0.v >= ir->nins) {
+    _PyJitV_val_FromInlineInt v0 = _PyJitV_val_FromInlineInt_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.v >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.v].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.v].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -290,22 +301,23 @@ _PyJitPattern_index_of_inline_int(const _PyJitIR *ir, const _PyJitIns *proto, co
 static inline int
 _PyJitPattern_bool_of_truth_object(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BoolIsTrue v = _PyJitV_val_BoolIsTrue_from(proto, args);
-    if (v.v >= ir->nins) {
+    if (v.v >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_TruthObject) {
         return 0;
     }
-    _PyJitV_val_TruthObject v0 = _PyJitV_val_TruthObject_in(ir, p0);
+    _PyJitV_val_TruthObject v0 = _PyJitV_val_TruthObject_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v0.invert, 0LL)) {
         return 0;
     }
-    if (v0.t >= ir->nins) {
+    if (v0.t >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.t].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.t].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -316,19 +328,20 @@ _PyJitPattern_bool_of_truth_object(const _PyJitIR *ir, const _PyJitIns *proto, c
 static inline int
 _PyJitPattern_bool_of_truth_object_inv(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BoolIsTrue v = _PyJitV_val_BoolIsTrue_from(proto, args);
-    if (v.v >= ir->nins) {
+    if (v.v >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_TruthObject) {
         return 0;
     }
-    _PyJitV_val_TruthObject v0 = _PyJitV_val_TruthObject_in(ir, p0);
+    _PyJitV_val_TruthObject v0 = _PyJitV_val_TruthObject_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v0.invert, 1LL)) {
         return 0;
     }
-    if (v0.t >= ir->nins) {
+    if (v0.t >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -340,16 +353,17 @@ _PyJitPattern_bool_of_truth_object_inv(const _PyJitIR *ir, const _PyJitIns *prot
 static inline int
 _PyJitPattern_truth_object_of_bool_is_true(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_TruthObject v = _PyJitV_val_TruthObject_from(proto, args);
     int used_in = 0;
-    if (v.t >= ir->nins) {
+    if (v.t >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.t];
+    const _PyJitIns *p0 = &sp.ins[v.t];
     if (p0->op != _PyJIT_OP_val_BoolIsTrue) {
         return 0;
     }
-    _PyJitV_val_BoolIsTrue v0 = _PyJitV_val_BoolIsTrue_in(ir, p0);
+    _PyJitV_val_BoolIsTrue v0 = _PyJitV_val_BoolIsTrue_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v.invert, 0LL)) {
         return 0;
     }
@@ -363,13 +377,13 @@ _PyJitPattern_truth_object_of_bool_is_true(const _PyJitIR *ir, const _PyJitIns *
         }
         used_in |= fi;
     }
-    if (v0.v >= ir->nins) {
+    if (v0.v >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.v].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.v].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.v].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.v].rep != proto->rep) {
         return 0;
     }
     if (fq->out_from_in != NULL && used_in) {
@@ -383,16 +397,17 @@ _PyJitPattern_truth_object_of_bool_is_true(const _PyJitIR *ir, const _PyJitIns *
 static inline int
 _PyJitPattern_from_int_scaled_of_int_scaled(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_FromIntScaled v = _PyJitV_val_FromIntScaled_from(proto, args);
     int used_in = 0;
-    if (v.s >= ir->nins) {
+    if (v.s >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.s];
+    const _PyJitIns *p0 = &sp.ins[v.s];
     if (p0->op != _PyJIT_OP_val_IntScaled) {
         return 0;
     }
-    _PyJitV_val_IntScaled v0 = _PyJitV_val_IntScaled_in(ir, p0);
+    _PyJitV_val_IntScaled v0 = _PyJitV_val_IntScaled_from(p0, _PyJitSpan_Operands(sp, p0));
     if (fq == NULL || fq->query == NULL) {
         return 0;
     }
@@ -403,13 +418,13 @@ _PyJitPattern_from_int_scaled_of_int_scaled(const _PyJitIR *ir, const _PyJitIns 
         }
         used_in |= fi;
     }
-    if (v0.v >= ir->nins) {
+    if (v0.v >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.v].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.v].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.v].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.v].rep != proto->rep) {
         return 0;
     }
     if (fq->out_from_in != NULL && used_in) {
@@ -423,16 +438,17 @@ _PyJitPattern_from_int_scaled_of_int_scaled(const _PyJitIR *ir, const _PyJitIns 
 static inline int
 _PyJitPattern_from_inline_int_of_int_index(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_FromInlineInt v = _PyJitV_val_FromInlineInt_from(proto, args);
     int used_in = 0;
-    if (v.v >= ir->nins) {
+    if (v.v >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_IntIndex) {
         return 0;
     }
-    _PyJitV_val_IntIndex v0 = _PyJitV_val_IntIndex_in(ir, p0);
+    _PyJitV_val_IntIndex v0 = _PyJitV_val_IntIndex_from(p0, _PyJitSpan_Operands(sp, p0));
     if (fq == NULL || fq->query == NULL) {
         return 0;
     }
@@ -443,13 +459,13 @@ _PyJitPattern_from_inline_int_of_int_index(const _PyJitIR *ir, const _PyJitIns *
         }
         used_in |= fi;
     }
-    if (v0.k >= ir->nins) {
+    if (v0.k >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.k].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.k].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.k].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.k].rep != proto->rep) {
         return 0;
     }
     if (fq->out_from_in != NULL && used_in) {
@@ -463,16 +479,17 @@ _PyJitPattern_from_inline_int_of_int_index(const _PyJitIR *ir, const _PyJitIns *
 static inline int
 _PyJitPattern_double_word_of_as_double(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_DoubleWord v = _PyJitV_val_DoubleWord_from(proto, args);
     int used_in = 0;
-    if (v.z >= ir->nins) {
+    if (v.z >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.z];
+    const _PyJitIns *p0 = &sp.ins[v.z];
     if (p0->op != _PyJIT_OP_val_AsDouble) {
         return 0;
     }
-    _PyJitV_val_AsDouble v0 = _PyJitV_val_AsDouble_in(ir, p0);
+    _PyJitV_val_AsDouble v0 = _PyJitV_val_AsDouble_from(p0, _PyJitSpan_Operands(sp, p0));
     if (fq == NULL || fq->query == NULL) {
         return 0;
     }
@@ -483,13 +500,13 @@ _PyJitPattern_double_word_of_as_double(const _PyJitIR *ir, const _PyJitIns *prot
         }
         used_in |= fi;
     }
-    if (v0.v >= ir->nins) {
+    if (v0.v >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.v].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.v].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.v].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.v].rep != proto->rep) {
         return 0;
     }
     if (fq->out_from_in != NULL && used_in) {
@@ -503,22 +520,23 @@ _PyJitPattern_double_word_of_as_double(const _PyJitIR *ir, const _PyJitIns *prot
 static inline int
 _PyJitPattern_trunc_of_int_to_double(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_TruncDoubleToInt51 v = _PyJitV_arith_TruncDoubleToInt51_from(proto, args);
     if (proto->imm != 0) {
         return 0;
     }
-    if (v.x >= ir->nins) {
+    if (v.x >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.x];
+    const _PyJitIns *p0 = &sp.ins[v.x];
     if (p0->op != _PyJIT_OP_arith_IntToDouble) {
         return 0;
     }
-    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_in(ir, p0);
-    if (v0.a >= ir->nins) {
+    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -529,11 +547,12 @@ _PyJitPattern_trunc_of_int_to_double(const _PyJitIR *ir, const _PyJitIns *proto,
 static inline int
 _PyJitPattern_is_object_of_inline_int(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    if (v.v >= ir->nins) {
+    if (v.v >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_FromInlineInt) {
         return 0;
     }
@@ -546,11 +565,12 @@ _PyJitPattern_is_object_of_inline_int(const _PyJitIR *ir, const _PyJitIns *proto
 static inline int
 _PyJitPattern_is_object_of_int_scaled(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    if (v.v >= ir->nins) {
+    if (v.v >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_FromIntScaled) {
         return 0;
     }
@@ -563,11 +583,12 @@ _PyJitPattern_is_object_of_int_scaled(const _PyJitIR *ir, const _PyJitIns *proto
 static inline int
 _PyJitPattern_is_object_of_double_word(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    if (v.v >= ir->nins) {
+    if (v.v >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_DoubleWord) {
         return 0;
     }
@@ -580,11 +601,12 @@ _PyJitPattern_is_object_of_double_word(const _PyJitIR *ir, const _PyJitIns *prot
 static inline int
 _PyJitPattern_is_object_of_tag_index(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    if (v.v >= ir->nins) {
+    if (v.v >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_TagIndex) {
         return 0;
     }
@@ -597,11 +619,12 @@ _PyJitPattern_is_object_of_tag_index(const _PyJitIR *ir, const _PyJitIns *proto,
 static inline int
 _PyJitPattern_is_object_of_truth_object(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    if (v.v >= ir->nins) {
+    if (v.v >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_TruthObject) {
         return 0;
     }
@@ -614,11 +637,12 @@ _PyJitPattern_is_object_of_truth_object(const _PyJitIR *ir, const _PyJitIns *pro
 static inline int
 _PyJitPattern_is_object_of_float_word(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    if (v.v >= ir->nins) {
+    if (v.v >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.v];
+    const _PyJitIns *p0 = &sp.ins[v.v];
     if (p0->op != _PyJIT_OP_val_FloatWord) {
         return 0;
     }
@@ -1193,6 +1217,7 @@ _PyJitPattern_both_inline_int_not_tagged_rhs(const _PyJitIR *ir, const _PyJitIns
 static inline int
 _PyJitPattern_both_inline_int_known_lhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
     int used_in = 0;
     if (fq == NULL || fq->query == NULL) {
@@ -1205,10 +1230,10 @@ _PyJitPattern_both_inline_int_known_lhs(const _PyJitIR *ir, const _PyJitIns *pro
         }
         used_in |= fi;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -1223,6 +1248,7 @@ _PyJitPattern_both_inline_int_known_lhs(const _PyJitIR *ir, const _PyJitIns *pro
 static inline int
 _PyJitPattern_both_inline_int_known_rhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
     int used_in = 0;
     if (fq == NULL || fq->query == NULL) {
@@ -1235,10 +1261,10 @@ _PyJitPattern_both_inline_int_known_rhs(const _PyJitIR *ir, const _PyJitIns *pro
         }
         used_in |= fi;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -1428,6 +1454,7 @@ _PyJitPattern_both_inline_float_not_tagged_rhs(const _PyJitIR *ir, const _PyJitI
 static inline int
 _PyJitPattern_both_inline_float_known_lhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
     int used_in = 0;
     if (fq == NULL || fq->query == NULL) {
@@ -1440,10 +1467,10 @@ _PyJitPattern_both_inline_float_known_lhs(const _PyJitIR *ir, const _PyJitIns *p
         }
         used_in |= fi;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -1458,6 +1485,7 @@ _PyJitPattern_both_inline_float_known_lhs(const _PyJitIR *ir, const _PyJitIns *p
 static inline int
 _PyJitPattern_both_inline_float_known_rhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
     int used_in = 0;
     if (fq == NULL || fq->query == NULL) {
@@ -1470,10 +1498,10 @@ _PyJitPattern_both_inline_float_known_rhs(const _PyJitIR *ir, const _PyJitIns *p
         }
         used_in |= fi;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -1716,15 +1744,16 @@ _PyJitPattern_ne_self(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRe
 static inline int
 _PyJitPattern_sub_self(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
     if (v.b != v.a) {
         return 0;
     }
-    if (v.a >= ir->nins || !(_PyJitRep_IsInt(ir->ins[v.a].rep))) {
+    if (v.a >= sp.n || !(_PyJitRep_IsInt(sp.ins[v.a].rep))) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_CONST;
-    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64));
+    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? sp.ins[args[0]].rep : _PyJIT_REP_I64));
     out->imm = 0LL;
     return 1;
 }
@@ -1732,15 +1761,16 @@ _PyJitPattern_sub_self(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitR
 static inline int
 _PyJitPattern_xor_self(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
     if (v.b != v.a) {
         return 0;
     }
-    if (v.a >= ir->nins || !(_PyJitRep_IsInt(ir->ins[v.a].rep))) {
+    if (v.a >= sp.n || !(_PyJitRep_IsInt(sp.ins[v.a].rep))) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_CONST;
-    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64));
+    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? sp.ins[args[0]].rep : _PyJIT_REP_I64));
     out->imm = 0LL;
     return 1;
 }
@@ -1748,15 +1778,16 @@ _PyJitPattern_xor_self(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitR
 static inline int
 _PyJitPattern_xor_self_scaled(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
     if (v.b != v.a) {
         return 0;
     }
-    if (v.a >= ir->nins || !(ir->ins[v.a].rep == _PyJIT_REP_SCALED)) {
+    if (v.a >= sp.n || !(sp.ins[v.a].rep == _PyJIT_REP_SCALED)) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_CONST;
-    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64));
+    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? sp.ins[args[0]].rep : _PyJIT_REP_I64));
     out->imm = 0LL;
     return 1;
 }
@@ -1764,17 +1795,18 @@ _PyJitPattern_xor_self_scaled(const _PyJitIR *ir, const _PyJitIns *proto, const 
 static inline int
 _PyJitPattern_and_self(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
     if (v.b != v.a) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -1785,17 +1817,18 @@ _PyJitPattern_and_self(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitR
 static inline int
 _PyJitPattern_or_self(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
     if (v.b != v.a) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -1877,14 +1910,15 @@ _PyJitPattern_le_zero_nonneg(const _PyJitIR *ir, const _PyJitIns *proto, const _
 static inline int
 _PyJitPattern_fold_from_end_nonneg(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_FoldFromEnd v = _PyJitV_arith_FoldFromEnd_from(proto, args);
     if (!_PyJitSimplify_IsNonNeg(ir, v.i)) {
         return 0;
     }
-    if (v.i >= ir->nins) {
+    if (v.i >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.i].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.i].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -1908,17 +1942,18 @@ _PyJitPattern_same_bool_self(const _PyJitIR *ir, const _PyJitIns *proto, const _
 static inline int
 _PyJitPattern_same_bool_true(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
     if (!_pyjit_pat_is_const_other(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v.a >= ir->nins || !(ir->ins[v.a].rep == _PyJIT_REP_BOOL)) {
+    if (v.a >= sp.n || !(sp.ins[v.a].rep == _PyJIT_REP_BOOL)) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -1929,17 +1964,18 @@ _PyJitPattern_same_bool_true(const _PyJitIR *ir, const _PyJitIns *proto, const _
 static inline int
 _PyJitPattern_same_bool_true_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
     if (!_pyjit_pat_is_const_other(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins || !(ir->ins[v.b].rep == _PyJIT_REP_BOOL)) {
+    if (v.b >= sp.n || !(sp.ins[v.b].rep == _PyJIT_REP_BOOL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.b].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.b].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -1950,28 +1986,29 @@ _PyJitPattern_same_bool_true_1(const _PyJitIR *ir, const _PyJitIns *proto, const
 static inline int
 _PyJitPattern_same_bool_double_not(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return 0;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v0.b, 0LL)) {
         return 0;
     }
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v0.a >= ir->nins || !(ir->ins[v0.a].rep == _PyJIT_REP_BOOL)) {
+    if (v0.a >= sp.n || !(sp.ins[v0.a].rep == _PyJIT_REP_BOOL)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -1982,28 +2019,29 @@ _PyJitPattern_same_bool_double_not(const _PyJitIR *ir, const _PyJitIns *proto, c
 static inline int
 _PyJitPattern_same_bool_double_not_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return 0;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v0.a, 0LL)) {
         return 0;
     }
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v0.b >= ir->nins || !(ir->ins[v0.b].rep == _PyJIT_REP_BOOL)) {
+    if (v0.b >= sp.n || !(sp.ins[v0.b].rep == _PyJIT_REP_BOOL)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.b].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.b].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -2014,28 +2052,29 @@ _PyJitPattern_same_bool_double_not_1(const _PyJitIR *ir, const _PyJitIns *proto,
 static inline int
 _PyJitPattern_same_bool_double_not_2(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return 0;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v0.b, 0LL)) {
         return 0;
     }
-    if (v0.a >= ir->nins || !(ir->ins[v0.a].rep == _PyJIT_REP_BOOL)) {
+    if (v0.a >= sp.n || !(sp.ins[v0.a].rep == _PyJIT_REP_BOOL)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -2046,28 +2085,29 @@ _PyJitPattern_same_bool_double_not_2(const _PyJitIR *ir, const _PyJitIns *proto,
 static inline int
 _PyJitPattern_same_bool_double_not_3(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return 0;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v0.a, 0LL)) {
         return 0;
     }
-    if (v0.b >= ir->nins || !(ir->ins[v0.b].rep == _PyJIT_REP_BOOL)) {
+    if (v0.b >= sp.n || !(sp.ins[v0.b].rep == _PyJIT_REP_BOOL)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.b].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.b].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -2078,11 +2118,12 @@ _PyJitPattern_same_bool_double_not_3(const _PyJitIR *ir, const _PyJitIns *proto,
 static inline int
 _PyJitPattern_same_bool_false(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2094,11 +2135,12 @@ _PyJitPattern_same_bool_false(const _PyJitIR *ir, const _PyJitIns *proto, const 
 static inline int
 _PyJitPattern_same_bool_false_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2110,17 +2152,18 @@ _PyJitPattern_same_bool_false_1(const _PyJitIR *ir, const _PyJitIns *proto, cons
 static inline int
 _PyJitPattern_eq_bool_true(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.b, 1LL)) {
         return 0;
     }
-    if (v.a >= ir->nins || !(ir->ins[v.a].rep == _PyJIT_REP_BOOL)) {
+    if (v.a >= sp.n || !(sp.ins[v.a].rep == _PyJIT_REP_BOOL)) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -2131,17 +2174,18 @@ _PyJitPattern_eq_bool_true(const _PyJitIR *ir, const _PyJitIns *proto, const _Py
 static inline int
 _PyJitPattern_eq_bool_true_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 1LL)) {
         return 0;
     }
-    if (v.b >= ir->nins || !(ir->ins[v.b].rep == _PyJIT_REP_BOOL)) {
+    if (v.b >= sp.n || !(sp.ins[v.b].rep == _PyJIT_REP_BOOL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.b].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.b].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -2152,28 +2196,29 @@ _PyJitPattern_eq_bool_true_1(const _PyJitIR *ir, const _PyJitIns *proto, const _
 static inline int
 _PyJitPattern_eq_double_not(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return 0;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v0.b, 0LL)) {
         return 0;
     }
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v0.a >= ir->nins || !(ir->ins[v0.a].rep == _PyJIT_REP_BOOL)) {
+    if (v0.a >= sp.n || !(sp.ins[v0.a].rep == _PyJIT_REP_BOOL)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -2184,28 +2229,29 @@ _PyJitPattern_eq_double_not(const _PyJitIR *ir, const _PyJitIns *proto, const _P
 static inline int
 _PyJitPattern_eq_double_not_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return 0;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v0.a, 0LL)) {
         return 0;
     }
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v0.b >= ir->nins || !(ir->ins[v0.b].rep == _PyJIT_REP_BOOL)) {
+    if (v0.b >= sp.n || !(sp.ins[v0.b].rep == _PyJIT_REP_BOOL)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.b].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.b].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -2216,28 +2262,29 @@ _PyJitPattern_eq_double_not_1(const _PyJitIR *ir, const _PyJitIns *proto, const 
 static inline int
 _PyJitPattern_eq_double_not_2(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return 0;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v0.b, 0LL)) {
         return 0;
     }
-    if (v0.a >= ir->nins || !(ir->ins[v0.a].rep == _PyJIT_REP_BOOL)) {
+    if (v0.a >= sp.n || !(sp.ins[v0.a].rep == _PyJIT_REP_BOOL)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -2248,28 +2295,29 @@ _PyJitPattern_eq_double_not_2(const _PyJitIR *ir, const _PyJitIns *proto, const 
 static inline int
 _PyJitPattern_eq_double_not_3(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return 0;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v0.a, 0LL)) {
         return 0;
     }
-    if (v0.b >= ir->nins || !(ir->ins[v0.b].rep == _PyJIT_REP_BOOL)) {
+    if (v0.b >= sp.n || !(sp.ins[v0.b].rep == _PyJIT_REP_BOOL)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.b].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.b].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -2280,22 +2328,23 @@ _PyJitPattern_eq_double_not_3(const _PyJitIR *ir, const _PyJitIns *proto, const 
 static inline int
 _PyJitPattern_eq_not_eq(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return 0;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2307,22 +2356,23 @@ _PyJitPattern_eq_not_eq(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJit
 static inline int
 _PyJitPattern_eq_not_eq_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return 0;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2334,22 +2384,23 @@ _PyJitPattern_eq_not_eq_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJ
 static inline int
 _PyJitPattern_eq_not_eq_2(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return 0;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
-    if (v0.a >= ir->nins) {
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2361,22 +2412,23 @@ _PyJitPattern_eq_not_eq_2(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJ
 static inline int
 _PyJitPattern_eq_not_eq_3(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Eq) {
         return 0;
     }
-    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
-    if (v0.b >= ir->nins) {
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2388,22 +2440,23 @@ _PyJitPattern_eq_not_eq_3(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJ
 static inline int
 _PyJitPattern_eq_not_ne(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Ne) {
         return 0;
     }
-    _PyJitV_arith_Ne v0 = _PyJitV_arith_Ne_in(ir, p0);
+    _PyJitV_arith_Ne v0 = _PyJitV_arith_Ne_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2415,22 +2468,23 @@ _PyJitPattern_eq_not_ne(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJit
 static inline int
 _PyJitPattern_eq_not_ne_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Ne) {
         return 0;
     }
-    _PyJitV_arith_Ne v0 = _PyJitV_arith_Ne_in(ir, p0);
+    _PyJitV_arith_Ne v0 = _PyJitV_arith_Ne_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2442,22 +2496,23 @@ _PyJitPattern_eq_not_ne_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJ
 static inline int
 _PyJitPattern_eq_not_ne_2(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Ne) {
         return 0;
     }
-    _PyJitV_arith_Ne v0 = _PyJitV_arith_Ne_in(ir, p0);
-    if (v0.a >= ir->nins) {
+    _PyJitV_arith_Ne v0 = _PyJitV_arith_Ne_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2469,22 +2524,23 @@ _PyJitPattern_eq_not_ne_2(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJ
 static inline int
 _PyJitPattern_eq_not_ne_3(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Ne) {
         return 0;
     }
-    _PyJitV_arith_Ne v0 = _PyJitV_arith_Ne_in(ir, p0);
-    if (v0.b >= ir->nins) {
+    _PyJitV_arith_Ne v0 = _PyJitV_arith_Ne_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2496,22 +2552,23 @@ _PyJitPattern_eq_not_ne_3(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJ
 static inline int
 _PyJitPattern_eq_not_lt(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Lt) {
         return 0;
     }
-    _PyJitV_arith_Lt v0 = _PyJitV_arith_Lt_in(ir, p0);
+    _PyJitV_arith_Lt v0 = _PyJitV_arith_Lt_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2523,22 +2580,23 @@ _PyJitPattern_eq_not_lt(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJit
 static inline int
 _PyJitPattern_eq_not_lt_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Lt) {
         return 0;
     }
-    _PyJitV_arith_Lt v0 = _PyJitV_arith_Lt_in(ir, p0);
-    if (v0.b >= ir->nins) {
+    _PyJitV_arith_Lt v0 = _PyJitV_arith_Lt_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2550,22 +2608,23 @@ _PyJitPattern_eq_not_lt_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJ
 static inline int
 _PyJitPattern_eq_not_le(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Le) {
         return 0;
     }
-    _PyJitV_arith_Le v0 = _PyJitV_arith_Le_in(ir, p0);
+    _PyJitV_arith_Le v0 = _PyJitV_arith_Le_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2577,22 +2636,23 @@ _PyJitPattern_eq_not_le(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJit
 static inline int
 _PyJitPattern_eq_not_le_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Le) {
         return 0;
     }
-    _PyJitV_arith_Le v0 = _PyJitV_arith_Le_in(ir, p0);
-    if (v0.b >= ir->nins) {
+    _PyJitV_arith_Le v0 = _PyJitV_arith_Le_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2604,22 +2664,23 @@ _PyJitPattern_eq_not_le_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJ
 static inline int
 _PyJitPattern_eq_sub_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return 0;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2631,22 +2692,23 @@ _PyJitPattern_eq_sub_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJ
 static inline int
 _PyJitPattern_eq_sub_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return 0;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
-    if (v0.a >= ir->nins) {
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2658,22 +2720,23 @@ _PyJitPattern_eq_sub_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _P
 static inline int
 _PyJitPattern_eq_xor_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return 0;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2685,22 +2748,23 @@ _PyJitPattern_eq_xor_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJ
 static inline int
 _PyJitPattern_eq_xor_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return 0;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2712,22 +2776,23 @@ _PyJitPattern_eq_xor_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _P
 static inline int
 _PyJitPattern_eq_xor_zero_2(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return 0;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
-    if (v0.a >= ir->nins) {
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2739,22 +2804,23 @@ _PyJitPattern_eq_xor_zero_2(const _PyJitIR *ir, const _PyJitIns *proto, const _P
 static inline int
 _PyJitPattern_eq_xor_zero_3(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return 0;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
-    if (v0.b >= ir->nins) {
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2766,17 +2832,18 @@ _PyJitPattern_eq_xor_zero_3(const _PyJitIR *ir, const _PyJitIns *proto, const _P
 static inline int
 _PyJitPattern_ne_bool_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v.a >= ir->nins || !(ir->ins[v.a].rep == _PyJIT_REP_BOOL)) {
+    if (v.a >= sp.n || !(sp.ins[v.a].rep == _PyJIT_REP_BOOL)) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -2787,17 +2854,18 @@ _PyJitPattern_ne_bool_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _Py
 static inline int
 _PyJitPattern_ne_bool_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins || !(ir->ins[v.b].rep == _PyJIT_REP_BOOL)) {
+    if (v.b >= sp.n || !(sp.ins[v.b].rep == _PyJIT_REP_BOOL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.b].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.b].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -2808,14 +2876,15 @@ _PyJitPattern_ne_bool_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _
 static inline int
 _PyJitPattern_ne_bool_one(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.b, 1LL)) {
         return 0;
     }
-    if (v.a >= ir->nins || !(ir->ins[v.a].rep == _PyJIT_REP_BOOL)) {
+    if (v.a >= sp.n || !(sp.ins[v.a].rep == _PyJIT_REP_BOOL)) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2827,14 +2896,15 @@ _PyJitPattern_ne_bool_one(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJ
 static inline int
 _PyJitPattern_ne_bool_one_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 1LL)) {
         return 0;
     }
-    if (v.b >= ir->nins || !(ir->ins[v.b].rep == _PyJIT_REP_BOOL)) {
+    if (v.b >= sp.n || !(sp.ins[v.b].rep == _PyJIT_REP_BOOL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2846,22 +2916,23 @@ _PyJitPattern_ne_bool_one_1(const _PyJitIR *ir, const _PyJitIns *proto, const _P
 static inline int
 _PyJitPattern_ne_sub_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return 0;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2873,22 +2944,23 @@ _PyJitPattern_ne_sub_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJ
 static inline int
 _PyJitPattern_ne_sub_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return 0;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
-    if (v0.a >= ir->nins) {
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2900,22 +2972,23 @@ _PyJitPattern_ne_sub_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _P
 static inline int
 _PyJitPattern_ne_xor_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return 0;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2927,22 +3000,23 @@ _PyJitPattern_ne_xor_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJ
 static inline int
 _PyJitPattern_ne_xor_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return 0;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2954,22 +3028,23 @@ _PyJitPattern_ne_xor_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _P
 static inline int
 _PyJitPattern_ne_xor_zero_2(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return 0;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
-    if (v0.a >= ir->nins) {
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -2981,22 +3056,23 @@ _PyJitPattern_ne_xor_zero_2(const _PyJitIR *ir, const _PyJitIns *proto, const _P
 static inline int
 _PyJitPattern_ne_xor_zero_3(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return 0;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
-    if (v0.b >= ir->nins) {
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -3008,17 +3084,18 @@ _PyJitPattern_ne_xor_zero_3(const _PyJitIR *ir, const _PyJitIns *proto, const _P
 static inline int
 _PyJitPattern_add_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3029,17 +3106,18 @@ _PyJitPattern_add_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitR
 static inline int
 _PyJitPattern_add_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.b].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.b].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.b].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.b].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3050,17 +3128,18 @@ _PyJitPattern_add_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJi
 static inline int
 _PyJitPattern_or_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3071,17 +3150,18 @@ _PyJitPattern_or_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRe
 static inline int
 _PyJitPattern_or_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.b].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.b].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.b].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.b].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3092,17 +3172,18 @@ _PyJitPattern_or_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJit
 static inline int
 _PyJitPattern_xor_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3113,17 +3194,18 @@ _PyJitPattern_xor_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitR
 static inline int
 _PyJitPattern_xor_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.b].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.b].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.b].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.b].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3134,17 +3216,18 @@ _PyJitPattern_xor_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJi
 static inline int
 _PyJitPattern_sub_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3155,17 +3238,18 @@ _PyJitPattern_sub_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitR
 static inline int
 _PyJitPattern_shl_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Shl v = _PyJitV_arith_Shl_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3176,17 +3260,18 @@ _PyJitPattern_shl_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitR
 static inline int
 _PyJitPattern_shr_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Shr v = _PyJitV_arith_Shr_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3197,17 +3282,18 @@ _PyJitPattern_shr_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitR
 static inline int
 _PyJitPattern_shru_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_ShrU v = _PyJitV_arith_ShrU_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3218,17 +3304,18 @@ _PyJitPattern_shru_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJit
 static inline int
 _PyJitPattern_mul_one(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.b, 1LL)) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3239,17 +3326,18 @@ _PyJitPattern_mul_one(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRe
 static inline int
 _PyJitPattern_mul_one_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 1LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.b].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.b].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.b].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.b].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3260,15 +3348,16 @@ _PyJitPattern_mul_one_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJit
 static inline int
 _PyJitPattern_mul_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v.a >= ir->nins || !(_PyJitRep_IsInt(ir->ins[v.a].rep))) {
+    if (v.a >= sp.n || !(_PyJitRep_IsInt(sp.ins[v.a].rep))) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_CONST;
-    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64));
+    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? sp.ins[args[0]].rep : _PyJIT_REP_I64));
     out->imm = 0LL;
     return 1;
 }
@@ -3276,15 +3365,16 @@ _PyJitPattern_mul_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitR
 static inline int
 _PyJitPattern_mul_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins || !(_PyJitRep_IsInt(ir->ins[v.b].rep))) {
+    if (v.b >= sp.n || !(_PyJitRep_IsInt(sp.ins[v.b].rep))) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_CONST;
-    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64));
+    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? sp.ins[args[0]].rep : _PyJIT_REP_I64));
     out->imm = 0LL;
     return 1;
 }
@@ -3292,15 +3382,16 @@ _PyJitPattern_mul_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJi
 static inline int
 _PyJitPattern_and_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v.a >= ir->nins || !(_PyJitRep_IsInt(ir->ins[v.a].rep))) {
+    if (v.a >= sp.n || !(_PyJitRep_IsInt(sp.ins[v.a].rep))) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_CONST;
-    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64));
+    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? sp.ins[args[0]].rep : _PyJIT_REP_I64));
     out->imm = 0LL;
     return 1;
 }
@@ -3308,15 +3399,16 @@ _PyJitPattern_and_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitR
 static inline int
 _PyJitPattern_and_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins || !(_PyJitRep_IsInt(ir->ins[v.b].rep))) {
+    if (v.b >= sp.n || !(_PyJitRep_IsInt(sp.ins[v.b].rep))) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_CONST;
-    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64));
+    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? sp.ins[args[0]].rep : _PyJIT_REP_I64));
     out->imm = 0LL;
     return 1;
 }
@@ -3324,15 +3416,16 @@ _PyJitPattern_and_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJi
 static inline int
 _PyJitPattern_and_zero_scaled(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
         return 0;
     }
-    if (v.a >= ir->nins || !(ir->ins[v.a].rep == _PyJIT_REP_SCALED)) {
+    if (v.a >= sp.n || !(sp.ins[v.a].rep == _PyJIT_REP_SCALED)) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_CONST;
-    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64));
+    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? sp.ins[args[0]].rep : _PyJIT_REP_I64));
     out->imm = 0LL;
     return 1;
 }
@@ -3340,15 +3433,16 @@ _PyJitPattern_and_zero_scaled(const _PyJitIR *ir, const _PyJitIns *proto, const 
 static inline int
 _PyJitPattern_and_zero_scaled_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins || !(ir->ins[v.b].rep == _PyJIT_REP_SCALED)) {
+    if (v.b >= sp.n || !(sp.ins[v.b].rep == _PyJIT_REP_SCALED)) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_CONST;
-    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64));
+    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? sp.ins[args[0]].rep : _PyJIT_REP_I64));
     out->imm = 0LL;
     return 1;
 }
@@ -3356,17 +3450,18 @@ _PyJitPattern_and_zero_scaled_1(const _PyJitIR *ir, const _PyJitIns *proto, cons
 static inline int
 _PyJitPattern_and_all_ones(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.b, -1LL)) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.a].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3377,17 +3472,18 @@ _PyJitPattern_and_all_ones(const _PyJitIR *ir, const _PyJitIns *proto, const _Py
 static inline int
 _PyJitPattern_and_all_ones_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, -1LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.b].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v.b].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.b].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.b].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3398,15 +3494,16 @@ _PyJitPattern_and_all_ones_1(const _PyJitIR *ir, const _PyJitIns *proto, const _
 static inline int
 _PyJitPattern_or_all_ones_i64(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.b, -1LL)) {
         return 0;
     }
-    if (v.a >= ir->nins || !(ir->ins[v.a].rep == _PyJIT_REP_I64)) {
+    if (v.a >= sp.n || !(sp.ins[v.a].rep == _PyJIT_REP_I64)) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_CONST;
-    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64));
+    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? sp.ins[args[0]].rep : _PyJIT_REP_I64));
     out->imm = -1LL;
     return 1;
 }
@@ -3414,15 +3511,16 @@ _PyJitPattern_or_all_ones_i64(const _PyJitIR *ir, const _PyJitIns *proto, const 
 static inline int
 _PyJitPattern_or_all_ones_i64_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, -1LL)) {
         return 0;
     }
-    if (v.b >= ir->nins || !(ir->ins[v.b].rep == _PyJIT_REP_I64)) {
+    if (v.b >= sp.n || !(sp.ins[v.b].rep == _PyJIT_REP_I64)) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_CONST;
-    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64));
+    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? sp.ins[args[0]].rep : _PyJIT_REP_I64));
     out->imm = -1LL;
     return 1;
 }
@@ -3430,15 +3528,16 @@ _PyJitPattern_or_all_ones_i64_1(const _PyJitIR *ir, const _PyJitIns *proto, cons
 static inline int
 _PyJitPattern_or_all_ones_size(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.b, -1LL)) {
         return 0;
     }
-    if (v.a >= ir->nins || !(ir->ins[v.a].rep == _PyJIT_REP_SIZE)) {
+    if (v.a >= sp.n || !(sp.ins[v.a].rep == _PyJIT_REP_SIZE)) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_CONST;
-    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64));
+    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? sp.ins[args[0]].rep : _PyJIT_REP_I64));
     out->imm = -1LL;
     return 1;
 }
@@ -3446,15 +3545,16 @@ _PyJitPattern_or_all_ones_size(const _PyJitIR *ir, const _PyJitIns *proto, const
 static inline int
 _PyJitPattern_or_all_ones_size_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, -1LL)) {
         return 0;
     }
-    if (v.b >= ir->nins || !(ir->ins[v.b].rep == _PyJIT_REP_SIZE)) {
+    if (v.b >= sp.n || !(sp.ins[v.b].rep == _PyJIT_REP_SIZE)) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_CONST;
-    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64));
+    out->rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? sp.ins[args[0]].rep : _PyJIT_REP_I64));
     out->imm = -1LL;
     return 1;
 }
@@ -3462,25 +3562,26 @@ _PyJitPattern_or_all_ones_size_1(const _PyJitIR *ir, const _PyJitIns *proto, con
 static inline int
 _PyJitPattern_xor_cancel(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return 0;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (v.b != v0.b) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.a].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3491,25 +3592,26 @@ _PyJitPattern_xor_cancel(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJi
 static inline int
 _PyJitPattern_xor_cancel_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return 0;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (v.b != v0.a) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.b].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.b].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.b].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.b].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3520,25 +3622,26 @@ _PyJitPattern_xor_cancel_1(const _PyJitIR *ir, const _PyJitIns *proto, const _Py
 static inline int
 _PyJitPattern_xor_cancel_2(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return 0;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (v0.b != v.a) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.a].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3549,25 +3652,26 @@ _PyJitPattern_xor_cancel_2(const _PyJitIR *ir, const _PyJitIns *proto, const _Py
 static inline int
 _PyJitPattern_xor_cancel_3(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return 0;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (v0.a != v.a) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.b].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.b].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.b].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.b].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3578,25 +3682,26 @@ _PyJitPattern_xor_cancel_3(const _PyJitIR *ir, const _PyJitIns *proto, const _Py
 static inline int
 _PyJitPattern_add_sub_cancel(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return 0;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (v.b != v0.b) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.a].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3607,25 +3712,26 @@ _PyJitPattern_add_sub_cancel(const _PyJitIR *ir, const _PyJitIns *proto, const _
 static inline int
 _PyJitPattern_add_sub_cancel_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return 0;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (v0.b != v.a) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.a].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3636,25 +3742,26 @@ _PyJitPattern_add_sub_cancel_1(const _PyJitIR *ir, const _PyJitIns *proto, const
 static inline int
 _PyJitPattern_sub_add_cancel(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Add) {
         return 0;
     }
-    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_in(ir, p0);
+    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_from(p0, _PyJitSpan_Operands(sp, p0));
     if (v.b != v0.b) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.a].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.a].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3665,25 +3772,26 @@ _PyJitPattern_sub_add_cancel(const _PyJitIR *ir, const _PyJitIns *proto, const _
 static inline int
 _PyJitPattern_sub_add_cancel_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Add) {
         return 0;
     }
-    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_in(ir, p0);
+    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_from(p0, _PyJitSpan_Operands(sp, p0));
     if (v.b != v0.a) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.b].own != proto->own) {
+    if (proto->own != _PyJIT_OWN_NONE && sp.ins[v0.b].own != proto->own) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.b].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.b].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -3694,980 +3802,1010 @@ _PyJitPattern_sub_add_cancel_1(const _PyJitIR *ir, const _PyJitIns *proto, const
 static inline int
 _PyJitPattern_add_neg_to_sub(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return 0;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v0.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 1;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Sub, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v.b].rep), .nargs = 2, .args = {v.b, v0.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Sub, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v.b].rep), .nargs = 2, .args = {v.b, v0.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_add_neg_to_sub_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return 0;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v0.a, 0LL)) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 1;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Sub, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v.a].rep), .nargs = 2, .args = {v.a, v0.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Sub, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v.a].rep), .nargs = 2, .args = {v.a, v0.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_sub_neg_to_add(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return 0;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_is_const(ir, v0.a, 0LL)) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 1;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v.a].rep), .nargs = 2, .args = {v.a, v0.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v.a].rep), .nargs = 2, .args = {v.a, v0.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_neg_of_sub(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
     if (!_pyjit_pat_is_const(ir, v.a, 0LL)) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return 0;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
-    if (v0.b >= ir->nins) {
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 1;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Sub, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.b].rep), .nargs = 2, .args = {v0.b, v0.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Sub, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.b].rep), .nargs = 2, .args = {v0.b, v0.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_add_add_const(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Add) {
         return 0;
     }
-    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_in(ir, p0);
+    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.b)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.b)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = ir->ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = sp.ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_add_add_const_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Add) {
         return 0;
     }
-    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_in(ir, p0);
+    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.a)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.b)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = ir->ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = sp.ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_add_add_const_2(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Add) {
         return 0;
     }
-    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_in(ir, p0);
+    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.b)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.a)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = ir->ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = sp.ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_add_add_const_3(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Add) {
         return 0;
     }
-    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_in(ir, p0);
+    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.a)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.a)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = ir->ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = sp.ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_sub_add_const(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Add) {
         return 0;
     }
-    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_in(ir, p0);
+    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.b)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.b)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Sub, .rep = ir->ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Sub, .rep = sp.ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_sub_add_const_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Add) {
         return 0;
     }
-    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_in(ir, p0);
+    _PyJitV_arith_Add v0 = _PyJitV_arith_Add_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.a)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.b)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Sub, .rep = ir->ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Sub, .rep = sp.ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_add_sub_const(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return 0;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.b)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.b)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Sub, .rep = ir->ins[v.b].rep, .nargs = 2, .args = {v.b, v0.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Sub, .rep = sp.ins[v.b].rep, .nargs = 2, .args = {v.b, v0.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_add_sub_const_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return 0;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.b)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.a)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Sub, .rep = ir->ins[v.a].rep, .nargs = 2, .args = {v.a, v0.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Sub, .rep = sp.ins[v.a].rep, .nargs = 2, .args = {v.a, v0.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_sub_sub_const(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Sub) {
         return 0;
     }
-    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_in(ir, p0);
+    _PyJitV_arith_Sub v0 = _PyJitV_arith_Sub_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.b)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.b)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = ir->ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Sub, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Add, .rep = sp.ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Sub, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_mul_mul_const(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Mul) {
         return 0;
     }
-    _PyJitV_arith_Mul v0 = _PyJitV_arith_Mul_in(ir, p0);
+    _PyJitV_arith_Mul v0 = _PyJitV_arith_Mul_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.b)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.b)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Mul, .rep = ir->ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Mul, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Mul, .rep = sp.ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Mul, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_mul_mul_const_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Mul) {
         return 0;
     }
-    _PyJitV_arith_Mul v0 = _PyJitV_arith_Mul_in(ir, p0);
+    _PyJitV_arith_Mul v0 = _PyJitV_arith_Mul_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.a)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.b)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Mul, .rep = ir->ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Mul, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Mul, .rep = sp.ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Mul, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_mul_mul_const_2(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Mul) {
         return 0;
     }
-    _PyJitV_arith_Mul v0 = _PyJitV_arith_Mul_in(ir, p0);
+    _PyJitV_arith_Mul v0 = _PyJitV_arith_Mul_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.b)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.a)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Mul, .rep = ir->ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Mul, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Mul, .rep = sp.ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Mul, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_mul_mul_const_3(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Mul) {
         return 0;
     }
-    _PyJitV_arith_Mul v0 = _PyJitV_arith_Mul_in(ir, p0);
+    _PyJitV_arith_Mul v0 = _PyJitV_arith_Mul_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.a)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.a)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Mul, .rep = ir->ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Mul, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Mul, .rep = sp.ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Mul, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_and_and_const(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_And) {
         return 0;
     }
-    _PyJitV_arith_And v0 = _PyJitV_arith_And_in(ir, p0);
+    _PyJitV_arith_And v0 = _PyJitV_arith_And_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.b)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.b)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_And, .rep = ir->ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_And, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_And, .rep = sp.ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_And, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_and_and_const_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_And) {
         return 0;
     }
-    _PyJitV_arith_And v0 = _PyJitV_arith_And_in(ir, p0);
+    _PyJitV_arith_And v0 = _PyJitV_arith_And_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.a)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.b)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_And, .rep = ir->ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_And, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_And, .rep = sp.ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_And, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_and_and_const_2(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_And) {
         return 0;
     }
-    _PyJitV_arith_And v0 = _PyJitV_arith_And_in(ir, p0);
+    _PyJitV_arith_And v0 = _PyJitV_arith_And_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.b)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.a)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_And, .rep = ir->ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_And, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_And, .rep = sp.ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_And, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_and_and_const_3(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_And) {
         return 0;
     }
-    _PyJitV_arith_And v0 = _PyJitV_arith_And_in(ir, p0);
+    _PyJitV_arith_And v0 = _PyJitV_arith_And_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.a)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.a)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_And, .rep = ir->ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_And, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_And, .rep = sp.ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_And, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_or_or_const(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Or) {
         return 0;
     }
-    _PyJitV_arith_Or v0 = _PyJitV_arith_Or_in(ir, p0);
+    _PyJitV_arith_Or v0 = _PyJitV_arith_Or_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.b)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.b)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Or, .rep = ir->ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Or, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Or, .rep = sp.ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Or, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_or_or_const_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Or) {
         return 0;
     }
-    _PyJitV_arith_Or v0 = _PyJitV_arith_Or_in(ir, p0);
+    _PyJitV_arith_Or v0 = _PyJitV_arith_Or_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.a)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.b)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Or, .rep = ir->ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Or, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Or, .rep = sp.ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Or, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_or_or_const_2(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Or) {
         return 0;
     }
-    _PyJitV_arith_Or v0 = _PyJitV_arith_Or_in(ir, p0);
+    _PyJitV_arith_Or v0 = _PyJitV_arith_Or_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.b)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.a)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Or, .rep = ir->ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Or, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Or, .rep = sp.ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Or, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_or_or_const_3(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Or) {
         return 0;
     }
-    _PyJitV_arith_Or v0 = _PyJitV_arith_Or_in(ir, p0);
+    _PyJitV_arith_Or v0 = _PyJitV_arith_Or_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.a)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.a)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Or, .rep = ir->ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Or, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Or, .rep = sp.ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Or, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_xor_xor_const(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return 0;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.b)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.b)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Xor, .rep = ir->ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Xor, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Xor, .rep = sp.ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Xor, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_xor_xor_const_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return 0;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.a)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.b)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Xor, .rep = ir->ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Xor, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Xor, .rep = sp.ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Xor, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_xor_xor_const_2(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return 0;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.b)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.a)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Xor, .rep = ir->ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Xor, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Xor, .rep = sp.ins[v0.b].rep, .nargs = 2, .args = {v0.b, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Xor, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.a].rep), .nargs = 2, .args = {v0.a, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_xor_xor_const_3(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
-    if (v.b >= ir->nins) {
+    if (v.b >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.b];
+    const _PyJitIns *p0 = &sp.ins[v.b];
     if (p0->op != _PyJIT_OP_arith_Xor) {
         return 0;
     }
-    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_in(ir, p0);
+    _PyJitV_arith_Xor v0 = _PyJitV_arith_Xor_from(p0, _PyJitSpan_Operands(sp, p0));
     if (!_pyjit_pat_has_const(ir, v0.a)) {
         return 0;
     }
     if (!_pyjit_pat_has_const(ir, v.a)) {
         return 0;
     }
-    if (v0.b >= ir->nins) {
+    if (v0.b >= sp.n) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
     out->nops = 2;
-    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Xor, .rep = ir->ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
-    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Xor, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : ir->ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Xor, .rep = sp.ins[v0.a].rep, .nargs = 2, .args = {v0.a, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    out->ops[1] = (_PyJitRewriteOp){.op = _PyJIT_OP_arith_Xor, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : sp.ins[v0.b].rep), .nargs = 2, .args = {v0.b, _PyJIT_REWRITE_TEMP0}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
     return 1;
 }
 
 static inline int
 _PyJitPattern_neg_double_f64(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_NegDouble v = _PyJitV_arith_NegDouble_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_NegDouble) {
         return 0;
     }
-    _PyJitV_arith_NegDouble v0 = _PyJitV_arith_NegDouble_in(ir, p0);
-    if (v0.a >= ir->nins || !(ir->ins[v0.a].rep == _PyJIT_REP_F64)) {
+    _PyJitV_arith_NegDouble v0 = _PyJitV_arith_NegDouble_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.a >= sp.n || !(sp.ins[v0.a].rep == _PyJIT_REP_F64)) {
         return 0;
     }
-    if (v0.a >= ir->nins) {
+    if (v0.a >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v0.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -4678,16 +4816,17 @@ _PyJitPattern_neg_double_f64(const _PyJitIR *ir, const _PyJitIns *proto, const _
 static inline int
 _PyJitPattern_abs_of_neg_double(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_AbsDouble v = _PyJitV_arith_AbsDouble_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_NegDouble) {
         return 0;
     }
-    _PyJitV_arith_NegDouble v0 = _PyJitV_arith_NegDouble_in(ir, p0);
-    if (v0.a >= ir->nins) {
+    _PyJitV_arith_NegDouble v0 = _PyJitV_arith_NegDouble_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -4699,16 +4838,17 @@ _PyJitPattern_abs_of_neg_double(const _PyJitIR *ir, const _PyJitIns *proto, cons
 static inline int
 _PyJitPattern_double_nonzero_neg(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_DoubleNonzero v = _PyJitV_arith_DoubleNonzero_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_NegDouble) {
         return 0;
     }
-    _PyJitV_arith_NegDouble v0 = _PyJitV_arith_NegDouble_in(ir, p0);
-    if (v0.a >= ir->nins) {
+    _PyJitV_arith_NegDouble v0 = _PyJitV_arith_NegDouble_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -4720,16 +4860,17 @@ _PyJitPattern_double_nonzero_neg(const _PyJitIR *ir, const _PyJitIns *proto, con
 static inline int
 _PyJitPattern_double_nonzero_abs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_DoubleNonzero v = _PyJitV_arith_DoubleNonzero_from(proto, args);
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    const _PyJitIns *p0 = &ir->ins[v.a];
+    const _PyJitIns *p0 = &sp.ins[v.a];
     if (p0->op != _PyJIT_OP_arith_AbsDouble) {
         return 0;
     }
-    _PyJitV_arith_AbsDouble v0 = _PyJitV_arith_AbsDouble_in(ir, p0);
-    if (v0.a >= ir->nins) {
+    _PyJitV_arith_AbsDouble v0 = _PyJitV_arith_AbsDouble_from(p0, _PyJitSpan_Operands(sp, p0));
+    if (v0.a >= sp.n) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_OPS;
@@ -4741,14 +4882,15 @@ _PyJitPattern_double_nonzero_abs(const _PyJitIR *ir, const _PyJitIns *proto, con
 static inline int
 _PyJitPattern_min_scaled_self(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_MinScaled v = _PyJitV_arith_MinScaled_from(proto, args);
     if (v.b != v.a) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -4759,14 +4901,15 @@ _PyJitPattern_min_scaled_self(const _PyJitIR *ir, const _PyJitIns *proto, const 
 static inline int
 _PyJitPattern_max_scaled_self(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_MaxScaled v = _PyJitV_arith_MaxScaled_from(proto, args);
     if (v.b != v.a) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -4777,14 +4920,15 @@ _PyJitPattern_max_scaled_self(const _PyJitIR *ir, const _PyJitIns *proto, const 
 static inline int
 _PyJitPattern_min_doubles_self(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_MinDoubles v = _PyJitV_arith_MinDoubles_from(proto, args);
     if (v.b != v.a) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;
@@ -4795,14 +4939,15 @@ _PyJitPattern_min_doubles_self(const _PyJitIR *ir, const _PyJitIns *proto, const
 static inline int
 _PyJitPattern_max_doubles_self(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitV_arith_MaxDoubles v = _PyJitV_arith_MaxDoubles_from(proto, args);
     if (v.b != v.a) {
         return 0;
     }
-    if (v.a >= ir->nins) {
+    if (v.a >= sp.n) {
         return 0;
     }
-    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+    if (proto->rep != _PyJIT_REP_NONE && sp.ins[v.a].rep != proto->rep) {
         return 0;
     }
     out->kind = _PyJIT_REWRITE_REF;

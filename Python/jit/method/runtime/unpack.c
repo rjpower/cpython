@@ -36,12 +36,12 @@
  * unpack functions avoid L1i blowup and tuple<->list recompile thrashing. */
 static Py_NO_INLINE int
 mj_unpack_one_slow(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                   const _PyIRWord *head, PyValueBorrow src_v,
+                   _PyIRWord *head, PyValueBorrow src_v,
                    PyValue *slots, int n, int nhead, int fixed,
                    int mark_disturbed, int publish_ip_on_slow)
 {
     if (publish_ip_on_slow) {
-        frame->instr_ptr = (_PyInstr *)head;
+        frame->instr_ptr = head;
     }
     if (!PyValue_IsObject(src_v)) {
         _PyErr_Format(tstate, PyExc_TypeError,
@@ -110,7 +110,7 @@ mj_unpack_one_slow(PyThreadState *tstate, _PyInterpreterFrame *frame,
 }
 
 static Py_NO_INLINE void
-mj_unpack_one_word_rest(_PyInterpreterFrame *frame, const _PyIRWord *head,
+mj_unpack_one_word_rest(_PyInterpreterFrame *frame, _PyIRWord *head,
                         const PyValue *items, PyValue *slots, int n,
                         int nhead, int fixed, int k, PyValue last,
                         int mark_disturbed, int publish_ip_on_slow)
@@ -121,7 +121,7 @@ mj_unpack_one_word_rest(_PyInterpreterFrame *frame, const _PyIRWord *head,
         rem[j - (k + 1)] = PyValue_DUP(items[j]);
     }
     if (publish_ip_on_slow) {
-        frame->instr_ptr = (_PyInstr *)head;
+        frame->instr_ptr = head;
     }
     if (mark_disturbed) {
 #ifdef Py_GIL_DISABLED
@@ -141,7 +141,7 @@ mj_unpack_one_word_rest(_PyInterpreterFrame *frame, const _PyIRWord *head,
 
 static inline Py_ALWAYS_INLINE int
 mj_unpack_one_word(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                   const _PyIRWord *head, PyValueBorrow src_v,
+                   _PyIRWord *head, PyValueBorrow src_v,
                    PyValue *slots, int nhead, int fixed,
                    int mark_disturbed, int publish_ip_on_slow,
                    int known_local, int *out_ran_python)
@@ -192,7 +192,7 @@ mj_unpack_one_word(PyThreadState *tstate, _PyInterpreterFrame *frame,
             if (Py_UNLIKELY(_PyValue_DropNoDealloc(o))) {
                 _PyValue_RestoreLast(o);
                 if (publish_ip_on_slow) {
-                    frame->instr_ptr = (_PyInstr *)head;
+                    frame->instr_ptr = head;
                 }
                 if (mark_disturbed) {
 #ifdef Py_GIL_DISABLED
@@ -358,7 +358,7 @@ mj_unpack_compact_impl(PyValueBorrow src_v, int mark_disturbed)
 {
     PyThreadState *tstate = _PyThreadState_GET();
     _PyInterpreterFrame *frame = tstate->current_frame;
-    const _PyIRWord *head = frame->instr_ptr;
+    _PyIRWord *head = frame->instr_ptr;
     PyValue *slots = _PyFrame_Slots(frame);
     const _PyIRFormat *fmt = _PyIR_FormatOf(ROP_HANDLER_Unpack_Generic);
     int nhead = _PyIR_SpanHeadElements(fmt);
@@ -388,7 +388,7 @@ mj_unpack_compact_run_impl(const PyValue *args, int mark_disturbed)
 {
     PyThreadState *tstate = _PyThreadState_GET();
     _PyInterpreterFrame *frame = tstate->current_frame;
-    const _PyIRWord *head = frame->instr_ptr;
+    _PyIRWord *head = frame->instr_ptr;
     Py_ssize_t count = (Py_ssize_t)PyValue_InlineInt64(PyValue_Borrow(args[0]));
     assert(count > 0);
     PyValue *slots = _PyFrame_Slots(frame);
@@ -411,7 +411,7 @@ mj_unpack_compact_run_impl(const PyValue *args, int mark_disturbed)
          * reads its source (matching per-word interpreter drain semantics). */
         if (Py_UNLIKELY(_PyFinalizerQueue_Pending(tstate))) {
             ran_python = 1;
-            frame->instr_ptr = (_PyInstr *)head;
+            frame->instr_ptr = head;
 #ifdef Py_GIL_DISABLED
             _Py_atomic_or_uint8(&frame->flags, _PyFRAME_F_DISTURBED);
 #else
@@ -423,7 +423,7 @@ mj_unpack_compact_run_impl(const PyValue *args, int mark_disturbed)
          * between coalesced unpack words before the next word reads its source. */
         assert(!_PyFinalizerQueue_Pending(tstate));
         int extra = n > nhead ? ((n - nhead + 3) >> 2) : 0;
-        const _PyIRWord *next_head = head + (size_t)(1 + fixed + extra);
+        _PyIRWord *next_head = head + (size_t)(1 + fixed + extra);
 #ifdef Py_GIL_DISABLED
         int check_divert = 1;
 #else
@@ -432,15 +432,15 @@ mj_unpack_compact_run_impl(const PyValue *args, int mark_disturbed)
         if (Py_UNLIKELY(check_divert)) {
             int div = _PyMethodRuntime_NeedsDiversion(tstate, frame);
             if (div < 0) {
-                frame->instr_ptr = (_PyInstr *)head;
+                frame->instr_ptr = head;
                 return PyValue_NULL;
             }
             if (div > 0) {
                 if (frame->return_pc == &_PyEval_SwitchWord) {
                     _PyEval_SwitchDrop(tstate, frame);
                 }
-                frame->instr_ptr = (_PyInstr *)head;
-                frame->return_pc = (_PyInstr *)next_head;
+                frame->instr_ptr = head;
+                frame->return_pc = next_head;
                 if (mark_disturbed) {
 #ifdef Py_GIL_DISABLED
                     _Py_atomic_or_uint8(&frame->flags, _PyFRAME_F_DISTURBED);
@@ -448,8 +448,8 @@ mj_unpack_compact_run_impl(const PyValue *args, int mark_disturbed)
                     frame->flags |= _PyFRAME_F_DISTURBED;
 #endif
                 }
-                assert(frame->instr_ptr == (_PyInstr *)head);
-                assert(frame->return_pc == (_PyInstr *)next_head);
+                assert(frame->instr_ptr == head);
+                assert(frame->return_pc == next_head);
                 assert(!_PyFinalizerQueue_Pending(tstate));
                 return PyValue_True;
             }

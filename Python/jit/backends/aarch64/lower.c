@@ -26,6 +26,8 @@
 #include "pycore_typeobject.h"      // _PyType_SlotIter()
 #include "pycore_unicodeobject.h"   // _PyUnicode_Equal()
 #include "pycore_value.h"
+#define PYJIT_ALLOW_IR_IMPL 1
+#include "ir_impl.h"
 #include "jit_facts.h"
 #include "jit_target.h"
 #include "jit_trace_target.h"

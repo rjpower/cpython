@@ -13,9 +13,9 @@
 
 #include "Python.h"
 #include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject()
+#include "pycore_pystate.h"       // _PyInterpreterState_GET()
 #include "jit_log.h"       // _PyJitLog_*, JIT_LOG_CONT()
 #include "jit_annot.h"     // _PyJitAnnot_Enabled()
-#include "pycore_pystate.h"       // _PyInterpreterState_GET()
 
 #include <stdio.h>
 
@@ -54,7 +54,7 @@ carry_entries(compiler *c)
         _PyJitRef v = _PyTraceState_Home(c, slot);
         const _PyJitRepInfo *ri = phi_rep(c, slot);
         if (ri != NULL) {
-            if (c->ir->ins[v].rep == _PyJIT_REP_WORD) {
+            if (_PyJitIR_Span(c->ir).ins[v].rep == _PyJIT_REP_WORD) {
                 if (kind_of(c, v) != ri->kind &&
                     _PyTraceExpand_KindGuard(c, v, ri->kind, c->w.entry->word) < 0) {
                     return -1;
@@ -64,7 +64,7 @@ carry_entries(compiler *c)
             if (failed(c)) {
                 return -1;
             }
-            if (c->ir->ins[v].rep != ri->rep) {
+            if (_PyJitIR_Span(c->ir).ins[v].rep != ri->rep) {
                 return refuse(c, "slot %d's value at the peeled iteration's end is not of "
                               "its phi's rep", slot);
             }
@@ -80,7 +80,7 @@ carry_entries(compiler *c)
         if (failed(c)) {
             return -1;
         }
-        if (!uncounted(c, v) && c->ir->ins[v].own != _PyJIT_OWN_OWNED) {
+        if (!uncounted(c, v) && _PyJitIR_Span(c->ir).ins[v].own != _PyJIT_OWN_OWNED) {
             return refuse(c, "slot %d carries a borrow into the loop", slot);
         }
         c->lp.phi[slot] = v;
@@ -91,10 +91,16 @@ carry_entries(compiler *c)
 static int
 phi_in_releases(const _PyJitIR *ir, _PyJitRef phi)
 {
-    for (uint32_t s = 0; s < ir->nsnaps; s++) {
-        const _PyJitSnap *snap = &ir->snaps[s];
-        for (uint32_t r = 0; r < snap->nreleases; r++) {
-            if (ir->releases[snap->releases + r] == phi) {
+    uint32_t nsnaps = _PyJitIR_NSnaps(ir);
+    for (uint32_t s = 0; s < nsnaps; s++) {
+        JitReleaseList rel = _PyJitIR_SnapReleases(ir, (uint16_t)s);
+        for (uint32_t r = 0; r < rel.npre; r++) {
+            if (rel.pre[r] == phi) {
+                return 1;
+            }
+        }
+        for (uint32_t r = 0; r < rel.npost; r++) {
+            if (rel.post[r] == phi) {
                 return 1;
             }
         }
@@ -136,12 +142,12 @@ expand_backedge(compiler *c, int last)
             continue;
         }
         _PyJitRef back = _PyTraceState_Home(c, slot);
-        const _PyJitRepInfo *ri = _PyJitIR_RepInfo(c->ir->ins[phi].rep);
+        const _PyJitRepInfo *ri = _PyJitIR_RepInfo(_PyJitIR_Span(c->ir).ins[phi].rep);
         if (ri != NULL) {
             /* An unboxed phi: a word back value (a home a flush
              * committed, or one written with a word of another producer)
              * is guarded to the rep's kind and unboxed */
-            if (c->ir->ins[back].rep == _PyJIT_REP_WORD) {
+            if (_PyJitIR_Span(c->ir).ins[back].rep == _PyJIT_REP_WORD) {
                 if (kind_of(c, back) != ri->kind &&
                     _PyTraceExpand_KindGuard(c, back, ri->kind, c->w.entry->word) < 0) {
                     return -1;
@@ -152,7 +158,7 @@ expand_backedge(compiler *c, int last)
             if (failed(c)) {
                 return -1;
             }
-            if (c->ir->ins[back].rep != ri->rep) {
+            if (_PyJitIR_Span(c->ir).ins[back].rep != ri->rep) {
                 return refuse(c, "slot %d's value at the backedge is not of its phi's rep",
                               slot);
             }
@@ -164,14 +170,14 @@ expand_backedge(compiler *c, int last)
          * The phi's kind is what holds at the loop's head, its entry
          * value's tag class */
         uint8_t phi_kind = (uint8_t)_PyJitFacts_Kind(_PyTraceEmit_Facts(c->em), phi, phi + 1);
-        uint8_t phi_own = c->ir->ins[phi].own;
+        uint8_t phi_own = _PyJitIR_Span(c->ir).ins[phi].own;
         if (phi_kind != _PyJIT_KIND_ANY && kind_of(c, back) != phi_kind) {
             if (_PyTraceExpand_KindGuard(c, back, phi_kind, c->w.entry->word) < 0) {
                 return -1;
             }
         }
         if (phi_own == _PyJIT_OWN_OWNED && !uncounted(c, back) &&
-            c->ir->ins[back].own != _PyJIT_OWN_OWNED) {
+            _PyJitIR_Span(c->ir).ins[back].own != _PyJIT_OWN_OWNED) {
             return refuse(c, "slot %d carries a borrow round the loop", slot);
         }
         _PyJitIR_SetPhiBack(c->ir, phi, back);
@@ -179,13 +185,14 @@ expand_backedge(compiler *c, int last)
          * proven immortal (e.g. ASCII char singletons), mark the phi
          * uncounted so trace_rc can eliminate its own.Close inside the loop. */
         if (phi_own == _PyJIT_OWN_OWNED) {
-            _PyJitRef entry = _PyJitV_core_Phi_of(c->ir, phi).entry;
+            JitInsSpan sp = _PyJitIR_Span(c->ir);
+            _PyJitRef entry = _PyJitV_core_Phi_sp(sp, phi).entry;
             const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
             _PyJitFactSet imm = _PyJIT_FACT_BIT(_PyJIT_FACT_IMMORTAL);
             if (_PyJitFacts_Has(facts, entry, imm, phi) &&
-                _PyJitFacts_Has(facts, back, imm, c->ir->nins) &&
+                _PyJitFacts_Has(facts, back, imm, sp.n) &&
                 !phi_in_releases(c->ir, phi)) {
-                c->ir->ins[phi].own = _PyJIT_OWN_UNCOUNTED;
+                _PyJitIR_SetInsOwn(c->ir, phi, _PyJIT_OWN_UNCOUNTED, sp.ins[phi].keeper);
             }
         }
     }
@@ -343,20 +350,20 @@ emit_header(compiler *c, int peeled)
             continue;
         }
         _PyJitRef v = peeled ? c->lp.phi[slot] : _PyTraceState_Home(c, slot);
-        const _PyJitIns *e = &c->ir->ins[v];
+        _PyJitIns e = _PyJitIR_Span(c->ir).ins[v];
         /* A word phi owns its word unless its kind, the one fact it
          * carries, is an inline number's (as the kind guard makes the entry
          * load uncounted) */
-        uint8_t own = e->own;
-        if (e->rep == _PyJIT_REP_WORD) {
+        uint8_t own = e.own;
+        if (e.rep == _PyJIT_REP_WORD) {
             int kind = kind_of(c, v);
             own = kind == _PyJIT_KIND_INT || kind == _PyJIT_KIND_FLOAT ||
                   kind == _PyJIT_KIND_INDEX ? _PyJIT_OWN_UNCOUNTED : _PyJIT_OWN_OWNED;
         }
         /* A double phi claims not NaN, which its entry's unbox and its
          * back value's FloatWord guard prove (the verifier checks both) */
-        _PyJitRef phi = emit_node(c, _PyJitB_core_Phi(v, v, e->rep == _PyJIT_REP_F64),
-                                    e->rep, own, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        _PyJitRef phi = emit_node(c, _PyJitB_core_Phi(v, v, e.rep == _PyJIT_REP_F64),
+                                    e.rep, own, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         if (failed(c)) {
             _PyJitLoc_Leave(&c->loc, hdr);
             return -1;
@@ -423,7 +430,7 @@ emit_peeled(compiler *c)
         return -1;
     }
     dirty_written(c);
-    c->ir->peeled = 1;
+    _PyJitIR_SetPeeled(c->ir, 1);
     _PyTraceEmit_Peel(c->em);
     c->lp.peeling = 1;
     _PyTraceState_Peeling(c, 1);
@@ -550,7 +557,8 @@ optimize(_PyJitIR **ir, char *why, size_t size)
 {
     /* -X trace_dump=passes / PYTHON_TRACE_DUMP=passes: trace after each pass */
     PyInterpreterState *interp = _PyInterpreterState_GET();
-    PyCodeObject *root = (*ir)->ncodes > 0 ? (PyCodeObject *)(*ir)->codes[0] : NULL;
+    PyCodeObject *root = _PyJitIR_NCodes(*ir) > 0
+        ? (PyCodeObject *)_PyJitIR_CodeAt(*ir, 0) : NULL;
     FILE *dump = NULL;
     if (_PyJitLog_Enabled(interp, _PyJIT_LOG_TRACE_PASSES, root)) {
         dump = _PyJitLog_Sink(interp);
@@ -559,12 +567,14 @@ optimize(_PyJitIR **ir, char *why, size_t size)
                          "=== trace passes: %C ===\n", root);
         }
     }
-    _PyTraceOptStats stats = (*ir)->opt != NULL ? *(*ir)->opt : (_PyTraceOptStats){0};
+    _PyTraceOptStats *opt = _PyJitIR_Opt(*ir);
+    _PyTraceOptStats stats = opt != NULL ? *opt : (_PyTraceOptStats){0};
     if (_PyTracePasses_Run(ir, _PyTraceOpt_Passes(), &stats, dump, why, size) < 0) {
         return -1;
     }
-    if ((*ir)->opt != NULL) {
-        *(*ir)->opt = stats;
+    opt = _PyJitIR_Opt(*ir);
+    if (opt != NULL) {
+        *opt = stats;
     }
     return 0;
 }
@@ -585,8 +595,7 @@ compile_log(_PyJitZone *zone, const _PyTraceLog *log, int record_macros,
     c.why = why;
     c.whysize = size;
     why[0] = '\0';
-    _PyJitIR scratch_check = {0};
-    c.ir = &scratch_check;  // refusals before any trace exists
+    c.ir = NULL;  // refusals before any trace exists
     if (check_log(&c) < 0) {
         goto fail;
     }
@@ -639,7 +648,7 @@ compile_log(_PyJitZone *zone, const _PyTraceLog *log, int record_macros,
     c.lp.start = log->side ? log->entries[0].word : log->header;
 
     if (_PyTraceCarry_Analyze(&c) < 0) {
-        c.ir = &scratch_check;
+        c.ir = NULL;
         goto fail;
     }
     int peel = !c.lp.side && (_PyTraceOpt_Passes() & _PyTRACE_PASS_PEEL) &&
@@ -652,19 +661,22 @@ compile_log(_PyJitZone *zone, const _PyTraceLog *log, int record_macros,
                       _PyJitLog_ChannelOn(interp, _PyJIT_LOG_TRACE_FULL) ||
                       _PyJitLog_Enabled(interp, _PyJIT_LOG_TRACE_PASSES, code) ||
                       _PyJitAnnot_Enabled();
+    JitLocTable *loctab = NULL;
+    _PyTraceOptStats *opt = NULL;
     if (ir != NULL) {
-        ir->loctab = _PyJitLocTable_New(zone, code, want_macros);
-        ir->opt = _PyJitZone_Alloc(zone, sizeof(_PyTraceOptStats));
+        loctab = _PyJitLocTable_New(zone, code, want_macros);
+        opt = _PyJitZone_Alloc(zone, sizeof(_PyTraceOptStats));
+        _PyJitIR_SetLocTab(ir, loctab);
+        _PyJitIR_SetOpt(ir, opt);
     }
-    c.em = (ir == NULL || ir->loctab == NULL || ir->opt == NULL)
+    c.em = (ir == NULL || loctab == NULL || opt == NULL)
         ? NULL : _PyTraceEmit_New(ir, _PyTraceOpt_Passes());
     if (c.em == NULL) {
-        c.ir = &scratch_check;
+        c.ir = NULL;
         (void)refuse(&c, "no memory");
         goto fail;
     }
-    ir->callees = c.rd.callees;
-    ir->ncallees = log->ncallees;
+    _PyJitIR_SetCallees(ir, c.rd.callees, (uint32_t)log->ncallees);
     c.ir = ir;
     c.rules = &emission_rules;
     _PyTraceState_Begin(&c);
@@ -677,16 +689,19 @@ compile_log(_PyJitZone *zone, const _PyTraceLog *log, int record_macros,
     int status = c.lp.side ? emit_side(&c) : peel ? emit_peeled(&c) : emit_loop(&c);
     if (status == 0) {
         c.em->stats.emit_work = (uint32_t)(_PyTraceWork_Total() - work);
-        *ir->opt = c.em->stats;
+        *opt = c.em->stats;
         /* The guards guard() found passed are the engine's too */
-        ir->opt->guards_elided = ir->nelided;
+        uint32_t nelided = 0;
+        (void)_PyJitIR_Elided(ir, &nelided);
+        opt->guards_elided = nelided;
     }
     status = status < 0 ? -1 : optimize(&ir, why, size);
     if (status < 0) {
         goto fail;
     }
-    if (ir->opt != NULL) {
-        ir->opt->zone_bytes = (uint32_t)zone->used;
+    _PyTraceOptStats *final_opt = _PyJitIR_Opt(ir);
+    if (final_opt != NULL) {
+        final_opt->zone_bytes = (uint32_t)zone->used;
     }
     return ir;
 fail:
@@ -727,13 +742,15 @@ loc_chain(const _PyJitTpl *t, int loc)
 int
 _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyJitIR *ir, int full)
 {
+    JitInsSpan sp = _PyJitIR_Span(ir);
     if (fprintf(out, "pytrace-trace 1\ninstructions %u snapshots %u\n",
-                (unsigned)ir->nins, (unsigned)ir->nsnaps) < 0) {
+                (unsigned)sp.n, (unsigned)_PyJitIR_NSnaps(ir)) < 0) {
         return -1;
     }
     /* What the optimizer removed (_PyTraceOptStats) */
     _PyTraceOptStats zero_opt = {0};
-    const _PyTraceOptStats *o = ir->opt != NULL ? ir->opt : &zero_opt;
+    const _PyTraceOptStats *ir_opt = _PyJitIR_Opt(ir);
+    const _PyTraceOptStats *o = ir_opt != NULL ? ir_opt : &zero_opt;
     if (fprintf(out, "opt: folds %u cse %u loads %u forwarded %u guards %u dups %u closes %u "
                 "pairs %u dead %u shared %u sunk %u hoisted %u zone %u\n", (unsigned)o->folds,
                 (unsigned)o->pure_cse, (unsigned)o->loads_cse, (unsigned)o->loads_forwarded,
@@ -762,15 +779,18 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyJitIR *ir, int f
     const _PyJitFacts *known = _PyJitFacts_Build(&facts, ir) < 0 ? NULL : &facts;
     int rc = -1;
     int entry = -2;
-    uint32_t loop = ir->nins;
-    for (uint32_t j = 0; j < ir->nins; j++) {
-        if (ir->ins[j].op == _PyJIT_OP_trace_Loop) {
+    uint32_t loop = sp.n;
+    for (uint32_t j = 0; j < sp.n; j++) {
+        if (sp.ins[j].op == _PyJIT_OP_trace_Loop) {
             loop = j;
         }
     }
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        JitLocId loc = ir->locs != NULL ? ir->locs[k] : JIT_LOC_NONE;
-        const JitLocEntry *le_loc = _PyJitLocTable_Get(ir->loctab, loc);
+    JitLocTable *loctab = _PyJitIR_LocTab(ir);
+    int has_locs = _PyJitIR_HasLocs(ir);
+    int peeled = _PyJitIR_IsPeeled(ir);
+    for (uint32_t k = 0; k < sp.n; k++) {
+        JitLocId loc = has_locs ? _PyJitIR_InsLoc(ir, k) : JIT_LOC_NONE;
+        const JitLocEntry *le_loc = _PyJitLocTable_Get(loctab, loc);
         int e = -1, l = 0;
         const _PyJitTpl *t = NULL;
         /* The entry, trace.Loop and the phis; a peeled iteration prints by
@@ -779,8 +799,8 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyJitIR *ir, int f
             le_loc->aux != JIT_LOC_NO_AUX &&
             le_loc->aux < (uint32_t)log->nentries &&
             le_loc->tpl != JIT_LOC_NO_TPL &&
-            (ir->peeled || k > loop) &&
-            ir->ins[k].op != _PyJIT_OP_core_Phi)
+            (peeled || k > loop) &&
+            sp.ins[k].op != _PyJIT_OP_core_Phi)
         {
             e = (int)le_loc->aux;
             l = (int)le_loc->macro;

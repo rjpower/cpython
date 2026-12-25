@@ -80,19 +80,19 @@ switch_extract_scaled_const(int64_t scaled, int64_t *out_val)
 }
 
 static int
-switch_ins_is_slot_load(const _PyJitIR *ir, _PyJitRef r, int16_t *out_slot)
+switch_ins_is_slot_load(JitInsSpan sp, _PyJitRef r, int16_t *out_slot)
 {
-    if (r >= ir->nins) {
+    if (r >= sp.n) {
         return 0;
     }
-    const _PyJitIns *ins = &ir->ins[r];
+    const _PyJitIns *ins = &sp.ins[r];
     if (ins->op != _PyJIT_OP_frame_LoadSlot || ins->nargs != 1 ||
         ins->imm < 0 || ins->imm > INT16_MAX)
     {
         return 0;
     }
-    _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
-    if (base >= r || ir->ins[base].op != _PyJIT_OP_core_Frame) {
+    _PyJitRef base = _PyJitSpan_Operands(sp, ins)[0];
+    if (base >= r || sp.ins[base].op != _PyJIT_OP_core_Frame) {
         return 0;
     }
     *out_slot = (int16_t)ins->imm;
@@ -103,7 +103,7 @@ switch_ins_is_slot_load(const _PyJitIR *ir, _PyJitRef r, int16_t *out_slot)
  * check (including LICM-hoisted TplLoad dict checks). Returns 1 if matched. */
 static int
 switch_classify_dict_guard(const MJMethod *m, const _PyJitIR *ir,
-                           _PyJitRef cond, uint8_t *uses_globals,
+                           JitInsSpan sp, _PyJitRef cond, uint8_t *uses_globals,
                            uint8_t *uses_builtins, int16_t *globals_tpl,
                            int16_t *builtins_tpl)
 {
@@ -122,19 +122,19 @@ switch_classify_dict_guard(const MJMethod *m, const _PyJitIR *ir,
             return 1;
         }
     }
-    if (cond < ir->nins && ir->ins[cond].op == _PyJIT_OP_arith_Eq) {
+    if (cond < sp.n && sp.ins[cond].op == _PyJIT_OP_arith_Eq) {
         _PyJitRef lhs = _PyJIT_NO_REF;
         int64_t imm = 0;
-        if (_PyMethodOpt_DomExtractCmpConst(ir, &ir->ins[cond], &lhs, &imm) &&
-            lhs < cond && ir->ins[lhs].op == _PyJIT_OP_tpl_Load &&
-            ir->ins[lhs].imm >= 0 && ir->ins[lhs].imm < MJ_EBB_MAX_TPL)
+        if (_PyMethodOpt_DomExtractCmpConst(ir, &sp.ins[cond], &lhs, &imm) &&
+            lhs < cond && sp.ins[lhs].op == _PyJIT_OP_tpl_Load &&
+            sp.ins[lhs].imm >= 0 && sp.ins[lhs].imm < MJ_EBB_MAX_TPL)
         {
             if (m->compile_globals != NULL &&
                 (uintptr_t)imm == (uintptr_t)m->compile_globals)
             {
                 *uses_globals = 1;
                 if (*globals_tpl < 0) {
-                    *globals_tpl = (int16_t)ir->ins[lhs].imm;
+                    *globals_tpl = (int16_t)sp.ins[lhs].imm;
                 }
                 return 1;
             }
@@ -143,7 +143,7 @@ switch_classify_dict_guard(const MJMethod *m, const _PyJitIR *ir,
             {
                 *uses_builtins = 1;
                 if (*builtins_tpl < 0) {
-                    *builtins_tpl = (int16_t)ir->ins[lhs].imm;
+                    *builtins_tpl = (int16_t)sp.ins[lhs].imm;
                 }
                 return 1;
             }
@@ -194,11 +194,12 @@ switch_match_direct_step(const MJMethod *m, uint32_t bid, int nfixed,
         return 0;
     }
     const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, id);
+    JitInsSpan sp = _PyJitIR_Span(ir);
     _PyJitRef cond = _PyMethodCfg_TermBranch(m, id)->cond;
-    if (cond >= ir->nins) {
+    if (cond >= sp.n) {
         return 0;
     }
-    const _PyJitIns *ci = &ir->ins[cond];
+    const _PyJitIns *ci = &sp.ins[cond];
     if (ci->op != _PyJIT_OP_arith_Eq && ci->op != _PyJIT_OP_arith_Ne) {
         return 0;
     }
@@ -210,25 +211,25 @@ switch_match_direct_step(const MJMethod *m, uint32_t bid, int nfixed,
 
     int16_t x_slot = -1;
     int64_t const_val = 0;
-    const _PyJitIns *li = &ir->ins[lhs];
+    const _PyJitIns *li = &sp.ins[lhs];
     if (li->op == _PyJIT_OP_val_IntScaled && li->nargs == 1) {
-        _PyJitRef x_ref = _PyJitIR_Operands(ir, li)[0];
-        if (!switch_ins_is_slot_load(ir, x_ref, &x_slot) ||
+        _PyJitRef x_ref = _PyJitSpan_Operands(sp, li)[0];
+        if (!switch_ins_is_slot_load(sp, x_ref, &x_slot) ||
             !switch_extract_scaled_const(imm, &const_val))
         {
             return 0;
         }
     }
     else if (li->op == _PyJIT_OP_val_IntIndex && li->nargs == 1) {
-        _PyJitRef x_ref = _PyJitIR_Operands(ir, li)[0];
-        if (!switch_ins_is_slot_load(ir, x_ref, &x_slot) ||
+        _PyJitRef x_ref = _PyJitSpan_Operands(sp, li)[0];
+        if (!switch_ins_is_slot_load(sp, x_ref, &x_slot) ||
             !_PyValue_IntFitsInline(imm))
         {
             return 0;
         }
         const_val = imm;
     }
-    else if (switch_ins_is_slot_load(ir, lhs, &x_slot)) {
+    else if (switch_ins_is_slot_load(sp, lhs, &x_slot)) {
         if (!switch_extract_inline_word(imm, &const_val)) {
             return 0;
         }
@@ -244,30 +245,30 @@ switch_match_direct_step(const MJMethod *m, uint32_t bid, int nfixed,
     uint8_t uses_builtins = 0;
     int16_t globals_tpl = -1;
     int16_t builtins_tpl = -1;
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        const _PyJitIns *ins = &ir->ins[k];
+    for (uint32_t k = 0; k < sp.n; k++) {
+        const _PyJitIns *ins = &sp.ins[k];
         if (ins->op == _PyJIT_OP_core_Guard) {
             if (ins->nargs != 1) {
                 return 0;
             }
-            _PyJitRef gc = _PyJitIR_Operands(ir, ins)[0];
-            if (gc < k && ir->ins[gc].op == _PyJIT_OP_val_BothInlineInt &&
-                ir->ins[gc].nargs == 2)
+            _PyJitRef gc = _PyJitSpan_Operands(sp, ins)[0];
+            if (gc < k && sp.ins[gc].op == _PyJIT_OP_val_BothInlineInt &&
+                sp.ins[gc].nargs == 2)
             {
-                const _PyJitRef *ga = _PyJitIR_Operands(ir, &ir->ins[gc]);
+                const _PyJitRef *ga = _PyJitSpan_Operands(sp, &sp.ins[gc]);
                 int16_t s0 = -1, s1 = -1;
-                int ok0 = switch_ins_is_slot_load(ir, ga[0], &s0) && s0 == x_slot;
-                int ok1 = switch_ins_is_slot_load(ir, ga[1], &s1) && s1 == x_slot;
+                int ok0 = switch_ins_is_slot_load(sp, ga[0], &s0) && s0 == x_slot;
+                int ok1 = switch_ins_is_slot_load(sp, ga[1], &s1) && s1 == x_slot;
                 int64_t tmp_c = 0;
-                int c0 = (ga[0] < gc && ir->ins[ga[0]].op == _PyJIT_OP_core_Const &&
-                          switch_extract_inline_word(ir->ins[ga[0]].imm, &tmp_c));
-                int c1 = (ga[1] < gc && ir->ins[ga[1]].op == _PyJIT_OP_core_Const &&
-                          switch_extract_inline_word(ir->ins[ga[1]].imm, &tmp_c));
+                int c0 = (ga[0] < gc && sp.ins[ga[0]].op == _PyJIT_OP_core_Const &&
+                          switch_extract_inline_word(sp.ins[ga[0]].imm, &tmp_c));
+                int c1 = (ga[1] < gc && sp.ins[ga[1]].op == _PyJIT_OP_core_Const &&
+                          switch_extract_inline_word(sp.ins[ga[1]].imm, &tmp_c));
                 if ((ok0 && (ok1 || c1)) || (ok1 && c0)) {
                     continue;
                 }
             }
-            if (switch_classify_dict_guard(m, ir, gc, &uses_globals,
+            if (switch_classify_dict_guard(m, ir, sp, gc, &uses_globals,
                                            &uses_builtins, &globals_tpl,
                                            &builtins_tpl))
             {
@@ -320,9 +321,10 @@ switch_match_temp_clear(const MJMethod *m, uint32_t clr_bid,
         return 0;
     }
     const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, cid);
+    JitInsSpan sp = _PyJitIR_Span(ir);
     int cleared1 = 0, cleared2 = 0;
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        const _PyJitIns *ins = &ir->ins[k];
+    for (uint32_t k = 0; k < sp.n; k++) {
+        const _PyJitIns *ins = &sp.ins[k];
         if (ins->op == _PyJIT_OP_core_Frame ||
             ins->op == _PyJIT_OP_core_Const)
         {
@@ -330,7 +332,7 @@ switch_match_temp_clear(const MJMethod *m, uint32_t clr_bid,
         }
         if (ins->op == _PyJIT_OP_frame_LoadSlot) {
             int16_t sl = -1;
-            if (!switch_ins_is_slot_load(ir, (_PyJitRef)k, &sl) ||
+            if (!switch_ins_is_slot_load(sp, (_PyJitRef)k, &sl) ||
                 (sl != t1 && sl != t2))
             {
                 return 0;
@@ -339,8 +341,8 @@ switch_match_temp_clear(const MJMethod *m, uint32_t clr_bid,
         }
         if (ins->op == _PyJIT_OP_own_Close && ins->nargs == 1) {
             int16_t sl = -1;
-            _PyJitRef arg = _PyJitIR_Operands(ir, ins)[0];
-            if (!switch_ins_is_slot_load(ir, arg, &sl) ||
+            _PyJitRef arg = _PyJitSpan_Operands(sp, ins)[0];
+            if (!switch_ins_is_slot_load(sp, arg, &sl) ||
                 (sl != t1 && sl != t2))
             {
                 return 0;
@@ -349,10 +351,10 @@ switch_match_temp_clear(const MJMethod *m, uint32_t clr_bid,
         }
         if (ins->op == _PyJIT_OP_frame_WriteSlot && ins->nargs == 2)
         {
-            const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-            if (a[0] >= k || ir->ins[a[0]].op != _PyJIT_OP_core_Frame ||
-                a[1] >= k || ir->ins[a[1]].op != _PyJIT_OP_core_Const ||
-                ir->ins[a[1]].imm != 0)
+            const _PyJitRef *a = _PyJitSpan_Operands(sp, ins);
+            if (a[0] >= k || sp.ins[a[0]].op != _PyJIT_OP_core_Frame ||
+                a[1] >= k || sp.ins[a[1]].op != _PyJIT_OP_core_Const ||
+                sp.ins[a[1]].imm != 0)
             {
                 return 0;
             }
@@ -399,6 +401,7 @@ switch_match_temp_step(const MJMethod *m, uint32_t bid, int nfixed,
     }
 
     const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bl_id);
+    JitInsSpan sp = _PyJitIR_Span(ir);
     uint16_t bl_ng = _PyMethodCfg_NumGuards(m, bl_id);
     int16_t x_slot = -1;
     int16_t t_x = -1;
@@ -410,14 +413,14 @@ switch_match_temp_step(const MJMethod *m, uint32_t bid, int nfixed,
     int16_t builtins_tpl = -1;
     uint32_t cold_rejoin_cnt = 0;
 
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        const _PyJitIns *ins = &ir->ins[k];
+    for (uint32_t k = 0; k < sp.n; k++) {
+        const _PyJitIns *ins = &sp.ins[k];
         if (ins->op == _PyJIT_OP_core_Guard) {
             if (ins->nargs != 1 || ins->snap >= bl_ng) {
                 return 0;
             }
-            _PyJitRef gc = _PyJitIR_Operands(ir, ins)[0];
-            if (!switch_classify_dict_guard(m, ir, gc, &uses_globals,
+            _PyJitRef gc = _PyJitSpan_Operands(sp, ins)[0];
+            if (!switch_classify_dict_guard(m, ir, sp, gc, &uses_globals,
                                             &uses_builtins, &globals_tpl,
                                             &builtins_tpl))
             {
@@ -437,7 +440,7 @@ switch_match_temp_step(const MJMethod *m, uint32_t bid, int nfixed,
         }
         if (ins->op == _PyJIT_OP_own_Dup && ins->nargs == 1) {
             int16_t sl = -1;
-            if (!switch_ins_is_slot_load(ir, _PyJitIR_Operands(ir, ins)[0], &sl) ||
+            if (!switch_ins_is_slot_load(sp, _PyJitSpan_Operands(sp, ins)[0], &sl) ||
                 sl < 0 || sl >= nfixed)
             {
                 return 0;
@@ -447,30 +450,30 @@ switch_match_temp_step(const MJMethod *m, uint32_t bid, int nfixed,
         if (ins->op == _PyJIT_OP_frame_WriteSlot && ins->nargs == 2 &&
             ins->imm >= nfixed && ins->imm <= INT16_MAX)
         {
-            const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-            if (a[0] >= k || ir->ins[a[0]].op != _PyJIT_OP_core_Frame ||
+            const _PyJitRef *a = _PyJitSpan_Operands(sp, ins);
+            if (a[0] >= k || sp.ins[a[0]].op != _PyJIT_OP_core_Frame ||
                 a[1] >= k)
             {
                 return 0;
             }
             int16_t dst_t = (int16_t)ins->imm;
             _PyJitRef val_r = a[1];
-            if (ir->ins[val_r].op == _PyJIT_OP_core_Const &&
-                ir->ins[val_r].rep == _PyJIT_REP_WORD)
+            if (sp.ins[val_r].op == _PyJIT_OP_core_Const &&
+                sp.ins[val_r].rep == _PyJIT_REP_WORD)
             {
                 int64_t cv = 0;
-                if (t_c >= 0 || !switch_extract_inline_word(ir->ins[val_r].imm, &cv)) {
+                if (t_c >= 0 || !switch_extract_inline_word(sp.ins[val_r].imm, &cv)) {
                     return 0;
                 }
                 t_c = dst_t;
                 const_val = cv;
                 continue;
             }
-            if (ir->ins[val_r].op == _PyJIT_OP_own_Dup && ir->ins[val_r].nargs == 1) {
-                val_r = _PyJitIR_Operands(ir, &ir->ins[val_r])[0];
+            if (sp.ins[val_r].op == _PyJIT_OP_own_Dup && sp.ins[val_r].nargs == 1) {
+                val_r = _PyJitSpan_Operands(sp, &sp.ins[val_r])[0];
             }
             int16_t src_sl = -1;
-            if (t_x >= 0 || !switch_ins_is_slot_load(ir, val_r, &src_sl) ||
+            if (t_x >= 0 || !switch_ins_is_slot_load(sp, val_r, &src_sl) ||
                 src_sl < 0 || src_sl >= nfixed)
             {
                 return 0;
@@ -502,37 +505,38 @@ switch_match_temp_step(const MJMethod *m, uint32_t bid, int nfixed,
     }
 
     const _PyJitIR *cir = _PyMethodCfg_BlockIR(m, bc_id);
+    JitInsSpan csp = _PyJitIR_Span(cir);
     _PyJitRef cond = _PyMethodCfg_TermBranch(m, bc_id)->cond;
-    if (cond >= cir->nins) {
+    if (cond >= csp.n) {
         return 0;
     }
-    const _PyJitIns *ci = &cir->ins[cond];
+    const _PyJitIns *ci = &csp.ins[cond];
     if ((ci->op != _PyJIT_OP_arith_Eq && ci->op != _PyJIT_OP_arith_Ne) ||
         ci->nargs != 2)
     {
         return 0;
     }
-    const _PyJitRef *ca = _PyJitIR_Operands(cir, ci);
+    const _PyJitRef *ca = _PyJitSpan_Operands(csp, ci);
     if (ca[0] >= cond || ca[1] >= cond) {
         return 0;
     }
     int16_t cs0 = -1, cs1 = -1;
-    if (cir->ins[ca[0]].op == _PyJIT_OP_val_IntScaled &&
-        cir->ins[ca[1]].op == _PyJIT_OP_val_IntScaled &&
-        cir->ins[ca[0]].nargs == 1 && cir->ins[ca[1]].nargs == 1)
+    if (csp.ins[ca[0]].op == _PyJIT_OP_val_IntScaled &&
+        csp.ins[ca[1]].op == _PyJIT_OP_val_IntScaled &&
+        csp.ins[ca[0]].nargs == 1 && csp.ins[ca[1]].nargs == 1)
     {
-        if (!switch_ins_is_slot_load(cir, _PyJitIR_Operands(cir, &cir->ins[ca[0]])[0], &cs0) ||
-            !switch_ins_is_slot_load(cir, _PyJitIR_Operands(cir, &cir->ins[ca[1]])[0], &cs1))
+        if (!switch_ins_is_slot_load(csp, _PyJitSpan_Operands(csp, &csp.ins[ca[0]])[0], &cs0) ||
+            !switch_ins_is_slot_load(csp, _PyJitSpan_Operands(csp, &csp.ins[ca[1]])[0], &cs1))
         {
             return 0;
         }
     }
-    else if (cir->ins[ca[0]].op == _PyJIT_OP_val_IntIndex &&
-             cir->ins[ca[1]].op == _PyJIT_OP_val_IntIndex &&
-             cir->ins[ca[0]].nargs == 1 && cir->ins[ca[1]].nargs == 1)
+    else if (csp.ins[ca[0]].op == _PyJIT_OP_val_IntIndex &&
+             csp.ins[ca[1]].op == _PyJIT_OP_val_IntIndex &&
+             csp.ins[ca[0]].nargs == 1 && csp.ins[ca[1]].nargs == 1)
     {
-        if (!switch_ins_is_slot_load(cir, _PyJitIR_Operands(cir, &cir->ins[ca[0]])[0], &cs0) ||
-            !switch_ins_is_slot_load(cir, _PyJitIR_Operands(cir, &cir->ins[ca[1]])[0], &cs1))
+        if (!switch_ins_is_slot_load(csp, _PyJitSpan_Operands(csp, &csp.ins[ca[0]])[0], &cs0) ||
+            !switch_ins_is_slot_load(csp, _PyJitSpan_Operands(csp, &csp.ins[ca[1]])[0], &cs1))
         {
             return 0;
         }
@@ -544,20 +548,20 @@ switch_match_temp_step(const MJMethod *m, uint32_t bid, int nfixed,
         return 0;
     }
 
-    for (uint32_t k = 0; k < cir->nins; k++) {
-        const _PyJitIns *ins = &cir->ins[k];
+    for (uint32_t k = 0; k < csp.n; k++) {
+        const _PyJitIns *ins = &csp.ins[k];
         if (ins->op == _PyJIT_OP_core_Guard) {
             if (ins->nargs != 1) {
                 return 0;
             }
-            _PyJitRef gc = _PyJitIR_Operands(cir, ins)[0];
-            if (gc < k && cir->ins[gc].op == _PyJIT_OP_val_BothInlineInt &&
-                cir->ins[gc].nargs == 2)
+            _PyJitRef gc = _PyJitSpan_Operands(csp, ins)[0];
+            if (gc < k && csp.ins[gc].op == _PyJIT_OP_val_BothInlineInt &&
+                csp.ins[gc].nargs == 2)
             {
-                const _PyJitRef *ga = _PyJitIR_Operands(cir, &cir->ins[gc]);
+                const _PyJitRef *ga = _PyJitSpan_Operands(csp, &csp.ins[gc]);
                 int16_t gs0 = -1, gs1 = -1;
-                if (switch_ins_is_slot_load(cir, ga[0], &gs0) &&
-                    switch_ins_is_slot_load(cir, ga[1], &gs1) &&
+                if (switch_ins_is_slot_load(csp, ga[0], &gs0) &&
+                    switch_ins_is_slot_load(csp, ga[1], &gs1) &&
                     (gs0 == t_x || gs0 == t_c) && (gs1 == t_x || gs1 == t_c))
                 {
                     continue;

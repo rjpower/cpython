@@ -84,17 +84,18 @@ _PyMethodJit_FastDrain(PyThreadState *tstate, _PyInterpreterFrame *frame,
                        const _PyIRWord *resume_pc, const _PyJitUnit *unit,
                        uint32_t viter_mask)
 {
+    _PyInstr *resume_mut = (_PyInstr *)(uintptr_t)resume_pc;
     int switched = (frame->return_pc == &_PyEval_SwitchWord);
     if (switched) {
         _PyEval_SwitchDrop(tstate, frame);
     }
-    frame->return_pc = (_PyInstr *)resume_pc;
+    frame->return_pc = resume_mut;
     if (_Py_eval_breaker_bit_is_set(tstate, _PY_FINALIZERS_PENDING_BIT)) {
         _PyJit_DrainFinalizers(tstate);
     }
     if (frame->return_pc == &_PyEval_SwitchWord) {
         _PyEval_SwitchDrop(tstate, frame);
-        frame->return_pc = (_PyInstr *)resume_pc;
+        frame->return_pc = resume_mut;
         switched = 1;
     }
     _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
@@ -128,7 +129,7 @@ _PyMethodJit_FastDrain(PyThreadState *tstate, _PyInterpreterFrame *frame,
          * frame->instr_ptr so LINE/BRANCH events see the closing word. */
         _PyInstr *saved_ip = frame->instr_ptr;
         if (mj_materialize_active_viters(frame, unit, viter_mask) < 0) {
-            frame->instr_ptr = (_PyInstr *)resume_pc;
+            frame->instr_ptr = resume_mut;
             return 3;
         }
         frame->instr_ptr = saved_ip;
@@ -136,7 +137,7 @@ _PyMethodJit_FastDrain(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (observe || switched) {
         if (observe) {
             _PyInstr *site = frame->instr_ptr;
-            _PyInstr *next = (_PyInstr *)resume_pc;
+            _PyInstr *next = resume_mut;
             if (site >= frame->ir_words && site < frame->ir_words + exec->nwords) {
                 int taken = (next != site + _PyIR_WordLength(*site));
                 _PyIRObserverResult br = _PyIR_ObserveSwitchBranch(
@@ -475,7 +476,7 @@ _PyMethodJit_TrackLiveExec(PyInterpreterState *interp, const _PyCodeExec *exec)
     for (MJLiveExecNode *n = ws->live_execs[h]; n != NULL; n = n->next) {
         if (n->exec == exec) {
             if (is_main) {
-                ((_PyCodeExec *)exec)->jit_live_tracked = 1;
+                ((_PyCodeExec *)(uintptr_t)exec)->jit_live_tracked = 1;
             }
             return;
         }
@@ -488,7 +489,7 @@ _PyMethodJit_TrackLiveExec(PyInterpreterState *interp, const _PyCodeExec *exec)
     node->next = ws->live_execs[h];
     ws->live_execs[h] = node;
     if (is_main) {
-        ((_PyCodeExec *)exec)->jit_live_tracked = 1;
+        ((_PyCodeExec *)(uintptr_t)exec)->jit_live_tracked = 1;
     }
 }
 
@@ -503,7 +504,7 @@ _PyMethodJit_UntrackLiveExec(PyInterpreterState *interp, const _PyCodeExec *exec
         if (!exec->jit_live_tracked) {
             return;
         }
-        ((_PyCodeExec *)exec)->jit_live_tracked = 0;
+        ((_PyCodeExec *)(uintptr_t)exec)->jit_live_tracked = 0;
     }
     struct _PyMJGlobalWatchState *ws = interp->ceval.mj_globals;
     if (ws == NULL) {
@@ -795,7 +796,7 @@ _PyMethodJit_FiniInterpreter(PyInterpreterState *interp)
             while (ln != NULL) {
                 MJLiveExecNode *next_ln = ln->next;
                 if (is_main && ln->exec != NULL) {
-                    ((_PyCodeExec *)ln->exec)->jit_live_tracked = 0;
+                    ((_PyCodeExec *)(uintptr_t)ln->exec)->jit_live_tracked = 0;
                 }
                 PyMem_RawFree(ln);
                 ln = next_ln;
@@ -998,7 +999,7 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
         unit->fast_entry_tuple2 = NULL;
         unit->leaf_entry = NULL;
         unit->leaf_pure = 0;
-        _PyCodeExec *exec = (_PyCodeExec *)unit->words - 1;
+        _PyCodeExec *exec = (_PyCodeExec *)(uintptr_t)unit->words - 1;
         if (exec->jit_unit == unit) {
             if (i == 0) {
                 exec->jit_entry0 = NULL;
@@ -1011,10 +1012,10 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
         }
     }
     if (i == 0 && unit->entry0_saved != NULL) {
-        ((const void **)unit->entries)[0] = unit->entry0_saved;
+        ((const void **)(uintptr_t)unit->entries)[0] = unit->entry0_saved;
         unit->entry0_saved = NULL;
     }
-    uint8_t *start = (uint8_t *)unit->entries[i];
+    uint8_t *start = (uint8_t *)(uintptr_t)unit->entries[i];
     assert((unit->code.start != NULL &&
             start >= unit->code.start && start < unit->code.start + unit->code.size) ||
            (unit->cold_code.start != NULL &&
@@ -1031,7 +1032,7 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
             uint32_t gw = meta->gate_word[i];
             unit->rejoin_bits[gw >> 6] &= ~((uint64_t)1 << (gw & 63));
             if (gw == 0 && unit->words != NULL) {
-                _PyCodeExec *exec = (_PyCodeExec *)unit->words - 1;
+                _PyCodeExec *exec = (_PyCodeExec *)(uintptr_t)unit->words - 1;
                 if (exec->jit_unit == unit) {
                     exec->jit_entry0 = NULL;
                 }
@@ -1056,7 +1057,7 @@ _PyMethodJit_DivertAll(_PyJitUnit *unit)
 {
     if (unit->entry0_saved != NULL) {
         if (unit->entries != NULL && unit->nwords > 0) {
-            ((const void **)unit->entries)[0] = unit->entry0_saved;
+            ((const void **)(uintptr_t)unit->entries)[0] = unit->entry0_saved;
         }
         unit->entry0_saved = NULL;
     }
@@ -1065,7 +1066,7 @@ _PyMethodJit_DivertAll(_PyJitUnit *unit)
     unit->leaf_entry = NULL;
     unit->leaf_pure = 0;
     if (unit->words != NULL) {
-        _PyCodeExec *exec = (_PyCodeExec *)unit->words - 1;
+        _PyCodeExec *exec = (_PyCodeExec *)(uintptr_t)unit->words - 1;
         if (exec->jit_unit == unit) {
             exec->jit_entry0 = NULL;
             exec->jit_fast_entry = NULL;
@@ -1090,7 +1091,7 @@ _PyMethodJit_DivertAll(_PyJitUnit *unit)
         if (unit->arms[i] == 0) {
             continue;
         }
-        if (_PyJitTarget_DivertEntryUnsealed((void *)unit->entries[i],
+        if (_PyJitTarget_DivertEntryUnsealed((void *)(uintptr_t)unit->entries[i],
                                              (const void *)_PyEval_JitDiverted) < 0) {
             Py_FatalError("method JIT: external entry cannot be diverted");
         }
@@ -1759,7 +1760,7 @@ mj_dump_method(const PyInterpreterState *interp, const MJMethod *m,
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, " [gate]");
         }
         JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, " nins=%u guards=%u -> ",
-                     ir != NULL ? ir->nins : 0u, (unsigned)nguards);
+                     ir != NULL ? _PyJitIR_NIns(ir) : 0u, (unsigned)nguards);
         mj_dump_term(interp, m, bid);
         JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, "\n");
         if (dump_ir && ir != NULL) {

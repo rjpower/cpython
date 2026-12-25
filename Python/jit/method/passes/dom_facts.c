@@ -743,36 +743,41 @@ mj_dom_emit_one_epoch_check(MJMethod *m, JitBlockId bid, _PyJitIR *nir,
         .field = _PyJIT_FIELD_COUNT,
     };
     (void)_PyJitIR_Emit(nir, &ins_g2, &ok2);
-    return nir->error ? -1 : 0;
+    return _PyJitIR_Error(nir) ? -1 : 0;
 }
 
 int
 mj_dom_insert_epoch_checks(MJMethod *m, JitBlockId bid, uint16_t epoch_slot,
                            const MJEpochCheck *checks, uint8_t nchecks)
 {
-    _PyJitIR *old_ir = _PyMethodCfg_BlockIRMut(m, bid);
-    uint32_t old_n = old_ir->nins;
-    JitIRCopy cp;
-    if (_PyJitIRCopy_Begin(&cp, &m->zone, old_ir) < 0) {
+    const _PyJitIR *old_ir = _PyMethodCfg_BlockIR(m, bid);
+    uint32_t old_n = _PyJitIR_NIns(old_ir);
+    JitRewriter *rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_REBUILD);
+    if (rw == NULL) {
         return -1;
     }
+    _PyJitIR *out_ir = _PyJitRw_OutIR(rw);
     uint8_t ci = 0;
     for (uint32_t k = 0; k < old_n; k++) {
         if (ci < nchecks && checks[ci].k == k) {
-            JitLocId loc = (old_ir->locs != NULL && old_ir->locs[k] != JIT_LOC_NONE)
-                ? old_ir->locs[k] : mj_block_default_loc(m, bid);
-            cp.out->loc = loc;
-            if (mj_dom_emit_one_epoch_check(m, bid, cp.out, epoch_slot,
+            JitLocId loc = _PyJitIR_InsLoc(old_ir, k);
+            if (loc == JIT_LOC_NONE) {
+                loc = mj_block_default_loc(m, bid);
+            }
+            _PyJitIR_SetCurLoc(out_ir, loc);
+            if (mj_dom_emit_one_epoch_check(m, bid, out_ir, epoch_slot,
                                             checks[ci].guard_target) < 0) {
+                _PyJitRw_Abort(rw);
                 return -1;
             }
             ci++;
         }
-        if (_PyJitIRCopy_Ins(&cp, k) == _PyJIT_NO_REF) {
+        if (_PyJitRw_Clone(rw, k) == _PyJIT_NO_REF) {
+            _PyJitRw_Abort(rw);
             return -1;
         }
     }
-    return _PyMethodCfg_CommitCopy(m, bid, &cp);
+    return (_PyJitRw_Commit(rw) & JIT_CHANGE_ERROR) ? -1 : 0;
 }
 
 void
@@ -790,13 +795,13 @@ mj_dom_emit_save_epoch_be(MJBlockEmit *be, uint16_t epoch_slot)
 int
 mj_dom_prepend_save_epoch(MJMethod *m, JitBlockId bid, uint16_t epoch_slot)
 {
-    _PyJitIR *old_ir = _PyMethodCfg_BlockIRMut(m, bid);
-    uint32_t old_n = old_ir->nins;
+    const _PyJitIR *old_ir = _PyMethodCfg_BlockIR(m, bid);
+    uint32_t old_n = _PyJitIR_NIns(old_ir);
     if (old_n + 4u >= _PyJIT_MAX_INS) {
         return -1;
     }
-    JitIRCopy cp;
-    if (_PyJitIRCopy_Begin(&cp, &m->zone, old_ir) < 0) {
+    JitRewriter *rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_REBUILD);
+    if (rw == NULL) {
         return -1;
     }
     JitLocId loc = mj_block_default_loc(m, bid);
@@ -807,14 +812,14 @@ mj_dom_prepend_save_epoch(MJMethod *m, JitBlockId bid, uint16_t epoch_slot)
         .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
         .field = _PyJIT_FIELD_COUNT,
     };
-    _PyJitRef ts = _PyJitIRCopy_Emit(&cp, loc, &ins_ts, &dummy);
+    _PyJitRef ts = _PyJitRw_Emit(rw, loc, &ins_ts, &dummy);
     _PyJitIns ins_ip = {
         .op = _PyJIT_OP_thread_Load, .rep = _PyJIT_REP_PTR,
         .nargs = 1, .own = _PyJIT_OWN_NONE,
         .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
         .field = _PyJIT_FIELD_Thread_interp, .imm = -1,
     };
-    _PyJitRef interp = _PyJitIRCopy_Emit(&cp, loc, &ins_ip, &ts);
+    _PyJitRef interp = _PyJitRw_Emit(rw, loc, &ins_ip, &ts);
     _PyJitIns ins_ce = {
         .op = _PyJIT_OP_mem_Load64, .rep = _PyJIT_REP_I64,
         .nargs = 1, .own = _PyJIT_OWN_NONE,
@@ -822,20 +827,21 @@ mj_dom_prepend_save_epoch(MJMethod *m, JitBlockId bid, uint16_t epoch_slot)
         .field = _PyJIT_FIELD_COUNT,
         .imm = (int64_t)offsetof(PyInterpreterState, types.type_epoch),
     };
-    _PyJitRef cur_e = _PyJitIRCopy_Emit(&cp, loc, &ins_ce, &interp);
+    _PyJitRef cur_e = _PyJitRw_Emit(rw, loc, &ins_ce, &interp);
     _PyJitIns ins_st = {
         .op = _PyJIT_OP_tpl_Store, .rep = _PyJIT_REP_NONE,
         .nargs = 1, .own = _PyJIT_OWN_NONE,
         .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
         .field = _PyJIT_FIELD_COUNT, .imm = (int64_t)epoch_slot,
     };
-    (void)_PyJitIRCopy_Emit(&cp, loc, &ins_st, &cur_e);
+    (void)_PyJitRw_Emit(rw, loc, &ins_st, &cur_e);
     for (uint32_t k = 0; k < old_n; k++) {
-        if (_PyJitIRCopy_Ins(&cp, k) == _PyJIT_NO_REF) {
+        if (_PyJitRw_Clone(rw, k) == _PyJIT_NO_REF) {
+            _PyJitRw_Abort(rw);
             return -1;
         }
     }
-    return _PyMethodCfg_CommitCopy(m, bid, &cp);
+    return (_PyJitRw_Commit(rw) & JIT_CHANGE_ERROR) ? -1 : 0;
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

@@ -788,7 +788,7 @@ patch_lease_window_exits(MJMethod *m, uint32_t win_b0, uint32_t win_b1,
     for (uint32_t bi = win_b0; bi < win_b1; bi++) {
         JitBlockId bid = jit_block_id((int32_t)bi);
         const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
-        is_stub[bi - win_b0] = (ir->nins == 0 &&
+        is_stub[bi - win_b0] = (_PyJitIR_NIns(ir) == 0 &&
                                 _PyMethodCfg_NumGuards(m, bid) == 0 &&
                                 is_lease_exit_term(_PyMethodCfg_TermKind(m, bid))) ? 1 : 0;
     }
@@ -989,11 +989,24 @@ _PyMethodSpecial_ExpandBufferLeaseWindow(MJMethod *m, uint32_t start_w)
     /* Every own.Close inside the lease window operates only on slots guarded
      * above to hold NULL or an inline scalar, so it can never drain/reenter. */
     for (uint32_t bi = win_b0; bi < win_b1; bi++) {
-        _PyJitIR *ir = _PyMethodCfg_BlockIRMut(m, jit_block_id((int32_t)bi));
-        for (uint32_t k = 0; k < ir->nins; k++) {
-            if (ir->ins[k].op == _PyJIT_OP_own_Close) {
-                mj_ins_set_close_nodrain(&ir->ins[k]);
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(m, bid));
+        JitRewriter *rw = NULL;
+        for (uint32_t k = 0; k < sp.n; k++) {
+            if (sp.ins[k].op == _PyJIT_OP_own_Close) {
+                if (rw == NULL) {
+                    rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
+                    if (rw == NULL) {
+                        m->failed = 1;
+                        return -1;
+                    }
+                }
+                mj_rw_set_close_nodrain(rw, k);
             }
+        }
+        if (rw != NULL && (_PyJitRw_Commit(rw) & JIT_CHANGE_ERROR)) {
+            m->failed = 1;
+            return -1;
         }
     }
     for (uint32_t u = sw0 + (uint32_t)_PyIR_WordLength(m->words[sw0]); u <= end_w; ) {

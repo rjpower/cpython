@@ -11,7 +11,6 @@
  */
 
 #include "Python.h"
-#include "manager.h"
 #include "pycore_code.h"            // _PyCode_GetExec()
 #include "pycore_dict.h"            // _PyDictIterObject
 #include "pycore_feedback.h"        // FB_MEGA, FB_POLY, _PyFbCall, _PyFb_PolyOf()
@@ -19,14 +18,15 @@
 #include "pycore_interpframe.h"     // _PyFrame_NumSlotsForCodeObject()
 #include "pycore_jit.h"             // _PyJIT_OFF
 #include "pycore_lock.h"            // PyMutex
-#include "jit_ir.h"          // _PyJitIR, _PyJit_Ops, _PyJitOp_TransfersCallHomes()
-#include "jit_policy.h"      // _PyJitPolicy_AllowTraceRoot()
-#include "jit_trace_target.h" // _PyTraceTarget_LinkMethodExit()
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_range.h"           // _PyRangeIterObject
 #include "pycore_rop_metadata.h"    // ROP_HANDLER_Call_Generic, ROP_FAMILY_ForIter
 #include "pycore_setobject.h"       // _PySetIterObject
 #include "pycore_value.h"           // PyValue_IsTaggedIndex(), PyValue_UntagIndex()
+#include "manager.h"
+#include "jit_ir.h"          // _PyJitIR, _PyJit_Ops, _PyJitOp_TransfersCallHomes()
+#include "jit_policy.h"      // _PyJitPolicy_AllowTraceRoot()
+#include "jit_trace_target.h" // _PyTraceTarget_LinkMethodExit()
 
 #include <inttypes.h>
 #include <string.h>
@@ -394,12 +394,12 @@ is_unboxed_arith_op(uint16_t op)
  * (val.IntScaled / val.IntIndex / unboxed integer arithmetic) rather than
  * tag-bit masking on a boxed PyValue word. */
 static int
-is_unboxed_int_ref(const _PyJitIR *ir, _PyJitRef r)
+is_unboxed_int_ref(JitInsSpan sp, _PyJitRef r)
 {
-    if (r == _PyJIT_NO_REF || r >= ir->nins) {
+    if (r == _PyJIT_NO_REF || r >= sp.n) {
         return 0;
     }
-    uint16_t op = ir->ins[r].op;
+    uint16_t op = sp.ins[r].op;
     return op == _PyJIT_OP_val_IntScaled ||
            op == _PyJIT_OP_val_IntIndex ||
            op == _PyJIT_OP_arith_AddChecked ||
@@ -425,9 +425,10 @@ is_unboxed_arith_ins(const _PyJitIR *ir, const _PyJitIns *ins)
         ins->op <= _PyJIT_OP_arith_Shr &&
         ins->nargs >= 2)
     {
-        const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
-        return is_unboxed_int_ref(ir, args[0]) ||
-               is_unboxed_int_ref(ir, args[1]);
+        JitInsSpan sp = _PyJitIR_Span(ir);
+        const _PyJitRef *args = _PyJitSpan_Operands(sp, ins);
+        return is_unboxed_int_ref(sp, args[0]) ||
+               is_unboxed_int_ref(sp, args[1]);
     }
     return 0;
 }
@@ -477,17 +478,18 @@ is_indexed_buffer_raw_mem_ins(const _PyJitIR *ir, const _PyJitIns *ins)
     if (!_PyJitOp_IsRawMem(ins->op) || ins->imm != 0 || ins->nargs < 1) {
         return 0;
     }
-    _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
-    if (base == _PyJIT_NO_REF || base >= ir->nins) {
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    _PyJitRef base = _PyJitSpan_Operands(sp, ins)[0];
+    if (base == _PyJIT_NO_REF || base >= sp.n) {
         return 0;
     }
-    const _PyJitIns *addr = &ir->ins[base];
+    const _PyJitIns *addr = &sp.ins[base];
     if (addr->op == _PyJIT_OP_arith_Add && addr->nargs >= 2) {
-        const _PyJitRef *aargs = _PyJitIR_Operands(ir, addr);
+        const _PyJitRef *aargs = _PyJitSpan_Operands(sp, addr);
         for (int i = 0; i < 2; i++) {
             _PyJitRef r = aargs[i];
-            if (r != _PyJIT_NO_REF && r < ir->nins &&
-                is_vm_root_ptr_op(ir->ins[r].op))
+            if (r != _PyJIT_NO_REF && r < sp.n &&
+                is_vm_root_ptr_op(sp.ins[r].op))
             {
                 return 0;
             }
@@ -495,16 +497,16 @@ is_indexed_buffer_raw_mem_ins(const _PyJitIR *ir, const _PyJitIns *ins)
         return 1;
     }
     if (addr->op == _PyJIT_OP_obj_AddressAt && addr->nargs >= 2) {
-        const _PyJitRef *aargs = _PyJitIR_Operands(ir, addr);
+        const _PyJitRef *aargs = _PyJitSpan_Operands(sp, addr);
         _PyJitRef r_base = aargs[0];
         _PyJitRef r_off = aargs[1];
-        if (r_base != _PyJIT_NO_REF && r_base < ir->nins &&
-            is_vm_root_ptr_op(ir->ins[r_base].op))
+        if (r_base != _PyJIT_NO_REF && r_base < sp.n &&
+            is_vm_root_ptr_op(sp.ins[r_base].op))
         {
             return 0;
         }
-        if (r_off != _PyJIT_NO_REF && r_off < ir->nins &&
-            !_PyJitOp_IsBlockPrelude(ir->ins[r_off].op))
+        if (r_off != _PyJIT_NO_REF && r_off < sp.n &&
+            !_PyJitOp_IsBlockPrelude(sp.ins[r_off].op))
         {
             return 1;
         }
@@ -590,16 +592,17 @@ compute_trace_tier_roi(const _PyTraceLog *log, const _PyJitIR *ir,
     if (ir == NULL) {
         return;
     }
+    JitInsSpan sp = _PyJitIR_Span(ir);
     uint32_t start = 0;
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        if (ir->ins[k].op == _PyJIT_OP_trace_Loop) {
+    for (uint32_t k = 0; k < sp.n; k++) {
+        if (sp.ins[k].op == _PyJIT_OP_trace_Loop) {
             start = k + 1;
             break;
         }
     }
-    b->loop_insns = ir->nins > start ? (ir->nins - start) : 0u;
-    for (uint32_t k = start; k < ir->nins; k++) {
-        const _PyJitIns *ins = &ir->ins[k];
+    b->loop_insns = sp.n > start ? (sp.n - start) : 0u;
+    for (uint32_t k = start; k < sp.n; k++) {
+        const _PyJitIns *ins = &sp.ins[k];
         uint16_t op = ins->op;
         const _PyJitOpInfo *info = &_PyJit_Ops[op];
         if (info->lowering == _PyJIT_LOWER_CALL) {

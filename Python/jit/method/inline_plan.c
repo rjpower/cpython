@@ -1512,11 +1512,7 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
         code->co_nfreevars > MJ_INLINE_MAX_FREEVARS || code->co_ncellvars > 8 ||
         (code->co_flags & (CO_GENERATOR | CO_ASYNC_GENERATOR |
                            CO_VARARGS | CO_VARKEYWORDS)) != 0 ||
-        (is_coro && (code->co_ncellvars != 0 ||
-                     code->_co_ir == NULL ||
-                     (code->co_exceptiontable != NULL &&
-                      PyBytes_GET_SIZE(code->co_exceptiontable) != 0) ||
-                     _PyIRSemantic_Stored(code).exceptions_size != 0)) ||
+        (is_coro && code->co_ncellvars != 0) ||
         _PyCode_IsObserved(code)) {
         return 0;
     }
@@ -3137,6 +3133,52 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
  * destination finalizers sequentially between targets; Mode-1 virtual-frame
  * closes defer draining until word exit, so decline Mode-1 inlining for any
  * callee whose reachable non-materialized body executes an unpack with targets. */
+/* A sync-inlined coroutine materializes its PyCoroObject lazily on
+ * suspension, deopt, or exception.  If gen_alloc() hits OOM during
+ * materialization, the runtime discards the virtual frame and unwinds
+ * directly to the caller without entering any exception handler inside the
+ * coroutine.  Decline sync-coro inlining whenever any reachable word (inlined
+ * or mat_only) is covered by a user exception handler (i.e., any IR exception
+ * table entry whose target is not the compiler's implicit outer
+ * Intrinsic.StopIteration wrapper). */
+static int
+inl_sync_coro_has_reachable_exc_handler(const MJInlinePlan *plan)
+{
+    if (!plan->is_sync_coro) {
+        return 0;
+    }
+    const _PyCodeExec *exec = plan->exec;
+    PyCodeObject *code = plan->code;
+    if (code == NULL || code->_co_ir == NULL) {
+        return 1;
+    }
+    _PyIRSemanticMap smap = _PyIRSemantic_Stored(code);
+    const unsigned char *scan = smap.exceptions;
+    const unsigned char *end = smap.exceptions + smap.exceptions_size;
+    while (scan < end) {
+        _PyIRExceptionEntry entry;
+        if (_PyIR_ExceptionNext(&scan, end, &entry) < 0) {
+            return 1;
+        }
+        if (entry.target < 0 || (uint32_t)entry.target >= exec->nwords) {
+            return 1;
+        }
+        if (IR_HANDLER(exec->words[entry.target]) ==
+            ROP_HANDLER_Intrinsic_StopIteration)
+        {
+            continue;
+        }
+        int s = entry.start < 0 ? 0 : entry.start;
+        int e = entry.end > (int)exec->nwords ? (int)exec->nwords : entry.end;
+        for (int cw = s; cw < e; cw++) {
+            if (plan->reach[cw]) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 static int
 inl_plan_has_deferred_unpack(const MJInlinePlan *plan)
 {
@@ -3243,7 +3285,8 @@ _PyMethodInline_AnalyzeCalleeFromParts(const _PyIRWord *caller_words,
     if (allow_owned && depth <= 1 && call_w <= 0xFFFFFu &&
         !(plan->call_kind == MJ_INL_BINARY && depth > 0) &&
         analyze_callee_cfg(plan, depth, ancestors, 1, tried_mode0) &&
-        !inl_plan_has_deferred_unpack(plan)) {
+        !inl_plan_has_deferred_unpack(plan) &&
+        !inl_sync_coro_has_reachable_exc_handler(plan)) {
         return 1;
     }
     return 0;

@@ -15,7 +15,8 @@
 #include "pycore_interpframe.h"     // _PyFrame_Exec()
 #include "pycore_jit.h"             // _PyJIT_OFF, _PyJit_ThreadsMayRun()
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
-#include "manager.h"
+#define PYJIT_ALLOW_TRACE_MANAGER_IMPL 1
+#include "manager_impl.h"
 #include "jit_log.h"                // _PyJitLog_ChannelOn(), _PyJitLog_Sink()
 #include "jit_osr.h"                // _PyJit_SyncCallSites()
 #include "jit_target.h"             // _PyJitTarget_LinkOsrSite()
@@ -994,6 +995,159 @@ _PyTrace_FiniInterpreter(PyInterpreterState *interp)
     _PyTracePolicy_Fini(mgr);
     slabs_free_all(mgr);
     PyMem_RawFree(mgr);
+}
+
+/* ---- Opaque manager accessors ---- */
+
+void
+_PyTrace_NoteExitLinked(_PyTraceManager *mgr)
+{
+    mgr->exits_linked++;
+}
+
+void
+_PyTrace_NoteSideInlined(_PyTraceManager *mgr)
+{
+    mgr->side_inlined++;
+}
+
+_PyTraceTestArmed *
+_PyTrace_TestArmed(_PyTraceManager *mgr)
+{
+    return &mgr->test_armed;
+}
+
+int
+_PyTrace_Mode(const _PyTraceManager *mgr)
+{
+    return mgr != NULL ? mgr->mode : 0;
+}
+
+void
+_PyTrace_GetInfo(const _PyTraceManager *mgr, int *mode,
+                 int32_t *t_loop, Py_ssize_t *dead)
+{
+    if (mgr == NULL) {
+        if (mode != NULL) {
+            *mode = 0;
+        }
+        if (t_loop != NULL) {
+            *t_loop = 0;
+        }
+        if (dead != NULL) {
+            *dead = 0;
+        }
+        return;
+    }
+    if (mode != NULL) {
+        *mode = mgr->mode;
+    }
+    if (t_loop != NULL) {
+        *t_loop = mgr->t_loop;
+    }
+    if (dead != NULL) {
+        Py_ssize_t n = 0;
+        for (const _PyTrace *t = mgr->dead; t != NULL; t = t->older) {
+            n++;
+        }
+        *dead = n;
+    }
+}
+
+void
+_PyTrace_GetSideStats(const _PyTraceManager *mgr,
+                      uint64_t *exits_to_copy,
+                      uint64_t *exits_linked,
+                      uint64_t *sides_installed,
+                      uint64_t *side_inlined)
+{
+    if (mgr == NULL) {
+        if (exits_to_copy != NULL) {
+            *exits_to_copy = 0;
+        }
+        if (exits_linked != NULL) {
+            *exits_linked = 0;
+        }
+        if (sides_installed != NULL) {
+            *sides_installed = 0;
+        }
+        if (side_inlined != NULL) {
+            *side_inlined = 0;
+        }
+        return;
+    }
+    if (exits_to_copy != NULL) {
+        *exits_to_copy = mgr->exits_to_copy;
+    }
+    if (exits_linked != NULL) {
+        *exits_linked = mgr->exits_linked;
+    }
+    if (sides_installed != NULL) {
+        *sides_installed = mgr->sides_installed;
+    }
+    if (side_inlined != NULL) {
+        *side_inlined = mgr->side_inlined;
+    }
+}
+
+uint64_t
+_PyTrace_GetAbortCount(const _PyTraceManager *mgr, int cause)
+{
+    if (mgr == NULL || cause < 0 || cause >= _PyTrace_STATUS_COUNT) {
+        return 0;
+    }
+    return mgr->aborts[cause];
+}
+
+_PyTraceEntry *
+_PyTrace_FindBestLinked(PyInterpreterState *interp, _PyCodeExec *exec)
+{
+    _PyTraceManager *mgr = interp->ceval.trace;
+    if (mgr == NULL) {
+        return NULL;
+    }
+    _PyTraceEntry *best = NULL;
+    uint64_t best_iters = 0;
+    for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
+        for (_PyTraceEntry *e = mgr->buckets[i]; e != NULL; e = e->next) {
+            if (e->exec != exec || e->trace == NULL || !e->linked) {
+                continue;
+            }
+            const _PyCompiledTrace *ct = (const _PyCompiledTrace *)e->trace;
+            uint64_t iters = (ct->iterations != NULL)
+                ? (uint64_t)(uint32_t)ct->iterations->count : 0;
+            if (best == NULL ||
+                iters > best_iters ||
+                (iters == best_iters && e->word < best->word))
+            {
+                best = e;
+                best_iters = iters;
+            }
+        }
+    }
+    return best;
+}
+
+int
+_PyTrace_ForEachEntry(PyInterpreterState *interp, _PyCodeExec *exec,
+                      _PyTraceEntryVisitFn visit, void *ctx)
+{
+    _PyTraceManager *mgr = interp->ceval.trace;
+    if (mgr == NULL || visit == NULL) {
+        return 0;
+    }
+    for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
+        for (_PyTraceEntry *e = mgr->buckets[i]; e != NULL; e = e->next) {
+            if (e->exec != exec) {
+                continue;
+            }
+            int rc = visit(e, ctx);
+            if (rc != 0) {
+                return rc;
+            }
+        }
+    }
+    return 0;
 }
 
 #else  // !_PY_JIT_SUPPORTED

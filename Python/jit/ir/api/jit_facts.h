@@ -68,26 +68,33 @@ extern "C" {
 typedef uint32_t _PyJitFactSet;
 #define _PyJIT_FACT_BIT(f) ((_PyJitFactSet)(1u << (f)))
 
-/* What is known of one root, and where each fact starts */
-typedef struct {
-    _PyJitFactSet facts;
-    uint8_t truth;                          // a Bool: 0 unknown, 1 false, 2 true
-    uint32_t at[_PyJIT_FACT_COUNT];       // the instruction that establishes fact f
-    uint32_t truth_at;
-    uint32_t type_version;                  // Type.version guarded equal to nonzero imm
-    uint32_t type_version_at;
-    const void *type;                       // EXACT: the type object
-} _PyJitFactRoot;
+/* Opaque value-fact analysis state; concrete layout lives in private
+ * ir/facts_impl.h (owned by Python/jit/ir/facts.c). */
+typedef struct _PyJitFacts _PyJitFacts;
 
-typedef struct _PyJitFacts {
-    const _PyJitIR *ir;
-    uint32_t n, cap;            // the instructions added, the capacity
-    _PyJitRef *root;          // each value's root
-    _PyJitFactRoot *of;       // by root
-    uint32_t loop;              // trace.Loop, or UINT32_MAX
-    uint8_t or_guard_n;         // leaves of most recent guarded Bool arith.Or (<= 8)
-    _PyJitRef or_guard[8];
-} _PyJitFacts;
+/* WAVE6A_BRIDGE: Temporary opaque-field storage kept visible only until
+ * Method-JIT callers (rc.c, snap.c, verify.c, codegen.c) and
+ * jit_target.h migrate from stack/embedded `_PyJitFacts` to `_PyJitFacts *`
+ * via _PyJitFacts_BuildNew(). Define PYJIT_STRICT_OPAQUE_FACTS to verify
+ * incomplete-type opacity everywhere else. */
+#if !defined(PYJIT_STRICT_OPAQUE_FACTS) && !defined(PYJIT_ALLOW_FACTS_IMPL)
+struct _PyJitFactRoot;
+struct _PyJitFacts {
+    const _PyJitIR *_priv_ir;
+    uint32_t _priv_n, _priv_cap;
+    _PyJitRef *_priv_root;
+    struct _PyJitFactRoot *_priv_of;
+    uint32_t _priv_loop;
+    uint8_t _priv_or_guard_n;
+    _PyJitRef _priv_or_guard[8];
+};
+#endif
+
+/* Zone-allocated constructors (allocated in ir->zone; no separate free).
+ * New() returns an empty analysis for incremental Add(); BuildNew() adds
+ * every instruction in ir.  NULL on no memory. */
+PyAPI_FUNC(_PyJitFacts *) _PyJitFacts_New(const _PyJitIR *ir);
+PyAPI_FUNC(_PyJitFacts *) _PyJitFacts_BuildNew(const _PyJitIR *ir);
 
 /* An empty analysis of ir, whose instructions Add() takes in order (the
  * compiler's), or one that has added every instruction (Build).  -1 on no
@@ -98,9 +105,13 @@ PyAPI_FUNC(int) _PyJitFacts_Build(_PyJitFacts *f, const _PyJitIR *ir);
 PyAPI_FUNC(int) _PyJitFacts_Add(_PyJitFacts *f, uint32_t k);
 /* Seed a cross-block proven fact (e.g. INLINE_INT / INLINE_FLOAT) on v from k=0. */
 PyAPI_FUNC(void) _PyJitFacts_SeedFact(_PyJitFacts *f, _PyJitRef v, int fact);
+/* Whether f has been initialized against an IR instance */
+PyAPI_FUNC(int) _PyJitFacts_IsReady(const _PyJitFacts *f);
 
 /* The root of v (own.Dup chains) */
 PyAPI_FUNC(_PyJitRef) _PyJitFacts_Root(const _PyJitFacts *f, _PyJitRef v);
+/* Bitmask of every fact of v established strictly before position `at` */
+PyAPI_FUNC(_PyJitFactSet) _PyJitFacts_MaskAt(const _PyJitFacts *f, _PyJitRef v, uint32_t at);
 /* Whether every fact of facts holds of v at at */
 PyAPI_FUNC(int) _PyJitFacts_Has(const _PyJitFacts *f, _PyJitRef v, _PyJitFactSet facts,
                                   uint32_t at);

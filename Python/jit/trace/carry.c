@@ -17,7 +17,8 @@
 
 #if _Py_TRACE_RECORDING
 
-#include "build.h"
+#define PYJIT_ALLOW_TRACE_BUILD_IMPL 1
+#include "build_impl.h"
 
 /* A pre-existing frame's home that the walk reads before the trace has a
  * value for it: loaded where it is first read, as an owner (which homes the

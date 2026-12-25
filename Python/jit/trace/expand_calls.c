@@ -24,7 +24,8 @@
 
 #if _Py_TRACE_RECORDING
 
-#include "build.h"
+#define PYJIT_ALLOW_TRACE_BUILD_IMPL 1
+#include "build_impl.h"
 
 /* The most blocks of a template that a continuation walks */
 #define MAX_CONT_BLOCKS 512

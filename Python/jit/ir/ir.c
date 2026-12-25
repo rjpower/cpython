@@ -1563,8 +1563,7 @@ int
 _PyJitIR_WriteEx(FILE *out, const _PyJitIR *ir, int verbose)
 {
     /* Without memory for the facts, no kinds */
-    _PyJitFacts facts;
-    const _PyJitFacts *known = _PyJitFacts_Build(&facts, ir) < 0 ? NULL : &facts;
+    const _PyJitFacts *known = _PyJitFacts_BuildNew(ir);
     int rc = 0;
     for (uint32_t k = 0; k < ir->nins && rc == 0; k++) {
         if (fputs("  ", out) == EOF || _PyJitIR_WriteInsEx(out, ir, known, k, verbose) < 0) {

@@ -60,15 +60,9 @@ typedef struct {
 } JitLocEntry;
 static_assert(sizeof(JitLocEntry) == 20, "JitLocEntry layout");
 
-typedef struct JitLocTable {
-    _PyJitZone  *zone;
-    JitLocEntry *entries;     /* zone-allocated; entries[0] is JIT_LOC_NONE */
-    uint32_t     n, cap;
-    void       **codes;       /* borrowed PyCodeObject *, [0] = root */
-    uint32_t     ncodes, codes_cap;
-    uint8_t      macros;      /* record tpl/macro granularity only when dump or annotate is on */
-    uint8_t      error;       /* sticky allocation-failure flag */
-} JitLocTable;
+/* Opaque append-only provenance table; concrete layout lives in private
+ * ir/loc_impl.h (owned by Python/jit/ir/loc.c). */
+typedef struct JitLocTable JitLocTable;
 
 typedef struct {
     JitLocTable *tab;
@@ -92,6 +86,12 @@ PyAPI_FUNC(JitLocId) _PyJitLocTable_Append(JitLocTable *tab,
                                            const JitLocEntry *entry);
 PyAPI_FUNC(JitLocId) _PyJitLoc_Derive(JitLocTable *tab, JitLocId base,
                                       uint8_t flags);
+PyAPI_FUNC(const JitLocEntry *) _PyJitLocTable_Get(const JitLocTable *tab,
+                                                   JitLocId id);
+PyAPI_FUNC(uint32_t) _PyJitLocTable_Count(const JitLocTable *tab);
+PyAPI_FUNC(uint32_t) _PyJitLocTable_CodeCount(const JitLocTable *tab);
+PyAPI_FUNC(void *) _PyJitLocTable_Code(const JitLocTable *tab, uint32_t idx);
+PyAPI_FUNC(int) _PyJitLocTable_HasError(const JitLocTable *tab);
 
 /* ---- Cursor and scoped transitions ---- */
 
@@ -115,15 +115,6 @@ PyAPI_FUNC(JitLocId) _PyJitLoc_Id(JitLocCursor *c);
 PyAPI_FUNC(const char *) _PyJitLocKind_Name(JitLocKind kind);
 PyAPI_FUNC(int) _PyJitLoc_Format(FILE *out, const JitLocTable *tab,
                                  JitLocId id);
-
-static inline const JitLocEntry *
-_PyJitLocTable_Get(const JitLocTable *tab, JitLocId id)
-{
-    if (tab == NULL || id == JIT_LOC_NONE || id >= tab->n) {
-        return NULL;
-    }
-    return &tab->entries[id];
-}
 
 #ifdef __cplusplus
 }

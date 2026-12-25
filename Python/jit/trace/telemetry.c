@@ -10,7 +10,8 @@
  */
 
 #include "Python.h"
-#include "manager.h"
+#define PYJIT_ALLOW_TRACE_MANAGER_IMPL 1
+#include "manager_impl.h"
 #include "pycore_dict.h"            // PyDict_SetValueString()
 
 #include <inttypes.h>

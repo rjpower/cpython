@@ -22,7 +22,8 @@
 
 #if _Py_TRACE_RECORDING
 
-#include "build.h"
+#define PYJIT_ALLOW_TRACE_BUILD_IMPL 1
+#include "build_impl.h"
 
 static int
 arm_inlines(int arm)

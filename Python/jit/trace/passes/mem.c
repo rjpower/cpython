@@ -39,7 +39,7 @@ forwardable(const _PyTraceEmitter *em, uint16_t field, _PyJitRef v, uint32_t at)
     if (!_PyJit_Fields[field].owned || ins->rep != _PyJIT_REP_WORD) {
         return 1;
     }
-    return _PyJitFacts_Uncounted(&em->facts, v, at);
+    return _PyJitFacts_Uncounted(em->facts, v, at);
 }
 
 static uint32_t
@@ -195,7 +195,7 @@ _PyTraceRule_LoadCse(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
                 k = _PyJitV_val_AsObject_sp(sp, k).v;
             }
             const PyTypeObject *tp = (const PyTypeObject *)_PyJitFacts_Type(
-                &em->facts, k, sp.n);
+                em->facts, k, sp.n);
             if (_PyJitType_HasImmutableClass(tp)) {
                 em->stats.loads_cse++;
                 return _PyTraceEmit_Const(em, _PyJIT_REP_PTR, (int64_t)(uintptr_t)tp);

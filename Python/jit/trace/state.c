@@ -20,7 +20,8 @@
 
 #if _Py_TRACE_RECORDING
 
-#include "build.h"
+#define PYJIT_ALLOW_TRACE_BUILD_IMPL 1
+#include "build_impl.h"
 
 /* A frame of the trace's stack.  Its logical frame (ir->lframes) is what
  * the trace records of the activation; the rest is the walk's.  A caller's
@@ -1431,7 +1432,7 @@ _PyTraceState_FrameRule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int
     if (op->op == _PyJIT_OP_obj_LoadField && n == 1 &&
         field == _PyJIT_FIELD_Type_basicsize)
     {
-        uint32_t tv = _PyJitFacts_TypeVersion(&c->em->facts, obj, _PyJitIR_NIns(c->ir));
+        uint32_t tv = _PyJitFacts_TypeVersion(_PyTraceEmit_Facts(c->em), obj, _PyJitIR_NIns(c->ir));
         if (tv != 0) {
             PyTypeObject *known_tp = _PyType_LookupByVersion(tv);
             if (known_tp != NULL && known_tp->tp_basicsize > 0) {

@@ -1607,15 +1607,7 @@ build_reentry_plan(_PyJitCodegen *c, uint32_t anchor, reentry_plan *plan)
         if (own == _PyJIT_OWN_OWNED && found_restore != _PyJIT_RESTORE_STORE) {
             return;
         }
-        uint64_t facts = 0;
-        _PyJitRef root_p = _PyJitFacts_Root(&c->facts, (_PyJitRef)p);
-        const _PyJitFactRoot *fr = &c->facts.of[root_p];
-        for (int f = 1; f < _PyJIT_FACT_COUNT; f++) {
-            uint32_t bit = _PyJIT_FACT_BIT(f);
-            if ((fr->facts & bit) && fr->at[f] <= p) {
-                facts |= bit;
-            }
-        }
+        uint64_t facts = (uint64_t)_PyJitFacts_MaskAt(&c->facts, (_PyJitRef)p, p + 1);
         if (!phi_facts_supported(rep, own, facts)) {
             return;
         }
@@ -2489,7 +2481,7 @@ _PyJitCodegen_ClassifyValSame(const _PyJitCodegen *c, _PyJitRef k,
                               _PyJitRef a, _PyJitRef b, uint64_t ptr_limit)
 {
     const _PyJitIR *ir = c->ir;
-    if (c->facts.ir != NULL) {
+    if (_PyJitFacts_IsReady(&c->facts)) {
         const _PyJitFactSet obj_bit = _PyJIT_FACT_BIT(_PyJIT_FACT_OBJECT);
         if (_PyJitFacts_Has(&c->facts, a, obj_bit, k) ||
             _PyJitFacts_Has(&c->facts, b, obj_bit, k))

@@ -19,7 +19,8 @@
 #include "pycore_object.h"          // _Py_IsImmortal()
 #define PYJIT_ALLOW_IR_IMPL 1
 #include "ir_impl.h"
-#include "jit_facts.h"              // _PyJitFacts, _PyTrace_Work
+#define PYJIT_ALLOW_FACTS_IMPL 1
+#include "facts_impl.h"             // _PyJitFacts, _PyJitFactRoot, _PyTrace_Work
 #include "pycore_value.h"
 
 /* Tracing is compiled out where the JIT is not supported (the free-threaded
@@ -78,6 +79,38 @@ grow(_PyJitFacts *f, uint32_t n)
     return 0;
 }
 
+_PyJitFacts *
+_PyJitFacts_New(const _PyJitIR *ir)
+{
+    if (ir == NULL || ir->zone == NULL) {
+        return NULL;
+    }
+    _PyJitFacts *f = _PyJitZone_Alloc(ir->zone, sizeof(_PyJitFacts));
+    if (f == NULL) {
+        return NULL;
+    }
+    if (_PyJitFacts_Init(f, ir) < 0) {
+        return NULL;
+    }
+    return f;
+}
+
+_PyJitFacts *
+_PyJitFacts_BuildNew(const _PyJitIR *ir)
+{
+    if (ir == NULL || ir->zone == NULL) {
+        return NULL;
+    }
+    _PyJitFacts *f = _PyJitZone_Alloc(ir->zone, sizeof(_PyJitFacts));
+    if (f == NULL) {
+        return NULL;
+    }
+    if (_PyJitFacts_Build(f, ir) < 0) {
+        return NULL;
+    }
+    return f;
+}
+
 int
 _PyJitFacts_Init(_PyJitFacts *f, const _PyJitIR *ir)
 {
@@ -98,6 +131,12 @@ _PyJitFacts_Build(_PyJitFacts *f, const _PyJitIR *ir)
         }
     }
     return 0;
+}
+
+int
+_PyJitFacts_IsReady(const _PyJitFacts *f)
+{
+    return f != NULL && f->ir != NULL;
 }
 
 /* What obj.IsExact(v, type) implies (_PyJit_ExactTypes) */
@@ -757,6 +796,15 @@ facts_at(const _PyJitFacts *f, _PyJitRef v, uint32_t at)
         }
     }
     return out;
+}
+
+_PyJitFactSet
+_PyJitFacts_MaskAt(const _PyJitFacts *f, _PyJitRef v, uint32_t at)
+{
+    if (f == NULL) {
+        return 0;
+    }
+    return facts_at(f, v, at) & ~_PyJIT_FACT_BIT(0);
 }
 
 int

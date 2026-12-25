@@ -211,16 +211,18 @@ _PyJitAnnot_Finish(JitAnnotBuilder *ab, const JitLocTable *loctab,
     ab->nspans = 0;
     ab->spans_cap = 0;
 
-    if (loctab != NULL && !loctab->error && loctab->n > 0) {
-        if (loctab->ncodes > 0) {
-            ua->codes = PyMem_RawCalloc(loctab->ncodes, sizeof(JitAnnotCode));
+    uint32_t nlocs = _PyJitLocTable_Count(loctab);
+    if (loctab != NULL && !_PyJitLocTable_HasError(loctab) && nlocs > 0) {
+        uint32_t ncodes = _PyJitLocTable_CodeCount(loctab);
+        if (ncodes > 0) {
+            ua->codes = PyMem_RawCalloc(ncodes, sizeof(JitAnnotCode));
             if (ua->codes == NULL) {
                 _PyJitAnnot_Free(ua);
                 return NULL;
             }
-            ua->ncodes = loctab->ncodes;
-            for (uint32_t i = 0; i < loctab->ncodes; i++) {
-                PyCodeObject *co = (PyCodeObject *)loctab->codes[i];
+            ua->ncodes = ncodes;
+            for (uint32_t i = 0; i < ncodes; i++) {
+                PyCodeObject *co = (PyCodeObject *)_PyJitLocTable_Code(loctab, i);
                 PyObject *qn = co != NULL
                     ? (co->co_qualname != NULL ? co->co_qualname : co->co_name)
                     : NULL;
@@ -233,22 +235,34 @@ _PyJitAnnot_Finish(JitAnnotBuilder *ab, const JitLocTable *loctab,
                 }
             }
         }
-        ua->locs = PyMem_RawCalloc(loctab->n, sizeof(JitAnnotLoc));
+        ua->locs = PyMem_RawCalloc(nlocs, sizeof(JitAnnotLoc));
         if (ua->locs == NULL) {
             _PyJitAnnot_Free(ua);
             return NULL;
         }
-        ua->nlocs = loctab->n;
-        for (uint32_t i = 0; i < loctab->n; i++) {
-            const JitLocEntry *src = &loctab->entries[i];
-            PyCodeObject *co = (src->code < loctab->ncodes)
-                ? (PyCodeObject *)loctab->codes[src->code]
-                : NULL;
+        ua->nlocs = nlocs;
+        for (uint32_t i = 0; i < nlocs; i++) {
+            const JitLocEntry *src = _PyJitLocTable_Get(loctab, (JitLocId)i);
+            if (src == NULL) {
+                ua->locs[i] = (JitAnnotLoc){
+                    .parent = JIT_LOC_NONE,
+                    .cw = JIT_LOC_NO_CW,
+                    .aux = JIT_LOC_NO_AUX,
+                    .line = -1,
+                    .code = 0,
+                    .tpl = JIT_LOC_NO_TPL,
+                    .macro = 0,
+                    .kind = (uint8_t)JIT_LOC_SYNTHETIC,
+                    .flags = 0,
+                };
+                continue;
+            }
+            PyCodeObject *co = (PyCodeObject *)_PyJitLocTable_Code(loctab, src->code);
             ua->locs[i] = (JitAnnotLoc){
                 .parent = src->parent,
                 .cw = src->cw,
                 .aux = src->aux,
-                .line = i == 0 ? -1 : resolve_code_line(co, src->cw),
+                .line = resolve_code_line(co, src->cw),
                 .code = src->code,
                 .tpl = src->tpl,
                 .macro = src->macro,

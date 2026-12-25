@@ -22,7 +22,8 @@
 
 #if _Py_TRACE_RECORDING
 
-#include "build.h"
+#define PYJIT_ALLOW_TRACE_BUILD_IMPL 1
+#include "build_impl.h"
 
 /* Virtual frame field derivation and placement rules (lib/layouts.rop
  * `virtual(...)` declarations carried in _PyJit_Fields):

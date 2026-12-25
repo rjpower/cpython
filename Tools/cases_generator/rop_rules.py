@@ -571,7 +571,7 @@ class Matcher(_PatternMatcherBase):
             f = cond.fact
             ty = f"(const void *)&{f.type_arg.value}" if f.type_arg is not None else "NULL"
             fact = f"_PyJIT_FACT_{FACTS[f.fact].name}"
-            self.miss(f"_PyJitFacts_Decide(&em->facts, {fact}, {ty}, "
+            self.miss(f"_PyJitFacts_Decide(_PyTraceEmit_Facts(em), {fact}, {ty}, "
                       f"{self.refs[f.subjects[0]]}, sp.n) != 1")
         elif isinstance(cond, ConstCond):
             r = self.refs[cond.var]

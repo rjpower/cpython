@@ -775,8 +775,10 @@ _PyRegCfg_ScanPureCatch(const unsigned char *exc_table, Py_ssize_t exc_size,
             continue;
         }
         int span_first = 0, span_is_src = 0;
-        int span_cnt = _PyIR_SpanBounds(&words[w4], ROP_HANDLER_Retire_Close,
-                                        0, &span_first, &span_is_src);
+        int span_cnt = _PyIR_SpanBoundsForHandle(&words[w4],
+                                                 ROP_HANDLER_Retire_Close,
+                                                 _PyIR_SpanHandle(0),
+                                                 &span_first, &span_is_src);
         if (span_cnt != 1 || !span_is_src ||
             _PyIR_SpanElement(&words[w4], ROP_HANDLER_Retire_Close,
                               span_first) != (int)held_slot)

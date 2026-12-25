@@ -10,7 +10,8 @@
 #include "Python.h"
 #include "pycore_ir.h"              // _PyCodeIR
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
-#include "jit_loc.h"
+#define PYJIT_ALLOW_LOC_IMPL 1
+#include "loc_impl.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -153,6 +154,42 @@ _PyJitLoc_Derive(JitLocTable *tab, JitLocId base, uint8_t flags)
     derived.flags |= flags;
     JitLocId id = _PyJitLocTable_Append(tab, &derived);
     return id != JIT_LOC_NONE ? id : base;
+}
+
+const JitLocEntry *
+_PyJitLocTable_Get(const JitLocTable *tab, JitLocId id)
+{
+    if (tab == NULL || id == JIT_LOC_NONE || id >= tab->n) {
+        return NULL;
+    }
+    return &tab->entries[id];
+}
+
+uint32_t
+_PyJitLocTable_Count(const JitLocTable *tab)
+{
+    return tab != NULL ? tab->n : 0u;
+}
+
+uint32_t
+_PyJitLocTable_CodeCount(const JitLocTable *tab)
+{
+    return tab != NULL ? tab->ncodes : 0u;
+}
+
+void *
+_PyJitLocTable_Code(const JitLocTable *tab, uint32_t idx)
+{
+    if (tab == NULL || idx >= tab->ncodes) {
+        return NULL;
+    }
+    return tab->codes[idx];
+}
+
+int
+_PyJitLocTable_HasError(const JitLocTable *tab)
+{
+    return tab != NULL && tab->error != 0;
 }
 
 /* ---- Cursor and scoped transitions ---- */

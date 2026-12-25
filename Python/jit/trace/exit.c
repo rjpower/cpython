@@ -384,7 +384,7 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
          * inlined side traces, whose code growth is governed by per-tree and
          * global side and byte budgets. */
         assert(info->side_state == _PyTRACE_SIDE_LINKED);
-        mgr->exits_linked++;
+        _PyTrace_NoteExitLinked(mgr);
         state->out_frame = frames[0];
         return info->link;
     }
@@ -396,7 +396,7 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
         return (const void *)_PyEval_EnterObserving;
     }
     if (info->nframes > 1) {
-        mgr->side_inlined++;
+        _PyTrace_NoteSideInlined(mgr);
     }
     int unlinked = _PyTrace_TreeExit(tstate->interp, trace);
     const void *dest = resume_at(tstate, frame, info->word, state);
@@ -581,7 +581,7 @@ _PyTrace_TestEnter(Py_IR_TAIL_PARAMS)
 {
     _PyTraceManager *mgr = tstate->interp->ceval.trace;
     assert(mgr != NULL);
-    _PyTraceTestArmed *armed = &mgr->test_armed;
+    _PyTraceTestArmed *armed = _PyTrace_TestArmed(mgr);
     test_restore_armed(armed, 1);
     armed->entered = 1;
     if (tstate->interp->ceval.jit_config.jit == 0) {
@@ -599,7 +599,7 @@ _PyTrace_TestArm(_PyCompiledTrace *trace, _PyJitUnit *unit, uint32_t jump)
     if (mgr == NULL) {
         return -1;
     }
-    _PyTraceTestArmed *armed = &mgr->test_armed;
+    _PyTraceTestArmed *armed = _PyTrace_TestArmed(mgr);
     if (armed->armed || jump >= unit->nwords || unit->entries[jump] == NULL) {
         return -1;
     }
@@ -652,7 +652,7 @@ _PyTrace_TestDisarm(void)
     if (mgr == NULL) {
         return 0;
     }
-    _PyTraceTestArmed *armed = &mgr->test_armed;
+    _PyTraceTestArmed *armed = _PyTrace_TestArmed(mgr);
     int entered = armed->entered;
     if (armed->armed && !entered) {
         test_restore_armed(armed, 0);

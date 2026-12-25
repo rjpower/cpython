@@ -450,6 +450,36 @@ _PyIR_HasDst(const _PyIRFormat *fmt)
     return 0;
 }
 
+/* Zero-cost strongly-typed handles separating COUNT-encoded operand spans
+ * from fixed-width GROUP home clusters. Passing a group handle to
+ * _PyIR_SpanBoundsForHandle() (or a span handle to _PyIR_GroupBounds()) is
+ * a C compile error. */
+typedef struct {
+    int ordinal;
+} _PyIRSpanHandle;
+
+typedef struct {
+    int field;
+} _PyIRGroupHandle;
+
+static_assert(sizeof(_PyIRSpanHandle) == sizeof(int),
+              "_PyIRSpanHandle must be a zero-cost int handle");
+static_assert(sizeof(_PyIRGroupHandle) == sizeof(int),
+              "_PyIRGroupHandle must be a zero-cost int handle");
+
+static inline _PyIRSpanHandle
+_PyIR_SpanHandle(int ordinal)
+{
+    return (_PyIRSpanHandle){ .ordinal = ordinal };
+}
+
+static inline uint8_t
+_PyIR_RoleOf(const _PyIRFormat *fmt, int field)
+{
+    assert(field >= 0 && field < 4);
+    return fmt->roles[field];
+}
+
 /* The field of the word format's GROUP operand, or -1 */
 static inline int
 _PyIR_GroupField(const _PyIRFormat *fmt)
@@ -460,6 +490,18 @@ _PyIR_GroupField(const _PyIRFormat *fmt)
         }
     }
     return -1;
+}
+
+static inline _PyIRGroupHandle
+_PyIR_GroupHandleOf(const _PyIRFormat *fmt)
+{
+    return (_PyIRGroupHandle){ .field = _PyIR_GroupField(fmt) };
+}
+
+static inline int
+_PyIR_GroupHandleValid(_PyIRGroupHandle group)
+{
+    return group.field >= 0;
 }
 
 /* Whether words of the generic handler opcode specialise from their entry
@@ -1200,13 +1242,33 @@ _PyIR_IsMoveFormat(const _PyIRFormat *fmt)
            (_PyIR_SpanCountFields(fmt) == 2 || (fmt->flags & _PyIR_VACANT_SPAN));
 }
 
-/* Span k of the word at head, which runs as handler: its element count and
- * the index of its first element, and whether the word reads its elements */
+/* Typed bounds of a fixed-width GROUP home cluster: returns the group width
+ * and writes its base home slot and whether it is a defined output group. */
 static inline int
-_PyIR_SpanBounds(const _PyIRWord *head, int handler, int k, int *first,
-                 int *is_source)
+_PyIR_GroupBounds(const _PyIRWord *head, int handler,
+                  _PyIRGroupHandle group, int *base_slot, int *is_output)
 {
     const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+    assert(group.field >= 0 && group.field < 4);
+    assert(fmt->roles[group.field] == _PyIR_ROLE_GROUP);
+    if (base_slot != NULL) {
+        *base_slot = (int)((head[0] >> (16 + 12 * group.field)) & IR_FIELD_MAX);
+    }
+    if (is_output != NULL) {
+        *is_output = (fmt->flags & _PyIR_GROUP_OUT) != 0;
+    }
+    return (int)fmt->group;
+}
+
+/* Typed span-bounds query for COUNT-encoded operand spans: accepts ONLY a
+ * _PyIRSpanHandle (rejecting _PyIRGroupHandle at compile time). Returns the
+ * element count and sets *first and *is_source. */
+static inline int
+_PyIR_SpanBoundsForHandle(const _PyIRWord *head, int handler,
+                          _PyIRSpanHandle span, int *first, int *is_source)
+{
+    const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+    int k = span.ordinal;
     int seen = 0, before = 0, count = 0;
     for (int f = 0; f < 4; f++) {
         if (fmt->roles[f] == _PyIR_ROLE_COUNT) {
@@ -1222,6 +1284,16 @@ _PyIR_SpanBounds(const _PyIRWord *head, int handler, int k, int *first,
     *first = before;
     *is_source = seen == 2 ? k == 1 : _PyIR_SingleSpanReads(fmt);
     return count;
+}
+
+/* WAVE6A_BRIDGE: Legacy int-ordinal wrapper kept until Method-JIT callers
+ * migrate to _PyIR_SpanBoundsForHandle(..., _PyIR_SpanHandle(k), ...). */
+static inline int
+_PyIR_SpanBounds(const _PyIRWord *head, int handler, int k, int *first,
+                 int *is_source)
+{
+    return _PyIR_SpanBoundsForHandle(head, handler, _PyIR_SpanHandle(k),
+                                     first, is_source);
 }
 
 static inline int

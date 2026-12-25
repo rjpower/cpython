@@ -27,7 +27,8 @@
 #if _Py_TRACE_RECORDING
 
 #define _PyJIT_TPL_TABLES   // the template tables are defined here
-#include "build.h"
+#define PYJIT_ALLOW_TRACE_BUILD_IMPL 1
+#include "build_impl.h"
 
 static const _PyTraceFact *logged_fact_of(compiler *c, _PyJitRef r);
 

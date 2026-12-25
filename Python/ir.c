@@ -197,7 +197,7 @@ exec_discard_slot(_PyIRWord word, uint32_t discard)
     }
     for (int r = 0; r < 4; r++) {
         int shift = 16 + 12 * r;
-        if (fmt->roles[r] == _PyIR_ROLE_DST &&
+        if (_PyIR_RoleOf(fmt, r) == _PyIR_ROLE_DST &&
             ((word >> shift) & IR_FIELD_MAX) == IR_NO_DST)
         {
             return (word & ~((_PyIRWord)IR_FIELD_MAX << shift)) |

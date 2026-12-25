@@ -3649,39 +3649,47 @@ Python/jit/core/zone.o: $(srcdir)/Python/jit/core/zone.c $(JIT_CORE_API_HEADERS)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) -o $@ $<
 
 # JIT IR (core/api + ir/api + generated only)
-Python/jit/ir/ir.o: $(srcdir)/Python/jit/ir/ir.c \
+# WAVE6A_BRIDGE: loc_impl.h listed alongside ir_impl.h while ir_impl.h bridges
+# method/passes/verify.c:1402 (`m->loctab->n`).
+JIT_IR_IMPL_HEADERS= \
 		$(srcdir)/Python/jit/ir/ir_impl.h \
+		$(srcdir)/Python/jit/ir/loc_impl.h
+
+Python/jit/ir/ir.o: $(srcdir)/Python/jit/ir/ir.c \
+		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(srcdir)/Python/jit/generated/generated_jit_ops.c.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 Python/jit/ir/loc.o: $(srcdir)/Python/jit/ir/loc.c \
+		$(srcdir)/Python/jit/ir/loc_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 Python/jit/ir/rewrite.o: $(srcdir)/Python/jit/ir/rewrite.c \
-		$(srcdir)/Python/jit/ir/ir_impl.h \
+		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 Python/jit/ir/analysis.o: $(srcdir)/Python/jit/ir/analysis.c \
-		$(srcdir)/Python/jit/ir/ir_impl.h \
+		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 Python/jit/ir/facts.o: $(srcdir)/Python/jit/ir/facts.c \
-		$(srcdir)/Python/jit/ir/ir_impl.h \
+		$(JIT_IR_IMPL_HEADERS) \
+		$(srcdir)/Python/jit/ir/facts_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 Python/jit/ir/simplify.o: $(srcdir)/Python/jit/ir/simplify.c \
-		$(srcdir)/Python/jit/ir/ir_impl.h \
+		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(srcdir)/Python/jit/generated/generated_jit_patterns.c.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 Python/jit/ir/intrinsics.o: $(srcdir)/Python/jit/ir/intrinsics.c \
-		$(srcdir)/Python/jit/ir/ir_impl.h \
+		$(JIT_IR_IMPL_HEADERS) \
 		$(srcdir)/Python/jit/ir/intrinsics.def \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
 	@$(MKDIR_P) $(@D)
@@ -3691,7 +3699,7 @@ Python/jit/ir/intrinsic_emit.o: $(srcdir)/Python/jit/ir/intrinsic_emit.c \
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 Python/jit/ir/verify.o: $(srcdir)/Python/jit/ir/verify.c \
-		$(srcdir)/Python/jit/ir/ir_impl.h \
+		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TEMPLATE_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
@@ -3702,17 +3710,17 @@ Python/jit/target/abi.o: $(srcdir)/Python/jit/target/abi.c \
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<
 Python/jit/target/alloc.o: $(srcdir)/Python/jit/target/alloc.c \
-		$(srcdir)/Python/jit/ir/ir_impl.h \
+		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TARGET_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<
 Python/jit/target/annot.o: $(srcdir)/Python/jit/target/annot.c \
-		$(srcdir)/Python/jit/ir/ir_impl.h \
+		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TARGET_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<
 Python/jit/target/backend.o: $(srcdir)/Python/jit/target/backend.c \
-		$(srcdir)/Python/jit/ir/ir_impl.h \
+		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS) \
 		$(JIT_METHOD_TARGET_HEADERS) \
@@ -3720,7 +3728,7 @@ Python/jit/target/backend.o: $(srcdir)/Python/jit/target/backend.c \
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<
 Python/jit/target/lower_plan.o: $(srcdir)/Python/jit/target/lower_plan.c \
-		$(srcdir)/Python/jit/ir/ir_impl.h \
+		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS) \
 		$(JIT_METHOD_TARGET_HEADERS)
@@ -3734,7 +3742,7 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.o: \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/asm.h \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.h \
 		$(srcdir)/Python/jit/core/asm_impl.h \
-		$(srcdir)/Python/jit/ir/ir_impl.h \
+		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TARGET_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_BACKEND_CFLAGS) -o $@ $<
@@ -3747,7 +3755,7 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/method.o: \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/asm.h \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.h \
 		$(srcdir)/Python/jit/core/asm_impl.h \
-		$(srcdir)/Python/jit/ir/ir_impl.h \
+		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_METHOD_TARGET_HEADERS)
 	@$(MKDIR_P) $(@D)
@@ -3757,7 +3765,7 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/trace.o: \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/asm.h \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.h \
 		$(srcdir)/Python/jit/core/asm_impl.h \
-		$(srcdir)/Python/jit/ir/ir_impl.h \
+		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS)
 	@$(MKDIR_P) $(@D)
@@ -3767,7 +3775,7 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/lower.o: \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/asm.h \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.h \
 		$(srcdir)/Python/jit/core/asm_impl.h \
-		$(srcdir)/Python/jit/ir/ir_impl.h \
+		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS) \
 		$(srcdir)/Python/jit/generated/generated_jit_x64.c.h \
@@ -3925,7 +3933,7 @@ Python/jit/method/passes/switch.o: $(srcdir)/Python/jit/method/passes/switch.c $
 Python/jit/method/passes/pea.o: $(srcdir)/Python/jit/method/passes/pea.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/opt.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/verify.o: $(srcdir)/Python/jit/method/passes/verify.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/snap.h $(srcdir)/Python/jit/method/cfg_impl.h $(srcdir)/Python/jit/ir/ir_impl.h
+Python/jit/method/passes/verify.o: $(srcdir)/Python/jit/method/passes/verify.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/snap.h $(srcdir)/Python/jit/method/cfg_impl.h $(JIT_IR_IMPL_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -I$(srcdir)/Python/jit/ir -o $@ $<
 
@@ -3938,10 +3946,12 @@ JIT_TRACE_BASE_DEPS= \
 
 JIT_TRACE_BUILD_DEPS= \
 		$(JIT_TRACE_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) \
-		$(srcdir)/Python/jit/trace/build.h
+		$(srcdir)/Python/jit/trace/build.h \
+		$(srcdir)/Python/jit/trace/build_impl.h
 
 JIT_TRACE_MGR_DEPS= \
-		$(JIT_TRACE_BASE_DEPS) $(srcdir)/Python/jit/trace/manager.h
+		$(JIT_TRACE_BASE_DEPS) $(srcdir)/Python/jit/trace/manager.h \
+		$(srcdir)/Python/jit/trace/manager_impl.h
 
 Python/jit/trace/manager.o: $(srcdir)/Python/jit/trace/manager.c $(JIT_TRACE_MGR_DEPS)
 	@$(MKDIR_P) $(@D)
@@ -4018,7 +4028,7 @@ Python/jit/trace/passes/unroll.o: $(srcdir)/Python/jit/trace/passes/unroll.c $(J
 Python/jit/trace/passes/vframe.o: $(srcdir)/Python/jit/trace/passes/vframe.c $(JIT_TRACE_BUILD_DEPS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/passes/verify.o: $(srcdir)/Python/jit/trace/passes/verify.c $(JIT_TRACE_BASE_DEPS) $(srcdir)/Python/jit/ir/ir_impl.h
+Python/jit/trace/passes/verify.o: $(srcdir)/Python/jit/trace/passes/verify.c $(JIT_TRACE_BASE_DEPS) $(JIT_IR_IMPL_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -I$(srcdir)/Python/jit/ir -o $@ $<
 

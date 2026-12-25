@@ -141,14 +141,15 @@ _PyTracePass_Facts(_PyTracePass *p)
 {
     assert(_PyJitIR_Epoch(p->ir) == p->ir_epoch);
     if (!(p->built & _PyTRACE_AN_FACTS)) {
-        if (_PyJitFacts_Build(&p->facts, p->ir) < 0) {
+        p->facts = _PyJitFacts_BuildNew(p->ir);
+        if (p->facts == NULL) {
             return NULL;
         }
         p->facts_epoch = p->ir_epoch;
         p->built |= _PyTRACE_AN_FACTS;
     }
     assert(p->facts_epoch == _PyJitIR_Epoch(p->ir));
-    return &p->facts;
+    return p->facts;
 }
 
 const _PyTraceWrites *

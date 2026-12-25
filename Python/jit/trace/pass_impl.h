@@ -40,7 +40,7 @@ struct _PyTracePass {
     uint32_t uses_epoch;
     uint32_t writes_epoch;
     _PyTraceRoots roots;
-    _PyJitFacts facts;
+    _PyJitFacts *facts;
     _PyTraceDefUse uses;
     _PyTraceWrites writes;
 };

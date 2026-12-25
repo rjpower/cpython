@@ -2083,7 +2083,9 @@ ir_span_probe(PyObject *self, PyObject *args)
     }
     for (int k = 0; k < _PyIR_SpanCountFields(fmt); k++) {
         int first, is_source;
-        int count = _PyIR_SpanBounds(wp, handler, k, &first, &is_source);
+        int count = _PyIR_SpanBoundsForHandle(wp, handler,
+                                              _PyIR_SpanHandle(k),
+                                              &first, &is_source);
         PyObject *homes = PyList_New(0);
         if (homes == NULL) {
             goto error;
@@ -6262,11 +6264,11 @@ static PyObject *
 trace_info(PyObject *self, PyObject *Py_UNUSED(ignored))
 {
     _PyTraceManager *mgr = _PyInterpreterState_GET()->ceval.trace;
+    int mode = 0;
+    int32_t t_loop = 0;
     Py_ssize_t dead = 0;
-    for (_PyTrace *t = mgr->dead; t != NULL; t = t->older) {
-        dead++;
-    }
-    return Py_BuildValue("(iiin)", mgr->mode, (int)mgr->t_loop, (int)dead,
+    _PyTrace_GetInfo(mgr, &mode, &t_loop, &dead);
+    return Py_BuildValue("(iiin)", mode, (int)t_loop, (int)dead,
                          _PyTestInternalCapi_TraceFreed());
 }
 
@@ -6454,25 +6456,7 @@ trace_unit_bytes(PyObject *self, PyObject *args)
         }
     }
     else {
-        _PyTraceManager *mgr = interp->ceval.trace;
-        uint64_t best_iters = 0;
-        for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
-            for (_PyTraceEntry *e = mgr->buckets[i]; e != NULL; e = e->next) {
-                if (e->exec != exec || e->trace == NULL || !e->linked) {
-                    continue;
-                }
-                const _PyCompiledTrace *ct = (const _PyCompiledTrace *)e->trace;
-                uint64_t iters = (ct->iterations != NULL)
-                    ? (uint64_t)(uint32_t)ct->iterations->count : 0;
-                if (best == NULL ||
-                    iters > best_iters ||
-                    (iters == best_iters && e->word < best->word))
-                {
-                    best = e;
-                    best_iters = iters;
-                }
-            }
-        }
+        best = _PyTrace_FindBestLinked(interp, exec);
     }
     if (best == NULL || best->trace == NULL) {
         Py_RETURN_NONE;
@@ -6512,25 +6496,7 @@ trace_unit_annotations(PyObject *self, PyObject *args)
         }
     }
     else {
-        _PyTraceManager *mgr = interp->ceval.trace;
-        uint64_t best_iters = 0;
-        for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
-            for (_PyTraceEntry *e = mgr->buckets[i]; e != NULL; e = e->next) {
-                if (e->exec != exec || e->trace == NULL || !e->linked) {
-                    continue;
-                }
-                const _PyCompiledTrace *ct = (const _PyCompiledTrace *)e->trace;
-                uint64_t iters = (ct->iterations != NULL)
-                    ? (uint64_t)(uint32_t)ct->iterations->count : 0;
-                if (best == NULL ||
-                    iters > best_iters ||
-                    (iters == best_iters && e->word < best->word))
-                {
-                    best = e;
-                    best_iters = iters;
-                }
-            }
-        }
+        best = _PyTrace_FindBestLinked(interp, exec);
     }
     if (best == NULL || best->trace == NULL) {
         Py_RETURN_NONE;
@@ -6579,11 +6545,15 @@ static PyObject *
 trace_side_stats(PyObject *self, PyObject *Py_UNUSED(ignored))
 {
     _PyTraceManager *mgr = _PyInterpreterState_GET()->ceval.trace;
+    uint64_t exits_to_copy = 0, exits_linked = 0;
+    uint64_t sides_installed = 0, side_inlined = 0;
+    _PyTrace_GetSideStats(mgr, &exits_to_copy, &exits_linked,
+                          &sides_installed, &side_inlined);
     return Py_BuildValue("{sKsKsKsK}",
-                         "exits_to_copy", (unsigned long long)mgr->exits_to_copy,
-                         "exits_linked", (unsigned long long)mgr->exits_linked,
-                         "sides_installed", (unsigned long long)mgr->sides_installed,
-                         "side_inlined", (unsigned long long)mgr->side_inlined);
+                         "exits_to_copy", (unsigned long long)exits_to_copy,
+                         "exits_linked", (unsigned long long)exits_linked,
+                         "sides_installed", (unsigned long long)sides_installed,
+                         "side_inlined", (unsigned long long)side_inlined);
 }
 
 /* trace_aborts() -> {cause: count} of the recordings that failed, by the
@@ -6594,10 +6564,11 @@ trace_aborts(PyObject *self, PyObject *Py_UNUSED(ignored))
     _PyTraceManager *mgr = _PyInterpreterState_GET()->ceval.trace;
     PyObject *dict = PyDict_New();
     for (int cause = 0; dict != NULL && cause < _PyTrace_STATUS_COUNT; cause++) {
-        if (mgr->aborts[cause] == 0) {
+        uint64_t n = _PyTrace_GetAbortCount(mgr, cause);
+        if (n == 0) {
             continue;
         }
-        PyObject *count = PyLong_FromUnsignedLongLong(mgr->aborts[cause]);
+        PyObject *count = PyLong_FromUnsignedLongLong(n);
         if (count == NULL ||
             PyDict_SetItemString(dict, _PyTrace_StatusName(cause), count) < 0) {
             Py_CLEAR(dict);
@@ -6605,6 +6576,22 @@ trace_aborts(PyObject *self, PyObject *Py_UNUSED(ignored))
         Py_XDECREF(count);
     }
     return dict;
+}
+
+static int
+trace_entries_visit(const _PyTraceEntry *e, void *ctx)
+{
+    PyObject *list = (PyObject *)ctx;
+    PyObject *item = Py_BuildValue(
+        "(IiiiiOi)", e->word, (int)e->state, (int)e->aborts, (int)e->threshold,
+        (int)e->linked, e->trace != NULL ? Py_True : Py_False,
+        e->site.slot != NULL ? (int)e->site.slot->count : -1);
+    if (item == NULL || PyList_Append(list, item) < 0) {
+        Py_XDECREF(item);
+        return -1;
+    }
+    Py_DECREF(item);
+    return 0;
 }
 
 /* trace_entries(code) -> [(word, state, aborts, threshold, linked, has_trace, count)] */
@@ -6619,26 +6606,17 @@ trace_entries(PyObject *self, PyObject *code)
     if (exec == NULL) {
         return NULL;
     }
-    _PyTraceManager *mgr = _PyInterpreterState_GET()->ceval.trace;
     PyObject *list = PyList_New(0);
-    for (Py_ssize_t i = 0; list != NULL && i < mgr->nbuckets; i++) {
-        for (_PyTraceEntry *e = mgr->buckets[i]; e != NULL; e = e->next) {
-            if (e->exec != exec) {
-                continue;
-            }
-            PyObject *item = Py_BuildValue(
-                "(IiiiiOi)", e->word, (int)e->state, (int)e->aborts, (int)e->threshold,
-                (int)e->linked, e->trace != NULL ? Py_True : Py_False,
-                e->site.slot != NULL ? (int)e->site.slot->count : -1);
-            if (item == NULL || PyList_Append(list, item) < 0) {
-                Py_XDECREF(item);
-                Py_CLEAR(list);
-                break;
-            }
-            Py_DECREF(item);
-        }
+    if (list == NULL) {
+        return NULL;
     }
-    if (list != NULL && PyList_Sort(list) < 0) {
+    if (_PyTrace_ForEachEntry(_PyInterpreterState_GET(), exec,
+                              trace_entries_visit, list) < 0)
+    {
+        Py_CLEAR(list);
+        return NULL;
+    }
+    if (PyList_Sort(list) < 0) {
         Py_CLEAR(list);
     }
     return list;

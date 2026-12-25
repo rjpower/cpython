@@ -14,7 +14,8 @@
 #include "pycore_code.h"            // _PyCode_IsObserved(), _PyCode_GetExec()
 #include "pycore_interpframe.h"     // _PyFrame_Exec(), _PyFrame_GetCode()
 #include "pycore_jit.h"             // _PyJitUnit_CanRejoin()
-#include "manager.h"
+#define PYJIT_ALLOW_TRACE_MANAGER_IMPL 1
+#include "manager_impl.h"
 #include "jit_target.h"    // _PyTraceTarget_LinkExit()
 
 #ifdef _PY_JIT_SUPPORTED

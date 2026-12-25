@@ -39,7 +39,7 @@ typedef struct {
     uint32_t n;
     uint32_t loop;          // trace.Loop, or UINT32_MAX
     _PyTraceRoots roots;
-    _PyJitFacts facts;
+    _PyJitFacts *facts;
     /* The writes, without those of Frame.slots that leave the homes a trace
      * reads by borrow: a home the trace reads by borrow is not one it
      * writes, and trace.Flush stores only those; Python that a call runs
@@ -134,7 +134,7 @@ check_borrow(pass_check *pc, _PyJitRef v, uint32_t k)
     if (w != UINT32_MAX) {
         /* A borrowed load proven uncounted (None, bool, inline int/float,
          * immortal) before the overwriting write cannot become dangling. */
-        uint32_t u = _PyJitFacts_UncountedFrom(&pc->facts, v);
+        uint32_t u = _PyJitFacts_UncountedFrom(pc->facts, v);
         if (u <= w &&
             (pc->loop == UINT32_MAX || v >= pc->loop || k < pc->loop || u <= pc->loop)) {
             return 0;
@@ -204,7 +204,7 @@ hold(pass_check *pc, uint32_t k)
 {
     pc->live[k] = 1;
     /* It is checked from position k + 1 on */
-    if (_PyJitFacts_UncountedFrom(&pc->facts, k) <= k + 1) {
+    if (_PyJitFacts_UncountedFrom(pc->facts, k) <= k + 1) {
         return;
     }
     pc->counted[k] = 1;
@@ -265,7 +265,7 @@ check_snapshot(pass_check *pc, uint32_t k)
         if (home && check_borrow(pc, r.value, k) < 0) {
             return -1;
         }
-        if (!owner(ir, r.value) || _PyJitFacts_Uncounted(&pc->facts, r.value, k)) {
+        if (!owner(ir, r.value) || _PyJitFacts_Uncounted(pc->facts, r.value, k)) {
             continue;
         }
         /* A home stored counted takes no owner: the owner is held there */
@@ -466,7 +466,7 @@ check_elided(pass_check *pc, const _PyTraceElided *e, uint32_t k)
         return 0;
     }
     int proved = (pc->guarded[cond] >> (e->want ? 0 : 1)) & 1;
-    if (!proved && !(e->want && _PyJitFacts_Test(&pc->facts, cond, k) == 1)) {
+    if (!proved && !(e->want && _PyJitFacts_Test(pc->facts, cond, k) == 1)) {
         return fail(pc->msg, pc->size, "%%%u: nothing proves the elided guard on %%%u",
                     k, cond);
     }
@@ -777,8 +777,8 @@ check_home_requires(pass_check *pc, uint32_t k)
         int fact = info->requires[i].fact;
         int proved = v != _PyJIT_NO_REF &&
                      (fact == _PyJIT_FACT_EXACT
-                      ? _PyJitFacts_Type(&pc->facts, v, k) == info->requires[i].type
-                      : _PyJitFacts_Has(&pc->facts, v, _PyJIT_FACT_BIT(fact), k));
+                      ? _PyJitFacts_Type(pc->facts, v, k) == info->requires[i].type
+                      : _PyJitFacts_Has(pc->facts, v, _PyJIT_FACT_BIT(fact), k));
         if (!proved) {
             return fail(pc->msg, pc->size, "%%%u: %s needs %s of the home it takes by "
                         "address, which nothing before it proves", k, info->name,
@@ -978,7 +978,7 @@ check_pass_ins(pass_check *pc, uint32_t k)
         if (u.role != _PyTRACE_USE_ARG || (phi && u.index == 1) || !u.takes || !owner(ir, v)) {
             continue;
         }
-        int uncounted = _PyJitFacts_Uncounted(&pc->facts, v, k);
+        int uncounted = _PyJitFacts_Uncounted(pc->facts, v, k);
         if (!phi && pc->loop != UINT32_MAX && v < pc->loop && k > pc->loop && !uncounted) {
             return fail(pc->msg, pc->size, "%%%u: %s takes the owner %%%u, defined before "
                         "the loop, on every iteration", k, _PyJit_Ops[ins->op].name, v);
@@ -1040,7 +1040,7 @@ check_backedge(pass_check *pc)
         if (check_borrow(pc, back, end) < 0) {
             return -1;
         }
-        if (!owner(ir, back) || _PyJitFacts_Uncounted(&pc->facts, back, end)) {
+        if (!owner(ir, back) || _PyJitFacts_Uncounted(pc->facts, back, end)) {
             continue;
         }
         if (!pc->live[back] || back < pc->loop) {
@@ -1050,7 +1050,7 @@ check_backedge(pass_check *pc)
         pc->live[back] = 0;
     }
     for (uint32_t v = pc->loop + 1; v < end; v++) {
-        if (pc->live[v] && !_PyJitFacts_Uncounted(&pc->facts, v, end)) {
+        if (pc->live[v] && !_PyJitFacts_Uncounted(pc->facts, v, end)) {
             return fail(pc->msg, pc->size, "the owner %%%u is neither spent nor carried "
                         "round the loop", v);
         }
@@ -1070,7 +1070,7 @@ bucket_uncounted(pass_check *pc)
     }
     for (uint32_t v = 0; v < n; v++) {
         if (owner(ir, v)) {
-            uint32_t from = _PyJitFacts_UncountedFrom(&pc->facts, v);
+            uint32_t from = _PyJitFacts_UncountedFrom(pc->facts, v);
             if (from < n) {
                 pc->uncount_at[from + 1]++;
             }
@@ -1085,7 +1085,7 @@ bucket_uncounted(pass_check *pc)
     }
     for (uint32_t v = 0; v < n; v++) {
         if (owner(ir, v)) {
-            uint32_t from = _PyJitFacts_UncountedFrom(&pc->facts, v);
+            uint32_t from = _PyJitFacts_UncountedFrom(pc->facts, v);
             if (from < n) {
                 pc->uncount[pc->uncount_at[from]++] = v;
             }
@@ -1137,13 +1137,13 @@ _PyJitIR_VerifyPasses(const _PyJitIR *ir, char *msg, size_t size)
         pc.count == NULL || pc.dirty_pre == NULL || pc.dirty_post == NULL ||
         pc.slot_owner == NULL || pc.slot_value == NULL || pc.spent_by == NULL ||
         _PyTraceRoots_Build(&pc.roots, ir) < 0 ||
-        _PyJitFacts_Build(&pc.facts, ir) < 0 ||
+        (pc.facts = _PyJitFacts_BuildNew(ir)) == NULL ||
         _PyTraceWrites_Build(&pc.writes, ir, &pc.roots, 1) < 0 ||
         bucket_uncounted(&pc) < 0) {
         return fail(msg, size, "out of memory");
     }
     /* The facts the trace relies on are proven from the trace alone */
-    if (_PyJitFacts_Verify(&pc.facts, msg, size) < 0) {
+    if (_PyJitFacts_Verify(pc.facts, msg, size) < 0) {
         return -1;
     }
     memset(pc.slot_owner, 0xFF, (pc.fk.total + 1) * sizeof(_PyJitRef));

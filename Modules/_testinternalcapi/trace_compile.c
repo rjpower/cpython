@@ -708,8 +708,9 @@ trace_compile_locs_in(_PyJitZone *zone, PyObject *module, PyObject *args)
         unsigned int parent = e != NULL ? (unsigned int)e->parent : 0u;
         unsigned int flags = e != NULL ? (unsigned int)e->flags : 0u;
         const char *cname = "";
-        if (e != NULL && lt != NULL && e->code < lt->ncodes && lt->codes[e->code] != NULL) {
-            PyCodeObject *co = (PyCodeObject *)lt->codes[e->code];
+        PyCodeObject *co = (e != NULL)
+            ? (PyCodeObject *)_PyJitLocTable_Code(lt, e->code) : NULL;
+        if (co != NULL) {
             PyObject *qn = co->co_qualname != NULL ? co->co_qualname : co->co_name;
             if (qn != NULL && PyUnicode_Check(qn)) {
                 const char *u = PyUnicode_AsUTF8(qn);
@@ -730,8 +731,8 @@ trace_compile_locs_in(_PyJitZone *zone, PyObject *module, PyObject *args)
         }
         PyList_SET_ITEM(ins_locs, (Py_ssize_t)k, row);
     }
-    unsigned int nlocs = lt != NULL ? (unsigned int)lt->n : 0u;
-    unsigned int ncodes = lt != NULL ? (unsigned int)lt->ncodes : 0u;
+    unsigned int nlocs = (unsigned int)_PyJitLocTable_Count(lt);
+    unsigned int ncodes = (unsigned int)_PyJitLocTable_CodeCount(lt);
     return Py_BuildValue("{s:I,s:I,s:N,s:N,s:s}",
                          "nlocs", nlocs, "ncodes", ncodes,
                          "ir_text", ir_text, "locs", ins_locs, "why", "");
@@ -819,15 +820,15 @@ jit_test_loc_table(PyObject *module, PyObject *args)
             return NULL;
         }
         /* macros=0: SetMacro must be a no-op and not append a new entry. */
-        uint32_t n_before = tab->n;
+        uint32_t n_before = _PyJitLocTable_Count(tab);
         _PyJitLoc_SetMacro(&cur, (uint16_t)(i % 700), 42);
-        if (_PyJitLoc_Id(&cur) != id1 || tab->n != n_before) {
+        if (_PyJitLoc_Id(&cur) != id1 || _PyJitLocTable_Count(tab) != n_before) {
             _PyJitZone_Fini(&zone);
             PyErr_SetString(PyExc_AssertionError, "macros=0 recorded sub-word macro");
             return NULL;
         }
     }
-    uint32_t high_n = tab->n;
+    uint32_t high_n = _PyJitLocTable_Count(tab);
     const JitLocEntry *last = _PyJitLocTable_Get(tab, (JitLocId)(high_n - 1));
     if (last == NULL || last->aux != 2999 || last->tpl != (2999 % 700)) {
         _PyJitZone_Fini(&zone);

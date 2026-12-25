@@ -23,7 +23,8 @@
 
 #if _Py_TRACE_RECORDING
 
-#include "build.h"
+#define PYJIT_ALLOW_TRACE_BUILD_IMPL 1
+#include "build_impl.h"
 
 /* Peeling eligibility and length caps are owned by Python/jit/trace/policy.c
  * (_PyTracePolicy_ShouldPeel). */

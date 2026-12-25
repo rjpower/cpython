@@ -154,7 +154,7 @@ _PyTraceRule_FoldConst(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
     if (!_PyJitSimplify_OpHasPattern(proto->op)) {
         return _PyTRACE_RULE_NEXT;
     }
-    TraceFactQueryCtx qctx = {&em->facts, _PyJitIR_NIns(em->ir)};
+    TraceFactQueryCtx qctx = {em->facts, _PyJitIR_NIns(em->ir)};
     _PyJitFactQuery fq = {trace_fact_query, &qctx, NULL};
     _PyJitRewrite rw;
     if (!_PyJitSimplify_Pattern(em->ir, proto, args, &fq, &rw)) {
@@ -266,7 +266,7 @@ _PyJitRef
 _PyTraceRule_FoldTest(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[proto->op];
-    TraceFactQueryCtx qctx = {&em->facts, _PyJitIR_NIns(em->ir)};
+    TraceFactQueryCtx qctx = {em->facts, _PyJitIR_NIns(em->ir)};
     int known_arg = -1;
     int res = _PyJitFold_TestByFacts(info, args, proto->nargs,
                                      trace_fact_query, &qctx, NULL, &known_arg);
@@ -350,7 +350,7 @@ guard_proven(const _PyTraceEmitter *em, _PyJitRef t, _PyJitRef *cond, int *want)
     uint32_t at = sp.n;
     *cond = t;
     *want = 1;
-    if (_PyJitFacts_Truth(&em->facts, t, at) == 1) {
+    if (_PyJitFacts_Truth(em->facts, t, at) == 1) {
         return 1;
     }
     const _PyJitIns *ins = &sp.ins[t];
@@ -359,13 +359,13 @@ guard_proven(const _PyTraceEmitter *em, _PyJitRef t, _PyJitRef *cond, int *want)
         if (eq.b < sp.n && sp.ins[eq.b].op == _PyJIT_OP_core_Const &&
             _PyJitV_core_Const_sp(sp, eq.b).value == 0 &&
             sp.ins[eq.a].rep == _PyJIT_REP_BOOL &&
-            _PyJitFacts_Truth(&em->facts, eq.a, at) == 0) {
+            _PyJitFacts_Truth(em->facts, eq.a, at) == 0) {
             *cond = eq.a;
             *want = 0;
             return 1;
         }
     }
-    return _PyJit_Ops[ins->op].ntests && _PyJitFacts_Test(&em->facts, t, at) == 1;
+    return _PyJit_Ops[ins->op].ntests && _PyJitFacts_Test(em->facts, t, at) == 1;
 }
 
 int
@@ -375,7 +375,7 @@ _PyTraceEmit_GuardKnown(const _PyTraceEmitter *em, _PyJitRef cond)
         return -1;
     }
     JitInsSpan sp = _PyJitIR_Span(em->ir);
-    int truth = _PyJitFacts_Truth(&em->facts, cond, sp.n);
+    int truth = _PyJitFacts_Truth(em->facts, cond, sp.n);
     if (truth >= 0) {
         return truth;
     }
@@ -404,7 +404,7 @@ _PyTraceEmit_GuardKnown(const _PyTraceEmitter *em, _PyJitRef cond)
                 inv = trace_cse_find(em, &proto, rev_args);
             }
             if (inv != _PyJIT_NO_REF) {
-                int inv_truth = _PyJitFacts_Truth(&em->facts, inv, sp.n);
+                int inv_truth = _PyJitFacts_Truth(em->facts, inv, sp.n);
                 if (inv_truth >= 0) {
                     return !inv_truth;
                 }
@@ -573,7 +573,10 @@ _PyTraceEmit_New(_PyJitIR *ir, unsigned passes)
     em->loop = UINT32_MAX;
     em->peel = UINT32_MAX;
     _PyTraceRoots_Begin(&em->roots, ir);
-    (void)_PyJitFacts_Init(&em->facts, ir);
+    em->facts = _PyJitFacts_New(ir);
+    if (em->facts == NULL) {
+        return NULL;
+    }
     _PyTraceWrites_Begin(&em->writes, ir, &em->roots, 0);
     return em;
 }
@@ -645,7 +648,7 @@ append(_PyTraceEmitter *em, const _PyJitIns *proto, const _PyJitRef *args)
     }
     _PyTrace_Work.edits++;
     _PyTraceMem_OldValue(em, r);
-    if (_PyTraceRoots_Add(&em->roots, r) < 0 || _PyJitFacts_Add(&em->facts, r) < 0 ||
+    if (_PyTraceRoots_Add(&em->roots, r) < 0 || _PyJitFacts_Add(em->facts, r) < 0 ||
         (_PyJitIR_Writes(ir, r) && _PyTraceWrites_Add(&em->writes, r) < 0) ||
         _PyTraceMem_Note(em, r) < 0) {
         goto nomem;

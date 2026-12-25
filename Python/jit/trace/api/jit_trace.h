@@ -151,45 +151,10 @@ typedef struct {
     int entered;
 } _PyTraceTestArmed;
 
-typedef struct _PyTraceManager {
-    struct _PyTrace *dead;                 // unlinked traces that a thread may be in (offset 0: _PyTrace_HasDead)
-    int mode;                       // _PyTraceMode
-    int32_t t_loop;
-    int32_t t_side;
-    uint32_t rng;
-    _PyTraceEntry **buckets;
-    Py_ssize_t nbuckets;
-    Py_ssize_t nentries;
-    _PyListHead active_roots;       // intrusive list of active compiled root trees
-    size_t inlined_trees;           // active root trees with has_inlined != 0
-    struct _PyTraceSlab *slabs;
-    _PyTraceSlot *free_slots;
-    uint64_t aborts[_PyTrace_STATUS_COUNT];
-    uint64_t unlinks_by_cause[_PyTRACE_UNLINK_COUNT];
-    uint64_t exits_to_copy;
-    uint64_t exits_linked;
-    uint64_t sides_installed;
-    uint64_t side_inlined;
-    uint8_t use_heat_gate;
-    uint8_t use_depth_scale;
-    uint8_t perf_map;
-    uint8_t dump_summary;
-    uint8_t code_budget_explicit;
-    size_t code_budget;
-    size_t trace_code_bytes;
-    size_t trace_code_bytes_peak;
-    uint64_t roots_compiled;
-    uint64_t sides_compiled;
-    uint64_t trees_unlinked;
-    uint64_t trees_evicted;
-    uint64_t evict_epoch;
-    uint64_t compile_ns;
-    void *summary_retired;
-    _PyTraceTestArmed test_armed;
-} _PyTraceManager;
-
-static_assert(offsetof(_PyTraceManager, dead) == 0,
-              "_PyTraceManager.dead must stay at offset 0 for _PyTrace_HasDead()");
+/* Opaque Trace-JIT manager state; concrete layout lives in private
+ * trace/manager_impl.h (owned by trace/{manager,policy,tree,telemetry}.c).
+ * Offset 0 is pinned to `struct _PyTrace *dead` for _PyTrace_HasDead(). */
+typedef struct _PyTraceManager _PyTraceManager;
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -213,6 +178,21 @@ PyAPI_FUNC(const char *) _PyTrace_UnlinkName(int cause);
 PyAPI_FUNC(const char *) _PyTrace_SideStateName(int state);
 PyAPI_FUNC(_PyTraceEntry *) _PyTrace_Lookup(PyInterpreterState *interp,
                                             _PyCodeExec *exec, uint32_t word);
+PyAPI_FUNC(int) _PyTrace_Mode(const _PyTraceManager *mgr);
+PyAPI_FUNC(void) _PyTrace_GetInfo(const _PyTraceManager *mgr, int *mode,
+                                  int32_t *t_loop, Py_ssize_t *dead);
+PyAPI_FUNC(void) _PyTrace_GetSideStats(const _PyTraceManager *mgr,
+                                       uint64_t *exits_to_copy,
+                                       uint64_t *exits_linked,
+                                       uint64_t *sides_installed,
+                                       uint64_t *side_inlined);
+PyAPI_FUNC(uint64_t) _PyTrace_GetAbortCount(const _PyTraceManager *mgr, int cause);
+PyAPI_FUNC(_PyTraceEntry *) _PyTrace_FindBestLinked(PyInterpreterState *interp,
+                                                    _PyCodeExec *exec);
+typedef int (*_PyTraceEntryVisitFn)(const _PyTraceEntry *entry, void *ctx);
+PyAPI_FUNC(int) _PyTrace_ForEachEntry(PyInterpreterState *interp,
+                                      _PyCodeExec *exec,
+                                      _PyTraceEntryVisitFn visit, void *ctx);
 
 struct _PyTraceLog;
 PyAPI_FUNC(int) _PyTrace_SideHot(PyThreadState *tstate,

@@ -397,7 +397,7 @@ typedef struct _PyTraceEmitter {
     uint32_t loop;              // trace.Loop, or UINT32_MAX
     int depth;                  // the rules' nesting (RETRY and helpers)
     _PyTraceRoots roots;
-    _PyJitFacts facts;
+    _PyJitFacts *facts;
     _PyTraceWrites writes;
     _PyJitRef *cse;           // open addressing over pure instructions
     uint32_t cse_cap, cse_used;
@@ -466,7 +466,7 @@ PyAPI_FUNC(int) _PyTraceEmit_FoldCases(const _PyTraceEmitter *em, int op,
 static inline const _PyJitFacts *
 _PyTraceEmit_Facts(const _PyTraceEmitter *em)
 {
-    return &em->facts;
+    return em->facts;
 }
 
 /* trace/passes/mem.c: the load rules, and what the emitter notes of each

@@ -1085,7 +1085,7 @@ report_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyJitIR *i
         return;
     }
     if (log->status == _PyTrace_ABORT_DECLINED &&
-        interp->ceval.trace->mode == _PyTRACE_ON)
+        _PyTrace_Mode(interp->ceval.trace) == _PyTRACE_ON)
     {
         /* A started recording only ends with _PyTrace_ABORT_DECLINED when an
          * outer loop dynamically unrolls an inner loop (>1 inner backedge).

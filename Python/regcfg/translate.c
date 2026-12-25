@@ -2095,7 +2095,9 @@ scope_step_normal(ScopeState *st, const _PyIRWord *wp, int edge,
                             (after >= 0 && after != _PyIR_HOME_PRESERVE);
             for (int k = 0; !clobbered && k < nspans; k++) {
                 int first, is_source;
-                int count = _PyIR_SpanBounds(wp, h, k, &first, &is_source);
+                int count = _PyIR_SpanBoundsForHandle(wp, h,
+                                                      _PyIR_SpanHandle(k),
+                                                      &first, &is_source);
                 if (!is_source) {
                     for (int q = 0; q < count; q++) {
                         if (_PyIR_SpanElement(wp, h, first + q) == reg) {

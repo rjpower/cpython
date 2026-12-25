@@ -23,7 +23,8 @@
 #include "pycore_rop_metadata.h"    // ROP_HANDLER_Call_Generic, ROP_FAMILY_ForIter
 #include "pycore_setobject.h"       // _PySetIterObject
 #include "pycore_value.h"           // PyValue_IsTaggedIndex(), PyValue_UntagIndex()
-#include "manager.h"
+#define PYJIT_ALLOW_TRACE_MANAGER_IMPL 1
+#include "manager_impl.h"
 #include "jit_ir.h"          // _PyJitIR, _PyJit_Ops, _PyJitOp_TransfersCallHomes()
 #include "jit_policy.h"      // _PyJitPolicy_AllowTraceRoot()
 #include "jit_trace_target.h" // _PyTraceTarget_LinkMethodExit()

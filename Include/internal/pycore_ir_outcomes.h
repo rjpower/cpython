@@ -454,7 +454,8 @@ _PyIR_SpanReadsHome(const _PyIRWord *wp, int home)
     int nspans = _PyIR_SpanCountFields(fmt);
     for (int k = 0; k < nspans; k++) {
         int first, is_source;
-        int count = _PyIR_SpanBounds(wp, handler, k, &first, &is_source);
+        int count = _PyIR_SpanBoundsForHandle(wp, handler, _PyIR_SpanHandle(k),
+                                              &first, &is_source);
         for (int j = 0; is_source && j < count; j++) {
             if (_PyIR_SpanElement(wp, handler, first + j) == home) {
                 return 1;
@@ -614,8 +615,9 @@ _PyIR_ReadBounds(const _PyIRWord *wp, int *lo, int *hi)
         int nspans = _PyIR_SpanCountFields(fmt);
         for (int s = 0; s < nspans; s++) {
             int first, is_source;
-            int count = _PyIR_SpanBounds(wp, IR_HANDLER(word), s, &first,
-                                         &is_source);
+            int count = _PyIR_SpanBoundsForHandle(wp, IR_HANDLER(word),
+                                                  _PyIR_SpanHandle(s), &first,
+                                                  &is_source);
             for (int k = 0; is_source && k < count; k++) {
                 int src = _PyIR_SpanElement(wp, IR_HANDLER(word), first + k);
                 low = Py_MIN(low, src);
@@ -963,11 +965,13 @@ _PyIR_WalkHomeAccesses(const _PyIRWord *wp, int handler,
             }
         }
         else if (r == _PyIR_ROLE_GROUP) {
-            int base = (int)fields[f];
-            for (int p = 0; p < (int)fmt->group; p++) {
+            int base = 0, is_out = 0;
+            int gwidth = _PyIR_GroupBounds(wp, handler,
+                                           (_PyIRGroupHandle){ .field = f },
+                                           &base, &is_out);
+            for (int p = 0; p < gwidth; p++) {
                 int h = (p == 0) ? f : (3 + p);
-                unsigned int acc = (fmt->flags & _PyIR_GROUP_OUT)
-                    ? IR_ACCESS_NONE : IR_ACCESS_READ;
+                unsigned int acc = is_out ? IR_ACCESS_NONE : IR_ACCESS_READ;
                 if (h < _PyIR_HOMES) {
                     for (int e = 0; e < 2; e++) {
                         if (!(fmt->normal & (1u << e))) {
@@ -1087,7 +1091,9 @@ _PyIR_WalkHomeAccesses(const _PyIRWord *wp, int handler,
             int nspans = _PyIR_SpanCountFields(fmt);
             for (int k = 0; k < nspans; k++) {
                 int first = 0, is_src = 0;
-                int cnt = _PyIR_SpanBounds(wp, handler, k, &first, &is_src);
+                int cnt = _PyIR_SpanBoundsForHandle(wp, handler,
+                                                    _PyIR_SpanHandle(k),
+                                                    &first, &is_src);
                 unsigned int sacc = is_src
                     ? (IR_ACCESS_READ | IR_ACCESS_CONSUME)
                     : IR_ACCESS_DEFINE;

@@ -74,14 +74,9 @@ _PyTrace_ArmedCount(const _PyTraceEntry *entry)
     Py_UNREACHABLE();
 }
 
-static inline void
-_PyTrace_NoteCodeBytes(_PyTraceManager *mgr, size_t delta)
-{
-    mgr->trace_code_bytes += delta;
-    if (mgr->trace_code_bytes > mgr->trace_code_bytes_peak) {
-        mgr->trace_code_bytes_peak = mgr->trace_code_bytes;
-    }
-}
+extern void _PyTrace_NoteExitLinked(_PyTraceManager *mgr);
+extern void _PyTrace_NoteSideInlined(_PyTraceManager *mgr);
+extern _PyTraceTestArmed *_PyTrace_TestArmed(_PyTraceManager *mgr);
 
 /* Traces are made only by recordings, and a recording starts at a hot backedge
  * or at a hot side exit: draining the dead list at both bounds it by the
@@ -91,7 +86,7 @@ _PyTrace_NoteCodeBytes(_PyTraceManager *mgr, size_t delta)
 static inline void
 _PyTrace_DrainDead(PyInterpreterState *interp)
 {
-    if (_PyTrace_ManagerOf(interp)->dead != NULL) {
+    if (_PyTrace_HasDead(_PyTrace_ManagerOf(interp))) {
         _PyTrace_Reclaim(interp);
     }
 }

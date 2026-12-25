@@ -1301,8 +1301,8 @@ verify_linear(const _PyJitIR *ir, flush_state *fs, char *msg, size_t size)
      * val.IsUncounted in non-kernel linear IR must be dominated by a proven
      * _PyJIT_FACT_PRESENT fact (via non-Maybe producer or val.Present guard). */
     if (!ir->kernel) {
-        _PyJitFacts facts;
-        if (_PyJitFacts_Build(&facts, ir) == 0) {
+        const _PyJitFacts *facts = _PyJitFacts_BuildNew(ir);
+        if (facts != NULL) {
             for (uint32_t k = 0; k < ir->nins; k++) {
                 const _PyJitIns *ins = &ir->ins[k];
                 if (ins->op == _PyJIT_OP_val_IsObject ||
@@ -1311,7 +1311,7 @@ verify_linear(const _PyJitIR *ir, flush_state *fs, char *msg, size_t size)
                 {
                     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
                     const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
-                    if (!_PyJitFacts_Has(&facts, args[0],
+                    if (!_PyJitFacts_Has(facts, args[0],
                                          _PyJIT_FACT_BIT(_PyJIT_FACT_PRESENT), k))
                     {
                         return fail(msg, size,

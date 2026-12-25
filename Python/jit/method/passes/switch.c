@@ -685,7 +685,8 @@ switch_emit_tree(MJMethod *m, const MJSwitchCase *cases, int lo, int hi,
     }
 
     MJBlockEmit be;
-    _PyMethodJit_BeInit(&be, m, bid.v, 0, MJ_FRAME_LIVE, NULL);
+    uint32_t sw_pw = mj_block_origin_word(m, jit_block_id(parent_bid));
+    _PyMethodJit_BeInit(&be, m, bid.v, sw_pw, MJ_FRAME_LIVE, NULL);
     _PyJitRef xi = _PyMethodJit_BeLoadTpl(&be, jit_tpl_slot((uint16_t)(xi_tpl)), _PyJIT_REP_SIZE);
     _PyJitRef cv = _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, cmp_val);
     _PyJitRef cargs[2] = {xi, cv};

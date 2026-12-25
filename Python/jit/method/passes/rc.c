@@ -416,13 +416,14 @@ mj_apply_guard_fixups(MJMethod *m, uint32_t bi, const MJGuardFixupList *fl)
             }
         }
         /* Create one cold fixup block and share it across any other guard in
-         * block bi with the exact same orig_tgt and fixup sequence. */
+         * block bi with the exact same orig_tgt, origin word, and fixup sequence. */
         JitBlockId fix_bid = _PyMethodCfg_AddBlockFrom(m, -1, 1, bid);
         if (!jit_block_is_valid(fix_bid)) {
             return -1;
         }
+        uint32_t fix_pw = mj_guard_origin_word(m, bid, g);
         MJBlockEmit fbe;
-        _PyMethodJit_BeInit(&fbe, m, fix_bid.v, 0, MJ_FRAME_LIVE, NULL);
+        _PyMethodJit_BeInit(&fbe, m, fix_bid.v, fix_pw, MJ_FRAME_LIVE, NULL);
         for (int fi = 0; fi < ngfix; fi++) {
             const MJGuardFixup *fx = &gfix[fi];
             if (fx->kind == MJ_FIXUP_INPLACE_TPL_DUP) {
@@ -452,11 +453,13 @@ mj_apply_guard_fixups(MJMethod *m, uint32_t bi, const MJGuardFixupList *fl)
         _PyMethodCfg_SetGuardTarget(m, bid, g, fix_bid);
         handled[g] = 1;
 
-        /* Share fix_bid with other guards in bi having identical (orig_tgt, gfix) */
+        /* Share fix_bid with other guards in bi having identical
+         * (orig_tgt, origin word, gfix). */
         for (int oi = i + 1; oi < fl->n; oi++) {
             uint16_t og = fl->items[oi].guard_idx;
             if (og >= MJ_MAX_BLOCK_GUARDS || handled[og] ||
-                !jit_block_eq(_PyMethodCfg_GuardTarget(m, bid, og), orig_tgt)) {
+                !jit_block_eq(_PyMethodCfg_GuardTarget(m, bid, og), orig_tgt) ||
+                mj_guard_origin_word(m, bid, og) != fix_pw) {
                 continue;
             }
             int cnt = 0;
@@ -2261,8 +2264,9 @@ mj_reg_commit(MJDomRegCtx *rc, uint32_t dup_k, uint32_t st_k, _PyJitRef src_ref,
         if (!jit_block_is_valid(fix_id)) {
             return -1;
         }
+        uint32_t fix_pw = mj_block_origin_word(m, sbid_id);
         MJBlockEmit fbe;
-        _PyMethodJit_BeInit(&fbe, m, fix_id.v, 0, MJ_FRAME_LIVE, NULL);
+        _PyMethodJit_BeInit(&fbe, m, fix_id.v, fix_pw, MJ_FRAME_LIVE, NULL);
         uint8_t fk = rc->can_drop_store ? rc->rkind : MJ_FIXUP_INPLACE_DUP;
         _PyJitRef v;
         if (fk == MJ_FIXUP_REMAT_SLOT) {

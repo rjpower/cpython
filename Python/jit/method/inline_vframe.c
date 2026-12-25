@@ -284,8 +284,10 @@ typedef struct {
     int16_t val_tpl[_PyJIT_TPL_MAX_VALUES];
     uint8_t val_rep[_PyJIT_TPL_MAX_VALUES];
     int8_t val_recipe[_PyJIT_TPL_MAX_VALUES];
+    uint8_t val_is_both_inline_int[_PyJIT_TPL_MAX_VALUES];
     uint8_t tb_pure_miss[MJ_INLINE_MAX_TPL_BLOCKS];
     int did_close;
+    int saw_mutation;
     MJRecipe recipes[MAX_RECIPES];
     int nrecipes;
     int16_t items_old_slot[MAX_PENDING];
@@ -735,6 +737,7 @@ iwc_init(InlWordCtx *iwc, MJInlineCtx *ic, uint32_t cw, int eff_h)
     iwc->tpl = template_of(eff_h);
     iwc->fb = NULL;
     iwc->did_close = 0;
+    iwc->saw_mutation = 0;
     iwc->nrecipes = 0;
     iwc->nitems_old = 0;
     tpl_init_consts(iwc->consts);
@@ -747,6 +750,7 @@ iwc_init(InlWordCtx *iwc, MJInlineCtx *ic, uint32_t cw, int eff_h)
         iwc->val_tpl[v] = -1;
         iwc->val_rep[v] = _PyJIT_TPLV_REP(TPL_VALUE(t, v));
         iwc->val_recipe[v] = -1;
+        iwc->val_is_both_inline_int[v] = 0;
     }
     _PyMethodJit_ComputePureMiss(t, iwc->consts, iwc->tb_pure_miss, !plan->use_owned);
 }
@@ -1218,6 +1222,22 @@ iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
         }
     }
 
+    if (op->op == _PyJIT_OP_val_BothInlineInt &&
+        op->dst < _PyJIT_TPL_MAX_VALUES)
+    {
+        iwc->val_is_both_inline_int[op->dst] = 1;
+    }
+    if (owned) {
+        const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
+        if (_PyJitOp_IsHeapStore(op->op) ||
+            (info->lowering == _PyJIT_LOWER_CALL &&
+             (info->effects & (_PyJIT_EFFECT_writes | _PyJIT_EFFECT_releases |
+                               _PyJIT_EFFECT_allocates)) != 0))
+        {
+            iwc->saw_mutation = 1;
+        }
+    }
+
     return _PyMethodJit_TplEmitOpCore(
         &tw, be, op, next_op, args, n, imm, bail_miss, 1);
 }
@@ -1386,6 +1406,11 @@ iwc_expand_cases(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
                               op->flags, 0, case_succ, pslot, NULL);
     }
 
+    if (info->effects & (_PyJIT_EFFECT_writes | _PyJIT_EFFECT_releases |
+                         _PyJIT_EFFECT_allocates))
+    {
+        iwc->saw_mutation = 1;
+    }
     iwc_continue_block(iwc, be, cont_bid);
     *out_next_bi = TPL_EDGE(t, op->aux + 0)->block;
     return ic->m->failed ? -1 : 0;
@@ -1622,11 +1647,29 @@ iwc_expand_branch(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
     _PyJitRef cond = iwc_arg_ref(iwc, be, TPL_ARG(t, op, 0), _PyJIT_REP_BOOL);
     const _PyJitTplEdge *e0 = TPL_EDGE(t, op->aux + 0);
     const _PyJitTplEdge *e1 = TPL_EDGE(t, op->aux + 1);
+    int e0_cold = iwc_edge_is_cold(iwc, e0);
+    int e1_cold = iwc_edge_is_cold(iwc, e1);
+    const _PyJitTplArg *ca0 = (op->nargs >= 1) ? TPL_ARG(t, op, 0) : NULL;
+    /* Mirror iwcheck_tpl_branch(): when the planner specialized a two-hot-arm
+     * val.BothInlineInt branch onto e0 (skipping validation of e1), a
+     * caller-constant or EBB-fact fold of val.BothInlineInt to 0 MUST bail to
+     * bail_miss instead of walking into the unvalidated e1 arm. */
+    int spec_both_inline_int =
+        !e0_cold && !e1_cold &&
+        !(owned && iwc->saw_mutation) &&
+        ca0 != NULL && ca0->kind == _PyJIT_TPLARG_VALUE &&
+        ca0->index < t->nvalues &&
+        iwc->val_is_both_inline_int[ca0->index];
 
     JitInsSpan bsp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
     if (cond < bsp.n &&
         bsp.ins[cond].op == _PyJIT_OP_core_Const) {
         int taken = bsp.ins[cond].imm != 0 ? 0 : 1;
+        if (taken == 1 && spec_both_inline_int) {
+            _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid),
+                                 jit_block_id(bail_miss));
+            return 1;
+        }
         const _PyJitTplEdge *te = TPL_EDGE(t, op->aux + taken);
         if (iwc_edge_is_cold(iwc, te)) {
             int32_t fb = iwc_resolve_cold_edge(iwc, te, bail_miss, bail_interp);
@@ -1639,8 +1682,6 @@ iwc_expand_branch(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
         return 0;
     }
 
-    int e0_cold = iwc_edge_is_cold(iwc, e0);
-    int e1_cold = iwc_edge_is_cold(iwc, e1);
     if (e0_cold && e1_cold) {
         int32_t fb0 = iwc_resolve_cold_edge(iwc, e0, bail_miss, bail_interp);
         int32_t fb1 = iwc_resolve_cold_edge(iwc, e1, bail_miss, bail_interp);
@@ -1669,8 +1710,9 @@ iwc_expand_branch(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
     }
 
     bsp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
-    if (cond < bsp.n &&
-        bsp.ins[cond].op == _PyJIT_OP_val_BothInlineInt) {
+    if (spec_both_inline_int ||
+        (!(owned && iwc->saw_mutation) && cond < bsp.n &&
+         bsp.ins[cond].op == _PyJIT_OP_val_BothInlineInt)) {
         if (_PyMethodJit_BeEmitGuard(be, cond, bail_miss) < 0) {
             return -1;
         }
@@ -1760,6 +1802,7 @@ iwc_expand_block_op(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
                 return -1;
             }
             iwc->did_close = 0;
+            iwc->saw_mutation = 1;
             _PyMethodInline_WriteVSlot(ic, be, dst_slot, val);
             return ic->m->failed ? -1 : 0;
         }
@@ -1769,6 +1812,28 @@ iwc_expand_block_op(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
     MJTplWalk tw = iwc_walk(iwc);
     int hrc = _PyMethodJit_TplExpandHomeOp(&tw, be, op, &handled);
     if (handled) {
+        if (ic->plan->use_owned) {
+            switch (op->code) {
+                case _PyJIT_TPL_TAKE_RANGE:
+                case _PyJIT_TPL_PUBLISH_ITEMS:
+                case _PyJIT_TPL_TAKE_HOMES:
+                case _PyJIT_TPL_CLOSE_ITEMS:
+                case _PyJIT_TPL_TAKE_SPAN:
+                case _PyJIT_TPL_ARGS_SPEND:
+                case _PyJIT_TPL_TAKE:
+                case _PyJIT_TPL_EVICT:
+                case _PyJIT_TPL_HOME_WRITE:
+                case _PyJIT_TPL_HOME_TAKE:
+                case _PyJIT_TPL_HOME_CLEAR:
+                case _PyJIT_TPL_RETIRE:
+                case _PyJIT_TPL_MOVE_HOMES:
+                case _PyJIT_TPL_COPY_HOMES:
+                    iwc->saw_mutation = 1;
+                    break;
+                default:
+                    break;
+            }
+        }
         return hrc;
     }
     switch (op->code) {

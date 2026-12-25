@@ -246,10 +246,10 @@ ebb_record_guard_true(MJEbbState *ebb, const _PyJitIR *ir, _PyJitRef cond)
     const _PyJitRef *ca = _PyJitSpan_Operands(sp, ci);
     switch (ci->op) {
         case _PyJIT_OP_val_ExactInt:
-            if (ci->nargs >= 1 && ca[0] < MJ_EBB_MAX_REFS) {
-                _PyMethodJit_EbbInitRef(ebb, ca[0]);
-                ebb->flags[ca[0]] |= MJ_FACT_INT | MJ_FACT_NUMBER | MJ_FACT_UNCOUNTED;
-            }
+            /* val.ExactInt accepts both inline int51 and mortal heap
+             * PyLongObject, so it establishes neither inline MJ_FACT_INT /
+             * MJ_FACT_NUMBER nor MJ_FACT_UNCOUNTED.  known_true[cond] above
+             * still eliminates duplicate val.ExactInt guards in the EBB. */
             break;
         case _PyJIT_OP_val_BothInlineInt:
             if (ci->nargs >= 2) {
@@ -1200,7 +1200,11 @@ _PyMethodJit_BeRecordOpResult(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_
                             add |= MJ_FACT_FLOAT | MJ_FACT_NUMBER | MJ_FACT_UNCOUNTED;
                             break;
                         case _PyJIT_FACT_EXACT:
-                            add |= MJ_FACT_OBJECT;
+                            if (info->ensures[ei].type != (const void *)&PyLong_Type &&
+                                info->ensures[ei].type != (const void *)&PyFloat_Type)
+                            {
+                                add |= MJ_FACT_OBJECT;
+                            }
                             if (info->ensures[ei].type == &PyBool_Type ||
                                 info->ensures[ei].type == &_PyNone_Type) {
                                 add |= MJ_FACT_UNCOUNTED;

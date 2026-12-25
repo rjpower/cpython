@@ -1160,7 +1160,11 @@ mj_budget_take_dom_build(MJMethod *m)
 }
 
 /* Intra-EBB value, fact, unbox, and object-field forwarding state
- * (shared between expand.c and inline_vframe.c). */
+ * (shared between expand.c and inline_vframe.c).
+ *
+ * MJ_FACT_INT / MJ_FACT_FLOAT / MJ_FACT_NUMBER denote INLINE tagged values
+ * (int51 / non-NaN inline float / inline number), never heap PyLongObject or
+ * heap PyFloatObject; MJ_FACT_UNCOUNTED denotes inline, NULL, or immortal. */
 
 #define MJ_FACT_INT       (1u << 0)
 #define MJ_FACT_FLOAT     (1u << 1)
@@ -1422,6 +1426,69 @@ mj_block_default_loc(MJMethod *m, JitBlockId bid)
         m->failed = 1;
     }
     return id;
+}
+
+/* Return the root Python word index for instructions originating from block bid
+ * (last instruction loc -> term_loc -> block py_word), or JIT_LOC_NO_CW when
+ * the block is purely synthetic. */
+static inline uint32_t
+mj_block_origin_word(const MJMethod *m, JitBlockId bid)
+{
+    if (jit_block_is_valid(bid)) {
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
+        if (m->loctab != NULL && ir != NULL && _PyJitIR_HasLocs(ir)) {
+            uint32_t nins = _PyJitIR_NIns(ir);
+            for (uint32_t k = nins; k-- > 0; ) {
+                JitLocId lid = _PyJitIR_InsLoc(ir, k);
+                if (lid != JIT_LOC_NONE) {
+                    uint32_t cw = mj_loc_root_cw(m->loctab, lid);
+                    if (cw < m->nwords) {
+                        return cw;
+                    }
+                }
+            }
+        }
+        if (m->loctab != NULL) {
+            JitLocId tloc = _PyMethodCfg_TermLoc(m, bid);
+            if (tloc != JIT_LOC_NONE) {
+                uint32_t cw = mj_loc_root_cw(m->loctab, tloc);
+                if (cw < m->nwords) {
+                    return cw;
+                }
+            }
+        }
+        int32_t pw = _PyMethodCfg_PyWord(m, bid);
+        if (pw >= 0 && (uint32_t)pw < m->nwords) {
+            return (uint32_t)pw;
+        }
+    }
+    return JIT_LOC_NO_CW;
+}
+
+/* Return the root Python word index for guard_idx inside block bid, falling
+ * back to mj_block_origin_word(m, bid). */
+static inline uint32_t
+mj_guard_origin_word(const MJMethod *m, JitBlockId bid, uint16_t guard_idx)
+{
+    if (jit_block_is_valid(bid) && m->loctab != NULL) {
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
+        if (ir != NULL && _PyJitIR_HasLocs(ir)) {
+            JitInsSpan sp = _PyJitIR_Span(ir);
+            for (uint32_t k = 0; k < sp.n; k++) {
+                if (sp.ins[k].snap == guard_idx) {
+                    JitLocId lid = _PyJitIR_InsLoc(ir, k);
+                    if (lid != JIT_LOC_NONE) {
+                        uint32_t cw = mj_loc_root_cw(m->loctab, lid);
+                        if (cw < m->nwords) {
+                            return cw;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    return mj_block_origin_word(m, bid);
 }
 
 /* Shared helpers in method/jit.c */

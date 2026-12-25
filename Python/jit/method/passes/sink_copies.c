@@ -271,8 +271,7 @@ mj_sink_emit_cold_stub(MJMethod *m, uint32_t owner_bid, int32_t gt,
     }
     (void)_PyMethodCfg_MarkNoExtEntry(m, stub_bid);
     MJBlockEmit sbe;
-    int32_t owner_pw = _PyMethodCfg_PyWord(m, owner_id);
-    uint32_t pw = (owner_pw >= 0) ? (uint32_t)owner_pw : 0u;
+    uint32_t pw = mj_block_origin_word(m, owner_id);
     _PyMethodJit_BeInit(&sbe, m, stub_bid.v, pw, MJ_FRAME_LIVE, NULL);
     for (int ci = 0; ci < grp->n; ci++) {
         if (mask & (1u << ci)) {

@@ -1480,9 +1480,11 @@ mj_pea_emit_close_only_stub(MJMethod *m, int n, uint8_t live_mask,
         ? _PyMethodCfg_PyWord(m, jit_block_id(parent_bid)) : -1;
     uint32_t parent_cw = (ppw >= 0 && (uint32_t)ppw < m->nwords)
         ? (uint32_t)ppw : UINT32_MAX;
+    uint32_t stub_pw = (parent_bid >= 0 && (uint32_t)parent_bid < _PyMethodCfg_NumBlocks(m))
+        ? mj_block_origin_word(m, jit_block_id(parent_bid)) : JIT_LOC_NO_CW;
     MJBlockEmit cbe;
     _PyMethodJit_BeInit(&cbe, m, bid.v,
-                        parent_cw < m->nwords ? parent_cw : 0,
+                        stub_pw < m->nwords ? stub_pw : 0u,
                         (has_drain || (has_retire && !retire_live))
                             ? MJ_FRAME_RETIRED : MJ_FRAME_LIVE,
                         NULL);
@@ -1771,8 +1773,11 @@ mj_pea_emit_clear_locals_stub(MJMethod *m, uint64_t clear_locals,
     if (!jit_block_is_valid(bid)) {
         return -1;
     }
+    uint32_t stub_pw = (parent_bid >= 0 && (uint32_t)parent_bid < _PyMethodCfg_NumBlocks(m))
+        ? mj_block_origin_word(m, jit_block_id(parent_bid)) : JIT_LOC_NO_CW;
     MJBlockEmit cbe;
-    _PyMethodJit_BeInit(&cbe, m, bid.v, 0, MJ_FRAME_LIVE, NULL);
+    _PyMethodJit_BeInit(&cbe, m, bid.v,
+                        stub_pw < m->nwords ? stub_pw : 0u, MJ_FRAME_LIVE, NULL);
     _PyJitRef zero_w = _PyMethodJit_BeConst(&cbe, _PyJIT_REP_WORD, 0);
     uint64_t rem = clear_locals;
     while (rem != 0) {
@@ -7082,8 +7087,9 @@ mj_pea_tuple_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *elem_tpl,
             return -1;
         }
 
+        uint32_t mat_pw = mj_block_origin_word(m, gbid);
         MJBlockEmit abe;
-        _PyMethodJit_BeInit(&abe, m, alloc_bid.v, 0, MJ_FRAME_LIVE, NULL);
+        _PyMethodJit_BeInit(&abe, m, alloc_bid.v, mat_pw, MJ_FRAME_LIVE, NULL);
         _PyJitRef n_c = _PyMethodJit_BeConst(&abe, _PyJIT_REP_SIZE, (int64_t)ctx->n);
         int32_t a_succs[2] = { init_bid.v, exit_oom };
         int16_t a_pslots[2] = { (int16_t)mat_t_slot, -1 };
@@ -7092,7 +7098,7 @@ mj_pea_tuple_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *elem_tpl,
                               a_succs, a_pslots, NULL);
 
         MJBlockEmit ibe;
-        _PyMethodJit_BeInit(&ibe, m, init_bid.v, 0, MJ_FRAME_LIVE, NULL);
+        _PyMethodJit_BeInit(&ibe, m, init_bid.v, mat_pw, MJ_FRAME_LIVE, NULL);
         _PyJitRef tw = _PyMethodJit_BeLoadTpl(&ibe, jit_tpl_slot((uint16_t)(mat_t_slot)), _PyJIT_REP_WORD);
         _PyJitRef to = _PyMethodJit_BeEmitUnary(
             &ibe, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, tw);
@@ -7775,8 +7781,9 @@ mj_pea_list_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *elem_tpl,
             return -1;
         }
 
+        uint32_t mat_pw = mj_block_origin_word(m, gbid);
         MJBlockEmit bbe;
-        _PyMethodJit_BeInit(&bbe, m, build_bid.v, 0, MJ_FRAME_LIVE, NULL);
+        _PyMethodJit_BeInit(&bbe, m, build_bid.v, mat_pw, MJ_FRAME_LIVE, NULL);
         _PyJitRef slot = _PyMethodJit_BeEmitOp(
             &bbe, _PyJIT_OP_core_Slot, _PyJIT_REP_PTR, 0,
             (int64_t)ctx->n * 8, NULL, 0);
@@ -7795,7 +7802,7 @@ mj_pea_list_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *elem_tpl,
                               b_succs, b_pslots, NULL);
 
         MJBlockEmit sbe;
-        _PyMethodJit_BeInit(&sbe, m, store_bid.v, 0, MJ_FRAME_LIVE, NULL);
+        _PyMethodJit_BeInit(&sbe, m, store_bid.v, mat_pw, MJ_FRAME_LIVE, NULL);
         _PyJitRef lw = _PyMethodJit_BeLoadTpl(&sbe, jit_tpl_slot((uint16_t)(mat_slot)), _PyJIT_REP_WORD);
         mj_pea_emit_store_with_aliases(&sbe, ge, lw);
         _PyMethodCfg_SetJump(m, store_bid, jit_block_id(orig_tgt));
@@ -8535,8 +8542,10 @@ mj_pea_inst_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *attr_tpl,
             return -1;
         }
 
+        uint32_t raw_mat_pw = mj_block_origin_word(m, gbid);
+        uint32_t mat_pw = raw_mat_pw < m->nwords ? raw_mat_pw : 0u;
         MJBlockEmit abe;
-        _PyMethodJit_BeInit(&abe, m, alloc_bid.v, 0, MJ_FRAME_LIVE, NULL);
+        _PyMethodJit_BeInit(&abe, m, alloc_bid.v, mat_pw, MJ_FRAME_LIVE, NULL);
         _PyJitRef fn_c = _PyMethodJit_BeConst(
             &abe, _PyJIT_REP_PTR,
             (int64_t)(uintptr_t)(void (*)(void))(
@@ -8553,7 +8562,7 @@ mj_pea_inst_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *attr_tpl,
                               c_succs, c_pslots, NULL);
 
         MJBlockEmit ibe;
-        _PyMethodJit_BeInit(&ibe, m, init_bid.v, 0, MJ_FRAME_LIVE, NULL);
+        _PyMethodJit_BeInit(&ibe, m, init_bid.v, mat_pw, MJ_FRAME_LIVE, NULL);
         _PyJitRef ow = _PyMethodJit_BeLoadTpl(&ibe, jit_tpl_slot((uint16_t)(mat_slot)), _PyJIT_REP_WORD);
         _PyJitRef oo = _PyMethodJit_BeEmitUnary(
             &ibe, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, ow);

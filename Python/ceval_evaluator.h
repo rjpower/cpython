@@ -277,6 +277,7 @@ IR_TAIL_FN(jit_rejoin)
     const _PyCodeExec *ir_exec = (const _PyCodeExec *)frame->ir_words - 1;
     const void *const *ir_entries = ir_exec->jit_entries;
     if (ir_entries != NULL && !IR_IS_STATIC_WORD(next_instr) &&
+        (_Py_atomic_load_uint8_relaxed(&frame->flags) & _PyFRAME_F_DISTURBED) == 0 &&
         !IR_JIT_TRACED()) {
         uint32_t ir_idx = (uint32_t)(next_instr - frame->ir_words);
         if (_PyJitUnit_CanRejoin(ir_exec->jit_unit, ir_idx)) {
@@ -315,7 +316,9 @@ _PyEval_JitDispatch(Py_IR_TAIL_PARAMS)
         Py_MUSTTAIL return IR_OTHER_EVALUATOR(tstate, frame, next_instr, ir_word);
     }
     const void *const *ir_entries = _PyFrame_JitEntries(frame);
-    if (ir_entries != NULL && !IR_JIT_TRACED()) {
+    if (ir_entries != NULL &&
+        (_Py_atomic_load_uint8_relaxed(&frame->flags) & _PyFRAME_F_DISTURBED) == 0 &&
+        !IR_JIT_TRACED()) {
         if (!IR_IS_STATIC_WORD(next_instr)) {
             Py_MUSTTAIL return ((_PyIRTailFn)ir_entries[next_instr - frame->ir_words])(
                 tstate, frame, next_instr, ir_word);

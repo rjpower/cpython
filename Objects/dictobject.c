@@ -6889,6 +6889,36 @@ error:
     return NULL;
 }
 
+/* Side-effect-free presize hint for _PyDict_FromKeys: only inspect exact
+ * built-in containers whose size is a direct C field read, matching upstream
+ * dict.fromkeys() which never invokes user __len__ or __length_hint__. */
+static Py_ssize_t
+fromkeys_exact_size_hint(PyObject *iterable)
+{
+    if (PyList_CheckExact(iterable)) {
+        return PyList_GET_SIZE(iterable);
+    }
+    if (PyTuple_CheckExact(iterable)) {
+        return PyTuple_GET_SIZE(iterable);
+    }
+    if (PyAnySet_CheckExact(iterable)) {
+        return PySet_GET_SIZE(iterable);
+    }
+    if (PyAnyDict_CheckExact(iterable)) {
+        return PyDict_GET_SIZE(iterable);
+    }
+    if (PyUnicode_CheckExact(iterable)) {
+        return PyUnicode_GET_LENGTH(iterable);
+    }
+    if (PyBytes_CheckExact(iterable)) {
+        return PyBytes_GET_SIZE(iterable);
+    }
+    if (PyByteArray_CheckExact(iterable)) {
+        return PyByteArray_GET_SIZE(iterable);
+    }
+    return 0;
+}
+
 /* Internal version of dict.from_keys().  It is subclass-friendly. */
 PyObject *
 _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
@@ -7049,10 +7079,7 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
         PyDictObject *mp = (PyDictObject *)d;
         Py_ssize_t hint = 0;
         if (mp->ma_keys == Py_EMPTY_KEYS && mp->ma_used == 0 && mp->ma_values == NULL) {
-            hint = _PyValue_LengthHint(PyValue_FromObjectBorrow(iterable), 0);
-            if (hint < 0) {
-                goto Fail;
-            }
+            hint = fromkeys_exact_size_hint(iterable);
         }
 
         _PyStatusValue first = _PyValue_IterNext(it);
@@ -7113,10 +7140,7 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
                             mp->ma_keys == Py_EMPTY_KEYS &&
                             mp->ma_used == 0 && mp->ma_values == NULL);
         if (can_presize) {
-            hint = _PyValue_LengthHint(PyValue_FromObjectBorrow(iterable), 0);
-            if (hint < 0) {
-                goto Fail;
-            }
+            hint = fromkeys_exact_size_hint(iterable);
         }
 
         _PyStatusValue first = _PyValue_IterNext(it);

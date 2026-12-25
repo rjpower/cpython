@@ -33,6 +33,8 @@ typedef struct {
 typedef struct {
     uint16_t base_snap;
     uint8_t where;              /* JitReleaseWhere */
+    uint8_t has_replace;
+    _PyJitRef replace;
     uint32_t nadd;
     _PyJitRef *add;
 } JitRwSnapEdit;
@@ -771,6 +773,8 @@ _PyJitRw_EditSnap(JitRewriter *rw, uint16_t base_snap,
     JitRwSnapEdit *se = &rw->snap_edits[rw->nsnap_edits++];
     se->base_snap = base_snap;
     se->where = (uint8_t)edit->where;
+    se->has_replace = edit->has_replace;
+    se->replace = edit->has_replace ? edit->replace : _PyJIT_NO_REF;
     se->nadd = edit->nadd;
     se->add = copy;
     rw_mark_dirty(rw, JIT_CHANGE_SNAPSHOTS);
@@ -842,27 +846,67 @@ commit_deferred_ins(JitRwCommitter *c, _PyJitIns proto, const _PyJitRef *args,
         JitReleaseList orig = _PyJitIR_SnapReleases(ir, base_snap);
         uint32_t npre = 0;
         uint32_t npost = 0;
-        for (uint32_t r = 0; r < orig.npre; r++) {
-            if (keeps_release(rw, orig.pre[r])) {
-                c->pre_buf[npre++] = orig.pre[r];
-            }
-        }
-        if (se != NULL && se->where == JIT_RELEASE_PRE_DRAIN) {
-            for (uint32_t r = 0; r < se->nadd; r++) {
-                if (keeps_release(rw, se->add[r])) {
-                    c->pre_buf[npre++] = se->add[r];
+        if (se != NULL && se->where == JIT_RELEASE_PRE_DRAIN && se->has_replace) {
+            int spliced = 0;
+            for (uint32_t r = 0; r < orig.npre; r++) {
+                if (!spliced && orig.pre[r] == se->replace) {
+                    spliced = 1;
+                    for (uint32_t a = 0; a < se->nadd; a++) {
+                        if (keeps_release(rw, se->add[a])) {
+                            c->pre_buf[npre++] = se->add[a];
+                        }
+                    }
+                    continue;
+                }
+                if (keeps_release(rw, orig.pre[r])) {
+                    c->pre_buf[npre++] = orig.pre[r];
                 }
             }
         }
-        for (uint32_t r = 0; r < orig.npost; r++) {
-            if (keeps_release(rw, orig.post[r])) {
-                c->post_buf[npost++] = orig.post[r];
+        else {
+            /* New pre-drain additions (remaining elements of an inner closing
+             * container) finish closing before any outer pre-drain releases. */
+            if (se != NULL && se->where == JIT_RELEASE_PRE_DRAIN) {
+                for (uint32_t a = 0; a < se->nadd; a++) {
+                    if (keeps_release(rw, se->add[a])) {
+                        c->pre_buf[npre++] = se->add[a];
+                    }
+                }
+            }
+            for (uint32_t r = 0; r < orig.npre; r++) {
+                if (keeps_release(rw, orig.pre[r])) {
+                    c->pre_buf[npre++] = orig.pre[r];
+                }
             }
         }
-        if (se != NULL && se->where == JIT_RELEASE_POST_DRAIN) {
-            for (uint32_t r = 0; r < se->nadd; r++) {
-                if (keeps_release(rw, se->add[r])) {
-                    c->post_buf[npost++] = se->add[r];
+        if (se != NULL && se->where == JIT_RELEASE_POST_DRAIN && se->has_replace) {
+            int spliced = 0;
+            for (uint32_t r = 0; r < orig.npost; r++) {
+                if (!spliced && orig.post[r] == se->replace) {
+                    spliced = 1;
+                    for (uint32_t a = 0; a < se->nadd; a++) {
+                        if (keeps_release(rw, se->add[a])) {
+                            c->post_buf[npost++] = se->add[a];
+                        }
+                    }
+                    continue;
+                }
+                if (keeps_release(rw, orig.post[r])) {
+                    c->post_buf[npost++] = orig.post[r];
+                }
+            }
+        }
+        else {
+            for (uint32_t r = 0; r < orig.npost; r++) {
+                if (keeps_release(rw, orig.post[r])) {
+                    c->post_buf[npost++] = orig.post[r];
+                }
+            }
+            if (se != NULL && se->where == JIT_RELEASE_POST_DRAIN) {
+                for (uint32_t a = 0; a < se->nadd; a++) {
+                    if (keeps_release(rw, se->add[a])) {
+                        c->post_buf[npost++] = se->add[a];
+                    }
                 }
             }
         }
@@ -1240,13 +1284,15 @@ _PyJitIR_MarkDead(const _PyJitIR *ir, const JitBoundaryOps *ops,
 /* ---- In-place compaction and splitting ---- */
 
 static int
-build_compact_remap(_PyJitIR *ir, const uint8_t *dead, JitRemap *remap)
+build_compact_remap(_PyJitIR *ir, const uint8_t *dead, JitRemap *remap,
+                    uint32_t *out_noperands)
 {
     uint32_t n = ir->nins;
     if (alloc_remap(ir->zone, n, remap) < 0) {
         return -1;
     }
     uint32_t dst = 0;
+    uint32_t needed_operands = 0;
     for (uint32_t k = 0; k < n; k++) {
         if (dead[k]) {
             remap->values[k] = _PyJIT_NO_REF;
@@ -1255,6 +1301,7 @@ build_compact_remap(_PyJitIR *ir, const uint8_t *dead, JitRemap *remap)
         else {
             remap->values[k] = (_PyJitRef)dst;
             remap->positions[k] = dst;
+            needed_operands += (uint32_t)ir->ins[k].nargs;
             dst++;
         }
     }
@@ -1278,11 +1325,13 @@ build_compact_remap(_PyJitIR *ir, const uint8_t *dead, JitRemap *remap)
             }
         }
     }
+    *out_noperands = needed_operands;
     return 0;
 }
 
 static void
-apply_compact_inplace(_PyJitIR *ir, const uint8_t *dead, const JitRemap *remap)
+apply_compact_inplace(_PyJitIR *ir, const uint8_t *dead, const JitRemap *remap,
+                      _PyJitRef *new_operands, uint32_t new_operands_cap)
 {
     uint32_t n = ir->nins;
     uint32_t dst = 0;
@@ -1296,10 +1345,10 @@ apply_compact_inplace(_PyJitIR *ir, const uint8_t *dead, const JitRemap *remap)
         ins.args = new_noperands;
         for (int i = 0; i < ins.nargs; i++) {
             _PyJitRef old_arg = ir->operands[src_args_off + (uint32_t)i];
-            ir->operands[new_noperands + (uint32_t)i] =
+            new_operands[new_noperands + (uint32_t)i] =
                 old_arg < n ? remap->values[old_arg] : _PyJIT_NO_REF;
         }
-        new_noperands += ins.nargs;
+        new_noperands += (uint32_t)ins.nargs;
         if (ins.keeper != _PyJIT_NO_REF) {
             ins.keeper = ins.keeper < n ? remap->values[ins.keeper] : _PyJIT_NO_REF;
         }
@@ -1308,6 +1357,10 @@ apply_compact_inplace(_PyJitIR *ir, const uint8_t *dead, const JitRemap *remap)
             ir->locs[dst] = ir->locs[k];
         }
         dst++;
+    }
+    if (new_operands != NULL) {
+        ir->operands = new_operands;
+        ir->operands_cap = new_operands_cap;
     }
     ir->nins = dst;
     ir->noperands = new_noperands;
@@ -1323,8 +1376,19 @@ _PyJitIR_CompactInPlaceWithBoundary(_PyJitIR *ir, const uint8_t *dead,
         return -1;
     }
     JitRemap remap;
-    if (build_compact_remap(ir, dead, &remap) < 0) {
+    uint32_t needed_operands = 0;
+    if (build_compact_remap(ir, dead, &remap, &needed_operands) < 0) {
         return -1;
+    }
+    /* Compact into a fresh operand pool so out-of-order operand slices from
+     * _PyJitRw_ReplaceIns growth can never alias surviving later operands. */
+    _PyJitRef *new_operands = NULL;
+    if (needed_operands > 0) {
+        new_operands = _PyJitZone_Alloc(
+            ir->zone, (size_t)needed_operands * sizeof(_PyJitRef));
+        if (new_operands == NULL) {
+            return -1;
+        }
     }
     void *prepared = NULL;
     if (ops != NULL && ops->prepare_remap != NULL) {
@@ -1332,7 +1396,7 @@ _PyJitIR_CompactInPlaceWithBoundary(_PyJitIR *ir, const uint8_t *dead,
             return -1;
         }
     }
-    apply_compact_inplace(ir, dead, &remap);
+    apply_compact_inplace(ir, dead, &remap, new_operands, needed_operands);
     if (ops != NULL && ops->commit_remap != NULL) {
         ops->commit_remap(owner, prepared);
     }

@@ -44,6 +44,9 @@ typedef struct {
 typedef struct {
     uint32_t guard;
     uint16_t base_snap;
+    uint8_t where;              /* JitReleaseWhere */
+    uint8_t has_replace;
+    _PyJitRef replace;
     uint32_t nextra;
     _PyJitRef extra[SINK_MAX_EXTRA_RELEASES];
 } sink_snap_override;
@@ -423,10 +426,61 @@ is_virtual_init_or_link(const _PyTraceVirtual *v, const sink_reanchor *re,
     return 0;
 }
 
+/* Collect indices into v->stores[] of counted owned fields at instruction `at`,
+ * ordered in descending field offset order for tuples (matching tupledealloc's
+ * ob_item[n-1..0] teardown).  When require_owned_ssa is non-zero, also require
+ * the stored value's SSA ownership to be _PyJIT_OWN_OWNED (snapshot releases). */
+static uint32_t
+collect_virtual_owned_stores(const _PyTracePass *p, const _PyJitFacts *facts,
+                             const _PyTraceVirtual *v, uint32_t at,
+                             int require_owned_ssa, uint32_t *order_out)
+{
+    JitInsSpan sp = _PyTracePass_Span(p);
+    uint32_t norder = 0;
+    for (uint32_t s = 0; s < v->nstores; s++) {
+        const _PyTraceVirtualStore *st = &v->stores[s];
+        const _PyJitIns *val = &sp.ins[st->value];
+        if (!_PyJit_Fields[st->field].owned ||
+            val->rep != _PyJIT_REP_WORD ||
+            (require_owned_ssa && val->own != _PyJIT_OWN_OWNED) ||
+            _PyJitFacts_Uncounted(facts, st->value, at))
+        {
+            continue;
+        }
+        order_out[norder++] = s;
+    }
+    if (v->nviews > 0 && sp.ins[v->view[0]].op == _PyJIT_OP_obj_AllocTuple) {
+        for (uint32_t i = 1; i < norder; i++) {
+            uint32_t idx = order_out[i];
+            int64_t off = v->stores[idx].offset;
+            uint32_t j = i;
+            while (j > 0 && v->stores[order_out[j - 1]].offset < off) {
+                order_out[j] = order_out[j - 1];
+                j--;
+            }
+            order_out[j] = idx;
+        }
+    }
+    return norder;
+}
+
+static int
+ref_in_list(const _PyJitRef *list, uint32_t n, _PyJitRef ref)
+{
+    for (uint32_t i = 0; i < n; i++) {
+        if (list[i] == ref) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* Validate snapshot uses in re->guards[]:
  * - Release-only uses (guard_kind == 1, occurring after all v->stores[]) keep
- *   their own snapshot and simply substitute v->alloc in releases with any
- *   counted owned values stored in v->stores[].
+ *   their own snapshot and splice counted owned elements of v in-place (in
+ *   descending offset order for tuples).  If v lives in the post-drain list
+ *   (where exit.c drains after each release) and has >=2 counted elements,
+ *   refuse to sink so neither mid-container drains nor peer reordering occur.
  * - Home uses (guard_kind == 2, up to re->max_reanchor_guard) require an
  *   effect-free window (v->alloc, re->max_reanchor_guard] that consumes no
  *   pre-existing counted owner, re-anchoring to re->alloc_snap plus live
@@ -460,29 +514,40 @@ validate_reanchor_window(_PyTracePass *p, const _PyTraceVirtual *v,
         }
     }
     uint32_t nov = 0;
+    uint32_t store_order[_PyTRACE_VIRTUAL_MAX_STORES];
     for (uint32_t i = 0; i < re->nguards; i++) {
         if (re->guard_kind[i] != 1) {
             continue;
         }
         uint32_t g = re->guards[i];
+        uint16_t base_snap = _PyJitRw_SnapOf(rw, g);
+        JitReleaseList orig = _PyJitIR_SnapReleases(ir, base_snap);
+        int in_pre = ref_in_list(orig.pre, orig.npre, (_PyJitRef)v->alloc);
+        int in_post = !in_pre && ref_in_list(orig.post, orig.npost, (_PyJitRef)v->alloc);
+        if (!in_pre && !in_post) {
+            return 0;
+        }
+        uint32_t norder = collect_virtual_owned_stores(p, facts, v, g, 1, store_order);
+        if (norder > SINK_MAX_EXTRA_RELEASES) {
+            return 0;
+        }
+        /* Post-drain snapshot releases drain after every entry in exit.c;
+         * expanding >=2 counted elements there would drain mid-container, while
+         * moving them to pre-drain would close them before g's own finalizers
+         * and any earlier post-drain peers. */
+        if (in_post && norder >= 2) {
+            return 0;
+        }
         sink_snap_override *ov = &out_ov[nov++];
         ov->guard = g;
-        ov->base_snap = _PyJitRw_SnapOf(rw, g);
-        ov->nextra = 0;
-        for (uint32_t s = 0; s < v->nstores; s++) {
-            const _PyTraceVirtualStore *st = &v->stores[s];
-            const _PyJitIns *val = &sp.ins[st->value];
-            if (!_PyJit_Fields[st->field].owned ||
-                val->rep != _PyJIT_REP_WORD ||
-                val->own != _PyJIT_OWN_OWNED ||
-                _PyJitFacts_Uncounted(facts, st->value, g))
-            {
-                continue;
-            }
-            if (ov->nextra == SINK_MAX_EXTRA_RELEASES) {
-                return 0;
-            }
-            ov->extra[ov->nextra++] = st->value;
+        ov->base_snap = base_snap;
+        ov->where = in_pre ? (uint8_t)JIT_RELEASE_PRE_DRAIN
+                           : (uint8_t)JIT_RELEASE_POST_DRAIN;
+        ov->has_replace = 1;
+        ov->replace = (_PyJitRef)v->alloc;
+        ov->nextra = norder;
+        for (uint32_t k = 0; k < norder; k++) {
+            ov->extra[k] = v->stores[store_order[k]].value;
         }
     }
     if (re->max_reanchor_guard == 0) {
@@ -539,6 +604,9 @@ validate_reanchor_window(_PyTracePass *p, const _PyTraceVirtual *v,
             sink_snap_override *ov = &out_ov[nov++];
             ov->guard = j;
             ov->base_snap = re->alloc_snap;
+            ov->where = (uint8_t)JIT_RELEASE_POST_DRAIN;
+            ov->has_replace = 0;
+            ov->replace = _PyJIT_NO_REF;
             ov->nextra = 0;
             for (uint32_t m = 0; m < ndups; m++) {
                 if (dup_alive[m] &&
@@ -723,28 +791,8 @@ sink(_PyTracePass *p, const _PyTraceVirtual *v, const sink_reanchor *re,
      * field offset order to preserve exact __del__ finalizer ordering. */
     _PyJitIns close = sp.ins[v->close];
     uint32_t close_order[_PyTRACE_VIRTUAL_MAX_STORES];
-    uint32_t nclose_order = 0;
-    for (uint32_t i = 0; i < v->nstores; i++) {
-        const _PyTraceVirtualStore *s = &v->stores[i];
-        const _PyJitIns *value = &sp.ins[s->value];
-        if (!_PyJit_Fields[s->field].owned || value->rep != _PyJIT_REP_WORD ||
-            _PyJitFacts_Uncounted(facts, s->value, v->close)) {
-            continue;
-        }
-        close_order[nclose_order++] = i;
-    }
-    if (v->nviews > 0 && sp.ins[v->view[0]].op == _PyJIT_OP_obj_AllocTuple) {
-        for (uint32_t i = 1; i < nclose_order; i++) {
-            uint32_t idx = close_order[i];
-            int64_t off = v->stores[idx].offset;
-            uint32_t j = i;
-            while (j > 0 && v->stores[close_order[j - 1]].offset < off) {
-                close_order[j] = close_order[j - 1];
-                j--;
-            }
-            close_order[j] = idx;
-        }
-    }
+    uint32_t nclose_order = collect_virtual_owned_stores(
+        p, facts, v, v->close, 0, close_order);
     for (uint32_t ci = 0; ci < nclose_order; ci++) {
         const _PyTraceVirtualStore *s = &v->stores[close_order[ci]];
         close.nargs = 1;
@@ -1128,7 +1176,9 @@ sink_apply_plan(_PyTracePass *p, const sink_plan *plan)
         JitReleaseEdit edit = {
             .add = ov->extra,
             .nadd = ov->nextra,
-            .where = JIT_RELEASE_POST_DRAIN,
+            .where = (JitReleaseWhere)ov->where,
+            .replace = ov->replace,
+            .has_replace = ov->has_replace,
         };
         uint16_t snap = _PyJitRw_EditSnap(rw, ov->base_snap, &edit);
         if (snap == _PyJIT_NO_SNAP) {

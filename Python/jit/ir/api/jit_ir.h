@@ -987,6 +987,8 @@ typedef struct {
     const _PyJitRef *add;
     uint32_t nadd;
     JitReleaseWhere where;
+    _PyJitRef replace;   /* when has_replace != 0, splice add[] in place of replace */
+    uint8_t has_replace;
 } JitReleaseEdit;
 
 /* Append a snapshot of the nframes frames (root first; 0 in a kernel) with

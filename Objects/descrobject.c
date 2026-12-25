@@ -7,11 +7,13 @@
 #include "pycore_dict.h"          // PyDict_ContainsValue()
 #include "pycore_wasm_trampoline.h" // descr_set_trampoline_call(), descr_get_trampoline_call()
 #include "pycore_descrobject.h"   // _PyMethodWrapper_Type, _PyValueGetSet
+#include "pycore_list.h"          // PyList_GET_VALUE()
 #include "pycore_modsupport.h"    // _PyArg_UnpackStack()
 #include "pycore_object.h"        // _PyObject_GC_UNTRACK()
 #include "pycore_object_deferred.h" // _PyObject_SetDeferredRefcount()
 #include "pycore_pystate.h"       // _PyThreadState_GET()
 #include "pycore_tuple.h"         // _PyTuple_ITEMS(), _PyTuple_FromValueArray()
+#include "pycore_typeobject.h"    // _PyType_GetSubclasses()
 #include "pycore_value.h"         // _PyObject_IsSame()
 #include "pycore_value_call.h"    // _PyValue_VectorcallTstate()
 #include "pycore_value_ops.h"     // _PyValue_GetOptionalAttr(), _PyValue_Repr()
@@ -2372,6 +2374,37 @@ class C(object):
         del self._x
 [clinic start generated code]*/
 
+/* Re-initializing an existing property replaces prop_get in place without
+ * modifying the owning class's __dict__.  Invalidate every non-static subclass
+ * of object (recursing through static builtins) so specialized ATTR_PROPERTY
+ * caches and JIT type-version guards observe the new getter and never
+ * dereference a freed borrowed fget pointer. */
+static int
+property_invalidate_type_caches(PyTypeObject *root)
+{
+    PyObject *subs = _PyType_GetSubclasses(root);
+    if (subs == NULL) {
+        return -1;
+    }
+    Py_ssize_t n = PyList_GET_SIZE(subs);
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyValueBorrow child = PyList_GET_VALUE(subs, i);
+        assert(PyValue_IsObject(child));
+        PyTypeObject *sub = _PyType_CAST(PyValue_AsKnownObjectBorrow(child));
+        if (sub->tp_flags & _Py_TPFLAGS_STATIC_BUILTIN) {
+            if (property_invalidate_type_caches(sub) < 0) {
+                Py_DECREF(subs);
+                return -1;
+            }
+        }
+        else if (FT_ATOMIC_LOAD_UINT32_RELAXED(sub->tp_version_tag) != 0) {
+            PyType_Modified(sub);
+        }
+    }
+    Py_DECREF(subs);
+    return 0;
+}
+
 static int
 property_init_impl(propertyobject *self, PyValueBorrow fget,
                    PyValueBorrow fset, PyValueBorrow fdel, PyValueBorrow doc)
@@ -2382,12 +2415,22 @@ property_init_impl(propertyobject *self, PyValueBorrow fget,
     PyValue del = property_field_value(fdel);
     PyValue getter_for_doc = PyValue_IsNull(get) ? PyValue_NULL :
         PyValue_DUP(get);
+    PyValue old_get = self->prop_get;
+    self->prop_get = get;
+    int inv_err = 0;
+    if (!PyValue_IsNull(old_get) && !PyValue_Is(old_get, get)) {
+        inv_err = property_invalidate_type_caches(&PyBaseObject_Type);
+    }
+    PyValue_XCLOSE(old_get);
     PyValue old;
-    old = self->prop_get; self->prop_get = get; PyValue_XCLOSE(old);
     old = self->prop_set; self->prop_set = set; PyValue_XCLOSE(old);
     old = self->prop_del; self->prop_del = del; PyValue_XCLOSE(old);
     old = self->prop_doc; self->prop_doc = PyValue_NULL; PyValue_XCLOSE(old);
     old = self->prop_name; self->prop_name = PyValue_NULL; PyValue_XCLOSE(old);
+    if (inv_err < 0) {
+        PyValue_XCLOSE(getter_for_doc);
+        return -1;
+    }
 
     self->getter_doc = 0;
     PyValue prop_doc = PyValue_NULL;

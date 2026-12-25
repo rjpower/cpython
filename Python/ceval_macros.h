@@ -1077,7 +1077,9 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
             ir_interp->ceval.jit_policy_gen, \
             ir_interp->ceval.jit_config.jit == _PyJIT_ON && \
             ir_interp->imports.find_and_load.import_level > 0); \
-        if (Py_UNLIKELY(ir_unit != NULL && !IR_JIT_TRACED())) { \
+        if (Py_UNLIKELY(ir_unit != NULL && \
+                        (_Py_atomic_load_uint8_relaxed(&frame->flags) & _PyFRAME_F_DISTURBED) == 0 && \
+                        !IR_JIT_TRACED())) { \
             IR_JIT_ENTER(ir_unit->entries, (NEXT)); \
         } \
     } while (0)
@@ -1088,7 +1090,9 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
             _PyInstr *ir_target = (NEXT); \
             _PyJitUnit *ir_wunit = _PyJit_WarmBackedge(tstate, frame, (THIS), (NEXT), \
                                                        &ir_target); \
-            if (ir_wunit != NULL && !IR_JIT_TRACED()) { \
+            if (ir_wunit != NULL && \
+                (_Py_atomic_load_uint8_relaxed(&frame->flags) & _PyFRAME_F_DISTURBED) == 0 && \
+                !IR_JIT_TRACED()) { \
                 IR_JIT_ENTER(ir_wunit->entries, ir_target); \
             } \
         } \
@@ -1101,6 +1105,7 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
         const _PyCodeExec *ir_exec = (const _PyCodeExec *)frame->ir_words - 1; \
         const void *const *ir_entries = ir_exec->jit_entries; \
         if (ir_entries != NULL && !IR_IS_STATIC_WORD(next_instr) && \
+            (_Py_atomic_load_uint8_relaxed(&frame->flags) & _PyFRAME_F_DISTURBED) == 0 && \
             !IR_JIT_TRACED()) { \
             uint32_t ir_idx = (uint32_t)(next_instr - frame->ir_words); \
             if (_PyJitUnit_CanRejoin(ir_exec->jit_unit, ir_idx)) { \

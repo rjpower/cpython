@@ -1752,7 +1752,7 @@ mj_dom_refresh_summaries(MJMethod *m, MJDomTree *dt, int flags)
     uint32_t nb = dt->nb;
     int want_cr = (flags & MJ_DOM_F_COLD_REJOINS) != 0;
     int want_sum = (flags & MJ_DOM_F_SUMMARY) != 0;
-    int has_be = (dt->nloops > 0);
+    int has_be = (dt->loop_hdr != NULL);
     int any_cold_rejoin = 0;
     int has_cold_rejoin = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {

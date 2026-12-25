@@ -598,6 +598,12 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
                 if (m->cfg_epoch == epoch_before) {
                     mj_cfg_bump_epoch(m);
                 }
+                /* A pass may rebuild MJAnalysisCache mid-pass at a newer
+                 * cfg_epoch (e.g., DomOpt after LICM) and then edit block IR
+                 * without changing CFG again. Drop instruction-sensitive
+                 * summaries so subsequent passes cannot inherit stale
+                 * blk_writes_slot / loop_writes_slot on a structural cache hit. */
+                _PyMethodAn_InvalidateDomSummaries(m);
             }
             else {
                 /* IR-only edit (no CFG mutation): structural CFG, loop headers,

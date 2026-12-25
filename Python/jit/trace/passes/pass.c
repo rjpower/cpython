@@ -95,6 +95,7 @@ trace_pass_begin(_PyTracePass *p, _PyJitIR *ir, unsigned mask,
     uint32_t n = sp.n;
     memset(p, 0, sizeof(*p));
     p->ir = ir;
+    p->ir_epoch = _PyJitIR_Epoch(ir);
     p->span = sp;
     p->n = n;
     p->loop = UINT32_MAX;
@@ -123,55 +124,69 @@ trace_pass_begin(_PyTracePass *p, _PyJitIR *ir, unsigned mask,
 const _PyTraceRoots *
 _PyTracePass_Roots(_PyTracePass *p)
 {
+    assert(_PyJitIR_Epoch(p->ir) == p->ir_epoch);
     if (!(p->built & _PyTRACE_AN_ROOTS)) {
         if (_PyTraceRoots_Build(&p->roots, p->ir) < 0) {
             return NULL;
         }
+        p->roots_epoch = p->ir_epoch;
         p->built |= _PyTRACE_AN_ROOTS;
     }
+    assert(p->roots_epoch == _PyJitIR_Epoch(p->ir));
     return &p->roots;
 }
 
 const _PyJitFacts *
 _PyTracePass_Facts(_PyTracePass *p)
 {
+    assert(_PyJitIR_Epoch(p->ir) == p->ir_epoch);
     if (!(p->built & _PyTRACE_AN_FACTS)) {
         if (_PyJitFacts_Build(&p->facts, p->ir) < 0) {
             return NULL;
         }
+        p->facts_epoch = p->ir_epoch;
         p->built |= _PyTRACE_AN_FACTS;
     }
+    assert(p->facts_epoch == _PyJitIR_Epoch(p->ir));
     return &p->facts;
 }
 
 const _PyTraceWrites *
 _PyTracePass_Writes(_PyTracePass *p)
 {
+    assert(_PyJitIR_Epoch(p->ir) == p->ir_epoch);
     if (!(p->built & _PyTRACE_AN_WRITES)) {
         const _PyTraceRoots *roots = _PyTracePass_Roots(p);
         if (roots == NULL || _PyTraceWrites_Build(&p->writes, p->ir, roots, 0) < 0) {
             return NULL;
         }
+        p->writes_epoch = p->ir_epoch;
         p->built |= _PyTRACE_AN_WRITES;
     }
+    assert(p->writes_epoch == _PyJitIR_Epoch(p->ir));
     return &p->writes;
 }
 
 const _PyTraceDefUse *
 _PyTracePass_DefUse(_PyTracePass *p)
 {
+    assert(_PyJitIR_Epoch(p->ir) == p->ir_epoch);
     if (!(p->built & _PyTRACE_AN_USES)) {
         if (_PyTraceDefUse_Build(&p->uses, p->ir) < 0) {
             return NULL;
         }
+        p->uses_epoch = p->ir_epoch;
         p->built |= _PyTRACE_AN_USES;
     }
+    assert(p->uses_epoch == _PyJitIR_Epoch(p->ir));
     return &p->uses;
 }
 
 void
 _PyTracePass_UsesOf(_PyTracePass *p, _PyTraceUsesOf *it, _PyJitRef v)
 {
+    assert((p->built & _PyTRACE_AN_USES) != 0);
+    assert(p->uses_epoch == _PyJitIR_Epoch(p->ir));
     it->p = p;
     it->v = _PyJitRw_MemberHead(p->rw, v);
     it->i = it->end = 0;
@@ -387,10 +402,20 @@ run_pass_work(const _PyTracePassInfo *info, _PyJitIR **ir, unsigned mask,
     }
 #if !defined(NDEBUG) || defined(Py_DEBUG)
     /* Every lazily built cached analysis must be declared in meta.requires or
-     * meta.optional_requires, and cached _PyTracePass_Writes() must always use
-     * skip_home_keepers = 0 (never mixed with RC's skip_home_keepers = 1). */
+     * meta.optional_requires, match the immutable input IR epoch, and cached
+     * _PyTracePass_Writes() must always use skip_home_keepers = 0 (never mixed
+     * with RC's skip_home_keepers = 1). */
+    assert(_PyJitIR_Epoch(p.ir) == p.ir_epoch);
     assert((p.built & ~(unsigned)_PyJitPassMeta_AllConsumed(&info->meta)) == 0);
-    assert(!(p.built & _PyTRACE_AN_WRITES) || p.writes.skip_home_keepers == 0);
+    assert(!(p.built & _PyTRACE_AN_ROOTS) || p.roots_epoch == p.ir_epoch);
+    assert(!(p.built & _PyTRACE_AN_FACTS) || p.facts_epoch == p.ir_epoch);
+    assert(!(p.built & _PyTRACE_AN_USES) || p.uses_epoch == p.ir_epoch);
+    assert(!(p.built & _PyTRACE_AN_WRITES) ||
+           (p.writes_epoch == p.ir_epoch && p.writes.skip_home_keepers == 0));
+    unsigned tr_changes = _PyJitRw_HasEdits(p.rw) ? JIT_CHANGE_INSNS : JIT_CHANGE_NONE;
+    _PyJitPass_CheckPreservation(&info->meta, tr_changes,
+                                 (uint16_t)p.built,
+                                 tr_changes ? 0u : (uint16_t)p.built);
 #endif
     int has_edits = _PyJitRw_HasEdits(p.rw);
     if (edited != NULL) {

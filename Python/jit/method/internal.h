@@ -880,6 +880,10 @@ typedef struct {
 typedef struct {
     uint32_t nb;
     uint32_t root;
+    uint32_t cfg_epoch;
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+    const MJMethod *owner;
+#endif
     uint8_t *reach;
     uint8_t *is_must_ext;
     uint8_t *is_cold_rejoin;
@@ -908,39 +912,6 @@ typedef struct {
     uint8_t loop_may_mutate_heap[MJ_DOM_MAX_LOOPS];
     uint32_t nloops;
 } MJDomTree;
-
-/* O(1) dominance check using Euler-tour intervals (dom_pre/dom_post) when
- * populated by _PyMethodOpt_DomComputeIdom, falling back to an idom walk
- * if a caller constructed a minimal MJDomTree without Euler timestamps. */
-static inline int
-mj_dom_dominates(const MJDomTree *dt, uint32_t a, uint32_t b)
-{
-    if (a >= dt->nb || b >= dt->nb) {
-        return 0;
-    }
-    if (a == b) {
-        return 1;
-    }
-    if (dt->dom_pre != NULL) {
-        uint32_t pa = dt->dom_pre[a];
-        uint32_t pb = dt->dom_pre[b];
-        return pa != 0 && pb != 0 &&
-               pa <= pb && dt->dom_post[b] <= dt->dom_post[a];
-    }
-    int32_t cur = (int32_t)b;
-    while (cur >= 0 && cur != (int32_t)a && cur != (int32_t)dt->root) {
-        assert((uint32_t)cur < dt->nb);
-        if ((uint32_t)cur >= dt->nb) {
-            return 0;
-        }
-        int32_t next = dt->idom[cur];
-        if (next == cur) {
-            return 0;
-        }
-        cur = next;
-    }
-    return cur == (int32_t)a;
-}
 
 /* Explicit active region metadata for virtual iterators (MJ_REGION_VITER) and
  * 2D Py_buffer leases (MJ_REGION_LEASE). Populated by mj_cfg_sync_regions and
@@ -983,18 +954,9 @@ typedef struct {
     uint8_t   lease_seal_pending;
 } MJRegionTable;
 
-/* Epoch-checked analysis cache owned by MJMethod. Reuses MJDomTree across
- * passes and PEA rounds whenever m->cfg_epoch has not changed. */
-typedef struct {
-    MJDomTree dt;
-    uint32_t  dom_epoch;
-    int       dom_flags;
-    uint8_t   dom_valid;
-    uint8_t   dom_has_idom;
-#if !defined(NDEBUG) || defined(Py_DEBUG)
-    uint64_t  dom_cfg_fp;
-#endif
-} MJAnalysisCache;
+/* Opaque epoch-checked analysis cache owned by MJMethod (concrete layout
+ * lives in private method/pass_impl.h, owned by passes/{pass,dom}.c). */
+typedef struct MJAnalysisCache MJAnalysisCache;
 
 struct MJMethod {
     PyCodeObject *code;
@@ -1013,7 +975,7 @@ struct MJMethod {
     /* Monotonic CFG mutation counter, epoch-checked analysis cache, explicit
      * viter/lease region table, and aggregate compile-work budget. */
     uint32_t cfg_epoch;
-    MJAnalysisCache an_cache;
+    MJAnalysisCache *an_cache;
     MJRegionTable regions;
     MJCompileBudget budget;
     MJKeepalive keepalive;
@@ -1121,8 +1083,56 @@ static inline void
 mj_cfg_bump_epoch(MJMethod *m)
 {
     m->cfg_epoch++;
-    m->an_cache.dom_valid = 0;
-    m->an_cache.dom_has_idom = 0;
+}
+
+/* Verify that an epoch-stamped MJDomTree handle still matches its owning
+ * MJMethod's live cfg_epoch and block count (no-op in release builds). */
+static inline void
+mj_dom_assert_fresh(const MJDomTree *dt)
+{
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+    assert(dt != NULL);
+    if (dt->owner != NULL) {
+        assert(dt->cfg_epoch == dt->owner->cfg_epoch);
+        assert(dt->nb == dt->owner->nblocks);
+    }
+#else
+    (void)dt;
+#endif
+}
+
+/* O(1) dominance check using Euler-tour intervals (dom_pre/dom_post) when
+ * populated by _PyMethodOpt_DomComputeIdom, falling back to an idom walk
+ * if a caller constructed a minimal MJDomTree without Euler timestamps. */
+static inline int
+mj_dom_dominates(const MJDomTree *dt, uint32_t a, uint32_t b)
+{
+    mj_dom_assert_fresh(dt);
+    if (a >= dt->nb || b >= dt->nb) {
+        return 0;
+    }
+    if (a == b) {
+        return 1;
+    }
+    if (dt->dom_pre != NULL) {
+        uint32_t pa = dt->dom_pre[a];
+        uint32_t pb = dt->dom_pre[b];
+        return pa != 0 && pb != 0 &&
+               pa <= pb && dt->dom_post[b] <= dt->dom_post[a];
+    }
+    int32_t cur = (int32_t)b;
+    while (cur >= 0 && cur != (int32_t)a && cur != (int32_t)dt->root) {
+        assert((uint32_t)cur < dt->nb);
+        if ((uint32_t)cur >= dt->nb) {
+            return 0;
+        }
+        int32_t next = dt->idom[cur];
+        if (next == cur) {
+            return 0;
+        }
+        cur = next;
+    }
+    return cur == (int32_t)a;
 }
 
 static inline void
@@ -1685,11 +1695,9 @@ extern int _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w);
 
 /* CFG/IR optimization & PEA passes (Python/jit/method/passes/) */
 
-/* Epoch-checked dominator cache lookup/build backed by m->an_cache.
- * Returns 1 with *out_dt populated on success, 0 if CFG is too small or
- * idom failed to converge, -1 on OOM, or MJ_PASS_BUDGET on budget exhaustion. */
-extern int _PyMethodOpt_DomGetCached(MJMethod *m, int flags,
-                                     const MJDomTree **out_dt);
+/* Copy cached reachability from m->an_cache when valid for the current
+ * cfg_epoch (implemented in passes/dom.c). Returns 1 on hit, 0 on miss. */
+extern int _PyMethodAn_TryCopyReach(const MJMethod *m, uint8_t *out_reach);
 #if !defined(NDEBUG) || defined(Py_DEBUG)
 extern uint64_t _PyMethodOpt_CfgFingerprint(const MJMethod *m);
 #endif
@@ -2108,12 +2116,7 @@ static inline void
 mj_compute_reachable(const MJMethod *m, MJReachView view,
                      uint8_t *out_reach, uint32_t *bfs_q)
 {
-    if (view == MJ_REACH_ALL && m->an_cache.dom_valid &&
-        m->an_cache.dom_epoch == m->cfg_epoch &&
-        m->an_cache.dt.nb == m->nblocks &&
-        m->an_cache.dt.reach != NULL && m->an_cache.dt.reach != out_reach)
-    {
-        memcpy(out_reach, m->an_cache.dt.reach, (size_t)m->nblocks);
+    if (view == MJ_REACH_ALL && _PyMethodAn_TryCopyReach(m, out_reach)) {
         return;
     }
     _PyMethodCfg_ComputeReachable(m, view, out_reach, bfs_q);

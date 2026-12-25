@@ -532,9 +532,15 @@ _PyMethodPass_SinkTempCopies(MJMethod *m, MJPassCtx *ctx)
         return MJ_PASS_UNCHANGED;
     }
 
-    const MJDomTree *dt = (ctx != NULL && (ctx->valid_an & MJ_AN_DOM) &&
-                           ctx->dt.nb == orig_nb && ctx->dt.reach != NULL)
-        ? &ctx->dt : NULL;
+    const MJDomTree *dom = _PyMethodAn_Dom(ctx, MJ_AN_DOM_STRUCT);
+    if (m->budget.exhausted) {
+        return MJ_PASS_BUDGET;
+    }
+    if (m->failed) {
+        return -1;
+    }
+    const MJDomTree *dt = (dom != NULL && dom->nb == orig_nb && dom->reach != NULL)
+        ? dom : NULL;
     const uint8_t *reach;
     if (dt != NULL) {
         reach = dt->reach;

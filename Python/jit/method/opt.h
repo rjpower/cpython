@@ -1,11 +1,15 @@
 /*
- * Analysis caches (MJPassCtx, MJDomFacts), pass enable bits, stratified heap
- * effect masks, and cross-pass helper prototypes shared among the Method JIT
- * optimization passes (Python/jit/method/passes/) and snapshot planning.
+ * Analysis accessors (MJPassCtx, MJCandScan, MJDomFacts), pass enable bits,
+ * stratified heap effect masks, and cross-pass helper prototypes shared among
+ * the Method JIT optimization passes (Python/jit/method/passes/) and snapshot
+ * planning.
  *
- * Passes verify MJPassCtx.valid_an before reading cached dominator or loop
- * analyses and fail closed if an analysis did not converge. CFG construction,
- * template expansion, and backend register allocation live outside passes/.
+ * MJPassCtx is an incomplete opaque handle whose concrete layout lives in
+ * private method/pass_impl.h (owned by passes/{pass,dom}.c). Passes request
+ * epoch-stamped dominator trees via _PyMethodAn_Dom() / _PyMethodAn_DomIfValid()
+ * and candidate scans via _PyMethodAn_CandScan(), failing closed if an analysis
+ * did not converge or exhausted budget. CFG construction, template expansion,
+ * and backend register allocation live outside passes/.
  */
 
 #ifndef Py_JIT_METHOD_OPT_H
@@ -16,36 +20,26 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-/* Strong convergence result for fixed-point analyses (dominator idom, frame
- * and template liveness, cyclic dataflow). Solvers return JIT_MUST_USE
- * JitConvergence so callers must inspect `.converged` and fail closed. */
-typedef struct {
-    bool converged;
-} JitConvergence;
-
-static inline JitConvergence
-jit_convergence(bool converged)
-{
-    JitConvergence c = {converged};
-    return c;
-}
-
-/* Analyses tracked automatically by MJPassCtx.
+/* Analyses tracked automatically by opaque MJPassCtx.
  * Split structural CFG/dominator state from instruction-sensitive write/heap
  * summaries so IR-only passes can preserve structural dominance without
  * falsely claiming preserved block, loop, or cold-rejoin effect summaries. */
 enum {
-    MJ_AN_DOM_STRUCT  = 1u << 0, /* structural CFG (reach/pred/rpo/loops/cold-rejoin shape) */
+    MJ_AN_DOM_STRUCT  = 1u << 0, /* structural CFG (reach/pred/rpo/cold-rejoin shape) */
     MJ_AN_DOM_IDOM    = 1u << 1, /* idom[] and Euler dom_pre[]/dom_post[] on shared MJDomTree */
     MJ_AN_DOM_SUMMARY = 1u << 2, /* instruction-sensitive block/loop/cold write & heap summaries */
+    MJ_AN_DOM_LOOPS   = 1u << 3, /* natural loop headers (loop_hdr[], loop_id_of_hdr[]) */
     MJ_AN_DOM         = MJ_AN_DOM_STRUCT, /* structural alias for single-bit callers */
-    MJ_AN_DOM_FULL    = MJ_AN_DOM_STRUCT | MJ_AN_DOM_SUMMARY,
-    MJ_AN_DOM_ALL     = MJ_AN_DOM_STRUCT | MJ_AN_DOM_IDOM | MJ_AN_DOM_SUMMARY,
+    MJ_AN_DOM_FULL    = MJ_AN_DOM_STRUCT | MJ_AN_DOM_LOOPS | MJ_AN_DOM_SUMMARY,
+    MJ_AN_DOM_ALL     = MJ_AN_DOM_STRUCT | MJ_AN_DOM_IDOM | MJ_AN_DOM_SUMMARY | MJ_AN_DOM_LOOPS,
 };
 
 static_assert((MJ_AN_DOM_STRUCT & MJ_AN_DOM_IDOM) == 0 &&
               (MJ_AN_DOM_STRUCT & MJ_AN_DOM_SUMMARY) == 0 &&
-              (MJ_AN_DOM_IDOM & MJ_AN_DOM_SUMMARY) == 0,
+              (MJ_AN_DOM_STRUCT & MJ_AN_DOM_LOOPS) == 0 &&
+              (MJ_AN_DOM_IDOM & MJ_AN_DOM_SUMMARY) == 0 &&
+              (MJ_AN_DOM_IDOM & MJ_AN_DOM_LOOPS) == 0 &&
+              (MJ_AN_DOM_SUMMARY & MJ_AN_DOM_LOOPS) == 0,
               "MJ_AN_DOM_* validity bits must be distinct");
 
 /* Monotonic pipeline stages validated over mj_passes[] in pass.c. */
@@ -75,15 +69,26 @@ enum {
     MJ_PASS_ALL           = (1u << 13) - 1u,
 };
 
+/* Opaque pass execution context (concrete layout in private method/pass_impl.h). */
+typedef struct MJPassCtx MJPassCtx;
+
+/* Registered candidate-scan analysis cached per cfg_epoch by MJPassCtx. */
 typedef struct {
-    MJDomTree dt;
-    uint16_t  valid_an;
-    int       any_changed;
-    uint8_t   tuple_scanned;
-    uint8_t   has_pea_cand;
-    uint8_t   has_alloc_tuple;
-    uint8_t   has_tuple_track;
-} MJPassCtx;
+    uint8_t has_pea_cand;
+    uint8_t has_alloc_tuple;
+    uint8_t has_tuple_track;
+} MJCandScan;
+
+/* Epoch-stamped dominator tree accessors (passes/pass.c + passes/dom.c).
+ * _PyMethodAn_Dom() lazily builds or refreshes the cached MJDomTree for `need`
+ * (bitmask of MJ_AN_DOM_*), returning NULL on small CFG, non-convergence,
+ * OOM, or compile-budget exhaustion. _PyMethodAn_DomIfValid() returns the
+ * cached MJDomTree only when already valid and fresh for the current cfg_epoch
+ * (never triggering a new DomBuild). */
+extern const MJDomTree *_PyMethodAn_Dom(MJPassCtx *ctx, uint16_t need);
+extern const MJDomTree *_PyMethodAn_DomIfValid(const MJPassCtx *ctx,
+                                               uint16_t need);
+extern const MJCandScan *_PyMethodAn_CandScan(MJPassCtx *ctx);
 
 /* Pass run() return bitmask (>0 changed, 0 unchanged, <0 error) */
 enum {

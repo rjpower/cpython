@@ -1045,8 +1045,15 @@ switch_block_can_drop_ext_entry(const MJMethod *m, uint32_t bid,
 int
 _PyMethodPass_FormSwitches(MJMethod *m, MJPassCtx *ctx)
 {
-    if (!(ctx->valid_an & MJ_AN_DOM) || m->tier == MJ_TIER_BASELINE) {
+    if (m->tier == MJ_TIER_BASELINE) {
         return MJ_PASS_UNCHANGED;
+    }
+    const MJDomTree *dt = _PyMethodAn_Dom(ctx, MJ_AN_DOM_STRUCT);
+    if (dt == NULL) {
+        if (m->budget.exhausted) {
+            return MJ_PASS_BUDGET;
+        }
+        return m->failed ? -1 : MJ_PASS_UNCHANGED;
     }
     uint32_t nb = m->nblocks;
     if (nb < MJ_SWITCH_MIN_CASES || m->max_tpl_slots >= MJ_EBB_MAX_TPL) {
@@ -1067,8 +1074,8 @@ _PyMethodPass_FormSwitches(MJMethod *m, MJPassCtx *ctx)
         m->failed = 1;
         return -1;
     }
-    const uint8_t *reach = ctx->dt.reach;
-    const uint8_t *is_must_ext = ctx->dt.is_must_ext;
+    const uint8_t *reach = dt->reach;
+    const uint8_t *is_must_ext = dt->is_must_ext;
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (!reach[bi]) {
             continue;

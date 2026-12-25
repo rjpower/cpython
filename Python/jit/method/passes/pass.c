@@ -25,6 +25,9 @@
 #include <string.h>
 
 #include "opt.h"
+#define PYJIT_ALLOW_METHOD_PASS_IMPL 1
+#include "pass_impl.h"
+#undef PYJIT_ALLOW_METHOD_PASS_IMPL
 
 static_assert((int)MJ_EFFORT_COMPACT == (int)_PyJIT_EFFORT_COMPACT &&
               (int)MJ_EFFORT_NORMAL == (int)_PyJIT_EFFORT_NORMAL &&
@@ -89,7 +92,7 @@ static const MJPassDesc mj_passes[] = {
      _PyMethodPass_MaskFusion},
     {{"foriter_idx",   MJ_PASS_FORITER,
       0,
-      0,               MJ_AN_DOM_STRUCT | MJ_AN_DOM_IDOM,
+      0,               MJ_AN_DOM_STRUCT | MJ_AN_DOM_IDOM | MJ_AN_DOM_LOOPS,
       MJ_AN_DOM_STRUCT, MJ_STAGE_DOM_LOOP_OPT},
      _PyMethodPass_ForIterIdx},
     {{"pea",           MJ_PASS_PEA,
@@ -109,7 +112,7 @@ static const MJPassDesc mj_passes[] = {
      _PyMethodPass_Stage2Temps},
     {{"fwd_slots",     MJ_PASS_FWD_SLOTS,
       0,
-      0,               MJ_AN_DOM_STRUCT | MJ_AN_DOM_IDOM,
+      0,               MJ_AN_DOM_STRUCT | MJ_AN_DOM_IDOM | MJ_AN_DOM_LOOPS,
       MJ_AN_DOM_STRUCT, MJ_STAGE_LATE_CLEANUP},
      _PyMethodPass_ForwardSlots},
     {{"elide_rc_post", MJ_PASS_ELIDE_RC_POST,
@@ -134,69 +137,167 @@ static_assert(offsetof(MJPassDesc, meta) == 0,
 static_assert(Py_ARRAY_LENGTH(mj_passes) <= 32,
               "mj_passes[] exceeds 32-pass ceiling");
 
+/* ---- Epoch-stamped analysis accessors (MJPassCtx) ---- */
+
+const MJDomTree *
+_PyMethodAn_Dom(MJPassCtx *ctx, uint16_t need)
+{
+    if (ctx == NULL || ctx->m == NULL || (need & MJ_AN_DOM_ALL) == 0) {
+        return NULL;
+    }
+    MJMethod *m = ctx->m;
+    if (m->budget.exhausted || m->failed) {
+        return NULL;
+    }
+    const MJDomTree *dt = NULL;
+    int built = _PyMethodAn_DomEnsure(m, need, &ctx->valid_an, &dt);
+    if (built == MJ_PASS_BUDGET || m->budget.exhausted) {
+        ctx->valid_an &= ~(uint16_t)MJ_AN_DOM_ALL;
+        return NULL;
+    }
+    if (built < 0) {
+        m->failed = 1;
+        ctx->valid_an &= ~(uint16_t)MJ_AN_DOM_ALL;
+        return NULL;
+    }
+    if (built == 0 || dt == NULL) {
+        return NULL;
+    }
+    mj_dom_assert_fresh(dt);
+    return dt;
+}
+
+const MJDomTree *
+_PyMethodAn_DomIfValid(const MJPassCtx *ctx, uint16_t need)
+{
+    if (ctx == NULL || ctx->m == NULL || (need & MJ_AN_DOM_ALL) == 0) {
+        return NULL;
+    }
+    const MJMethod *m = ctx->m;
+    if ((ctx->valid_an & need) != need) {
+        return NULL;
+    }
+    const MJAnalysisCache *ac = m->an_cache;
+    if (ac == NULL || !ac->dom_valid || ac->dom_epoch != m->cfg_epoch) {
+        return NULL;
+    }
+    mj_dom_assert_fresh(&ac->dt);
+    return &ac->dt;
+}
+
+const MJCandScan *
+_PyMethodAn_CandScan(MJPassCtx *ctx)
+{
+    assert(ctx != NULL && ctx->m != NULL);
+    const MJMethod *m = ctx->m;
+    if (ctx->cand_scan_valid && ctx->cand_scan_epoch == m->cfg_epoch) {
+        return &ctx->cand_scan;
+    }
+    int hp = 0, ha = 0, ht = 0;
+    for (uint32_t bi = 0; bi < m->nblocks && !(hp && ha && ht); bi++) {
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        if (_PyMethodCfg_IsCold(m, bid)) {
+            continue;
+        }
+        MJTermKind tk = _PyMethodCfg_TermKind(m, bid);
+        if (!ha && tk == MJ_TERM_CASES &&
+            _PyMethodCfg_TermCases(m, bid)->call_op == _PyJIT_OP_obj_AllocTuple)
+        {
+            ha = 1;
+            hp = 1;
+        }
+        else if (!hp && tk == MJ_TERM_ALLOC_INIT) {
+            hp = 1;
+        }
+        else if (!hp && tk == MJ_TERM_CASES &&
+                 _PyMethodCfg_TermCases(m, bid)->call_op == _PyJIT_OP_obj_BuildList)
+        {
+            hp = 1;
+        }
+        else if (!hp && (tk == MJ_TERM_BRANCH || tk == MJ_TERM_JUMP)) {
+            uint16_t ng = _PyMethodCfg_NumGuards(m, bid);
+            if (ng >= 2) {
+                for (uint16_t g = 0; g < ng; g++) {
+                    int32_t gt = _PyMethodCfg_GuardTarget(m, bid, g).v;
+                    if (gt >= 0 && _PyMethodCfg_IsCold(m, jit_block_id(gt)) &&
+                        _PyMethodCfg_TermKind(m, jit_block_id(gt)) == MJ_TERM_CASES &&
+                        _PyMethodCfg_TermCases(m, jit_block_id(gt))->call_op ==
+                            _PyJIT_OP_obj_BuildList)
+                    {
+                        hp = 1;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!ht) {
+            JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(m, bid));
+            for (uint32_t k = 0; k < sp.n; k++) {
+                if (sp.ins[k].op == _PyJIT_OP_obj_TupleTrack) {
+                    ht = 1;
+                    break;
+                }
+            }
+        }
+    }
+    ctx->cand_scan.has_pea_cand = (uint8_t)hp;
+    ctx->cand_scan.has_alloc_tuple = (uint8_t)ha;
+    ctx->cand_scan.has_tuple_track = (uint8_t)ht;
+    ctx->cand_scan_valid = 1;
+    ctx->cand_scan_epoch = m->cfg_epoch;
+    return &ctx->cand_scan;
+}
+
 static int
 mj_pass_ensure_requires(MJMethod *m, MJPassCtx *ctx, uint16_t requires)
 {
     if ((requires & MJ_AN_DOM_ALL) == 0) {
         return 0;
     }
-    int need_struct = (requires & MJ_AN_DOM_STRUCT) &&
-                      !(ctx->valid_an & MJ_AN_DOM_STRUCT);
-    int need_idom = (requires & MJ_AN_DOM_IDOM) &&
-                    !(ctx->valid_an & MJ_AN_DOM_IDOM);
-    int need_summary = (requires & MJ_AN_DOM_SUMMARY) &&
-                       !(ctx->valid_an & MJ_AN_DOM_SUMMARY);
-    if (!need_struct && !need_idom && !need_summary) {
-        return 0;
-    }
-    int flags = ((requires & MJ_AN_DOM_SUMMARY) ? MJ_DOM_F_FULL : 0) |
-                ((requires & MJ_AN_DOM_IDOM) ? MJ_DOM_F_IDOM : 0);
-    const MJDomTree *dt = NULL;
-    int built = _PyMethodOpt_DomGetCached(m, flags, &dt);
-    if (built == MJ_PASS_BUDGET || m->budget.exhausted) {
+    (void)_PyMethodAn_Dom(ctx, requires);
+    if (m->budget.exhausted) {
         return MJ_PASS_BUDGET;
     }
-    if (built < 0) {
+    if (m->failed) {
         return -1;
-    }
-    if (built > 0 && dt != NULL) {
-        ctx->dt = *dt;
-        ctx->valid_an |= MJ_AN_DOM_STRUCT;
-        if (ctx->dt.idom[ctx->dt.root] >= 0) {
-            ctx->valid_an |= MJ_AN_DOM_IDOM;
-        }
-        else {
-            ctx->valid_an &= ~(uint16_t)MJ_AN_DOM_IDOM;
-        }
-        if ((flags & MJ_DOM_F_FULL) == MJ_DOM_F_FULL ||
-            (m->an_cache.dom_valid && m->an_cache.dom_epoch == m->cfg_epoch &&
-             (m->an_cache.dom_flags & MJ_DOM_F_FULL) == MJ_DOM_F_FULL))
-        {
-            ctx->valid_an |= MJ_AN_DOM_SUMMARY;
-        }
-        else {
-            ctx->valid_an &= ~(uint16_t)MJ_AN_DOM_SUMMARY;
-        }
-    }
-    else {
-        ctx->valid_an &= ~(uint16_t)MJ_AN_DOM_ALL;
     }
     return 0;
 }
 
 #if !defined(NDEBUG) || defined(Py_DEBUG)
+/* Compute a fast IR epoch + ir_dirty fingerprint across all blocks so debug
+ * builds catch passes that mutate block IR without reporting MJ_PASS_CHANGED_IR. */
+static uint64_t
+mj_ir_state_fingerprint(const MJMethod *m)
+{
+    uint64_t h = 0xcbf29ce484222325ULL;
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
+        uint64_t v = ((uint64_t)_PyJitIR_Epoch(ir) << 1) |
+                     (uint64_t)(_PyMethodCfg_IsIRDirty(m, bid) ? 1u : 0u);
+        h ^= v;
+        h *= 0x100000001b3ULL;
+    }
+    return h;
+}
+
 /* Rule 49 (V49): verify cached dominator tree matches a fresh DomBuild across
- * every bit claimed valid in ctx->valid_an (structural graph, IDOM/Euler
+ * every bit claimed valid in ctx->valid_an (structural graph, loops, IDOM/Euler
  * timestamps, and instruction-sensitive block/loop/cold-rejoin summaries). */
 static void
 mj_verify_dom_honesty(MJMethod *m, const MJPassCtx *ctx)
 {
     assert((ctx->valid_an & MJ_AN_DOM_STRUCT) != 0);
-    assert(ctx->dt.nb == m->nblocks);
+    const MJAnalysisCache *ac = m->an_cache;
+    assert(ac != NULL && ac->dom_valid && ac->dom_epoch == m->cfg_epoch);
+    const MJDomTree *dt = &ac->dt;
+    mj_dom_assert_fresh(dt);
     MJDomTree check_dt;
     int flags = ((ctx->valid_an & MJ_AN_DOM_SUMMARY) ? MJ_DOM_F_FULL : 0) |
                 ((ctx->valid_an & MJ_AN_DOM_IDOM) ? MJ_DOM_F_IDOM : 0) |
-                ((ctx->dt.loop_hdr != NULL) ? MJ_DOM_F_LOOPS : 0);
+                (((ctx->valid_an & MJ_AN_DOM_LOOPS) || dt->loop_hdr != NULL)
+                 ? MJ_DOM_F_LOOPS : 0);
     uint8_t saved_susp = m->budget.suspended;
     m->budget.suspended = 1;
     int built = _PyMethodOpt_DomBuild(m, &check_dt, flags);
@@ -207,76 +308,76 @@ mj_verify_dom_honesty(MJMethod *m, const MJPassCtx *ctx)
         return;
     }
     assert(built == 1);
-    uint32_t nb = ctx->dt.nb;
+    uint32_t nb = dt->nb;
     assert(check_dt.nb == nb);
-    assert(check_dt.nrpo == ctx->dt.nrpo);
-    assert(memcmp(check_dt.reach, ctx->dt.reach, (size_t)nb) == 0);
-    assert(memcmp(check_dt.is_must_ext, ctx->dt.is_must_ext, (size_t)nb) == 0);
-    assert(memcmp(check_dt.is_cold_rejoin, ctx->dt.is_cold_rejoin, (size_t)nb) == 0);
-    assert(memcmp(check_dt.is_jw_hdr, ctx->dt.is_jw_hdr, (size_t)nb) == 0);
-    assert(memcmp(check_dt.rpo_idx, ctx->dt.rpo_idx,
+    assert(check_dt.nrpo == dt->nrpo);
+    assert(memcmp(check_dt.reach, dt->reach, (size_t)nb) == 0);
+    assert(memcmp(check_dt.is_must_ext, dt->is_must_ext, (size_t)nb) == 0);
+    assert(memcmp(check_dt.is_cold_rejoin, dt->is_cold_rejoin, (size_t)nb) == 0);
+    assert(memcmp(check_dt.is_jw_hdr, dt->is_jw_hdr, (size_t)nb) == 0);
+    assert(memcmp(check_dt.rpo_idx, dt->rpo_idx,
                   (size_t)(nb + 1) * sizeof(int32_t)) == 0);
-    assert(memcmp(check_dt.rpo_order, ctx->dt.rpo_order,
+    assert(memcmp(check_dt.rpo_order, dt->rpo_order,
                   (size_t)check_dt.nrpo * sizeof(uint32_t)) == 0);
-    assert(memcmp(check_dt.pred_off, ctx->dt.pred_off,
+    assert(memcmp(check_dt.pred_off, dt->pred_off,
                   (size_t)(nb + 2) * sizeof(uint32_t)) == 0);
     uint32_t nedges = check_dt.pred_off[nb + 1];
-    assert(memcmp(check_dt.pred_edges, ctx->dt.pred_edges,
+    assert(memcmp(check_dt.pred_edges, dt->pred_edges,
                   (size_t)nedges * sizeof(uint32_t)) == 0);
-    if (ctx->dt.loop_hdr != NULL) {
+    if (dt->loop_hdr != NULL) {
         assert(check_dt.loop_hdr != NULL && check_dt.loop_id_of_hdr != NULL);
-        assert(check_dt.nloops == ctx->dt.nloops);
-        assert(memcmp(check_dt.loop_hdr, ctx->dt.loop_hdr,
+        assert(check_dt.nloops == dt->nloops);
+        assert(memcmp(check_dt.loop_hdr, dt->loop_hdr,
                       (size_t)nb * sizeof(int32_t)) == 0);
-        assert(memcmp(check_dt.loop_id_of_hdr, ctx->dt.loop_id_of_hdr,
+        assert(memcmp(check_dt.loop_id_of_hdr, dt->loop_id_of_hdr,
                       (size_t)nb * sizeof(int16_t)) == 0);
     }
     if (ctx->valid_an & MJ_AN_DOM_IDOM) {
         assert(check_dt.idom[check_dt.root] >= 0);
-        assert(memcmp(check_dt.idom, ctx->dt.idom,
+        assert(memcmp(check_dt.idom, dt->idom,
                       (size_t)(nb + 1) * sizeof(int32_t)) == 0);
-        assert(memcmp(check_dt.dom_pre, ctx->dt.dom_pre,
+        assert(memcmp(check_dt.dom_pre, dt->dom_pre,
                       (size_t)(nb + 1) * sizeof(uint32_t)) == 0);
-        assert(memcmp(check_dt.dom_post, ctx->dt.dom_post,
+        assert(memcmp(check_dt.dom_post, dt->dom_post,
                       (size_t)(nb + 1) * sizeof(uint32_t)) == 0);
     }
     if (ctx->valid_an & MJ_AN_DOM_SUMMARY) {
-        assert((check_dt.blk_writes_slot != NULL) == (ctx->dt.blk_writes_slot != NULL));
-        assert((check_dt.blk_may_mutate_heap != NULL) == (ctx->dt.blk_may_mutate_heap != NULL));
-        if (ctx->dt.blk_writes_slot != NULL) {
+        assert((check_dt.blk_writes_slot != NULL) == (dt->blk_writes_slot != NULL));
+        assert((check_dt.blk_may_mutate_heap != NULL) == (dt->blk_may_mutate_heap != NULL));
+        if (dt->blk_writes_slot != NULL) {
             for (uint32_t bi = 0; bi < nb; bi++) {
                 assert(mj_slotset_eq(&check_dt.blk_writes_slot[bi],
-                                     &ctx->dt.blk_writes_slot[bi]));
+                                     &dt->blk_writes_slot[bi]));
             }
             assert(memcmp(check_dt.blk_may_mutate_heap,
-                          ctx->dt.blk_may_mutate_heap, (size_t)nb) == 0);
+                          dt->blk_may_mutate_heap, (size_t)nb) == 0);
         }
-        assert(check_dt.nloops == ctx->dt.nloops);
+        assert(check_dt.nloops == dt->nloops);
         for (uint32_t li = 0; li < check_dt.nloops; li++) {
             assert(mj_slotset_eq(&check_dt.loop_writes_slot[li],
-                                 &ctx->dt.loop_writes_slot[li]));
+                                 &dt->loop_writes_slot[li]));
             assert(check_dt.loop_may_mutate_heap[li] ==
-                   ctx->dt.loop_may_mutate_heap[li]);
+                   dt->loop_may_mutate_heap[li]);
         }
-        assert((check_dt.cold_rejoin_safe != NULL) == (ctx->dt.cold_rejoin_safe != NULL));
-        if (ctx->dt.cold_rejoin_safe != NULL) {
-            assert(check_dt.has_cold_dom_k == ctx->dt.has_cold_dom_k);
+        assert((check_dt.cold_rejoin_safe != NULL) == (dt->cold_rejoin_safe != NULL));
+        if (dt->cold_rejoin_safe != NULL) {
+            assert(check_dt.has_cold_dom_k == dt->has_cold_dom_k);
             assert(memcmp(check_dt.cold_rejoin_safe,
-                          ctx->dt.cold_rejoin_safe, (size_t)nb) == 0);
+                          dt->cold_rejoin_safe, (size_t)nb) == 0);
             assert(memcmp(check_dt.cold_rejoin_dom,
-                          ctx->dt.cold_rejoin_dom,
+                          dt->cold_rejoin_dom,
                           (size_t)nb * sizeof(int32_t)) == 0);
             assert(memcmp(check_dt.cold_rejoin_from_out,
-                          ctx->dt.cold_rejoin_from_out, (size_t)nb) == 0);
+                          dt->cold_rejoin_from_out, (size_t)nb) == 0);
             assert(memcmp(check_dt.cold_rejoin_dom_k,
-                          ctx->dt.cold_rejoin_dom_k,
+                          dt->cold_rejoin_dom_k,
                           (size_t)nb * sizeof(uint16_t)) == 0);
             for (uint32_t bi = 0; bi < nb; bi++) {
                 assert(mj_slotset_eq(&check_dt.cold_kill_slots[bi],
-                                     &ctx->dt.cold_kill_slots[bi]));
+                                     &dt->cold_kill_slots[bi]));
             }
             assert(memcmp(check_dt.cold_kill_heap,
-                          ctx->dt.cold_kill_heap, (size_t)nb) == 0);
+                          dt->cold_kill_heap, (size_t)nb) == 0);
         }
     }
 }
@@ -322,10 +423,10 @@ mj_validate_pass_registry_once(void)
     /* Structural implication checks over every row of mj_passes[]. */
     for (size_t i = 0; i < Py_ARRAY_LENGTH(mj_passes); i++) {
         const _PyJitPassMeta *meta = &mj_passes[i].meta;
-        if (meta->requires & MJ_AN_DOM_SUMMARY) {
+        if (meta->requires & (MJ_AN_DOM_SUMMARY | MJ_AN_DOM_LOOPS | MJ_AN_DOM_IDOM)) {
             assert((meta->requires & MJ_AN_DOM_STRUCT) != 0);
         }
-        if (meta->preserves & (MJ_AN_DOM_IDOM | MJ_AN_DOM_SUMMARY)) {
+        if (meta->preserves & (MJ_AN_DOM_IDOM | MJ_AN_DOM_SUMMARY | MJ_AN_DOM_LOOPS)) {
             assert((meta->preserves & MJ_AN_DOM_STRUCT) != 0);
         }
     }
@@ -408,6 +509,7 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
     mj_validate_pass_registry_once();
     MJPassCtx ctx;
     memset(&ctx, 0, sizeof(ctx));
+    ctx.m = m;
     const PyInterpreterState *interp = _PyInterpreterState_GET();
     uint32_t total_loops = m->nsites + (uint32_t)m->nviter_loops;
     MJCompileEffort effort = (m->unit != NULL)
@@ -436,10 +538,11 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
         if (!mj_work(m, (uint64_t)m->nblocks + 1u)) {
             return MJ_PASS_BUDGET;
         }
+        uint32_t epoch_before = m->cfg_epoch;
 #if !defined(NDEBUG) || defined(Py_DEBUG)
         uint64_t fp_before = _PyMethodOpt_CfgFingerprint(m);
+        uint64_t ir_fp_before = mj_ir_state_fingerprint(m);
         uint32_t nb_before = m->nblocks;
-        uint32_t epoch_before = m->cfg_epoch;
         uint16_t valid_before = ctx.valid_an;
 #endif
         int rc = desc->run(m, &ctx);
@@ -451,29 +554,33 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
         }
 #if !defined(NDEBUG) || defined(Py_DEBUG)
         uint64_t fp_after = _PyMethodOpt_CfgFingerprint(m);
+        uint64_t ir_fp_after = mj_ir_state_fingerprint(m);
         int cfg_mutated = (fp_after != fp_before || m->nblocks != nb_before ||
                            m->cfg_epoch != epoch_before);
-        /* V49: a pass returning 0 (unchanged), omitting _PyJIT_PASS_F_MODIFIES_CFG,
-         * omitting MJ_PASS_CHANGED_CFG, or claiming to preserve MJ_AN_DOM_*
-         * must not mutate the CFG or bump cfg_epoch. */
-        assert(rc != 0 || !cfg_mutated);
+        int ir_mutated = (ir_fp_after != ir_fp_before);
+        /* V49: verify pass honesty against observed CFG and IR epoch deltas. */
+        assert(rc != 0 || (!cfg_mutated && !ir_mutated));
         assert((desc->meta.flags & _PyJIT_PASS_F_MODIFIES_CFG) != 0 || !cfg_mutated);
         assert((rc & MJ_PASS_CHANGED_CFG) != 0 || !cfg_mutated);
         assert(!(desc->meta.preserves & MJ_AN_DOM_ALL) || !cfg_mutated);
         unsigned changes = JIT_CHANGE_NONE;
-        if (rc & MJ_PASS_CHANGED_IR) {
+        if ((rc & MJ_PASS_CHANGED_IR) || ir_mutated) {
             changes |= JIT_CHANGE_INSNS;
         }
         if ((rc & MJ_PASS_CHANGED_CFG) || cfg_mutated) {
             changes |= JIT_CHANGE_CFG;
         }
-        uint16_t ir_preserves_dbg = (uint16_t)(desc->meta.preserves |
-                                               MJ_AN_DOM_STRUCT |
-                                               MJ_AN_DOM_IDOM);
-        uint16_t still_valid = cfg_mutated
-            ? 0u
-            : (uint16_t)(valid_before &
-                         ((rc == 0) ? MJ_AN_DOM_ALL : ir_preserves_dbg));
+        uint16_t still_valid;
+        if (cfg_mutated) {
+            still_valid = 0u;
+        }
+        else if (changes != JIT_CHANGE_NONE) {
+            still_valid = (uint16_t)(valid_before &
+                                     (MJ_AN_DOM_STRUCT | MJ_AN_DOM_IDOM | MJ_AN_DOM_LOOPS));
+        }
+        else {
+            still_valid = valid_before;
+        }
         _PyJitPass_CheckPreservation(&desc->meta, changes, valid_before, still_valid);
 #endif
         if (rc > 0) {
@@ -487,30 +594,26 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
                 rc |= MJ_PASS_CHANGED_CFG;
             }
             if (rc & MJ_PASS_CHANGED_CFG) {
-                ctx.valid_an = 0;
-                if (desc->meta.bit != MJ_PASS_PEA) {
+                ctx.valid_an &= ~(uint16_t)MJ_AN_DOM_ALL;
+                if (m->cfg_epoch == epoch_before) {
                     mj_cfg_bump_epoch(m);
                 }
             }
             else {
-                /* IR-only edit (no CFG mutation): structural CFG and immediate
-                 * dominators remain valid (enforced by V49 mj_verify_dom_honesty),
-                 * while instruction-sensitive summaries become stale unless
-                 * explicitly preserved. */
+                /* IR-only edit (no CFG mutation): structural CFG, loop headers,
+                 * and immediate dominators remain valid (enforced by V49
+                 * mj_verify_dom_honesty), while instruction-sensitive summaries
+                 * become stale unless explicitly preserved. */
                 uint16_t ir_preserves = (uint16_t)(desc->meta.preserves |
                                                    MJ_AN_DOM_STRUCT |
-                                                   MJ_AN_DOM_IDOM);
+                                                   MJ_AN_DOM_IDOM |
+                                                   MJ_AN_DOM_LOOPS);
                 ctx.valid_an &= ir_preserves;
                 if (!(ir_preserves & MJ_AN_DOM_SUMMARY)) {
-                    m->an_cache.dom_flags &= ~(MJ_DOM_F_SUMMARY | MJ_DOM_F_COLD_REJOINS);
+                    _PyMethodAn_InvalidateDomSummaries(m);
                 }
             }
-            if ((rc & MJ_PASS_CHANGED_IR) && !(ctx.valid_an & MJ_AN_DOM_SUMMARY) &&
-                (desc->meta.bit & (MJ_PASS_DOM_OPT | MJ_PASS_ELIDE_RC |
-                                   MJ_PASS_ELIDE_RC_POST | MJ_PASS_PEA |
-                                   MJ_PASS_FWD_SLOTS | MJ_PASS_LATE_CLEANUP |
-                                   MJ_PASS_SINK_COPIES)) != 0)
-            {
+            if ((rc & MJ_PASS_CHANGED_IR) && !(ctx.valid_an & MJ_AN_DOM_SUMMARY)) {
                 mj_compact_method_dead_ir(m);
             }
             _PyMethodJit_VerifyIR(m, MJ_VERIFY_PASS, desc->meta.name);

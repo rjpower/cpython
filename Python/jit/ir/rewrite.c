@@ -104,6 +104,9 @@ static inline void
 rw_mark_dirty(JitRewriter *rw, unsigned change_bits)
 {
     rw->changes |= change_bits;
+    if (rw->host.inplace && rw->in != NULL) {
+        rw->in->epoch++;
+    }
     if (rw->host.dirty_flag != NULL) {
         *rw->host.dirty_flag = 1;
     }
@@ -1308,6 +1311,7 @@ apply_compact_inplace(_PyJitIR *ir, const uint8_t *dead, const JitRemap *remap)
     }
     ir->nins = dst;
     ir->noperands = new_noperands;
+    ir->epoch++;
 }
 
 int

@@ -1834,6 +1834,34 @@ _PyJitIR_InsFlushStores(const _PyJitIR *ir, uint32_t k,
     return _PyJitIR_FlushStores(ir, (int)_PyJitV_trace_Flush_of(ir, k).window, s, home);
 }
 
+/* Monotonic mutation counter for epoch-stamped analysis caches. */
+PyAPI_FUNC(uint32_t) _PyJitIR_Epoch(const _PyJitIR *ir);
+
+/* ---- Shared monotone fixed-point dataflow solver (ir/analysis.c) ---- */
+
+typedef struct {
+    uint64_t *work_left;     /* optional external work counter */
+    uint8_t  *exhausted;     /* optional external exhaustion latch */
+    uint64_t  work_per_iter; /* work charged per sweep (0 = uncharged) */
+    uint32_t  iters_used;    /* output: sweeps executed */
+    uint8_t   suspended;     /* nonzero = bypass work accounting */
+} JitBudget;
+
+typedef enum {
+    JIT_DF_CONVERGED = 0, /* fixpoint reached */
+    JIT_DF_CHANGED   = 1, /* state changed; run another sweep */
+    JIT_DF_ABORT     = -1,/* hard bailout / cap hit; fail closed */
+} JitDataflowStep;
+
+typedef struct {
+    JitDataflowStep (*sweep)(void *ctx, uint32_t iter);
+    void     *ctx;
+    uint32_t  max_iters;
+} JitDataflowSpec;
+
+PyAPI_FUNC(JitConvergence)
+_PyJitDataflow_Solve(const JitDataflowSpec *spec, JitBudget *budget) JIT_MUST_USE;
+
 #ifdef __cplusplus
 }
 #endif

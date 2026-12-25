@@ -7141,7 +7141,8 @@ mj_pea_try_sink_at(MJMethod *m, const MJDomTree *dt, int nfixed,
 }
 
 static int
-mj_pea_run_pass(MJMethod *m, int nfixed, MJPeaKind kind, MJPeaCtx **pctx)
+mj_pea_run_pass(MJMethod *m, MJPassCtx *ctx, int nfixed, MJPeaKind kind,
+                MJPeaCtx **pctx)
 {
     int any_sunk = 0;
     for (int round = 0; round < 16; round++) {
@@ -7149,15 +7150,15 @@ mj_pea_run_pass(MJMethod *m, int nfixed, MJPeaKind kind, MJPeaCtx **pctx)
             return MJ_PASS_BUDGET;
         }
         if (!mj_pea_has_cand(m, kind)) break;
-        const MJDomTree *dt = NULL;
-        int built = _PyMethodOpt_DomGetCached(m, MJ_DOM_F_LOOPS | MJ_DOM_F_IDOM, &dt);
-        if (built == MJ_PASS_BUDGET || m->budget.exhausted) {
+        const MJDomTree *dt = _PyMethodAn_Dom(
+            ctx, MJ_AN_DOM_STRUCT | MJ_AN_DOM_IDOM | MJ_AN_DOM_LOOPS);
+        if (m->budget.exhausted) {
             return MJ_PASS_BUDGET;
         }
-        if (built < 0) {
+        if (m->failed) {
             return -1;
         }
-        if (built == 0 || dt == NULL) {
+        if (dt == NULL) {
             break;
         }
         uint32_t nb = m->nblocks;
@@ -7205,59 +7206,6 @@ mj_pea_run_pass(MJMethod *m, int nfixed, MJPeaKind kind, MJPeaCtx **pctx)
         if (!sunk_this_round) break;
     }
     return any_sunk;
-}
-
-static void
-mj_scan_tuple_ops(const MJMethod *m, MJPassCtx *ctx)
-{
-    int hp = 0, ha = 0, ht = 0;
-    for (uint32_t bi = 0; bi < m->nblocks && !(hp && ha && ht); bi++) {
-        JitBlockId bid = jit_block_id((int32_t)bi);
-        if (_PyMethodCfg_IsCold(m, bid)) {
-            continue;
-        }
-        MJTermKind tk = _PyMethodCfg_TermKind(m, bid);
-        if (!ha && tk == MJ_TERM_CASES &&
-            _PyMethodCfg_TermCases(m, bid)->call_op == _PyJIT_OP_obj_AllocTuple) {
-            ha = 1;
-            hp = 1;
-        }
-        else if (!hp && tk == MJ_TERM_ALLOC_INIT) {
-            hp = 1;
-        }
-        else if (!hp && tk == MJ_TERM_CASES &&
-                 _PyMethodCfg_TermCases(m, bid)->call_op == _PyJIT_OP_obj_BuildList) {
-            hp = 1;
-        }
-        else if (!hp && (tk == MJ_TERM_BRANCH || tk == MJ_TERM_JUMP)) {
-            uint16_t ng = _PyMethodCfg_NumGuards(m, bid);
-            if (ng >= 2) {
-                for (uint16_t g = 0; g < ng; g++) {
-                    int32_t gt = _PyMethodCfg_GuardTarget(m, bid, g).v;
-                    if (gt >= 0 && _PyMethodCfg_IsCold(m, jit_block_id(gt)) &&
-                        _PyMethodCfg_TermKind(m, jit_block_id(gt)) == MJ_TERM_CASES &&
-                        _PyMethodCfg_TermCases(m, jit_block_id(gt))->call_op ==
-                            _PyJIT_OP_obj_BuildList) {
-                        hp = 1;
-                        break;
-                    }
-                }
-            }
-        }
-        if (!ht) {
-            JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(m, bid));
-            for (uint32_t k = 0; k < sp.n; k++) {
-                if (sp.ins[k].op == _PyJIT_OP_obj_TupleTrack) {
-                    ht = 1;
-                    break;
-                }
-            }
-        }
-    }
-    ctx->tuple_scanned = 1;
-    ctx->has_pea_cand = (uint8_t)hp;
-    ctx->has_alloc_tuple = (uint8_t)ha;
-    ctx->has_tuple_track = (uint8_t)ht;
 }
 
 static int
@@ -7635,10 +7583,8 @@ _PyMethodPass_Pea(MJMethod *m, MJPassCtx *ctx)
 {
     /* Scan for PEA candidates BEFORE paying for dominator/idom construction:
      * methods with zero alloc candidates skip domtree work altogether. */
-    if (!ctx->tuple_scanned) {
-        mj_scan_tuple_ops(m, ctx);
-    }
-    if (!ctx->has_pea_cand || m->code == NULL || m->nblocks < 2) {
+    const MJCandScan *cs = _PyMethodAn_CandScan(ctx);
+    if (!cs->has_pea_cand || m->code == NULL || m->nblocks < 2) {
         return 0;
     }
     int any_sunk = 0;
@@ -7657,7 +7603,7 @@ _PyMethodPass_Pea(MJMethod *m, MJPassCtx *ctx)
     MJPeaCtx *pea_ctx = NULL;
     int status = MJ_PASS_UNCHANGED;
     for (int i = 0; i < 3; i++) {
-        int r = mj_pea_run_pass(m, nfixed, order[i], &pea_ctx);
+        int r = mj_pea_run_pass(m, ctx, nfixed, order[i], &pea_ctx);
         if (r == MJ_PASS_BUDGET || m->budget.exhausted) {
             status = MJ_PASS_BUDGET;
             goto done;
@@ -8220,10 +8166,8 @@ lower_post_pea_tuple_track(MJMethod *m, uint32_t bi)
 int
 _PyMethodPass_LowerTuple(MJMethod *m, MJPassCtx *ctx)
 {
-    if (!ctx->tuple_scanned) {
-        mj_scan_tuple_ops(m, ctx);
-    }
-    if ((!ctx->has_alloc_tuple && !ctx->has_tuple_track) ||
+    const MJCandScan *cs = _PyMethodAn_CandScan(ctx);
+    if ((!cs->has_alloc_tuple && !cs->has_tuple_track) ||
         !mj_can_inline_freelist_alloc() || m->nblocks == 0) {
         return 0;
     }

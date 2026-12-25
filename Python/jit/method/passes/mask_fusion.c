@@ -778,7 +778,13 @@ mj_fuse_mul_and_mask(MJMethod *m, const MJDomTree *dt)
 int
 _PyMethodPass_MaskFusion(MJMethod *m, MJPassCtx *ctx)
 {
-    const MJDomTree *dt = (ctx->valid_an & MJ_AN_DOM) ? &ctx->dt : NULL;
+    const MJDomTree *dt = _PyMethodAn_Dom(ctx, MJ_AN_DOM_STRUCT);
+    if (m->budget.exhausted) {
+        return MJ_PASS_BUDGET;
+    }
+    if (m->failed) {
+        return -1;
+    }
     int mr = mj_fuse_mul_and_mask(m, dt);
     if (mr < 0) {
         return -1;

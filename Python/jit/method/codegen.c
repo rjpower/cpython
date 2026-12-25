@@ -2524,6 +2524,56 @@ mj_cg_scan_tpl_with_guards(const MJMethod *m, JitBlockId bid, uint64_t live,
     return live;
 }
 
+typedef struct {
+    const MJMethod *m;
+    const uint32_t *active;
+    uint32_t nactive;
+    const uint64_t *blk_use;
+    const uint64_t *blk_kill;
+    const uint8_t *blk_guard;
+    uint64_t *tpl_live_in;
+    uint64_t *tpl_live_out;
+} MJTplLiveSolveCtx;
+
+static JitDataflowStep
+mj_tpl_liveness_sweep(void *ctx_p, uint32_t iter)
+{
+    (void)iter;
+    MJTplLiveSolveCtx *c = (MJTplLiveSolveCtx *)ctx_p;
+    int changed = 0;
+    for (uint32_t ai = 0; ai < c->nactive; ai++) {
+        uint32_t bi = c->active[ai];
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        uint64_t live_out = mj_cg_block_tpl_live_out(
+            c->m, bid, c->tpl_live_in, NULL);
+        c->tpl_live_out[bi] = live_out;
+        uint64_t live_in;
+        if (c->blk_guard[bi]) {
+            int any_gt_live = 0;
+            uint16_t ng = _PyMethodCfg_NumGuards(c->m, bid);
+            for (uint16_t g = 0; g < ng; g++) {
+                int32_t gt = _PyMethodCfg_GuardTarget(c->m, bid, g).v;
+                if (gt >= 0 && c->tpl_live_in[gt] != 0) {
+                    any_gt_live = 1;
+                    break;
+                }
+            }
+            live_in = any_gt_live
+                ? (mj_cg_scan_tpl_with_guards(c->m, bid, live_out, c->tpl_live_in) |
+                   mj_cg_block_fast_ret_use(c->m, bid))
+                : (c->blk_use[bi] | (live_out & ~c->blk_kill[bi]));
+        }
+        else {
+            live_in = c->blk_use[bi] | (live_out & ~c->blk_kill[bi]);
+        }
+        if (live_in != c->tpl_live_in[bi]) {
+            c->tpl_live_in[bi] = live_in;
+            changed = 1;
+        }
+    }
+    return changed ? JIT_DF_CHANGED : JIT_DF_CONVERGED;
+}
+
 /* Exact backward template-slot liveness with precise MJ_TERM_MATERIALIZE
  * read masks (skipping unwritten callee constant slots). Returns
  * converged=false on OOM or fixpoint exhaustion (populating conservative
@@ -2621,45 +2671,23 @@ static JIT_MUST_USE JitConvergence mj_compute_tpl_liveness(
     }
     bool converged = true;
     if (need_fixpoint) {
-        converged = false;
-        int max_iters = (nactive + 2u > 64u) ? (int)(nactive + 2u) : 64;
-        for (int iter = 1; iter < max_iters; iter++) {
-            int changed = 0;
-            for (uint32_t ai = 0; ai < nactive; ai++) {
-                uint32_t bi = active[ai];
-                JitBlockId bid = jit_block_id((int32_t)bi);
-                uint64_t live_out = mj_cg_block_tpl_live_out(
-                    m, bid, tpl_live_in, NULL);
-                tpl_live_out[bi] = live_out;
-                uint64_t live_in;
-                if (blk_guard[bi]) {
-                    int any_gt_live = 0;
-                    uint16_t ng = _PyMethodCfg_NumGuards(m, bid);
-                    for (uint16_t g = 0; g < ng; g++) {
-                        int32_t gt = _PyMethodCfg_GuardTarget(m, bid, g).v;
-                        if (gt >= 0 && tpl_live_in[gt] != 0) {
-                            any_gt_live = 1;
-                            break;
-                        }
-                    }
-                    live_in = any_gt_live
-                        ? (mj_cg_scan_tpl_with_guards(m, bid, live_out, tpl_live_in) |
-                           mj_cg_block_fast_ret_use(m, bid))
-                        : (blk_use[bi] | (live_out & ~blk_kill[bi]));
-                }
-                else {
-                    live_in = blk_use[bi] | (live_out & ~blk_kill[bi]);
-                }
-                if (live_in != tpl_live_in[bi]) {
-                    tpl_live_in[bi] = live_in;
-                    changed = 1;
-                }
-            }
-            if (!changed) {
-                converged = true;
-                break;
-            }
-        }
+        MJTplLiveSolveCtx sctx = {
+            .m = m,
+            .active = active,
+            .nactive = nactive,
+            .blk_use = blk_use,
+            .blk_kill = blk_kill,
+            .blk_guard = blk_guard,
+            .tpl_live_in = tpl_live_in,
+            .tpl_live_out = tpl_live_out,
+        };
+        uint32_t max_iters = (nactive + 2u > 64u) ? (nactive + 2u) : 64u;
+        JitDataflowSpec spec = {
+            .sweep = mj_tpl_liveness_sweep,
+            .ctx = &sctx,
+            .max_iters = max_iters - 1u,
+        };
+        converged = _PyJitDataflow_Solve(&spec, NULL).converged;
         if (!converged) {
             uint64_t all_tpl = (m->max_tpl_slots >= 64u)
                 ? ~UINT64_C(0)

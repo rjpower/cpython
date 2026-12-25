@@ -219,6 +219,7 @@ _PyJitIR_Emit(_PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
     }
     ir->ins[ir->nins] = ins;
     ir->locs[ir->nins] = ir->loc;
+    ir->epoch++;
     return (_PyJitRef)ir->nins++;
 }
 
@@ -443,6 +444,13 @@ _PyJitIR_SetPhiBack(_PyJitIR *ir, uint32_t k, _PyJitRef back)
 {
     assert(ir->ins[k].op == _PyJIT_OP_core_Phi);
     ir->operands[ir->ins[k].args + 1] = back;
+    ir->epoch++;
+}
+
+uint32_t
+_PyJitIR_Epoch(const _PyJitIR *ir)
+{
+    return ir != NULL ? ir->epoch : 0u;
 }
 
 uint32_t
@@ -804,6 +812,7 @@ _PyJitIR_RemoveSnap(_PyJitIR *ir, uint16_t snap)
         ir->snaps[g] = ir->snaps[g + 1u];
     }
     ir->nsnaps--;
+    ir->epoch++;
 }
 
 void
@@ -834,6 +843,7 @@ _PyJitIR_CompactGuardSnaps(_PyJitIR *ir, uint32_t keep_nins,
     }
     ir->nsnaps = new_ng;
     ir->nins = keep_nins;
+    ir->epoch++;
     if (out_new_ng != NULL) {
         *out_new_ng = new_ng;
     }
@@ -859,13 +869,17 @@ _PyJitIR_RemapGuardSnaps(_PyJitIR *ir, const uint16_t *remap,
         }
     }
     ir->nsnaps = new_n;
+    ir->epoch++;
 }
 
 void
 _PyJitIR_Truncate(_PyJitIR *ir, uint32_t new_nins)
 {
     assert(ir != NULL && new_nins <= ir->nins);
-    ir->nins = new_nins;
+    if (new_nins != ir->nins) {
+        ir->nins = new_nins;
+        ir->epoch++;
+    }
 }
 
 void
@@ -874,14 +888,21 @@ _PyJitIR_RemapTplSlots(_PyJitIR *ir, const int16_t *remap, uint32_t remap_len)
     if (ir == NULL || remap == NULL) {
         return;
     }
+    int changed = 0;
     for (uint32_t k = 0; k < ir->nins; k++) {
         uint16_t op = ir->ins[k].op;
         if (op == _PyJIT_OP_tpl_Store || op == _PyJIT_OP_tpl_Load) {
             int16_t s = (int16_t)ir->ins[k].imm;
-            if (s >= 0 && (uint32_t)s < remap_len && remap[s] >= 0) {
+            if (s >= 0 && (uint32_t)s < remap_len && remap[s] >= 0 &&
+                remap[s] != s)
+            {
                 ir->ins[k].imm = remap[s];
+                changed = 1;
             }
         }
+    }
+    if (changed) {
+        ir->epoch++;
     }
 }
 
@@ -891,6 +912,7 @@ _PyJitIR_SetInsOwn(_PyJitIR *ir, uint32_t k, uint8_t own, _PyJitRef keeper)
     assert(ir != NULL && k < ir->nins);
     ir->ins[k].own = own;
     ir->ins[k].keeper = keeper;
+    ir->epoch++;
 }
 
 uint32_t
@@ -1029,6 +1051,7 @@ _PyJitIR_SetCloseMode(_PyJitIR *ir, uint32_t k, JitCloseMode mode)
     assert(ins->op == _PyJIT_OP_own_Close);
     uint8_t type_hint = _PyJitClose_TypeHint(ins->imm);
     ins->imm = _PyJitClose_EncodeImm(mode, type_hint);
+    ir->epoch++;
 }
 
 void
@@ -1039,6 +1062,7 @@ _PyJitIR_SetCloseTypeHint(_PyJitIR *ir, uint32_t k, uint8_t type_hint)
     assert(ins->op == _PyJIT_OP_own_Close);
     JitCloseMode mode = _PyJitClose_Mode(ins);
     ins->imm = _PyJitClose_EncodeImm(mode, type_hint);
+    ir->epoch++;
 }
 
 static int

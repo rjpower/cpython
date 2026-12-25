@@ -201,7 +201,7 @@ mj_foriter_pred_cb(const MJBlockEdge *edge, void *vctx)
 int
 _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
 {
-    const MJDomTree *dt = (ctx->valid_an & MJ_AN_DOM_STRUCT) ? &ctx->dt : NULL;
+    const MJDomTree *dt = _PyMethodAn_DomIfValid(ctx, MJ_AN_DOM_STRUCT);
     int rc = MJ_PASS_UNCHANGED;
     uint32_t nb = m->nblocks;
     if (nb < 2 || m->max_tpl_slots >= MJ_EBB_MAX_TPL || !m->exec->jit_has_loop) {

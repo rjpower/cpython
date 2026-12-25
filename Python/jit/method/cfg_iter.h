@@ -156,6 +156,7 @@ mj_rpo_iter_init(const MJDomTree *dt)
         it.nrpo = 1u;
         return it;
     }
+    mj_dom_assert_fresh(dt);
     /* Slot 0 is the synthetic entry root (dt->root == dt->nb); real hot
      * reachable blocks occupy rpo_order[1 .. nrpo - 1]. */
     it.order = dt->rpo_order;

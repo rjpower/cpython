@@ -891,4 +891,42 @@ _PyJitOp_SinkOwn(uint16_t op, uint8_t rep, const _PyJitIR *ir,
 }
 #endif
 
+/* ---- Shared monotone fixed-point dataflow solver ---- */
+
+JitConvergence
+_PyJitDataflow_Solve(const JitDataflowSpec *spec, JitBudget *budget)
+{
+    assert(spec != NULL && spec->sweep != NULL);
+    if (budget != NULL) {
+        budget->iters_used = 0;
+    }
+    for (uint32_t iter = 0; iter < spec->max_iters; iter++) {
+        if (budget != NULL && !budget->suspended &&
+            budget->work_per_iter > 0 && budget->work_left != NULL)
+        {
+            if ((budget->exhausted != NULL && *budget->exhausted) ||
+                *budget->work_left < budget->work_per_iter)
+            {
+                *budget->work_left = 0;
+                if (budget->exhausted != NULL) {
+                    *budget->exhausted = 1;
+                }
+                return jit_convergence(false);
+            }
+            *budget->work_left -= budget->work_per_iter;
+        }
+        if (budget != NULL) {
+            budget->iters_used = iter + 1u;
+        }
+        JitDataflowStep step = spec->sweep(spec->ctx, iter);
+        if (step == JIT_DF_CONVERGED) {
+            return jit_convergence(true);
+        }
+        if (step == JIT_DF_ABORT) {
+            return jit_convergence(false);
+        }
+    }
+    return jit_convergence(false);
+}
+
 #endif  /* _PY_JIT_SUPPORTED */

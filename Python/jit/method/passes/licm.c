@@ -307,6 +307,52 @@ mj_licm_close_is_non_reentrant(const _PyJitIR *ir, uint32_t k,
  * target only h are external cold predecessors of h and are redirected through
  * the preheader instead of included in the loop interior.  Returns number of
  * cold blocks collected in cold_wk[], or -1 if overflow. */
+typedef struct {
+    const MJMethod *m;
+    const uint8_t *in_loop;
+    uint32_t nb;
+    uint32_t hdr;
+    uint32_t *cold_wk;
+    int max_cold;
+    uint8_t *in_cold_loop;
+    int ncold;
+} MJLicmColdCollectCtx;
+
+static JitDataflowStep
+mj_licm_collect_cold_sweep(void *ctx_p, uint32_t iter)
+{
+    (void)iter;
+    MJLicmColdCollectCtx *c = (MJLicmColdCollectCtx *)ctx_p;
+    int changed = 0;
+    for (uint32_t cb = 0; cb < c->nb; cb++) {
+        JitBlockId cbid = jit_block_id((int32_t)cb);
+        if (!_PyMethodCfg_IsCold(c->m, cbid) || c->in_cold_loop[cb]) {
+            continue;
+        }
+        int hits = 0;
+        MJEdgeIter eit = mj_edge_iter_init(c->m, cbid);
+        int32_t t;
+        while (mj_edge_next(&eit, &t, NULL)) {
+            if ((uint32_t)t < c->nb &&
+                (((uint32_t)t != c->hdr && c->in_loop[t]) ||
+                 c->in_cold_loop[t]))
+            {
+                hits = 1;
+                break;
+            }
+        }
+        if (hits) {
+            if (c->ncold >= c->max_cold) {
+                return JIT_DF_ABORT;
+            }
+            c->in_cold_loop[cb] = 1;
+            c->cold_wk[c->ncold++] = cb;
+            changed = 1;
+        }
+    }
+    return changed ? JIT_DF_CHANGED : JIT_DF_CONVERGED;
+}
+
 static int
 mj_licm_collect_loop_cold_blocks(const MJMethod *m, const MJDomTree *dt,
                                  const uint8_t *in_loop, uint32_t nb,
@@ -314,7 +360,6 @@ mj_licm_collect_loop_cold_blocks(const MJMethod *m, const MJDomTree *dt,
                                  uint32_t *cold_wk, int max_cold,
                                  uint8_t *in_cold_loop)
 {
-    int ncold = 0;
     memset(in_cold_loop, 0, (size_t)nb);
     /* Reverse BFS from hot interior (x != h) cold_rejoin blocks in L through
      * cold predecessors (loop_wk[0] is the loop header h). */
@@ -329,38 +374,25 @@ mj_licm_collect_loop_cold_blocks(const MJMethod *m, const MJDomTree *dt,
     if (!any_cr) {
         return 0;
     }
-    /* Scan all cold blocks to find edges targeting interior in_loop blocks or
-     * other collected cold blocks (fixed point; loops have very few cold rejoins). */
-    int changed = 1;
-    while (changed) {
-        changed = 0;
-        for (uint32_t cb = 0; cb < nb; cb++) {
-            JitBlockId cbid = jit_block_id((int32_t)cb);
-            if (!_PyMethodCfg_IsCold(m, cbid) || in_cold_loop[cb]) {
-                continue;
-            }
-            int hits = 0;
-            MJEdgeIter eit = mj_edge_iter_init(m, cbid);
-            int32_t t;
-            while (mj_edge_next(&eit, &t, NULL)) {
-                if ((uint32_t)t < nb &&
-                    (((uint32_t)t != hdr && in_loop[t]) || in_cold_loop[t]))
-                {
-                    hits = 1;
-                    break;
-                }
-            }
-            if (hits) {
-                if (ncold >= max_cold) {
-                    return -1;
-                }
-                in_cold_loop[cb] = 1;
-                cold_wk[ncold++] = cb;
-                changed = 1;
-            }
-        }
+    MJLicmColdCollectCtx sctx = {
+        .m = m,
+        .in_loop = in_loop,
+        .nb = nb,
+        .hdr = hdr,
+        .cold_wk = cold_wk,
+        .max_cold = max_cold,
+        .in_cold_loop = in_cold_loop,
+        .ncold = 0,
+    };
+    JitDataflowSpec spec = {
+        .sweep = mj_licm_collect_cold_sweep,
+        .ctx = &sctx,
+        .max_iters = (uint32_t)(max_cold > 0 ? max_cold + 1 : 1),
+    };
+    if (!_PyJitDataflow_Solve(&spec, NULL).converged) {
+        return -1;
     }
-    return ncold;
+    return sctx.ncold;
 }
 
 /* True if `r` in block `bi` is a buffer-data pointer (derived from
@@ -547,6 +579,87 @@ mj_licm_scan_block_leaf_slots(const _PyJitIR *ir, const MJDomFacts *bf,
     }
 }
 
+typedef struct {
+    const MJMethod *m;
+    const MJDomTree *dt;
+    const MJDomFacts *in_f;
+    uint32_t nb;
+    const uint32_t *loop_wk;
+    uint32_t lqt;
+    const uint32_t *cold_wk;
+    uint32_t total_blks;
+    uint32_t h;
+    uint64_t non_leaf_written;
+    uint64_t closed_slots;
+} MJLicmLeafScanCtx;
+
+static JitDataflowStep
+mj_licm_leaf_scan_sweep(void *ctx_p, uint32_t iter)
+{
+    MJLicmLeafScanCtx *c = (MJLicmLeafScanCtx *)ctx_p;
+    uint64_t prev_nlw = c->non_leaf_written;
+    for (uint32_t idx = 0; idx < c->total_blks; idx++) {
+        uint32_t bi = (idx < c->lqt) ? c->loop_wk[idx] : c->cold_wk[idx - c->lqt];
+        const MJDomFacts *bf = (idx < c->lqt) ? &c->in_f[bi] : NULL;
+        uint64_t blk_leaf_tpl = mj_licm_block_leaf_tpl(c->m, c->dt, c->nb, c->h, bi);
+        mj_licm_scan_block_leaf_slots(
+            _PyMethodCfg_BlockIR(c->m, jit_block_id((int32_t)bi)), bf,
+            blk_leaf_tpl, (int)iter, &c->non_leaf_written, &c->closed_slots);
+    }
+    return (iter > 0u && c->non_leaf_written == prev_nlw)
+        ? JIT_DF_CONVERGED : JIT_DF_CHANGED;
+}
+
+typedef struct {
+    const MJMethod *m;
+    const uint32_t *loop_wk;
+    uint32_t lqt;
+    const uint32_t *cold_wk;
+    uint32_t total_blks;
+    uint64_t need_guard_set;
+} MJLicmGuardClosureCtx;
+
+static JitDataflowStep
+mj_licm_guard_closure_sweep(void *ctx_p, uint32_t iter)
+{
+    (void)iter;
+    MJLicmGuardClosureCtx *c = (MJLicmGuardClosureCtx *)ctx_p;
+    uint64_t prev = c->need_guard_set;
+    for (uint32_t idx = 0; idx < c->total_blks; idx++) {
+        uint32_t bi = (idx < c->lqt) ? c->loop_wk[idx] : c->cold_wk[idx - c->lqt];
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(c->m, jit_block_id((int32_t)bi));
+        JitInsSpan sp = _PyJitIR_Span(ir);
+        for (uint32_t k = 0; k < sp.n; k++) {
+            const _PyJitIns *ins = &sp.ins[k];
+            int sl = -1;
+            if (!mj_is_cur_frame_slot_store(ir, ins, &sl) ||
+                sl < 0 || sl >= MJ_DOM_MAX_SLOTS ||
+                !(c->need_guard_set & (1ULL << sl)) || ins->nargs < 2)
+            {
+                continue;
+            }
+            _PyJitRef src = _PyJitSpan_Operands(sp, ins)[1];
+            if (src < k && sp.ins[src].op == _PyJIT_OP_own_Dup &&
+                sp.ins[src].nargs == 1)
+            {
+                src = _PyJitSpan_Operands(sp, &sp.ins[src])[0];
+            }
+            int src_sl = -1;
+            if (src < k &&
+                mj_is_cur_frame_slot_load(ir, &sp.ins[src], &src_sl))
+            {
+                if (src_sl >= 0 && src_sl < MJ_DOM_MAX_SLOTS) {
+                    c->need_guard_set |= (1ULL << src_sl);
+                }
+                else {
+                    return JIT_DF_ABORT;
+                }
+            }
+        }
+    }
+    return (c->need_guard_set == prev) ? JIT_DF_CONVERGED : JIT_DF_CHANGED;
+}
+
 /* Refine dt->loop_writes_slot[lid] and dt->loop_may_mutate_heap[lid] using
  * converged in_f[bi] facts, leaf-only slot close proofs (requiring a preheader
  * no-object-close guard on *out_noobj_guard_slots), and iterator-cursor field
@@ -577,81 +690,53 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
      * and have at least one non-NODRAIN close.  Any slot already known at loop
      * header `h` to hold a counted heap object cannot pass a preheader
      * no-object-close guard, so seed `non_leaf_written` with those slots.
-     * Iterate to explicit fixpoint convergence (up to MJ_DOM_MAX_SLOTS+1
-     * sweeps for a 64-bit monotone bitset) and fail closed if unconverged. */
-    uint64_t closed_slots = 0;
-    uint64_t non_leaf_written = in_f[h].slot_is_obj & ~in_f[h].slot_is_uncounted;
+     * Iterate to explicit fixpoint convergence via _PyJitDataflow_Solve and
+     * fail closed if unconverged. */
     uint32_t total_blks = lqt + (uint32_t)ncold;
-    int nlw_converged = 0;
-    for (int iter = 0; iter <= MJ_DOM_MAX_SLOTS; iter++) {
-        uint64_t prev_nlw = non_leaf_written;
-        for (uint32_t idx = 0; idx < total_blks; idx++) {
-            uint32_t bi = (idx < lqt) ? loop_wk[idx] : cold_wk[idx - lqt];
-            const MJDomFacts *bf = (idx < lqt) ? &in_f[bi] : NULL;
-            uint64_t blk_leaf_tpl = mj_licm_block_leaf_tpl(m, dt, nb, h, bi);
-            mj_licm_scan_block_leaf_slots(
-                _PyMethodCfg_BlockIR(m, jit_block_id((int32_t)bi)), bf,
-                blk_leaf_tpl, iter, &non_leaf_written, &closed_slots);
-        }
-        if (iter > 0 && non_leaf_written == prev_nlw) {
-            nlw_converged = 1;
-            break;
-        }
-    }
+    MJLicmLeafScanCtx leaf_ctx = {
+        .m = m,
+        .dt = dt,
+        .in_f = in_f,
+        .nb = nb,
+        .loop_wk = loop_wk,
+        .lqt = lqt,
+        .cold_wk = cold_wk,
+        .total_blks = total_blks,
+        .h = h,
+        .non_leaf_written = in_f[h].slot_is_obj & ~in_f[h].slot_is_uncounted,
+        .closed_slots = 0,
+    };
+    JitDataflowSpec leaf_spec = {
+        .sweep = mj_licm_leaf_scan_sweep,
+        .ctx = &leaf_ctx,
+        .max_iters = (uint32_t)MJ_DOM_MAX_SLOTS + 1u,
+    };
+    bool nlw_converged = _PyJitDataflow_Solve(&leaf_spec, NULL).converged;
+    uint64_t non_leaf_written = leaf_ctx.non_leaf_written;
+    uint64_t closed_slots = leaf_ctx.closed_slots;
+
     /* Every slot copied into a leaf_close slot must also be guarded at preheader
      * entry (collect complete transitive closure of copy sources). */
     uint64_t leaf_close_slots = (loop_can_tpl && nlw_converged)
         ? (closed_slots & ~non_leaf_written) : 0ULL;
     uint64_t need_guard_set = leaf_close_slots;
-    int ng_converged = (need_guard_set == 0);
+    bool ng_converged = (need_guard_set == 0);
     if (need_guard_set != 0) {
-        int out_of_domain_src = 0;
-        for (int iter = 0; iter <= MJ_DOM_MAX_SLOTS; iter++) {
-            uint64_t prev = need_guard_set;
-            for (uint32_t idx = 0; idx < total_blks; idx++) {
-                uint32_t bi = (idx < lqt) ? loop_wk[idx] : cold_wk[idx - lqt];
-                const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, jit_block_id((int32_t)bi));
-                JitInsSpan sp = _PyJitIR_Span(ir);
-                for (uint32_t k = 0; k < sp.n; k++) {
-                    const _PyJitIns *ins = &sp.ins[k];
-                    int sl = -1;
-                    if (!mj_is_cur_frame_slot_store(ir, ins, &sl) ||
-                        sl < 0 || sl >= MJ_DOM_MAX_SLOTS ||
-                        !(need_guard_set & (1ULL << sl)) || ins->nargs < 2)
-                    {
-                        continue;
-                    }
-                    _PyJitRef src = _PyJitSpan_Operands(sp, ins)[1];
-                    if (src < k && sp.ins[src].op == _PyJIT_OP_own_Dup &&
-                        sp.ins[src].nargs == 1)
-                    {
-                        src = _PyJitSpan_Operands(sp, &sp.ins[src])[0];
-                    }
-                    int src_sl = -1;
-                    if (src < k &&
-                        mj_is_cur_frame_slot_load(ir, &sp.ins[src], &src_sl))
-                    {
-                        if (src_sl >= 0 && src_sl < MJ_DOM_MAX_SLOTS) {
-                            need_guard_set |= (1ULL << src_sl);
-                        }
-                        else {
-                            out_of_domain_src = 1;
-                            break;
-                        }
-                    }
-                }
-                if (out_of_domain_src) {
-                    break;
-                }
-            }
-            if (out_of_domain_src) {
-                break;
-            }
-            if (need_guard_set == prev) {
-                ng_converged = 1;
-                break;
-            }
-        }
+        MJLicmGuardClosureCtx ng_ctx = {
+            .m = m,
+            .loop_wk = loop_wk,
+            .lqt = lqt,
+            .cold_wk = cold_wk,
+            .total_blks = total_blks,
+            .need_guard_set = need_guard_set,
+        };
+        JitDataflowSpec ng_spec = {
+            .sweep = mj_licm_guard_closure_sweep,
+            .ctx = &ng_ctx,
+            .max_iters = (uint32_t)MJ_DOM_MAX_SLOTS + 1u,
+        };
+        ng_converged = _PyJitDataflow_Solve(&ng_spec, NULL).converged;
+        need_guard_set = ng_ctx.need_guard_set;
     }
     if (!nlw_converged || !ng_converged) {
         leaf_close_slots = 0;
@@ -1920,10 +2005,10 @@ mj_licm_block_targets_hdr(const MJMethod *m, JitBlockId bid, int32_t hdr)
  * a single loop-invariant slot with zero reentrant/Python/call effects.
  * Returns 1 and sets *out_slot if sound to hoist, else 0. */
 static int
-mj_licm_detect_loop_lease(const MJMethod *m, const MJDomTree *dt,
+mj_licm_detect_loop_lease(const MJMethod *m,
                           const uint32_t *loop_wk, uint32_t lqt,
                           const uint32_t *cold_wk, int ncold,
-                          const uint32_t *latches, int nlatches,
+                          const uint32_t *dom_blks, int ndom_blks,
                           uint64_t lws, uint8_t lmh, uint64_t leaf_close_slots,
                           const MJDomFacts *hf, int *out_slot)
 {
@@ -2006,10 +2091,10 @@ mj_licm_detect_loop_lease(const MJMethod *m, const MJDomTree *dt,
                     return 0;
                 }
                 lease_slot = sl;
-                int dom_all = 1;
-                for (int li = 0; li < nlatches; li++) {
-                    if (!mj_dom_dominates(dt, bi, latches[li])) {
-                        dom_all = 0;
+                int dom_all = 0;
+                for (int di = 0; di < ndom_blks; di++) {
+                    if (dom_blks[di] == bi) {
+                        dom_all = 1;
                         break;
                     }
                 }
@@ -4152,13 +4237,11 @@ mj_licm_loop_is_disjoint(const MJMethod *m, const MJDomTree *dt,
 
 static int
 mj_licm_hoist_loop(MJMethod *m, const MJDomTree *dt, const MJDomFacts *in_f,
-                   const MJDomFacts *out_f, uint32_t h, int16_t lid,
-                   int32_t *licm_ph_of_hdr, uint8_t *claimed)
+                   const MJDomFacts *out_f, MJLicmLoopInfo *li_p,
+                   int16_t lid, int32_t *licm_ph_of_hdr, uint8_t *claimed)
 {
-    MJLicmLoopInfo li;
-    if (!mj_licm_collect_loop_blocks(m, dt, h, &li)) {
-        return 0;
-    }
+    MJLicmLoopInfo li = *li_p;
+    uint32_t h = li.h;
     if (!mj_licm_loop_is_disjoint(m, dt, &li, claimed)) {
         return 0;
     }
@@ -4202,8 +4285,9 @@ mj_licm_hoist_loop(MJMethod *m, const MJDomTree *dt, const MJDomFacts *in_f,
 #ifndef Py_GIL_DISABLED
     if (li.loop_can_tpl && li.in_loop != NULL && li.ncold >= 0) {
         hoist_lease = mj_licm_detect_loop_lease(
-            m, dt, li.loop_wk, li.lqt, li.cold_wk, li.ncold,
-            li.latches, li.nlatches, lws, lmh, leaf_close_slots, hf, &lease_slot);
+            m, li.loop_wk, li.lqt, li.cold_wk, li.ncold,
+            li.dom_blks, li.ndom_blks, lws, lmh, leaf_close_slots, hf,
+            &lease_slot);
     }
 #endif
 
@@ -4306,11 +4390,18 @@ _PyMethodOpt_DomLicm(MJMethod *m, const MJDomTree *dt, const MJDomFacts *in_f,
         return -1;
     }
     memset(claimed, 0, (size_t)dt->nb);
-    /* Scan innermost loop headers first (reverse block order) so nested hot
-     * inner loops (e.g. 2D buffer column loops) are hoisted before any
-     * enclosing outer loop claims their blocks in `claimed[]`. */
-    int hoisted_any = 0;
-    for (uint32_t hi = dt->nb; hi-- > 0; ) {
+    /* Pre-collect loop structure and latch-dominating blocks for all eligible
+     * headers while dt is fresh (before any preheader insertion mutates the
+     * CFG), keeping innermost loop headers first (reverse block order). */
+    MJLicmLoopInfo *plans = _PyJitZone_ReserveArray(
+        &m->zone, dt->nloops, sizeof(MJLicmLoopInfo));
+    int16_t *plan_lids = _PyJitZone_ReserveArray(
+        &m->zone, dt->nloops, sizeof(int16_t));
+    if (plans == NULL || plan_lids == NULL) {
+        return -1;
+    }
+    uint32_t nplans = 0;
+    for (uint32_t hi = dt->nb; hi-- > 0 && nplans < dt->nloops; ) {
         uint32_t h = hi;
         int16_t lid = dt->loop_id_of_hdr[h];
         JitBlockId h_id = jit_block_id((int32_t)h);
@@ -4319,11 +4410,17 @@ _PyMethodOpt_DomLicm(MJMethod *m, const MJDomTree *dt, const MJDomFacts *in_f,
         {
             continue;
         }
+        if (mj_licm_collect_loop_blocks(m, dt, h, &plans[nplans])) {
+            plan_lids[nplans++] = lid;
+        }
+    }
+    int hoisted_any = 0;
+    for (uint32_t pi = 0; pi < nplans; pi++) {
         if (!mj_work(m, (uint64_t)dt->nb + 1u)) {
             return MJ_PASS_BUDGET;
         }
-        int r = mj_licm_hoist_loop(m, dt, in_f, out_f, h, lid,
-                                   licm_ph_of_hdr, claimed);
+        int r = mj_licm_hoist_loop(m, dt, in_f, out_f, &plans[pi],
+                                   plan_lids[pi], licm_ph_of_hdr, claimed);
         if (r < 0) {
             return r;
         }

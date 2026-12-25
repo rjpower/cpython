@@ -23,6 +23,7 @@ extern "C" {
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
+#include <stdbool.h>
 #include "Python.h"
 
 /* Enforce return-value checking at compile time (GCC rejects even (void)
@@ -34,6 +35,20 @@ extern "C" {
 #    define JIT_MUST_USE
 #  endif
 #endif
+
+/* Strong convergence result for fixed-point analyses (dominator idom, frame
+ * and template liveness, cyclic dataflow, LICM). Solvers return JIT_MUST_USE
+ * JitConvergence so callers must inspect `.converged` and fail closed. */
+typedef struct {
+    bool converged;
+} JitConvergence;
+
+static inline JitConvergence
+jit_convergence(bool converged)
+{
+    JitConvergence c = {converged};
+    return c;
+}
 
 /* A compilation's memory has one lifetime, from the closed log to the
    installed trace: the log compiler's two walks, the emitter, the passes and

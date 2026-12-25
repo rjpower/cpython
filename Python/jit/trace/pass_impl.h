@@ -32,8 +32,13 @@ struct _PyTracePass {
     /* Why the pass failed: memory failure or verifier diagnostic */
     char *why;
     size_t whysize;
-    /* Lazy analyses */
+    /* Lazy analyses (epoch-stamped against ir_epoch) */
+    uint32_t ir_epoch;
     unsigned built;
+    uint32_t roots_epoch;
+    uint32_t facts_epoch;
+    uint32_t uses_epoch;
+    uint32_t writes_epoch;
     _PyTraceRoots roots;
     _PyJitFacts facts;
     _PyTraceDefUse uses;

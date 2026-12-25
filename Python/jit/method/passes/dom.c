@@ -30,6 +30,9 @@
 #define PYJIT_ALLOW_CFG_IMPL
 #include "cfg_impl.h"
 #undef PYJIT_ALLOW_CFG_IMPL
+#define PYJIT_ALLOW_METHOD_PASS_IMPL 1
+#include "pass_impl.h"
+#undef PYJIT_ALLOW_METHOD_PASS_IMPL
 
 static inline uint8_t
 mj_field_heap_effects(uint16_t field, int is_init)
@@ -929,50 +932,65 @@ mj_dom_compute_euler(MJDomTree *dt)
 #endif
 }
 
+typedef struct {
+    MJDomTree *dt;
+} MJIdomSolveCtx;
+
+static JitDataflowStep
+mj_dom_idom_sweep(void *ctx_p, uint32_t iter)
+{
+    (void)iter;
+    MJDomTree *dt = ((MJIdomSolveCtx *)ctx_p)->dt;
+    int changed = 0;
+    for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
+        uint32_t b = dt->rpo_order[ri];
+        uint32_t p0 = dt->pred_off[b];
+        uint32_t p1 = dt->pred_off[b + 1];
+        int32_t new_idom = -1;
+        if (p1 - p0 == 1) {
+            uint32_t p = dt->pred_edges[p0];
+            if (dt->idom[p] >= 0) {
+                new_idom = (int32_t)p;
+            }
+        }
+        else {
+            for (uint32_t pi = p0; pi < p1; pi++) {
+                uint32_t p = dt->pred_edges[pi];
+                if (dt->idom[p] < 0) {
+                    continue;
+                }
+                new_idom = (new_idom < 0)
+                    ? (int32_t)p : mj_dom_intersect(dt, (int32_t)p, new_idom);
+            }
+        }
+        if (new_idom >= 0 && dt->idom[b] != new_idom) {
+            dt->idom[b] = new_idom;
+            changed = 1;
+        }
+    }
+    return changed ? JIT_DF_CHANGED : JIT_DF_CONVERGED;
+}
+
 JIT_MUST_USE JitConvergence _PyMethodOpt_DomComputeIdom(MJDomTree *dt, int has_be)
 {
     uint32_t nb = dt->nb;
     memset(dt->idom, 0xFF, (size_t)(nb + 1) * sizeof(int32_t));
     dt->idom[dt->root] = (int32_t)dt->root;
-    int max_iters = has_be
-        ? ((dt->nrpo + 2u > 64u) ? (int)(dt->nrpo + 2u) : 64)
-        : 1;
-    bool converged = false;
-    for (int iter = 0; iter < max_iters; iter++) {
-        int changed = 0;
-        for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
-            uint32_t b = dt->rpo_order[ri];
-            uint32_t p0 = dt->pred_off[b];
-            uint32_t p1 = dt->pred_off[b + 1];
-            int32_t new_idom = -1;
-            if (p1 - p0 == 1) {
-                uint32_t p = dt->pred_edges[p0];
-                if (dt->idom[p] >= 0) {
-                    new_idom = (int32_t)p;
-                }
-            }
-            else {
-                for (uint32_t pi = p0; pi < p1; pi++) {
-                    uint32_t p = dt->pred_edges[pi];
-                    if (dt->idom[p] < 0) {
-                        continue;
-                    }
-                    new_idom = (new_idom < 0)
-                        ? (int32_t)p : mj_dom_intersect(dt, (int32_t)p, new_idom);
-                }
-            }
-            if (new_idom >= 0 && dt->idom[b] != new_idom) {
-                dt->idom[b] = new_idom;
-                changed = 1;
-            }
-        }
-        if (!changed) {
-            converged = true;
-            break;
-        }
-    }
+    MJIdomSolveCtx sctx = {.dt = dt};
+    bool converged;
     if (!has_be) {
+        /* Acyclic RPO visits every predecessor before its successor, so one
+         * sweep computes exact immediate dominators without iteration. */
+        (void)mj_dom_idom_sweep(&sctx, 0u);
         converged = true;
+    }
+    else {
+        JitDataflowSpec spec = {
+            .sweep = mj_dom_idom_sweep,
+            .ctx = &sctx,
+            .max_iters = (dt->nrpo + 2u > 64u) ? (dt->nrpo + 2u) : 64u,
+        };
+        converged = _PyJitDataflow_Solve(&spec, NULL).converged;
     }
     if (converged) {
         mj_dom_compute_euler(dt);
@@ -1435,6 +1453,10 @@ mj_dom_build_impl(MJMethod *m, MJDomTree *dt, int flags, int structural_loops)
     dt->nloops = 0;
     dt->nb = nb;
     dt->root = nb;
+    dt->cfg_epoch = m->cfg_epoch;
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+    dt->owner = m;
+#endif
     if (nb < 3) {
         return 0;
     }
@@ -1872,11 +1894,84 @@ mj_dom_refresh_summaries(MJMethod *m, MJDomTree *dt, int flags)
     return 1;
 }
 
+static MJAnalysisCache *
+mj_an_ensure_cache(MJMethod *m)
+{
+    if (m->an_cache == NULL) {
+        m->an_cache = _PyJitZone_Alloc(&m->zone, sizeof(MJAnalysisCache));
+    }
+    return m->an_cache;
+}
+
 int
-_PyMethodOpt_DomGetCached(MJMethod *m, int flags, const MJDomTree **out_dt)
+_PyMethodAn_TryCopyReach(const MJMethod *m, uint8_t *out_reach)
+{
+    const MJAnalysisCache *ac = m->an_cache;
+    if (ac != NULL && ac->dom_valid && ac->dom_epoch == m->cfg_epoch &&
+        ac->dt.nb == m->nblocks && ac->dt.reach != NULL &&
+        ac->dt.reach != out_reach)
+    {
+        memcpy(out_reach, ac->dt.reach, (size_t)m->nblocks);
+        return 1;
+    }
+    return 0;
+}
+
+void
+_PyMethodAn_InvalidateDomSummaries(MJMethod *m)
+{
+    MJAnalysisCache *ac = m->an_cache;
+    if (ac == NULL) {
+        return;
+    }
+    ac->dom_flags &= ~(MJ_DOM_F_SUMMARY | MJ_DOM_F_COLD_REJOINS);
+    if (ac->dom_declined &&
+        (ac->dom_declined_flags & (MJ_DOM_F_SUMMARY | MJ_DOM_F_COLD_REJOINS)) != 0)
+    {
+        ac->dom_declined = 0;
+        ac->dom_declined_flags = 0;
+    }
+}
+
+static uint16_t
+mj_an_dom_valid_bits(const MJAnalysisCache *ac)
+{
+    uint16_t bits = MJ_AN_DOM_STRUCT;
+    if (ac->dom_has_idom) {
+        bits |= MJ_AN_DOM_IDOM;
+    }
+    if ((ac->dom_flags & MJ_DOM_F_LOOPS) != 0) {
+        bits |= MJ_AN_DOM_LOOPS;
+    }
+    if ((ac->dom_flags & MJ_DOM_F_FULL) == MJ_DOM_F_FULL) {
+        bits |= MJ_AN_DOM_SUMMARY;
+    }
+    return bits;
+}
+
+int
+_PyMethodAn_DomEnsure(MJMethod *m, uint16_t need, uint16_t *valid_an_io,
+                      const MJDomTree **out_dt)
 {
     *out_dt = NULL;
-    MJAnalysisCache *ac = &m->an_cache;
+    MJAnalysisCache *ac = mj_an_ensure_cache(m);
+    if (ac == NULL) {
+        if (valid_an_io != NULL) {
+            *valid_an_io &= ~(uint16_t)MJ_AN_DOM_ALL;
+        }
+        return -1;
+    }
+    int flags = ((need & MJ_AN_DOM_IDOM) ? MJ_DOM_F_IDOM : 0) |
+                ((need & MJ_AN_DOM_LOOPS) ? MJ_DOM_F_LOOPS : 0) |
+                ((need & MJ_AN_DOM_SUMMARY) ? MJ_DOM_F_FULL : 0);
+    if (ac->dom_declined && ac->dom_epoch == m->cfg_epoch &&
+        (flags & ~ac->dom_declined_flags) == 0)
+    {
+        if (valid_an_io != NULL) {
+            *valid_an_io &= ~(uint16_t)MJ_AN_DOM_ALL;
+        }
+        return 0;
+    }
     int need_non_idom = flags & ~MJ_DOM_F_IDOM;
     if (ac->dom_valid && ac->dom_epoch == m->cfg_epoch &&
         (ac->dom_flags & need_non_idom) == need_non_idom)
@@ -1892,12 +1987,22 @@ _PyMethodOpt_DomGetCached(MJMethod *m, int flags, const MJDomTree **out_dt)
                 ac->dt.idom[ac->dt.root] = -1;
                 ac->dom_valid = 0;
                 ac->dom_has_idom = 0;
+                ac->dom_declined = 1;
+                ac->dom_declined_flags = flags;
+                if (valid_an_io != NULL) {
+                    *valid_an_io &= ~(uint16_t)MJ_AN_DOM_ALL;
+                }
                 return 0;
             }
         }
 #if !defined(NDEBUG) || defined(Py_DEBUG)
         assert(ac->dom_cfg_fp == _PyMethodOpt_CfgFingerprint(m));
+        assert(ac->dt.cfg_epoch == m->cfg_epoch && ac->dt.owner == m);
 #endif
+        if (valid_an_io != NULL) {
+            *valid_an_io = (uint16_t)((*valid_an_io & ~(uint16_t)MJ_AN_DOM_ALL) |
+                                      mj_an_dom_valid_bits(ac));
+        }
         *out_dt = &ac->dt;
         return 1;
     }
@@ -1917,15 +2022,24 @@ _PyMethodOpt_DomGetCached(MJMethod *m, int flags, const MJDomTree **out_dt)
             int refreshed = mj_dom_refresh_summaries(m, &ac->dt, build_flags);
             if (refreshed > 0) {
                 ac->dom_flags = build_flags;
+                ac->dom_declined = 0;
 #if !defined(NDEBUG) || defined(Py_DEBUG)
                 assert(ac->dom_cfg_fp == _PyMethodOpt_CfgFingerprint(m));
+                assert(ac->dt.cfg_epoch == m->cfg_epoch && ac->dt.owner == m);
 #endif
+                if (valid_an_io != NULL) {
+                    *valid_an_io = (uint16_t)((*valid_an_io & ~(uint16_t)MJ_AN_DOM_ALL) |
+                                              mj_an_dom_valid_bits(ac));
+                }
                 *out_dt = &ac->dt;
                 return 1;
             }
             if (refreshed < 0) {
                 ac->dom_valid = 0;
                 ac->dom_has_idom = 0;
+                if (valid_an_io != NULL) {
+                    *valid_an_io &= ~(uint16_t)MJ_AN_DOM_ALL;
+                }
                 return refreshed;
             }
         }
@@ -1934,15 +2048,29 @@ _PyMethodOpt_DomGetCached(MJMethod *m, int flags, const MJDomTree **out_dt)
     ac->dom_has_idom = 0;
     int built = _PyMethodOpt_DomBuild(m, &ac->dt, build_flags);
     if (built <= 0) {
+        if (built == 0) {
+            ac->dom_declined = 1;
+            ac->dom_epoch = m->cfg_epoch;
+            ac->dom_declined_flags = build_flags;
+        }
+        if (valid_an_io != NULL) {
+            *valid_an_io &= ~(uint16_t)MJ_AN_DOM_ALL;
+        }
         return built;
     }
     ac->dom_valid = 1;
+    ac->dom_declined = 0;
     ac->dom_epoch = m->cfg_epoch;
     ac->dom_flags = build_flags;
     ac->dom_has_idom = (ac->dt.idom[ac->dt.root] >= 0) ? 1 : 0;
 #if !defined(NDEBUG) || defined(Py_DEBUG)
     ac->dom_cfg_fp = _PyMethodOpt_CfgFingerprint(m);
+    assert(ac->dt.cfg_epoch == m->cfg_epoch && ac->dt.owner == m);
 #endif
+    if (valid_an_io != NULL) {
+        *valid_an_io = (uint16_t)((*valid_an_io & ~(uint16_t)MJ_AN_DOM_ALL) |
+                                  mj_an_dom_valid_bits(ac));
+    }
     *out_dt = &ac->dt;
     return 1;
 }

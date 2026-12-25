@@ -501,7 +501,8 @@ mj_late_propagate_branch_slot_facts(MJMethod *m, const uint8_t *reach,
 int
 _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
 {
-    const uint8_t *reach = (ctx->valid_an & MJ_AN_DOM) ? ctx->dt.reach : NULL;
+    const MJDomTree *dt = _PyMethodAn_DomIfValid(ctx, MJ_AN_DOM_STRUCT);
+    const uint8_t *reach = (dt != NULL) ? dt->reach : NULL;
     if (m->nblocks == 0) {
         return MJ_PASS_UNCHANGED;
     }

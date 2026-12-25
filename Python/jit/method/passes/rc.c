@@ -28,6 +28,7 @@
 #ifdef _PY_JIT_SUPPORTED
 
 #include "opt.h"
+#include "cfg_iter.h"
 
 /* ---- Borrowed-RC elision & own.Dup/own.Close cancellation ---- */
 
@@ -2625,17 +2626,15 @@ mj_rc_prune_dead_tpl_stores(MJMethod *m, const uint8_t *reach, uint32_t reach_nb
 }
 
 static int
-mj_elide_dom_region_temps(MJMethod *m, int nfixed, const MJDomTree *reuse_dt)
+mj_elide_dom_region_temps(MJMethod *m, MJPassCtx *ctx, int nfixed)
 {
     uint32_t orig_nb = m->nblocks;
-    MJDomTree local_dt;
-    const MJDomTree *dt = (reuse_dt != NULL && reuse_dt->idom[reuse_dt->root] >= 0)
-        ? reuse_dt : NULL;
+    const MJDomTree *dt = _PyMethodAn_Dom(ctx, MJ_AN_DOM_STRUCT | MJ_AN_DOM_IDOM);
     if (dt == NULL) {
-        if (_PyMethodOpt_DomBuild(m, &local_dt, MJ_DOM_F_IDOM) <= 0) {
-            return 0;
+        if (m->budget.exhausted) {
+            return MJ_PASS_BUDGET;
         }
-        dt = &local_dt;
+        return m->failed ? -1 : 0;
     }
     uint8_t *mod_blocks = _PyJitZone_Alloc(&m->zone, (size_t)orig_nb);
     uint8_t *split_rejoin = _PyJitZone_Alloc(&m->zone, (size_t)orig_nb);
@@ -2665,9 +2664,22 @@ mj_elide_dom_region_temps(MJMethod *m, int nfixed, const MJDomTree *reuse_dt)
             }
             if (res > 0) {
                 changed = 1;
+                if (dt->cfg_epoch != m->cfg_epoch) {
+                    dt = _PyMethodAn_Dom(ctx, MJ_AN_DOM_STRUCT | MJ_AN_DOM_IDOM);
+                    if (dt == NULL) {
+                        if (m->budget.exhausted) {
+                            return MJ_PASS_BUDGET;
+                        }
+                        if (m->failed) {
+                            return -1;
+                        }
+                        goto post_cleanup;
+                    }
+                }
             }
         }
     }
+post_cleanup:
     if (changed) {
         /* Re-run block-local fact/uncounted RC cleanup on modified blocks
          * (e.g. virtualizing temp #6 -> local #2 unlocks uncounted own.Close(#2)). */
@@ -2733,6 +2745,70 @@ mj_alloc_reach(MJMethod *m)
 
 /* Precompute per-block (gen, kill) bitvectors once, then iterate only over
  * 64-bit masks so whole-method liveness is O(N_ins + iters * N_blocks). */
+typedef struct {
+    const MJMethod *m;
+    const uint8_t *reach;
+    uint32_t nb;
+    uint64_t local_mask;
+    const uint64_t *blk_gen;
+    const uint64_t *blk_kill;
+    uint64_t *live_val_in;
+    uint64_t *live_val_out;
+} MJFrameLiveSolveCtx;
+
+static JitDataflowStep
+mj_frame_liveness_sweep(void *ctx_p, uint32_t iter)
+{
+    (void)iter;
+    MJFrameLiveSolveCtx *c = (MJFrameLiveSolveCtx *)ctx_p;
+    int changed = 0;
+    for (int32_t bi = (int32_t)c->nb - 1; bi >= 0; bi--) {
+        if (!c->reach[bi]) {
+            continue;
+        }
+        JitBlockId bid = jit_block_id(bi);
+        MJTermKind bterm = _PyMethodCfg_TermKind(c->m, bid);
+        uint64_t out = 0;
+        if (bterm == MJ_TERM_JUMP || bterm == MJ_TERM_BRANCH) {
+            int32_t succs[MJ_MAX_CASES];
+            int ns = 0;
+            _PyMethodCfg_BlockSuccs(c->m, bid, succs, &ns);
+            for (int i = 0; i < ns; i++) {
+                assert(succs[i] >= 0 && (uint32_t)succs[i] < c->nb);
+                out |= c->live_val_in[succs[i]];
+            }
+        }
+        else if (bterm == MJ_TERM_CASES) {
+            const MJTermCases *cases = _PyMethodCfg_TermCases(c->m, bid);
+            int32_t succs[MJ_MAX_CASES];
+            int ns = 0;
+            _PyMethodCfg_BlockSuccs(c->m, bid, succs, &ns);
+            for (int i = 0; i < ns; i++) {
+                assert(succs[i] >= 0 && (uint32_t)succs[i] < c->nb);
+                out |= c->live_val_in[succs[i]];
+            }
+            const _PyJitOpInfo *ci = &_PyJit_Ops[cases->call_op];
+            if (ci->frame_args || ci->binds_args || ci->dead_frame) {
+                out = ~0ULL;
+            }
+            else if (cases->drain_after ||
+                     mj_call_may_write_slots(cases->call_op)) {
+                out |= c->local_mask;
+            }
+        }
+        else {
+            out = ~0ULL;
+        }
+        c->live_val_out[bi] = out;
+        uint64_t in = c->blk_gen[bi] | (out & ~c->blk_kill[bi]);
+        if (in != c->live_val_in[bi]) {
+            c->live_val_in[bi] = in;
+            changed = 1;
+        }
+    }
+    return changed ? JIT_DF_CHANGED : JIT_DF_CONVERGED;
+}
+
 /* Compute backward frame-local value liveness.  Returns converged=true if the
  * fixed point converged, converged=false if unconverged or OOM (callers must
  * check `.converged` and fail closed rather than treating zero bits as dead). */
@@ -2845,60 +2921,22 @@ static JIT_MUST_USE JitConvergence mj_compute_frame_liveness(
         live_val_in[bi] = gen;
     }
 
-    int max_iters = (nb + 2u > 64u) ? (int)(nb + 2u) : 64;
-    bool converged = false;
-    for (int iter = 0; iter < max_iters; iter++) {
-        int changed = 0;
-        for (int32_t bi = (int32_t)nb - 1; bi >= 0; bi--) {
-            if (!reach[bi]) {
-                continue;
-            }
-            JitBlockId bid = jit_block_id(bi);
-            MJTermKind bterm = _PyMethodCfg_TermKind(m, bid);
-            uint64_t out = 0;
-            if (bterm == MJ_TERM_JUMP || bterm == MJ_TERM_BRANCH) {
-                int32_t succs[MJ_MAX_CASES];
-                int ns = 0;
-                _PyMethodCfg_BlockSuccs(m, bid, succs, &ns);
-                for (int i = 0; i < ns; i++) {
-                    assert(succs[i] >= 0 && (uint32_t)succs[i] < nb);
-                    out |= live_val_in[succs[i]];
-                }
-            }
-            else if (bterm == MJ_TERM_CASES) {
-                const MJTermCases *cases = _PyMethodCfg_TermCases(m, bid);
-                int32_t succs[MJ_MAX_CASES];
-                int ns = 0;
-                _PyMethodCfg_BlockSuccs(m, bid, succs, &ns);
-                for (int i = 0; i < ns; i++) {
-                    assert(succs[i] >= 0 && (uint32_t)succs[i] < nb);
-                    out |= live_val_in[succs[i]];
-                }
-                const _PyJitOpInfo *ci = &_PyJit_Ops[cases->call_op];
-                if (ci->frame_args || ci->binds_args || ci->dead_frame) {
-                    out = ~0ULL;
-                }
-                else if (cases->drain_after ||
-                         mj_call_may_write_slots(cases->call_op)) {
-                    out |= local_mask;
-                }
-            }
-            else {
-                out = ~0ULL;
-            }
-            live_val_out[bi] = out;
-            uint64_t in = blk_gen[bi] | (out & ~blk_kill[bi]);
-            if (in != live_val_in[bi]) {
-                live_val_in[bi] = in;
-                changed = 1;
-            }
-        }
-        if (!changed) {
-            converged = true;
-            break;
-        }
-    }
-    return jit_convergence(converged);
+    MJFrameLiveSolveCtx sctx = {
+        .m = m,
+        .reach = reach,
+        .nb = nb,
+        .local_mask = local_mask,
+        .blk_gen = blk_gen,
+        .blk_kill = blk_kill,
+        .live_val_in = live_val_in,
+        .live_val_out = live_val_out,
+    };
+    JitDataflowSpec spec = {
+        .sweep = mj_frame_liveness_sweep,
+        .ctx = &sctx,
+        .max_iters = (nb + 2u > 64u) ? (nb + 2u) : 64u,
+    };
+    return _PyJitDataflow_Solve(&spec, NULL);
 }
 
 /* Convert own.Dup(Load(loc)) on a dead local into an ownership move:
@@ -3186,7 +3224,7 @@ _PyMethodPass_Stage2Temps(MJMethod *m, MJPassCtx *ctx)
     if (m->code == NULL || m->nblocks < 2) {
         return 0;
     }
-    const MJDomTree *shared_dt = (ctx->valid_an & MJ_AN_DOM_STRUCT) ? &ctx->dt : NULL;
+    const MJDomTree *shared_dt = _PyMethodAn_DomIfValid(ctx, MJ_AN_DOM_STRUCT);
     if (shared_dt != NULL) {
         assert(shared_dt->nb == m->nblocks);
     }
@@ -3205,7 +3243,10 @@ _PyMethodPass_Stage2Temps(MJMethod *m, MJPassCtx *ctx)
     int reg_changed = 0;
     int move_changed = 0;
     if (has_temp_dup) {
-        reg_changed = mj_elide_dom_region_temps(m, nfixed, shared_dt);
+        reg_changed = mj_elide_dom_region_temps(m, ctx, nfixed);
+        if (reg_changed == MJ_PASS_BUDGET || m->budget.exhausted) {
+            return MJ_PASS_BUDGET;
+        }
         if (reg_changed < 0) {
             return -1;
         }
@@ -3792,7 +3833,62 @@ mj_rc_compute_block_in(const MJMethod *m, const MJDomTree *dt, uint32_t bi,
     return cur_in;
 }
 
-static int
+typedef struct {
+    MJMethod *m;
+    const MJDomTree *dt;
+    uint64_t local_mask;
+    MJRcUncState *in_st;
+    MJRcUncState *out_st;
+    uint8_t *computed;
+    MJRcUncBranchOut *br_out;
+} MJRcUncSolveCtx;
+
+static JitDataflowStep
+mj_rc_unc_df_sweep(void *ctx_p, uint32_t iter)
+{
+    MJRcUncSolveCtx *c = (MJRcUncSolveCtx *)ctx_p;
+    int widen = (iter >= 3u);
+    int df_changed = 0;
+    int any_skipped = 0;
+    MJRpoIter rit = mj_rpo_iter_init(c->dt);
+    uint32_t bi;
+    while (mj_rpo_next(&rit, &bi)) {
+        MJRcUncState cur_in = mj_rc_compute_block_in(
+            c->m, c->dt, bi, c->computed, c->in_st, c->out_st, c->br_out,
+            widen, &any_skipped);
+        int was_comp = c->computed[bi];
+        if (was_comp && c->in_st[bi].slot_unc == cur_in.slot_unc &&
+            c->in_st[bi].tpl_unc == cur_in.tpl_unc)
+        {
+            continue;
+        }
+        c->in_st[bi] = cur_in;
+        df_changed = 1;
+        MJRcUncState next_out;
+        MJRcUncBranchOut next_br = {0};
+        (void)mj_rc_transfer_unc_block(c->m, jit_block_id((int32_t)bi),
+                                       &c->in_st[bi], &next_out, &next_br,
+                                       c->local_mask, 0, NULL, NULL);
+        if (!was_comp || c->out_st[bi].slot_unc != next_out.slot_unc ||
+            c->out_st[bi].tpl_unc != next_out.tpl_unc ||
+            c->br_out[bi].has_true != next_br.has_true ||
+            c->br_out[bi].has_false != next_br.has_false ||
+            (next_br.has_true &&
+             (c->br_out[bi].st_true.slot_unc != next_br.st_true.slot_unc ||
+              c->br_out[bi].st_true.tpl_unc != next_br.st_true.tpl_unc)) ||
+            (next_br.has_false &&
+             (c->br_out[bi].st_false.slot_unc != next_br.st_false.slot_unc ||
+              c->br_out[bi].st_false.tpl_unc != next_br.st_false.tpl_unc)))
+        {
+            c->out_st[bi] = next_out;
+            c->br_out[bi] = next_br;
+            c->computed[bi] = 1;
+        }
+    }
+    return (!df_changed && !any_skipped) ? JIT_DF_CONVERGED : JIT_DF_CHANGED;
+}
+
+static JIT_MUST_USE JitConvergence
 mj_rc_compute_unc_df(MJMethod *m, const MJDomTree *dt, uint64_t local_mask,
                      MJRcUncState *in_st, MJRcUncState *out_st)
 {
@@ -3801,51 +3897,24 @@ mj_rc_compute_unc_df(MJMethod *m, const MJDomTree *dt, uint64_t local_mask,
     MJRcUncBranchOut *br_out = _PyJitZone_Alloc(
         &m->zone, (size_t)nb * sizeof(MJRcUncBranchOut));
     if (computed == NULL || br_out == NULL) {
-        return 0;
+        return jit_convergence(false);
     }
     memset(computed, 0, (size_t)nb);
-    for (int iter = 0; iter < 6; iter++) {
-        int widen = (iter >= 3);
-        int df_changed = 0;
-        int any_skipped = 0;
-        for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
-            uint32_t bi = dt->rpo_order[ri];
-            MJRcUncState cur_in = mj_rc_compute_block_in(
-                m, dt, bi, computed, in_st, out_st, br_out, widen, &any_skipped);
-            int was_comp = computed[bi];
-            if (was_comp && in_st[bi].slot_unc == cur_in.slot_unc &&
-                in_st[bi].tpl_unc == cur_in.tpl_unc)
-            {
-                continue;
-            }
-            in_st[bi] = cur_in;
-            df_changed = 1;
-            MJRcUncState next_out;
-            MJRcUncBranchOut next_br = {0};
-            (void)mj_rc_transfer_unc_block(m, jit_block_id((int32_t)bi), &in_st[bi],
-                                           &next_out, &next_br, local_mask,
-                                           0, NULL, NULL);
-            if (!was_comp || out_st[bi].slot_unc != next_out.slot_unc ||
-                out_st[bi].tpl_unc != next_out.tpl_unc ||
-                br_out[bi].has_true != next_br.has_true ||
-                br_out[bi].has_false != next_br.has_false ||
-                (next_br.has_true &&
-                 (br_out[bi].st_true.slot_unc != next_br.st_true.slot_unc ||
-                  br_out[bi].st_true.tpl_unc != next_br.st_true.tpl_unc)) ||
-                (next_br.has_false &&
-                 (br_out[bi].st_false.slot_unc != next_br.st_false.slot_unc ||
-                  br_out[bi].st_false.tpl_unc != next_br.st_false.tpl_unc)))
-            {
-                out_st[bi] = next_out;
-                br_out[bi] = next_br;
-                computed[bi] = 1;
-            }
-        }
-        if (!df_changed && !any_skipped) {
-            return 1;
-        }
-    }
-    return 0;
+    MJRcUncSolveCtx sctx = {
+        .m = m,
+        .dt = dt,
+        .local_mask = local_mask,
+        .in_st = in_st,
+        .out_st = out_st,
+        .computed = computed,
+        .br_out = br_out,
+    };
+    JitDataflowSpec spec = {
+        .sweep = mj_rc_unc_df_sweep,
+        .ctx = &sctx,
+        .max_iters = 6u,
+    };
+    return _PyJitDataflow_Solve(&spec, NULL);
 }
 
 static int
@@ -3942,9 +4011,9 @@ mj_rc_post_ref_uncounted(MJBlockSlotMasks masks, const _PyJitIR *ir,
  * intra-block Dup/Close cancellation exposed by PEA / fwd_slots.
  *
  * Requires MJ_AN_DOM_FULL in mj_passes[] so the pass driver supplies cached
- * structural and summary dominator data via ctx->dt (gracefully falling back
- * to intra-block elision when DomGetCached declines on small/non-convergent
- * CFGs) instead of running a hidden local DomBuild. */
+ * structural and summary dominator data via _PyMethodAn_Dom (gracefully
+ * falling back to intra-block elision when the manager declines on small or
+ * non-convergent CFGs) instead of running a hidden local DomBuild. */
 int
 _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
 {
@@ -3952,8 +4021,13 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
     if (orig_nb == 0 || m->code == NULL) {
         return MJ_PASS_UNCHANGED;
     }
-    const MJDomTree *dt = ((ctx->valid_an & MJ_AN_DOM_FULL) == MJ_AN_DOM_FULL)
-        ? &ctx->dt : NULL;
+    const MJDomTree *dt = _PyMethodAn_Dom(ctx, MJ_AN_DOM_FULL);
+    if (m->budget.exhausted) {
+        return MJ_PASS_BUDGET;
+    }
+    if (m->failed) {
+        return -1;
+    }
     const uint8_t *reach = (dt != NULL) ? dt->reach : NULL;
     int nfixed = _PyCode_IRFixed(m->code);
     uint64_t local_mask = (nfixed >= 64) ? ~0ULL
@@ -3969,7 +4043,8 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
         used_cross = _PyJitZone_Alloc(&m->zone, (size_t)orig_nb);
         if (in_st != NULL && out_st != NULL && used_cross != NULL) {
             memset(used_cross, 0, (size_t)orig_nb);
-            have_df = mj_rc_compute_unc_df(m, dt, local_mask, in_st, out_st);
+            have_df = mj_rc_compute_unc_df(m, dt, local_mask, in_st, out_st).converged
+                ? 1 : 0;
         }
     }
 

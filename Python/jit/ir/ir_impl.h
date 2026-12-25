@@ -87,6 +87,8 @@ struct _PyJitIR {
     /* Synthetic test-only IR (Modules/_testinternalcapi/trace_backend.c) that
      * may intentionally emit invalid refs to test _PyJitIR_Verify() */
     int unchecked;
+    /* Monotonic mutation epoch bumped on every IR instruction/snapshot edit. */
+    uint32_t epoch;
 };
 
 /* ---- Kernel-only mutable operand and snapshot-ref helpers ---- */

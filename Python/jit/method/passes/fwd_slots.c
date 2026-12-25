@@ -609,7 +609,8 @@ mj_block_has_temp_writeslot_close(const MJMethod *m, JitBlockId bid, int nfixed)
 int
 _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
 {
-    const uint8_t *reach = (ctx->valid_an & MJ_AN_DOM_STRUCT) ? ctx->dt.reach : NULL;
+    const MJDomTree *dt = _PyMethodAn_DomIfValid(ctx, MJ_AN_DOM_STRUCT);
+    const uint8_t *reach = (dt != NULL) ? dt->reach : NULL;
     if (m->code == NULL || m->nblocks == 0) {
         return 0;
     }
@@ -640,7 +641,6 @@ _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
             if (!kz_computed) {
                 int32_t w0_entry = (m->nwords > 0 && m->winfo[0].is_head && m->winfo[0].lowered)
                     ? m->winfo[0].entry_block : -1;
-                const MJDomTree *dt = (ctx->valid_an & MJ_AN_DOM) ? &ctx->dt : NULL;
                 kz_in = _PyMethodOpt_ComputeKnownZero(
                     m, reach, m->nblocks, w0_entry, dt, nfixed, nslots);
                 kz_computed = 1;

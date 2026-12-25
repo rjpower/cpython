@@ -50,11 +50,15 @@ mj_example_block_eligible(const MJMethod *m, JitBlockId bid)
 int
 _PyMethodPass_NAME(MJMethod *m, MJPassCtx *ctx)
 {
-    /* 1. Fail closed if required cached analyses did not converge. */
-    if (!(ctx->valid_an & MJ_AN_DOM)) {
-        return MJ_PASS_UNCHANGED;
+    /* 1. Request epoch-stamped dominator tree; fail closed on non-convergence
+     *    or compile-budget exhaustion. */
+    const MJDomTree *dt = _PyMethodAn_Dom(ctx, MJ_AN_DOM_STRUCT);
+    if (dt == NULL) {
+        if (m->budget.exhausted) {
+            return MJ_PASS_BUDGET;
+        }
+        return m->failed ? -1 : MJ_PASS_UNCHANGED;
     }
-    const MJDomTree *dt = &ctx->dt;
 
     /* 2. Charge non-trivial sweeps against m->budget; exit cleanly on
      *    exhaustion without leaving partial CFG or IR mutations. */

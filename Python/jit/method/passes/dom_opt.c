@@ -377,6 +377,82 @@ mj_dom_meet_preds(MJMethod *m, const MJDomTree *dt, uint32_t bi,
     }
 }
 
+typedef struct {
+    MJMethod *m;
+    const MJDomTree *dt;
+    MJDomFacts *in_f;
+    MJDomFacts *out_f;
+    const int32_t *br_idx;
+    MJDomBranchOut *br_out;
+    MJDomInitSet *init_in;
+    MJDomInitSet *init_out;
+    uint8_t *computed;
+    uint64_t ro_slots;
+    uint64_t slot_rc_mask;
+    const MJFcMap *fc;
+} MJCyclicDfCtx;
+
+static JitDataflowStep
+mj_dom_cyclic_df_sweep(void *ctx_p, uint32_t iter)
+{
+    MJCyclicDfCtx *c = (MJCyclicDfCtx *)ctx_p;
+    int widen = (iter >= 3u);
+    int df_changed = 0;
+    int any_skipped = 0;
+    MJRpoIter rit = mj_rpo_iter_init(c->dt);
+    uint32_t bi;
+    while (mj_rpo_next(&rit, &bi)) {
+        MJDomFacts cur_in;
+        MJDomInitSet cur_init_in;
+        mj_dom_meet_preds(c->m, c->dt, bi, c->in_f, c->out_f, c->br_idx,
+                          c->br_out, c->init_in, c->init_out, c->computed,
+                          widen, c->ro_slots, c->slot_rc_mask, c->fc, &cur_in,
+                          c->init_in != NULL ? &cur_init_in : NULL,
+                          &any_skipped);
+        int was_computed = c->computed[bi];
+        if (was_computed && mj_dom_facts_equal(&c->in_f[bi], &cur_in) &&
+            (c->init_in == NULL ||
+             mj_dom_init_equal(&c->init_in[bi], &cur_init_in)))
+        {
+            /* Transfer is pure deterministic in (block, in_f, init_in):
+             * unchanged inputs guarantee identical outputs. */
+            continue;
+        }
+        c->in_f[bi] = cur_in;
+        if (c->init_in != NULL) {
+            c->init_in[bi] = cur_init_in;
+        }
+        df_changed = 1;
+        MJDomFacts next_out;
+        MJDomInitSet next_init_out;
+        MJDomBranchOut next_br = {0};
+        MJDomBranchOut *cur_br =
+            (c->br_idx != NULL && c->br_out != NULL && c->br_idx[bi] >= 0)
+            ? &c->br_out[c->br_idx[bi]] : NULL;
+        (void)mj_dom_transfer_block_ex(
+            c->m, jit_block_id((int32_t)bi), &c->in_f[bi], &next_out, 0, NULL,
+            c->ro_slots, NULL,
+            c->init_in != NULL ? &c->init_in[bi] : NULL,
+            c->init_out != NULL ? &next_init_out : NULL,
+            cur_br != NULL ? &next_br : NULL);
+        if (!was_computed || !mj_dom_facts_equal(&c->out_f[bi], &next_out) ||
+            (c->init_out != NULL &&
+             !mj_dom_init_equal(&c->init_out[bi], &next_init_out)) ||
+            (cur_br != NULL && !mj_dom_branch_out_equal(cur_br, &next_br)))
+        {
+            c->out_f[bi] = next_out;
+            if (c->init_out != NULL) {
+                c->init_out[bi] = next_init_out;
+            }
+            if (cur_br != NULL) {
+                *cur_br = next_br;
+            }
+            c->computed[bi] = 1;
+        }
+    }
+    return (!df_changed && !any_skipped) ? JIT_DF_CONVERGED : JIT_DF_CHANGED;
+}
+
 static JIT_MUST_USE JitConvergence mj_dom_run_cyclic_df(
     MJMethod *m, const MJDomTree *dt,
     MJDomFacts *in_f, MJDomFacts *out_f,
@@ -387,64 +463,26 @@ static JIT_MUST_USE JitConvergence mj_dom_run_cyclic_df(
 {
     uint32_t nb = dt->nb;
     memset(computed, 0, (size_t)nb);
-    for (int iter = 0; iter < 6; iter++) {
-        int widen = (iter >= 3);
-        int df_changed = 0;
-        int any_skipped = 0;
-        MJRpoIter rit = mj_rpo_iter_init(dt);
-        uint32_t bi;
-        while (mj_rpo_next(&rit, &bi)) {
-            MJDomFacts cur_in;
-            MJDomInitSet cur_init_in;
-            mj_dom_meet_preds(m, dt, bi, in_f, out_f, br_idx, br_out,
-                              init_in, init_out, computed, widen, ro_slots,
-                              slot_rc_mask, fc, &cur_in,
-                              init_in != NULL ? &cur_init_in : NULL,
-                              &any_skipped);
-            int was_computed = computed[bi];
-            if (was_computed && mj_dom_facts_equal(&in_f[bi], &cur_in) &&
-                (init_in == NULL || mj_dom_init_equal(&init_in[bi], &cur_init_in)))
-            {
-                /* Transfer is pure deterministic in (block, in_f, init_in):
-                 * unchanged inputs guarantee identical outputs. */
-                continue;
-            }
-            in_f[bi] = cur_in;
-            if (init_in != NULL) {
-                init_in[bi] = cur_init_in;
-            }
-            df_changed = 1;
-            MJDomFacts next_out;
-            MJDomInitSet next_init_out;
-            MJDomBranchOut next_br = {0};
-            MJDomBranchOut *cur_br = (br_idx != NULL && br_out != NULL && br_idx[bi] >= 0)
-                ? &br_out[br_idx[bi]] : NULL;
-            (void)mj_dom_transfer_block_ex(
-                m, jit_block_id((int32_t)bi), &in_f[bi], &next_out, 0, NULL,
-                ro_slots, NULL,
-                init_in != NULL ? &init_in[bi] : NULL,
-                init_out != NULL ? &next_init_out : NULL,
-                cur_br != NULL ? &next_br : NULL);
-            if (!was_computed || !mj_dom_facts_equal(&out_f[bi], &next_out) ||
-                (init_out != NULL &&
-                 !mj_dom_init_equal(&init_out[bi], &next_init_out)) ||
-                (cur_br != NULL && !mj_dom_branch_out_equal(cur_br, &next_br)))
-            {
-                out_f[bi] = next_out;
-                if (init_out != NULL) {
-                    init_out[bi] = next_init_out;
-                }
-                if (cur_br != NULL) {
-                    *cur_br = next_br;
-                }
-                computed[bi] = 1;
-            }
-        }
-        if (!df_changed && !any_skipped) {
-            return jit_convergence(true);
-        }
-    }
-    return jit_convergence(false);
+    MJCyclicDfCtx sctx = {
+        .m = m,
+        .dt = dt,
+        .in_f = in_f,
+        .out_f = out_f,
+        .br_idx = br_idx,
+        .br_out = br_out,
+        .init_in = init_in,
+        .init_out = init_out,
+        .computed = computed,
+        .ro_slots = ro_slots,
+        .slot_rc_mask = slot_rc_mask,
+        .fc = fc,
+    };
+    JitDataflowSpec spec = {
+        .sweep = mj_dom_cyclic_df_sweep,
+        .ctx = &sctx,
+        .max_iters = 6u,
+    };
+    return _PyJitDataflow_Solve(&spec, NULL);
 }
 
 static int
@@ -455,9 +493,10 @@ mj_dom_seed_entry_epochs(MJMethod *m, const MJDomTree *dt,
      * inline hot prologues) seed epoch_slot once in their prologue. Here we
      * only need to refresh epoch_slot at unsafe in-method cold rejoins where
      * a cold path may have mutated types and jumped back into hot code. */
-    MJRpoIter rit = mj_rpo_iter_init(dt);
-    uint32_t bi;
-    while (mj_rpo_next(&rit, &bi)) {
+    for (uint32_t bi = 0; bi < dt->nb; bi++) {
+        if (!dt->reach[bi]) {
+            continue;
+        }
         int needs_seed = dt->is_cold_rejoin[bi] &&
             (dt->cold_rejoin_safe == NULL || !dt->cold_rejoin_safe[bi]);
         if (!needs_seed || (fc_has_ext != NULL && fc_has_ext[bi])) {
@@ -556,11 +595,12 @@ mj_dom_assert_no_unguarded_ext_entries(const MJMethod *m, const MJDomTree *dt,
 int
 _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
 {
-    if (!(ctx->valid_an & MJ_AN_DOM)) {
-        return MJ_PASS_UNCHANGED;
+    const MJDomTree *dt = _PyMethodAn_Dom(ctx, MJ_AN_DOM_FULL);
+    if (dt == NULL) {
+        return m->budget.exhausted ? MJ_PASS_BUDGET
+             : (m->failed ? -1 : MJ_PASS_UNCHANGED);
     }
-    MJDomTree dt = ctx->dt;
-    uint32_t nb = dt.nb;
+    uint32_t nb = dt->nb;
     MJDomFacts *in_f = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(MJDomFacts));
     MJDomFacts *out_f = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(MJDomFacts));
     MJDomInitSet *init_in = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(MJDomInitSet));
@@ -576,19 +616,19 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
 
     int32_t *br_idx = NULL;
     MJDomBranchOut *br_out = NULL;
-    mj_dom_alloc_branch_table(m, &dt, &br_idx, &br_out);
+    mj_dom_alloc_branch_table(m, dt, &br_idx, &br_out);
     uint64_t slot_rc_mask = (m->tier == MJ_TIER_BASELINE)
-        ? 0ULL : mj_dom_compute_rc_slot_mask(m, &dt);
+        ? 0ULL : mj_dom_compute_rc_slot_mask(m, dt);
 
     uint64_t ro_slots = (m->tier == MJ_TIER_BASELINE)
         ? 0ULL : _PyMethodOpt_ComputeRoSlots(m);
     if (ro_slots != 0) {
         /* Disable epoch persistence if any entry block lacks IR headroom for
          * prepending the 4-instruction saved_epoch store. */
-        MJRpoIter rit = mj_rpo_iter_init(&dt);
+        MJRpoIter rit = mj_rpo_iter_init(dt);
         uint32_t bi;
         while (mj_rpo_next(&rit, &bi)) {
-            if ((dt.is_must_ext[bi] || dt.is_cold_rejoin[bi]) &&
+            if ((dt->is_must_ext[bi] || dt->is_cold_rejoin[bi]) &&
                 _PyJitIR_NIns(_PyMethodCfg_BlockIR(m, jit_block_id((int32_t)bi))) + 4u >= _PyJIT_MAX_INS) {
                 ro_slots = 0;
                 break;
@@ -601,7 +641,7 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
                     m->compile_globals != NULL ||
                     m->compile_builtins != NULL));
     if (want_fc) {
-        mj_dom_collect_fc_edges(m, &dt, &fc);
+        mj_dom_collect_fc_edges(m, dt, &fc);
     }
 
     uint32_t orig_epoch = m->cfg_epoch;
@@ -614,13 +654,13 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
     int16_t epoch_slot = (m->epoch_tpl_slot_plus1 != 0)
         ? (int16_t)(m->epoch_tpl_slot_plus1 - 1u) : -1;
 
-    if (dt.nloops == 0 && !fc.has_fc_ret && !dt.has_cold_dom_k) {
+    if (dt->nloops == 0 && !fc.has_fc_ret && !dt->has_cold_dom_k) {
         /* Acyclic hot CFG without fast_call returns: single RPO pass */
         int dummy_skip = 0;
-        MJRpoIter rit = mj_rpo_iter_init(&dt);
+        MJRpoIter rit = mj_rpo_iter_init(dt);
         uint32_t bi;
         while (mj_rpo_next(&rit, &bi)) {
-            mj_dom_meet_preds(m, &dt, bi, in_f, out_f, br_idx, br_out,
+            mj_dom_meet_preds(m, dt, bi, in_f, out_f, br_idx, br_out,
                               init_in, init_out, computed, 0, ro_slots,
                               slot_rc_mask, NULL, &in_f[bi], &init_in[bi],
                               &dummy_skip);
@@ -660,10 +700,10 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
     }
     else {
         /* Cyclic or fast_call CFG: fixed-point facts -> LICM -> re-converge & rewrite */
-        converged = mj_dom_run_cyclic_df(m, &dt, in_f, out_f, br_idx, br_out,
+        converged = mj_dom_run_cyclic_df(m, dt, in_f, out_f, br_idx, br_out,
                                          init_in, init_out, computed,
                                          ro_slots, slot_rc_mask, &fc).converged;
-        if (converged && dt.nloops > 0) {
+        if (converged && dt->nloops > 0) {
             licm_ph_len = nb;
             licm_ph_of_hdr = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(int32_t));
             if (licm_ph_of_hdr != NULL) {
@@ -671,9 +711,9 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
                     licm_ph_of_hdr[i] = -1;
                 }
             }
-            int hoisted = _PyMethodOpt_DomLicm(m, &dt, in_f, out_f, licm_ph_of_hdr);
+            int hoisted = _PyMethodOpt_DomLicm(m, dt, in_f, out_f, licm_ph_of_hdr);
             if (hoisted < 0) {
-                return -1;
+                return hoisted;
             }
             if (hoisted > 0) {
                 any_changed = 1;
@@ -681,10 +721,11 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
                 if (_PyMethodCfg_SealPending(m) < 0) {
                     return -1;
                 }
-                if (_PyMethodOpt_DomBuild(m, &dt, MJ_DOM_F_FULL) <= 0) {
-                    return -1;
+                dt = _PyMethodAn_Dom(ctx, MJ_AN_DOM_FULL);
+                if (dt == NULL) {
+                    return m->budget.exhausted ? MJ_PASS_BUDGET : -1;
                 }
-                nb = dt.nb;
+                nb = dt->nb;
                 in_f = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(MJDomFacts));
                 out_f = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(MJDomFacts));
                 init_in = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(MJDomInitSet));
@@ -696,20 +737,20 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
                     return -1;
                 }
                 memset(used_cross, 0, (size_t)nb);
-                mj_dom_alloc_branch_table(m, &dt, &br_idx, &br_out);
+                mj_dom_alloc_branch_table(m, dt, &br_idx, &br_out);
                 if (m->tier != MJ_TIER_BASELINE) {
-                    slot_rc_mask = mj_dom_compute_rc_slot_mask(m, &dt);
+                    slot_rc_mask = mj_dom_compute_rc_slot_mask(m, dt);
                 }
                 if (want_fc) {
-                    mj_dom_collect_fc_edges(m, &dt, &fc);
+                    mj_dom_collect_fc_edges(m, dt, &fc);
                 }
-                converged = mj_dom_run_cyclic_df(m, &dt, in_f, out_f, br_idx, br_out,
+                converged = mj_dom_run_cyclic_df(m, dt, in_f, out_f, br_idx, br_out,
                                                  init_in, init_out, computed,
                                                  ro_slots, slot_rc_mask, &fc).converged;
             }
         }
         if (converged) {
-            MJRpoIter rit = mj_rpo_iter_init(&dt);
+            MJRpoIter rit = mj_rpo_iter_init(dt);
             uint32_t bi;
             while (mj_rpo_next(&rit, &bi)) {
                 JitBlockId bid = jit_block_id((int32_t)bi);
@@ -756,7 +797,7 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
 
     if (converged && m->nsites == 0) {
         int retire_inlined = mj_inline_hot_retire_fixed(
-            m, &dt, in_f, used_cross, &any_cross);
+            m, dt, in_f, used_cross, &any_cross);
         if (retire_inlined < 0) {
             return -1;
         }
@@ -773,18 +814,18 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
                 memset(fc_has_ext, 0, (size_t)nb);
             }
         }
-        if (mj_dom_mark_no_ext_entries(m, &dt, in_f, init_in, used_cross,
+        if (mj_dom_mark_no_ext_entries(m, dt, in_f, init_in, used_cross,
                                        licm_ph_of_hdr, licm_ph_len,
                                        &fc, fc_has_ext)) {
             cfg_changed = 1;
         }
 #if !defined(NDEBUG) || defined(Py_DEBUG)
-        mj_dom_assert_no_unguarded_ext_entries(m, &dt, in_f, init_in,
+        mj_dom_assert_no_unguarded_ext_entries(m, dt, in_f, init_in,
                                               used_cross, &fc);
 #endif
     }
     if (newly_allocated_epoch) {
-        if (mj_dom_seed_entry_epochs(m, &dt, fc_has_ext, (uint16_t)epoch_slot) < 0) {
+        if (mj_dom_seed_entry_epochs(m, dt, fc_has_ext, (uint16_t)epoch_slot) < 0) {
             return -1;
         }
     }

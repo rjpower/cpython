@@ -1060,8 +1060,9 @@ _PyValue_Identity(PyValueBorrow value)
 /* The borrowed canonical value of obj, which its owner keeps alive: an
    inline int or float, the tagged word of an immortal, or the plain pointer,
    with no count taken (B1). NULL gives PyValue_NULL. PyValue_DUP() makes an
-   owner of it. Only an exact int or float calls out of line. Like Py_NewRef(),
-   the macro accepts a pointer to any object struct. */
+   owner of it. Compact and 2-digit exact ints fitting int51 and exact non-NaN
+   floats unbox inline; 3+-digit ints cannot fit int51 (PyLong_SHIFT == 30).
+   Like Py_NewRef(), the macro accepts a pointer to any object struct. */
 PYJIT_EXTERN(PyValueBorrow) PyValue_FromObjectBorrow(PyObject *obj);
 #if defined(__GNUC__) && !defined(__clang__)
 #  pragma GCC diagnostic push
@@ -1083,12 +1084,19 @@ _PyValue_FromObjectBorrow_inline(PyObject *obj)
             value.bits = _PyValue_IntBits(_PyLong_CompactValue(lo));
             return value;
         }
-        uintptr_t identity = _PyObject_ValueIdentity(obj);
-        if (identity >= Py_DOUBLE_OFFSET) {
-            OBJECT_STAT_INC(entry_unbox);
-            value.bits = identity;
-            return value;
+        if (_PyLong_DigitCount(lo) == 2) {
+            int64_t mag = ((int64_t)lo->long_value.ob_digit[1] << PyLong_SHIFT) |
+                          (int64_t)lo->long_value.ob_digit[0];
+            int64_t ival = _PyLong_IsNegative(lo) ? -mag : mag;
+            if (_PyValue_IntFitsInline(ival)) {
+                OBJECT_STAT_INC(entry_unbox);
+                value.bits = _PyValue_IntBits(ival);
+                return value;
+            }
+            return _PyValue_PointerBorrow(obj);
         }
+        assert(_PyObject_ValueIdentity(obj) == (uintptr_t)obj);
+        return _PyValue_PointerBorrow(obj);
     }
     else if (tp == &PyFloat_Type) {
         PyFloatObject *fo = (PyFloatObject *)(uintptr_t)obj;

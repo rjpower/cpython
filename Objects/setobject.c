@@ -575,7 +575,7 @@ set_add_entry_takeref_ex(PySetObject *so, PyValue key, Py_hash_t hash,
     FT_ATOMIC_STORE_SSIZE_RELAXED(freeslot->hash, hash);
     FT_ATOMIC_STORE_PTR_RELEASE(freeslot->key, key);
     set_ascii_invalidate(so);
-    return 0;
+    return 1;
 
   found_unused:
     set_maintain_tracking(so, PyValue_Borrow(key));
@@ -585,7 +585,7 @@ set_add_entry_takeref_ex(PySetObject *so, PyValue key, Py_hash_t hash,
     FT_ATOMIC_STORE_PTR_RELEASE(entry->key, key);
     set_ascii_invalidate(so);
     if ((size_t)so->fill*5 < mask*3)
-        return 0;
+        return 1;
     Py_ssize_t minused = (mask <= PySet_MINSIZE * 2 - 1)
         ? so->used * 2
         : (so->used > 50000 ? so->used * 2 : so->used * 4);
@@ -594,7 +594,7 @@ set_add_entry_takeref_ex(PySetObject *so, PyValue key, Py_hash_t hash,
          * (-2) to close_on_error==false callers so they do not double-close. */
         return close_on_error ? -1 : -2;
     }
-    return 0;
+    return 1;
 
   found_active:
     PyValue_XCLOSE(key);
@@ -610,7 +610,7 @@ set_add_entry_takeref_ex(PySetObject *so, PyValue key, Py_hash_t hash,
 static int
 set_add_entry_takeref(PySetObject *so, PyValue key, Py_hash_t hash)
 {
-    return set_add_entry_takeref_ex(so, key, hash, true);
+    return set_add_entry_takeref_ex(so, key, hash, true) < 0 ? -1 : 0;
 }
 
 static int
@@ -666,8 +666,10 @@ set_add_value_takeref_on_success(PySetObject *so, PyValue key)
     return set_add_entry_takeref_ex(so, key, hash, false);
 }
 
-int
-_PySet_AddValueTakeRef(PySetObject *so, PyValue key)
+/* Return 1 if key was newly inserted, 0 if an equal key was already present,
+ * or -1 on error. Always consumes key. */
+static inline int
+set_add_value_takeref_status(PySetObject *so, PyValue key)
 {
     int rc = set_add_value_takeref_on_success(so, key);
     if (rc < 0) {
@@ -676,7 +678,13 @@ _PySet_AddValueTakeRef(PySetObject *so, PyValue key)
         }
         return -1;
     }
-    return 0;
+    return rc;
+}
+
+int
+_PySet_AddValueTakeRef(PySetObject *so, PyValue key)
+{
+    return set_add_value_takeref_status(so, key) < 0 ? -1 : 0;
 }
 
 int
@@ -4237,12 +4245,17 @@ PySet_Add(PyObject *anyset, PyObject *key)
         PyValueBorrow kv = PyValue_FromObjectBorrow(key);
         int rv;
         Py_BEGIN_CRITICAL_SECTION(anyset);
-        rv = _PySet_AddValueTakeRef(so, PyValue_XDUP(kv));
+        rv = set_add_value_takeref_status(so, PyValue_XDUP(kv));
         Py_END_CRITICAL_SECTION();
-        if (rv == 0 && _PyBorrow_PinIfInline(key, kv) < 0) {
+        if (rv < 0) {
             return -1;
         }
-        return rv;
+        /* Only a newly inserted entry would have taken a reference to key in
+         * object-backed sets; duplicate hits (rv == 0) never owned key. */
+        if (rv > 0 && _PyBorrow_PinIfInline(key, kv) < 0) {
+            return -1;
+        }
+        return 0;
     }
 
     if (PyFrozenSet_Check(anyset) && _PyObject_IsUniquelyReferenced(anyset)) {
@@ -4256,11 +4269,14 @@ PySet_Add(PyObject *anyset, PyObject *key)
             _PyObject_GC_TrackAndCount(anyset);
         }
         PyValueBorrow kv = PyValue_FromObjectBorrow(key);
-        int rv = _PySet_AddValueTakeRef((PySetObject *)anyset, PyValue_XDUP(kv));
-        if (rv == 0 && _PyBorrow_PinIfInline(key, kv) < 0) {
+        int rv = set_add_value_takeref_status((PySetObject *)anyset, PyValue_XDUP(kv));
+        if (rv < 0) {
             return -1;
         }
-        return rv;
+        if (rv > 0 && _PyBorrow_PinIfInline(key, kv) < 0) {
+            return -1;
+        }
+        return 0;
     }
 
     PyErr_BadInternalCall();

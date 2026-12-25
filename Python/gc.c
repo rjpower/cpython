@@ -10,7 +10,6 @@
 #include "pycore_genobject.h"     // _PyGen_FinalizerIsNoop()
 #include "pycore_initconfig.h"    // _PyStatus_OK()
 #include "pycore_context.h"
-#include "pycore_hashtable.h"     // _Py_hashtable_t
 #include "pycore_interp.h"        // PyInterpreterState.gc
 #include "pycore_interpframe.h"   // _PyFrame_GetLocalsArray()
 #include "pycore_list.h"          // PyList_AppendValue()
@@ -264,26 +263,104 @@ gc_objvec_push(gc_objvec *v, PyObject *op)
     return true;
 }
 
-/* Overflow table for gc_refs >= _PyGC_REFS_OVERFLOW (255). */
+/* Flat open-addressed overflow table for gc_refs >= _PyGC_REFS_OVERFLOW (255).
+ * Keys are non-NULL PyObject* addresses (0 marks an empty slot); entries are
+ * only inserted during candidate setup, decremented during edge subtraction,
+ * read during root classification, and freed together in gc_refs_fini().
+ * No deletions occur, so no tombstones are needed. */
+#define GC_REFS_INIT_CAP 64
+
 typedef struct {
-    _Py_hashtable_t *big_refs;
+    uintptr_t key;
+    Py_ssize_t refs;
+} gc_refs_entry;
+
+typedef struct {
+    gc_refs_entry *entries;
+    size_t mask;          /* capacity - 1 (0 when entries == NULL) */
+    size_t used;
+    uintptr_t last_key;   /* 1-entry MRU cache for repeated edges to same obj */
+    gc_refs_entry *last_entry;
     bool oom;
 } gc_refs_table;
 
 static inline void
 gc_refs_init(gc_refs_table *rt)
 {
-    rt->big_refs = NULL;
+    rt->entries = NULL;
+    rt->mask = 0;
+    rt->used = 0;
+    rt->last_key = 0;
+    rt->last_entry = NULL;
     rt->oom = false;
 }
 
 static inline void
 gc_refs_fini(gc_refs_table *rt)
 {
-    if (rt->big_refs != NULL) {
-        _Py_hashtable_destroy(rt->big_refs);
-        rt->big_refs = NULL;
+    if (rt->entries != NULL) {
+        PyMem_RawFree(rt->entries);
+        rt->entries = NULL;
     }
+    rt->mask = 0;
+    rt->used = 0;
+    rt->last_key = 0;
+    rt->last_entry = NULL;
+}
+
+static inline size_t
+gc_refs_hash(uintptr_t key, size_t mask)
+{
+#if SIZEOF_VOID_P >= 8
+    uint64_t h = (uint64_t)key * UINT64_C(0x9e3779b97f4a7c15);
+    return (size_t)(h ^ (h >> 32)) & mask;
+#else
+    uint32_t h = (uint32_t)key * UINT32_C(0x9e3779b1);
+    return (size_t)(h ^ (h >> 16)) & mask;
+#endif
+}
+
+static Py_NO_INLINE bool
+gc_refs_grow(gc_refs_table *rt)
+{
+    size_t old_cap = (rt->entries == NULL) ? 0 : (rt->mask + 1);
+    size_t new_cap;
+    if (old_cap == 0) {
+        new_cap = GC_REFS_INIT_CAP;
+    }
+    else {
+        if (old_cap > SIZE_MAX / (2 * sizeof(gc_refs_entry))) {
+            rt->oom = true;
+            return false;
+        }
+        new_cap = old_cap * 2;
+    }
+    gc_refs_entry *new_entries = PyMem_RawCalloc(new_cap, sizeof(gc_refs_entry));
+    if (new_entries == NULL) {
+        rt->oom = true;
+        return false;
+    }
+    size_t new_mask = new_cap - 1;
+    if (rt->entries != NULL) {
+        gc_refs_entry *old_entries = rt->entries;
+        for (size_t i = 0; i < old_cap; i++) {
+            uintptr_t key = old_entries[i].key;
+            if (key != 0) {
+                size_t idx = gc_refs_hash(key, new_mask);
+                while (new_entries[idx].key != 0) {
+                    idx = (idx + 1) & new_mask;
+                }
+                new_entries[idx].key = key;
+                new_entries[idx].refs = old_entries[i].refs;
+            }
+        }
+        PyMem_RawFree(old_entries);
+    }
+    rt->entries = new_entries;
+    rt->mask = new_mask;
+    rt->last_key = 0;
+    rt->last_entry = NULL;
+    return true;
 }
 
 static bool
@@ -295,22 +372,52 @@ gc_refs_set_initial(gc_refs_table *rt, PyObject *op, Py_ssize_t refs)
         op->ob_gc_refs = (uint8_t)refs;
         return true;
     }
-    if (rt->big_refs == NULL) {
-        _Py_hashtable_allocator_t alloc = { PyMem_RawMalloc, PyMem_RawFree };
-        rt->big_refs = _Py_hashtable_new_full(
-            _Py_hashtable_hash_ptr, _Py_hashtable_compare_direct,
-            NULL, NULL, &alloc);
-        if (rt->big_refs == NULL) {
-            rt->oom = true;
+    /* Maintain load factor <= 50% (used * 2 <= cap after insert). */
+    if (Py_UNLIKELY(rt->entries == NULL || rt->used * 2 > rt->mask)) {
+        if (!gc_refs_grow(rt)) {
             return false;
         }
     }
-    if (_Py_hashtable_set(rt->big_refs, op, (void *)(uintptr_t)refs) < 0) {
-        rt->oom = true;
-        return false;
+    uintptr_t key = (uintptr_t)op;
+    size_t mask = rt->mask;
+    size_t idx = gc_refs_hash(key, mask);
+    gc_refs_entry *entries = rt->entries;
+    while (entries[idx].key != 0) {
+        assert(entries[idx].key != key);
+        idx = (idx + 1) & mask;
     }
+    entries[idx].key = key;
+    entries[idx].refs = refs;
+    rt->used++;
     op->ob_gc_refs = _PyGC_REFS_OVERFLOW;
     return true;
+}
+
+static Py_NO_INLINE gc_refs_entry *
+gc_refs_find_slow(gc_refs_table *rt, uintptr_t key)
+{
+    assert(rt->entries != NULL);
+    size_t mask = rt->mask;
+    size_t idx = gc_refs_hash(key, mask);
+    gc_refs_entry *entries = rt->entries;
+    while (entries[idx].key != key) {
+        assert(entries[idx].key != 0);
+        idx = (idx + 1) & mask;
+    }
+    gc_refs_entry *entry = &entries[idx];
+    rt->last_key = key;
+    rt->last_entry = entry;
+    return entry;
+}
+
+static inline gc_refs_entry *
+gc_refs_find(gc_refs_table *rt, const PyObject *op)
+{
+    uintptr_t key = (uintptr_t)op;
+    if (rt->last_key == key) {
+        return rt->last_entry;
+    }
+    return gc_refs_find_slow(rt, key);
 }
 
 static inline Py_ssize_t
@@ -320,10 +427,7 @@ gc_get_refs(gc_refs_table *rt, const PyObject *op)
     if (!Py_UNLIKELY(r == _PyGC_REFS_OVERFLOW)) {
         return (Py_ssize_t)r;
     }
-    assert(rt->big_refs != NULL);
-    _Py_hashtable_entry_t *entry = _Py_hashtable_get_entry(rt->big_refs, op);
-    assert(entry != NULL);
-    return (Py_ssize_t)(uintptr_t)entry->value;
+    return gc_refs_find(rt, op)->refs;
 }
 
 static inline void
@@ -336,11 +440,8 @@ gc_decref(gc_refs_table *rt, PyObject *op)
         op->ob_gc_refs = (uint8_t)(r - 1);
         return;
     }
-    assert(rt->big_refs != NULL);
-    _Py_hashtable_entry_t *entry = _Py_hashtable_get_entry(rt->big_refs, op);
-    assert(entry != NULL);
-    Py_ssize_t val = (Py_ssize_t)(uintptr_t)entry->value;
-    entry->value = (void *)(uintptr_t)(val - 1);
+    gc_refs_entry *entry = gc_refs_find(rt, op);
+    entry->refs--;
 }
 
 /* Walk all GC heaps (all threads + abandoned segments) of interp.
@@ -568,8 +669,9 @@ typedef struct {
 /* Finalize a newly-confirmed reachable object: clear HAS_EDGE/HAS_GC_REF,
  * untrack eligible primitive-only dicts/lists/tuples, promote surviving
  * tracked objects directly to next_gen_bits, and optionally record in
- * resurrected (for post-finalizer resurrection checks). */
-static inline void
+ * resurrected (for post-finalizer resurrection checks). Kept out-of-line so
+ * hot edge-traversal helpers inline cleanly into deduce_unreachable_vec(). */
+static Py_NO_INLINE void
 gc_finalize_reachable(gc_reach_state *st, PyObject *op)
 {
     uint8_t bits = op->ob_gc_bits;
@@ -622,10 +724,10 @@ typedef struct {
     gc_reach_state *state;
 } gc_reach_ring;
 
-static inline void
+static inline Py_ALWAYS_INLINE void
 gc_reach_mark(gc_reach_ring *ring, PyObject *prev)
 {
-    if (prev->ob_gc_bits & _PyGC_BITS_COLLECTING) {
+    if (Py_UNLIKELY(prev->ob_gc_bits & _PyGC_BITS_COLLECTING)) {
         _PyObject_ASSERT(prev, _PyObject_IS_GC(prev));
         _PyObject_ASSERT(prev, _PyObject_GC_IS_TRACKED(prev));
         prev->ob_gc_bits &= (uint8_t)~_PyGC_BITS_COLLECTING;
@@ -640,7 +742,7 @@ gc_reach_mark(gc_reach_ring *ring, PyObject *prev)
     }
 }
 
-static inline void
+static inline Py_ALWAYS_INLINE void
 gc_reach_ring_push(gc_reach_ring *ring, PyObject *child)
 {
     OBJECT_STAT_INC(object_visits);
@@ -724,7 +826,7 @@ gc_visit_decref_val_tagged(uintptr_t parent_tagged, gc_decref_ring *ring, PyValu
     }
 }
 
-static inline void
+static inline Py_ALWAYS_INLINE void
 gc_visit_reachable_val_fast(gc_reach_ring *ring, PyValue v)
 {
     if (PyValue_RefcountOnObject(v)) {
@@ -740,7 +842,7 @@ gc_visit_decref_opt_nountrack(PyObject *parent, gc_decref_ring *ring, PyObject *
     }
 }
 
-static inline void
+static inline Py_ALWAYS_INLINE void
 gc_visit_reachable_opt(gc_reach_ring *ring, PyObject *child)
 {
     if (child != NULL) {

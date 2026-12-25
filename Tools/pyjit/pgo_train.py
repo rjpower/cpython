@@ -819,13 +819,16 @@ def train_bytes_and_binascii() -> int:
     uu_line = binascii.b2a_uu(raw_small[:45])
 
     # 1. ascii85 / base85 (bulk + y/z prescan + small)
+    #    Match a2b_base85 / a2b_ascii85 loop counts with b2a_base85 / b2a_ascii85
+    #    so their inner 4-byte emit loops exceed LLVM's 95% PGSO cutoff and stay
+    #    unrolled at -O3 under dual-mode PGO profiles.
     for _ in range(1280):
         acc += len(binascii.b2a_ascii85(raw_64k))
         acc += len(binascii.b2a_base85(raw_64k))
-    for _ in range(480):
         acc += len(binascii.a2b_ascii85(a85_64k))
-        acc += len(binascii.a2b_ascii85(a85_yz, foldspaces=True))
         acc += len(binascii.a2b_base85(b85_64k))
+    for _ in range(480):
+        acc += len(binascii.a2b_ascii85(a85_yz, foldspaces=True))
 
     # 2. base64 / base32 / hex / qp / uu / crc32
     #    Keep per-codec loop counts well above LLVM PGSO's 95% cutoff even on
@@ -859,9 +862,13 @@ def train_bytes_and_binascii() -> int:
         acc += len(binascii.b2a_qp(raw_64k[:16384]))
         acc += len(binascii.a2b_qp(qp_64k))
     uu_in = raw_small[:45]
-    for _ in range(80_000):
+    uu_line_bt = binascii.b2a_uu(uu_in, backtick=True)
+    for _ in range(240_000):
         acc += len(binascii.b2a_uu(uu_in))
         acc += len(binascii.a2b_uu(uu_line))
+    for _ in range(40_000):
+        acc += len(binascii.b2a_uu(uu_in, backtick=True))
+        acc += len(binascii.a2b_uu(uu_line_bt))
 
     # 3. High-level base64 wrappers (both large & small buffers)
     for _ in range(40):

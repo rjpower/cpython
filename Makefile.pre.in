@@ -1017,8 +1017,11 @@ profile-run-stamp:
 # Disable Clang PGSO (-Os size downgrading) on shared C-extension modules
 # during PGO-use builds so small stdlib extensions (e.g. binascii.so) retain
 # SIMD vectorization and loop unrolling even when the merged interpreter+JIT
-# dual-mode profile has a high total block count.
+# dual-mode profile has a high total block count. Under Full LTO with lld,
+# LTO codegen runs at link time, so forward -Wl,-mllvm,-pgso=false via
+# MODULE_LDFLAGS_SHARED too.
 PGO_EXT_PGSO_FLAG=$(if $(findstring -fprofile-instr-use,$(PGO_PROF_USE_FLAG)),-mllvm -pgso=false,)
+PGO_EXT_PGSO_LDFLAGS=$(if $(and $(findstring -fprofile-instr-use,$(PGO_PROF_USE_FLAG)),$(findstring -fuse-ld=lld,$(PY_CORE_LDFLAGS))),-Wl,-mllvm,-pgso=false,)
 
 # Compile Python binary with profile guided optimization.
 # To force re-running of the profile task, remove the profile-run-stamp file.
@@ -1026,7 +1029,7 @@ PGO_EXT_PGSO_FLAG=$(if $(findstring -fprofile-instr-use,$(PGO_PROF_USE_FLAG)),-m
 profile-opt: profile-run-stamp
 	@echo "Rebuilding with profile guided optimizations:"
 	-rm -f profile-clean-stamp
-	$(MAKE) @DEF_MAKE_RULE@ CFLAGS_NODIST="$(CFLAGS_NODIST) $(PGO_PROF_USE_FLAG)" CCSHARED="$(CCSHARED) $(PGO_EXT_PGSO_FLAG)" LDFLAGS_NODIST="$(LDFLAGS_NODIST)"
+	$(MAKE) @DEF_MAKE_RULE@ CFLAGS_NODIST="$(CFLAGS_NODIST) $(PGO_PROF_USE_FLAG)" CCSHARED="$(CCSHARED) $(PGO_EXT_PGSO_FLAG)" MODULE_LDFLAGS_SHARED="$(MODULE_LDFLAGS_SHARED) $(PGO_EXT_PGSO_LDFLAGS)" LDFLAGS_NODIST="$(LDFLAGS_NODIST)"
 
 # List of binaries that BOLT runs on.
 BOLT_BINARIES := @BOLT_BINARIES@

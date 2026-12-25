@@ -632,15 +632,12 @@ Pdata_poptuple(PickleState *state, Pdata *self, Py_ssize_t start)
 static PyObject *
 Pdata_poplist(Pdata *self, Py_ssize_t start)
 {
-    PyObject *list;
-    Py_ssize_t len, i, j;
-
-    len = Py_SIZE(self) - start;
-    list = PyList_New(len);
+    Py_ssize_t len = Py_SIZE(self) - start;
+    PyObject *list = len > 0
+        ? _PyList_FromValueStealOnSuccess(self->data + start, len)
+        : PyList_New(0);
     if (list == NULL)
         return NULL;
-    for (i = start, j = 0; j < len; i++, j++)
-        PyList_SET_VALUE(list, j, self->data[i]);
 
     Py_SET_SIZE(self, start);
     return list;
@@ -658,12 +655,30 @@ typedef struct {
 #define MEMO_WEAK_ONLY  ((size_t)1 << (sizeof(size_t) * 8 - 1))
 #define MEMO_INDEX(v)   ((Py_ssize_t)((size_t)(v) & ~MEMO_WEAK_ONLY))
 
+/* The top bit of mt_allocated flags a memo table that has received at least
+   one inline int51/float key (via Pickler.memo). While clear, every occupied
+   me_key is a pointer-space PyValue, so PyMemoTable_Get / PyMemoTable_Set
+   stay on a tiny inline pointer path without growing sizeof(PyMemoTable). */
+#define MT_HAS_INLINE_FLAG  ((size_t)1 << (sizeof(size_t) * 8 - 1))
+
 typedef struct {
     size_t mt_mask;
     size_t mt_used;
     size_t mt_allocated;
     PyMemoEntry *mt_table;
 } PyMemoTable;
+
+static inline bool
+PyMemoTable_HasInline(const PyMemoTable *self)
+{
+    return (self->mt_allocated & MT_HAS_INLINE_FLAG) != 0;
+}
+
+static inline size_t
+PyMemoTable_Allocated(const PyMemoTable *self)
+{
+    return self->mt_allocated & ~MT_HAS_INLINE_FLAG;
+}
 
 typedef struct PicklerObject {
     PyObject_HEAD
@@ -847,19 +862,20 @@ PyMemoTable_Copy(PyMemoTable *self)
     if (new == NULL)
         return NULL;
 
+    size_t allocated = PyMemoTable_Allocated(self);
     new->mt_used = self->mt_used;
     new->mt_allocated = self->mt_allocated;
     new->mt_mask = self->mt_mask;
     /* The table we get from _New() is probably smaller than we wanted.
        Free it and allocate one that's the right size. */
     PyMem_Free(new->mt_table);
-    new->mt_table = PyMem_NEW(PyMemoEntry, self->mt_allocated);
+    new->mt_table = PyMem_NEW(PyMemoEntry, allocated);
     if (new->mt_table == NULL) {
         PyMem_Free(new);
         PyErr_NoMemory();
         return NULL;
     }
-    for (size_t i = 0; i < self->mt_allocated; i++) {
+    for (size_t i = 0; i < allocated; i++) {
         new->mt_table[i].me_key = PyValue_XDUP(self->mt_table[i].me_key);
         new->mt_table[i].me_value = self->mt_table[i].me_value;
     }
@@ -876,13 +892,15 @@ PyMemoTable_Size(PyMemoTable *self)
 static int
 PyMemoTable_Clear(PyMemoTable *self)
 {
-    Py_ssize_t i = self->mt_allocated;
+    size_t allocated = PyMemoTable_Allocated(self);
+    Py_ssize_t i = (Py_ssize_t)allocated;
 
     while (--i >= 0) {
         PyValue_XCLOSE(self->mt_table[i].me_key);
     }
     self->mt_used = 0;
-    memset(self->mt_table, 0, self->mt_allocated * sizeof(PyMemoEntry));
+    self->mt_allocated = allocated;
+    memset(self->mt_table, 0, allocated * sizeof(PyMemoEntry));
     return 0;
 }
 
@@ -897,10 +915,39 @@ PyMemoTable_Del(PyMemoTable *self)
     PyMem_Free(self);
 }
 
-/* Since entries cannot be deleted from this hashtable, _PyMemoTable_Lookup()
+/* Pointer-only fast lookup when !PyMemoTable_HasInline(self). Pointer-space
+   keys hash as (uintptr_t)key >> 3 and match ignoring bit 0 (Py_TAG_REFCNT),
+   identical to _PyMemoTable_LookupValue() so setting MT_HAS_INLINE_FLAG needs
+   no rehash. */
+static inline PyMemoEntry *
+_PyMemoTable_LookupPtr(PyMemoTable *self, PyObject *key)
+{
+    assert(!PyMemoTable_HasInline(self));
+    size_t i;
+    size_t perturb;
+    size_t mask = self->mt_mask;
+    PyMemoEntry *table = self->mt_table;
+    PyMemoEntry *entry;
+    Py_hash_t hash = (Py_hash_t)((uintptr_t)key >> 3);
+
+    i = hash & mask;
+    entry = &table[i];
+    if (PyValue_IsNull(entry->me_key) || _PyValue_NamesObject(entry->me_key, key))
+        return entry;
+
+    for (perturb = hash; ; perturb >>= PERTURB_SHIFT) {
+        i = (i << 2) + i + perturb + 1;
+        entry = &table[i & mask];
+        if (PyValue_IsNull(entry->me_key) || _PyValue_NamesObject(entry->me_key, key))
+            return entry;
+    }
+    Py_UNREACHABLE();
+}
+
+/* Since entries cannot be deleted from this hashtable, _PyMemoTable_LookupValue()
    can be considerably simpler than dictobject.c's lookdict(). */
-static PyMemoEntry *
-_PyMemoTable_Lookup(PyMemoTable *self, PyValueBorrow key)
+static Py_NO_INLINE PyMemoEntry *
+_PyMemoTable_LookupValue(PyMemoTable *self, PyValueBorrow key)
 {
     size_t i;
     size_t perturb;
@@ -931,7 +978,7 @@ _PyMemoTable_Lookup(PyMemoTable *self, PyValueBorrow key)
 }
 
 /* Returns -1 on failure, 0 on success. */
-static int
+static Py_NO_INLINE int
 _PyMemoTable_ResizeTable(PyMemoTable *self, size_t min_size)
 {
     PyMemoEntry *oldtable = NULL;
@@ -941,7 +988,7 @@ _PyMemoTable_ResizeTable(PyMemoTable *self, size_t min_size)
 
     assert(min_size > 0);
 
-    if (min_size > PY_SSIZE_T_MAX) {
+    if (min_size > PY_SSIZE_T_MAX / sizeof(PyMemoEntry)) {
         PyErr_NoMemory();
         return -1;
     }
@@ -950,8 +997,9 @@ _PyMemoTable_ResizeTable(PyMemoTable *self, size_t min_size)
     while (new_size < min_size) {
         new_size <<= 1;
     }
-    /* new_size needs to be a power of two. */
+    /* new_size needs to be a power of two and leave MT_HAS_INLINE_FLAG clear. */
     assert((new_size & (new_size - 1)) == 0);
+    assert((new_size & MT_HAS_INLINE_FLAG) == 0);
 
     /* Allocate new table. */
     oldtable = self->mt_table;
@@ -961,21 +1009,36 @@ _PyMemoTable_ResizeTable(PyMemoTable *self, size_t min_size)
         PyErr_NoMemory();
         return -1;
     }
-    self->mt_allocated = new_size;
+    size_t flags = self->mt_allocated & MT_HAS_INLINE_FLAG;
+    self->mt_allocated = new_size | flags;
     self->mt_mask = new_size - 1;
     memset(self->mt_table, 0, sizeof(PyMemoEntry) * new_size);
 
     /* Copy entries from the old table. */
     to_process = self->mt_used;
-    for (oldentry = oldtable; to_process > 0; oldentry++) {
-        if (!PyValue_IsNull(oldentry->me_key)) {
-            to_process--;
-            /* newentry is a pointer to a chunk of the new
-               mt_table, so we're setting the key:value pair
-               in-place. */
-            newentry = _PyMemoTable_Lookup(self, PyValue_Borrow(oldentry->me_key));
-            newentry->me_key = oldentry->me_key;
-            newentry->me_value = oldentry->me_value;
+    if (!flags) {
+        for (oldentry = oldtable; to_process > 0; oldentry++) {
+            if (!PyValue_IsNull(oldentry->me_key)) {
+                to_process--;
+                /* newentry is a pointer to a chunk of the new
+                   mt_table, so we're setting the key:value pair
+                   in-place. */
+                newentry = _PyMemoTable_LookupPtr(
+                    self, _PyValue_AsKnownObjectBorrowPointer(oldentry->me_key));
+                newentry->me_key = oldentry->me_key;
+                newentry->me_value = oldentry->me_value;
+            }
+        }
+    }
+    else {
+        for (oldentry = oldtable; to_process > 0; oldentry++) {
+            if (!PyValue_IsNull(oldentry->me_key)) {
+                to_process--;
+                newentry = _PyMemoTable_LookupValue(
+                    self, PyValue_Borrow(oldentry->me_key));
+                newentry->me_key = oldentry->me_key;
+                newentry->me_value = oldentry->me_value;
+            }
         }
     }
 
@@ -985,25 +1048,37 @@ _PyMemoTable_ResizeTable(PyMemoTable *self, size_t min_size)
 }
 
 /* Returns NULL on failure, a pointer to the value otherwise. */
-static Py_ssize_t *
+static Py_NO_INLINE Py_ssize_t *
 PyMemoTable_GetValue(PyMemoTable *self, PyValueBorrow key)
 {
     assert(!PyValue_IsNull(key));
-    PyMemoEntry *entry = _PyMemoTable_Lookup(self, key);
+    PyMemoEntry *entry = _PyMemoTable_LookupValue(self, key);
     if (PyValue_IsNull(entry->me_key))
         return NULL;
     return &entry->me_value;
 }
 
-static Py_ssize_t *
-PyMemoTable_Get(PyMemoTable *self, PyObject *key)
+static Py_NO_INLINE Py_ssize_t *
+PyMemoTable_GetSlow(PyMemoTable *self, PyObject *key)
 {
-    assert(key != NULL);
     return PyMemoTable_GetValue(self, PyValue_FromObjectBorrow(key));
 }
 
+static inline Py_ssize_t *
+PyMemoTable_Get(PyMemoTable *self, PyObject *key)
+{
+    assert(key != NULL);
+    if (Py_UNLIKELY(PyMemoTable_HasInline(self))) {
+        return PyMemoTable_GetSlow(self, key);
+    }
+    PyMemoEntry *entry = _PyMemoTable_LookupPtr(self, key);
+    if (PyValue_IsNull(entry->me_key))
+        return NULL;
+    return &entry->me_value;
+}
+
 /* Returns -1 on failure, 0 on success. */
-static int
+static Py_NO_INLINE int
 PyMemoTable_SetValue(PyMemoTable *self, PyValueBorrow key, Py_ssize_t value)
 {
     PyMemoEntry *entry;
@@ -1011,7 +1086,10 @@ PyMemoTable_SetValue(PyMemoTable *self, PyValueBorrow key, Py_ssize_t value)
     assert(!PyValue_IsNull(key));
     _PyValue_CheckHome(key);
 
-    entry = _PyMemoTable_Lookup(self, key);
+    if (PyValue_IsInline(key)) {
+        self->mt_allocated |= MT_HAS_INLINE_FLAG;
+    }
+    entry = _PyMemoTable_LookupValue(self, key);
     if (!PyValue_IsNull(entry->me_key)) {
         entry->me_value = value;
         return 0;
@@ -1030,7 +1108,8 @@ PyMemoTable_SetValue(PyMemoTable *self, PyValueBorrow key, Py_ssize_t value)
      * Very large memo tables (over 50K items) use doubling instead.
      * This may help applications with severe memory constraints.
      */
-    if (SIZE_MAX / 3 >= self->mt_used && self->mt_used * 3 < self->mt_allocated * 2) {
+    size_t allocated = PyMemoTable_Allocated(self);
+    if (SIZE_MAX / 3 >= self->mt_used && self->mt_used * 3 < allocated * 2) {
         return 0;
     }
     // self->mt_used is always < PY_SSIZE_T_MAX, so this can't overflow.
@@ -1038,11 +1117,37 @@ PyMemoTable_SetValue(PyMemoTable *self, PyValueBorrow key, Py_ssize_t value)
     return _PyMemoTable_ResizeTable(self, desired_size);
 }
 
-static int
+static Py_NO_INLINE int
+PyMemoTable_SetSlow(PyMemoTable *self, PyObject *key, Py_ssize_t value)
+{
+    return PyMemoTable_SetValue(self, PyValue_FromObjectBorrow(key), value);
+}
+
+static inline int
 PyMemoTable_Set(PyMemoTable *self, PyObject *key, Py_ssize_t value)
 {
     assert(key != NULL);
-    return PyMemoTable_SetValue(self, PyValue_FromObjectBorrow(key), value);
+    if (Py_UNLIKELY(PyMemoTable_HasInline(self) || _PyValue_IsNumberType(Py_TYPE(key)))) {
+        return PyMemoTable_SetSlow(self, key, value);
+    }
+    PyMemoEntry *entry = _PyMemoTable_LookupPtr(self, key);
+    if (!PyValue_IsNull(entry->me_key)) {
+        entry->me_value = value;
+        return 0;
+    }
+    entry->me_key = PyValue_DUP(_PyValue_PointerBorrow(key));
+    entry->me_value = value;
+    self->mt_used++;
+
+    /* MT_HAS_INLINE_FLAG is clear here, so self->mt_allocated is unmasked. */
+    if (Py_UNLIKELY(SIZE_MAX / 3 < self->mt_used
+                    || self->mt_used * 3 >= self->mt_allocated * 2))
+    {
+        // self->mt_used is always < PY_SSIZE_T_MAX, so this can't overflow.
+        size_t desired_size = (self->mt_used > 50000 ? 2 : 4) * self->mt_used;
+        return _PyMemoTable_ResizeTable(self, desired_size);
+    }
+    return 0;
 }
 
 #undef MT_MINSIZE
@@ -2017,20 +2122,12 @@ _Unpickler_SetBuffers(UnpicklerObject *self, PyValueBorrow buffers)
     return 0;
 }
 
-/* Generate a GET opcode for an object stored in the memo. */
+/* Generate a GET opcode for a memo index already retrieved from the memo. */
 static int
-memo_get(PickleState *st, PicklerObject *self, PyObject *key)
+memo_get_idx(PickleState *st, PicklerObject *self, Py_ssize_t idx)
 {
-    Py_ssize_t *value;
     char pdata[30];
     Py_ssize_t len;
-
-    value = PyMemoTable_Get(self->memo, key);
-    if (value == NULL)  {
-        PyErr_SetObject(PyExc_KeyError, key);
-        return -1;
-    }
-    Py_ssize_t idx = MEMO_INDEX(*value);   /* mask off the weak-only flag bit */
 
     if (!self->bin) {
         pdata[0] = GET;
@@ -2063,6 +2160,18 @@ memo_get(PickleState *st, PicklerObject *self, PyObject *key)
         return -1;
 
     return 0;
+}
+
+/* Generate a GET opcode for an object stored in the memo. */
+static int
+memo_get(PickleState *st, PicklerObject *self, PyObject *key)
+{
+    Py_ssize_t *value = PyMemoTable_Get(self->memo, key);
+    if (value == NULL)  {
+        PyErr_SetObject(PyExc_KeyError, key);
+        return -1;
+    }
+    return memo_get_idx(st, self, MEMO_INDEX(*value));
 }
 
 /* Store an object in the memo, assign it a new unique ID based on the number
@@ -5073,7 +5182,8 @@ weak_only_type_names(PicklerObject *self)
 
     PyMemoTable *memo = self->memo;
     if (memo && memo->mt_table) {
-        for (size_t i = 0; i < memo->mt_allocated; i++) {
+        size_t allocated = PyMemoTable_Allocated(memo);
+        for (size_t i = 0; i < allocated; i++) {
             PyValue key = memo->mt_table[i].me_key;
             if (PyValue_IsNull(key) || memo->mt_table[i].me_value >= 0)
                 continue;               /* absent or not flagged weak-only */
@@ -5166,7 +5276,7 @@ save_object(PickleState *st, PicklerObject *self, PyObject *obj, int pers_save,
         /* A strong reference anchors the object: no longer weak-only. */
         if (!weak)
             memo_clear_weak_only(self, memo_value);
-        return memo_get(st, self, obj);
+        return memo_get_idx(st, self, MEMO_INDEX(*memo_value));
     }
 
     if (type == &PyBytes_Type) {
@@ -5598,7 +5708,7 @@ _pickle_Pickler___sizeof___impl(PicklerObject *self)
     size_t res = _PyObject_SIZE(Py_TYPE(self));
     if (self->memo != NULL) {
         res += sizeof(PyMemoTable);
-        res += self->memo->mt_allocated * sizeof(PyMemoEntry);
+        res += PyMemoTable_Allocated(self->memo) * sizeof(PyMemoEntry);
     }
     if (self->output_buffer != NULL) {
         size_t s = _PySys_GetSizeOf(self->output_buffer);
@@ -5667,7 +5777,7 @@ Pickler_traverse(PyObject *op, visitproc visit, void *arg)
     Py_VISIT(self->output_buffer);
     PyMemoTable *memo = self->memo;
     if (memo && memo->mt_table) {
-        Py_ssize_t i = memo->mt_allocated;
+        Py_ssize_t i = (Py_ssize_t)PyMemoTable_Allocated(memo);
         while (--i >= 0) {
             _Py_VISIT_VALUE(memo->mt_table[i].me_key);
         }
@@ -5817,7 +5927,8 @@ _pickle_PicklerMemoProxy_copy_impl(PicklerMemoProxyObject *self)
         return PyValue_NULL;
 
     memo = self->pickler->memo;
-    for (size_t i = 0; i < memo->mt_allocated; ++i) {
+    size_t allocated = PyMemoTable_Allocated(memo);
+    for (size_t i = 0; i < allocated; ++i) {
         PyMemoEntry entry = memo->mt_table[i];
         if (!PyValue_IsNull(entry.me_key)) {
             int status;
@@ -7502,17 +7613,18 @@ do_append(PickleState *state, UnpicklerObject *self, Py_ssize_t x)
     if (!PyValue_IsInline(list_view)
         && PyList_CheckExact(PyValue_AsKnownObjectBorrow(list_view)))
     {
-        list = PyValue_AsKnownObjectBorrow(list_view);
-        Py_ssize_t list_len;
-        int ret;
-
-        slice = Pdata_poplist(self->stack, x);
-        if (!slice)
-            return -1;
-        list_len = PyList_GET_SIZE(list);
-        ret = PyList_SetSlice(list, list_len, list_len, slice);
-        Py_DECREF(slice);
-        return ret;
+        PyListObject *lp = (PyListObject *)PyValue_AsKnownObjectBorrow(list_view);
+        for (i = x; i < len; i++) {
+            /* _PyList_AppendTakeValueInline consumes self->stack->data[i]
+               on both success and failure. */
+            if (_PyList_AppendTakeValueInline(lp, self->stack->data[i]) < 0) {
+                Pdata_clear(self->stack, i + 1);
+                Py_SET_SIZE(self->stack, x);
+                return -1;
+            }
+        }
+        Py_SET_SIZE(self->stack, x);
+        return 0;
     }
     else {
         list = _PyValue_AsObjectAt(list_view, BOX_SITE_FIELD);

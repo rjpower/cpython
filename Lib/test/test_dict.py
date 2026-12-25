@@ -2667,9 +2667,14 @@ class DictClearValueStorageTests(unittest.TestCase):
         d_huge = dict.fromkeys(CustomHintIter(["a", "b", "c"], 10**12), 42)
         self.assertEqual(d_huge, {"a": 42, "b": 42, "c": 42})
 
-        # Broken __len__ propagates
-        with self.assertRaisesRegex(RuntimeError, "broken len"):
-            dict.fromkeys(CustomSizedIter(["a"], fail=True), 0)
+        # User __len__ is not invoked during fromkeys (matches upstream CPython)
+        self.assertEqual(
+            dict.fromkeys(CustomSizedIter(["a"], fail=True), 0), {"a": 0}
+        )
+        self.assertEqual(
+            frozendict.fromkeys(CustomSizedIter(["a"], fail=True), 0),
+            frozendict({"a": 0}),
+        )
 
         # Wide log2 >= 8 str dict build + overwrite + delete + resize
         wide = {}

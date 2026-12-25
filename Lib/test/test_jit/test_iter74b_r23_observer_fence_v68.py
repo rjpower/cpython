@@ -683,6 +683,59 @@ class TestIter74bObserverFenceAndV68(unittest.TestCase):
         self.assertIn("viter_enum_pair yield 63 [2, 3, 4, 5, 6, 7, 8]", out)
         self.assertIn("viter_enum_pair end 30 [6, 7, 8]", out)
 
+    def test_v68_viter_call_before_raise_exit_observer_fence(self):
+        # Caught by Rule V68 on Lib/pstats.py Stats.sort_stats: a Python call
+        # inside a live virtual-iterator loop whose normal exit jumps directly
+        # to an unexpanded EXIT_INTERPRET word (e.g. Raise.Throw) must still
+        # emit fast_drain_after=1 before viter exit-sealing interposes a
+        # materialization block tagged with the target word.
+        src = textwrap.dedent("""\
+            import sys
+
+            mon = sys.monitoring
+            TOOL = 4
+            E = mon.events
+            events = []
+            armed = False
+
+            def on_raise(code, offset, exc):
+                if code.co_name == "check_types":
+                    events.append(("raise", type(exc).__name__))
+
+            class TriggerErr(TypeError):
+                def __init__(self, msg):
+                    global armed
+                    super().__init__(msg)
+                    if armed:
+                        armed = False
+                        mon.set_events(TOOL, E.RAISE)
+
+            def check_types(seq, err_cls):
+                first = type(seq[0])
+                for item in seq[1:]:
+                    if type(item) is not first:
+                        raise err_cls("mixed")
+                return len(seq)
+
+            mon.use_tool_id(TOOL, "t74b_viter_raise")
+            mon.register_callback(TOOL, E.RAISE, on_raise)
+            try:
+                for _ in range(6000):
+                    check_types(("a", "b", "c"), TypeError)
+                events.clear()
+                armed = True
+                try:
+                    check_types(("a", 1), TriggerErr)
+                except TriggerErr:
+                    pass
+                mon.set_events(TOOL, 0)
+                print("events", events)
+            finally:
+                mon.free_tool_id(TOOL)
+        """)
+        out = _check_all_modes(self, src)
+        self.assertIn("events [('raise', 'TriggerErr')]", out)
+
 
 if __name__ == "__main__":
     unittest.main()

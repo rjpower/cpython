@@ -4824,6 +4824,68 @@ wc_term_is_frame_exit_or_fence(const MJMethod *m, JitBlockId bid)
     }
 }
 
+static int
+wc_block_is_internal(const WordCtx *wc, JitBlockId tgt,
+                     uint32_t first_new_bid, uint32_t end_bid,
+                     int32_t next_override_bid)
+{
+    const MJMethod *m = wc->m;
+    if (tgt.v < (int32_t)first_new_bid || (uint32_t)tgt.v >= end_bid ||
+        tgt.v == next_override_bid || _PyMethodCfg_PyWord(m, tgt) >= 0)
+    {
+        return 0;
+    }
+    /* _PyMethodCfg_GetInterpretBlock(m, next_w) lazily allocates interpret
+     * blocks for unlowered successor words (e.g. Raise.Throw) inside
+     * [first_new_bid, end_bid) with py_word == -1 and u.exit.word == next_w.
+     * Treat any exit block tagged for a different Python word as external. */
+    MJTermKind term = _PyMethodCfg_TermKind(m, tgt);
+    if (term == MJ_TERM_EXIT_INTERPRET &&
+        _PyMethodCfg_TermExit(m, tgt)->word != wc->w)
+    {
+        return 0;
+    }
+    if (term == MJ_TERM_EXIT_RAISE &&
+        _PyMethodCfg_TermExitRaise(m, tgt)->word != wc->w)
+    {
+        return 0;
+    }
+    return 1;
+}
+
+/* Return 1 only when `tgt` is a same-word frame-exit/fence block (or an empty
+ * same-word exit stub like raw_miss_bid) that safely absorbs a pending observer
+ * fence without crossing into another Python word. */
+static int
+wc_target_is_same_word_exit_or_fence(const WordCtx *wc, JitBlockId tgt,
+                                     int is_internal, int32_t next_override_bid)
+{
+    const MJMethod *m = wc->m;
+    if (!wc_term_is_frame_exit_or_fence(m, tgt)) {
+        return 0;
+    }
+    if (is_internal) {
+        return 1;
+    }
+    if (_PyMethodCfg_PyWord(m, tgt) >= 0 || tgt.v == next_override_bid) {
+        return 0;
+    }
+    if (_PyJitIR_Span(_PyMethodCfg_BlockIR(m, tgt)).n != 0) {
+        return 0;
+    }
+    MJTermKind term = _PyMethodCfg_TermKind(m, tgt);
+    if (term == MJ_TERM_EXIT_MISS) {
+        return 1;
+    }
+    if (term == MJ_TERM_EXIT_INTERPRET) {
+        return _PyMethodCfg_TermExit(m, tgt)->word == wc->w;
+    }
+    if (term == MJ_TERM_EXIT_RAISE) {
+        return _PyMethodCfg_TermExitRaise(m, tgt)->word == wc->w;
+    }
+    return 0;
+}
+
 static uint32_t
 wc_find_exit_word(const WordCtx *wc, int32_t bid)
 {
@@ -4841,6 +4903,13 @@ wc_resume_word_for_target(const WordCtx *wc, JitBlockId tgt)
     int32_t tpw = _PyMethodCfg_PyWord(wc->m, tgt);
     if (tpw >= 0 && (uint32_t)tpw < wc->m->nwords) {
         return (uint32_t)tpw;
+    }
+    MJTermKind term = _PyMethodCfg_TermKind(wc->m, tgt);
+    if (term == MJ_TERM_EXIT_INTERPRET || term == MJ_TERM_EXIT_MISS) {
+        uint32_t ew = _PyMethodCfg_TermExit(wc->m, tgt)->word;
+        if (ew < wc->m->nwords) {
+            return ew;
+        }
     }
     uint32_t next_w = wc->w + wc->wlen;
     return (next_w < wc->m->nwords) ? next_w : wc->w;
@@ -4982,15 +5051,16 @@ wc_ensure_drain_cases_observer_fences(WordCtx *wc, uint32_t first_new_bid,
         int ncases = _PyMethodCfg_TermCases(m, pbid)->ncases;
         for (int ci = 0; ci < ncases; ci++) {
             JitBlockId tgt = _PyMethodCfg_Succ(m, pbid, ci);
-            if (!jit_block_is_valid(tgt) ||
-                wc_term_is_frame_exit_or_fence(m, tgt))
+            if (!jit_block_is_valid(tgt)) {
+                continue;
+            }
+            int is_internal = wc_block_is_internal(
+                wc, tgt, first_new_bid, end_bid, next_override_bid);
+            if (wc_target_is_same_word_exit_or_fence(
+                    wc, tgt, is_internal, next_override_bid))
             {
                 continue;
             }
-            int is_internal = (tgt.v >= (int32_t)first_new_bid &&
-                               (uint32_t)tgt.v < end_bid &&
-                               tgt.v != next_override_bid &&
-                               _PyMethodCfg_PyWord(m, tgt) < 0);
             if (!is_internal) {
                 /* Direct jump from drain_after CASES to another word block
                  * (e.g. void SetItem/DictStore/SetAdd/DictPut fallback):
@@ -5014,10 +5084,12 @@ wc_ensure_drain_cases_observer_fences(WordCtx *wc, uint32_t first_new_bid,
                 !_PyMethodCfg_HasAuxEdges(m, tgt))
             {
                 JitBlockId s0 = _PyMethodCfg_Succ(m, tgt, 0);
-                int s0_ext = (s0.v == next_override_bid ||
-                              _PyMethodCfg_PyWord(m, s0) >= 0 ||
-                              s0.v < (int32_t)first_new_bid);
-                if (s0_ext && !wc_term_is_frame_exit_or_fence(m, s0)) {
+                int s0_internal = wc_block_is_internal(
+                    wc, s0, first_new_bid, end_bid, next_override_bid);
+                if (!s0_internal &&
+                    !wc_target_is_same_word_exit_or_fence(
+                        wc, s0, 0, next_override_bid))
+                {
                     uint32_t ew = wc_find_exit_word(wc, tgt.v);
                     if (ew >= m->nwords) {
                         ew = wc_resume_word_for_target(wc, s0);
@@ -5049,15 +5121,16 @@ wc_ensure_drain_cases_observer_fences(WordCtx *wc, uint32_t first_new_bid,
         uint16_t ng = _PyMethodCfg_NumGuards(m, ubid);
         for (uint16_t g = 0; g < ng; g++) {
             JitBlockId gt = _PyMethodCfg_GuardTarget(m, ubid, g);
-            if (!jit_block_is_valid(gt) ||
-                wc_term_is_frame_exit_or_fence(m, gt))
+            if (!jit_block_is_valid(gt)) {
+                continue;
+            }
+            int gt_internal = wc_block_is_internal(
+                wc, gt, first_new_bid, end_bid, next_override_bid);
+            if (wc_target_is_same_word_exit_or_fence(
+                    wc, gt, gt_internal, next_override_bid))
             {
                 continue;
             }
-            int gt_internal = (gt.v >= (int32_t)first_new_bid &&
-                               (uint32_t)gt.v < end_bid &&
-                               gt.v != next_override_bid &&
-                               _PyMethodCfg_PyWord(m, gt) < 0);
             if (!gt_internal) {
                 uint32_t rw = wc_resume_word_for_target(wc, gt);
                 int32_t tramp = wc_make_cold_fence_tramp(m, gt, wc->w, rw);
@@ -5080,15 +5153,16 @@ wc_ensure_drain_cases_observer_fences(WordCtx *wc, uint32_t first_new_bid,
         MJTermKind term = _PyMethodCfg_TermKind(m, ubid);
         if (term == MJ_TERM_JUMP) {
             JitBlockId s0 = _PyMethodCfg_Succ(m, ubid, 0);
-            if (!jit_block_is_valid(s0) ||
-                wc_term_is_frame_exit_or_fence(m, s0))
+            if (!jit_block_is_valid(s0)) {
+                continue;
+            }
+            int s0_internal = wc_block_is_internal(
+                wc, s0, first_new_bid, end_bid, next_override_bid);
+            if (wc_target_is_same_word_exit_or_fence(
+                    wc, s0, s0_internal, next_override_bid))
             {
                 continue;
             }
-            int s0_internal = (s0.v >= (int32_t)first_new_bid &&
-                               (uint32_t)s0.v < end_bid &&
-                               s0.v != next_override_bid &&
-                               _PyMethodCfg_PyWord(m, s0) < 0);
             if (!s0_internal) {
                 uint32_t ew = wc_find_exit_word(wc, ubid.v);
                 if (ew >= m->nwords) {
@@ -5113,15 +5187,16 @@ wc_ensure_drain_cases_observer_fences(WordCtx *wc, uint32_t first_new_bid,
         int nsucc = _PyMethodCfg_TermNSucc(m, ubid);
         for (int si = 0; si < nsucc; si++) {
             JitBlockId s = _PyMethodCfg_Succ(m, ubid, si);
-            if (!jit_block_is_valid(s) ||
-                wc_term_is_frame_exit_or_fence(m, s))
+            if (!jit_block_is_valid(s)) {
+                continue;
+            }
+            int s_internal = wc_block_is_internal(
+                wc, s, first_new_bid, end_bid, next_override_bid);
+            if (wc_target_is_same_word_exit_or_fence(
+                    wc, s, s_internal, next_override_bid))
             {
                 continue;
             }
-            int s_internal = (s.v >= (int32_t)first_new_bid &&
-                              (uint32_t)s.v < end_bid &&
-                              s.v != next_override_bid &&
-                              _PyMethodCfg_PyWord(m, s) < 0);
             if (!s_internal) {
                 uint32_t rw = wc_resume_word_for_target(wc, s);
                 int32_t tramp = wc_make_cold_fence_tramp(m, s, wc->w, rw);

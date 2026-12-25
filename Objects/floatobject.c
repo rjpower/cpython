@@ -1761,9 +1761,9 @@ float_as_integer_ratio_impl(PyValueBorrow self)
         _PyTuple_FromPairTakeValue(numerator, denominator));
 
 error:
-    PyValue_CLOSE(py_exponent);
-    PyValue_CLOSE(denominator);
-    PyValue_CLOSE(numerator);
+    PyValue_XCLOSE(py_exponent);
+    PyValue_XCLOSE(denominator);
+    PyValue_XCLOSE(numerator);
     return PyValue_NULL;
 }
 
@@ -1915,7 +1915,7 @@ float_getreal_value(PyValueBorrow v, void *Py_UNUSED(closure))
     if (PyValue_IsInline(v)) {
         return PyValue_DUP(v);
     }
-    return PyValue_FromObjectSteal(float_exact(PyValue_AsKnownObjectBorrow(v)));
+    return _PyValue_FromObjectResult(float_exact(PyValue_AsKnownObjectBorrow(v)));
 }
 
 static PyValue

@@ -13,11 +13,12 @@
 #include "pycore_object_deferred.h" // _PyObject_SetDeferredRefcount()
 #include "pycore_pystate.h"       // _PyThreadState_GET()
 #include "pycore_tuple.h"         // _PyTuple_ITEMS(), _PyTuple_FromValueArray()
-#include "pycore_typeobject.h"    // _PyType_GetSubclasses()
+#include "pycore_typeobject.h"    // _PyType_LookupSubclasses()
 #include "pycore_value.h"         // _PyObject_IsSame()
 #include "pycore_value_call.h"    // _PyValue_VectorcallTstate()
 #include "pycore_value_ops.h"     // _PyValue_GetOptionalAttr(), _PyValue_Repr()
 #include "pycore_value_slots.h"   // _PyType_ValueWrapper()
+#include "pycore_weakref.h"       // _PyWeakref_GET_REF()
 
 
 /*[clinic input]
@@ -2374,35 +2375,90 @@ class C(object):
         del self._x
 [clinic start generated code]*/
 
-/* Re-initializing an existing property replaces prop_get in place without
- * modifying the owning class's __dict__.  Invalidate every non-static subclass
- * of object (recursing through static builtins) so specialized ATTR_PROPERTY
- * caches and JIT type-version guards observe the new getter and never
- * dereference a freed borrowed fget pointer. */
-static int
-property_invalidate_type_caches(PyTypeObject *root)
+/* Return a new reference to a non-static direct subclass of `root` that still
+ * has a non-zero tp_version_tag, or NULL if none remain.  Allocates nothing. */
+static PyTypeObject *
+property_next_versioned_subclass(PyTypeObject *root)
 {
-    PyObject *subs = _PyType_GetSubclasses(root);
-    if (subs == NULL) {
-        return -1;
-    }
-    Py_ssize_t n = PyList_GET_SIZE(subs);
-    for (Py_ssize_t i = 0; i < n; i++) {
-        PyValueBorrow child = PyList_GET_VALUE(subs, i);
-        assert(PyValue_IsObject(child));
-        PyTypeObject *sub = _PyType_CAST(PyValue_AsKnownObjectBorrow(child));
-        if (sub->tp_flags & _Py_TPFLAGS_STATIC_BUILTIN) {
-            if (property_invalidate_type_caches(sub) < 0) {
-                Py_DECREF(subs);
-                return -1;
+    PyTypeObject *found = NULL;
+#ifdef Py_GIL_DISABLED
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    Py_BEGIN_CRITICAL_SECTION_MUTEX(&interp->types.mutex);
+#endif
+    PyObject *subclasses = _PyType_LookupSubclasses(root);
+    if (subclasses != NULL) {
+        assert(PyDict_CheckExact(subclasses));
+        Py_ssize_t pos = 0;
+        PyValue ref;
+        while (_PyDict_NextValue((PyDictObject *)subclasses, &pos,
+                                 NULL, &ref, NULL) > 0)
+        {
+            assert(PyValue_IsObject(ref));
+            PyObject *obj = _PyWeakref_GET_REF(PyValue_AsKnownObjectBorrow(ref));
+            PyValue_CLOSE(ref);
+            if (obj == NULL) {
+                continue;
             }
-        }
-        else if (FT_ATOMIC_LOAD_UINT32_RELAXED(sub->tp_version_tag) != 0) {
-            PyType_Modified(sub);
+            PyTypeObject *sub = _PyType_CAST(obj);
+            if (!(sub->tp_flags & _Py_TPFLAGS_STATIC_BUILTIN) &&
+                FT_ATOMIC_LOAD_UINT32_RELAXED(sub->tp_version_tag) != 0)
+            {
+                found = sub;
+                break;
+            }
+            Py_DECREF(sub);
         }
     }
-    Py_DECREF(subs);
-    return 0;
+#ifdef Py_GIL_DISABLED
+    Py_END_CRITICAL_SECTION();
+#endif
+    return found;
+}
+
+static void
+property_invalidate_static_subclasses(PyTypeObject *root)
+{
+    for (;;) {
+        PyTypeObject *sub = property_next_versioned_subclass(root);
+        if (sub == NULL) {
+            break;
+        }
+        PyType_Modified(sub);
+        Py_DECREF(sub);
+    }
+}
+
+/* Re-initializing an existing property replaces prop_get in place without
+ * modifying the owning class's __dict__.  Invalidate every non-static type
+ * (all non-static subclasses of every initialized static builtin or extension
+ * type) with zero allocations so specialized ATTR_PROPERTY caches and JIT
+ * type-version guards always observe the new getter and never dereference a
+ * freed borrowed fget pointer, even under OOM. */
+static void
+property_invalidate_type_caches(void)
+{
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    int bumped = 0;
+    if (interp->types.mutation_depth < UINT_MAX) {
+        interp->types.mutation_depth++;
+        bumped = 1;
+    }
+    for (size_t i = 0; i < _Py_MAX_MANAGED_STATIC_BUILTIN_TYPES; i++) {
+        PyTypeObject *bt = interp->types.builtins.initialized[i].type;
+        if (bt != NULL) {
+            property_invalidate_static_subclasses(bt);
+        }
+    }
+    for (size_t i = 0; i < _Py_MAX_MANAGED_STATIC_EXT_TYPES; i++) {
+        PyTypeObject *et = interp->types.for_extensions.initialized[i].type;
+        if (et != NULL) {
+            property_invalidate_static_subclasses(et);
+        }
+    }
+    if (bumped) {
+        assert(interp->types.mutation_depth > 0);
+        interp->types.mutation_depth--;
+    }
 }
 
 static int
@@ -2417,9 +2473,8 @@ property_init_impl(propertyobject *self, PyValueBorrow fget,
         PyValue_DUP(get);
     PyValue old_get = self->prop_get;
     self->prop_get = get;
-    int inv_err = 0;
     if (!PyValue_IsNull(old_get) && !PyValue_Is(old_get, get)) {
-        inv_err = property_invalidate_type_caches(&PyBaseObject_Type);
+        property_invalidate_type_caches();
     }
     PyValue_XCLOSE(old_get);
     PyValue old;
@@ -2427,10 +2482,6 @@ property_init_impl(propertyobject *self, PyValueBorrow fget,
     old = self->prop_del; self->prop_del = del; PyValue_XCLOSE(old);
     old = self->prop_doc; self->prop_doc = PyValue_NULL; PyValue_XCLOSE(old);
     old = self->prop_name; self->prop_name = PyValue_NULL; PyValue_XCLOSE(old);
-    if (inv_err < 0) {
-        PyValue_XCLOSE(getter_for_doc);
-        return -1;
-    }
 
     self->getter_doc = 0;
     PyValue prop_doc = PyValue_NULL;
@@ -2458,7 +2509,9 @@ property_init_impl(propertyobject *self, PyValueBorrow fget,
     PyValue_XCLOSE(getter_for_doc);
 
     if (Py_IS_TYPE(self, &PyProperty_Type)) {
+        PyValue prev_doc = self->prop_doc;
         self->prop_doc = prop_doc;
+        PyValue_XCLOSE(prev_doc);
     } else {
         /* If this is a property subclass, put __doc__ in the dict
            or designated slot of the subclass instance instead, otherwise

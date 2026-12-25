@@ -17365,6 +17365,29 @@ do_super_lookup_slow(superobject *su, PyTypeObject *su_type, PyValueBorrow su_ob
 
     PyValue found_val = PyValue_NULL;
     int found = 0;
+#ifndef Py_GIL_DISABLED
+    int exact_name = PyUnicode_CheckExact(name);
+    /* Snapshot/assign type versions BEFORE walking the MRO: _PyDict_GetValue()
+     * can execute arbitrary Python __eq__ on non-string dict keys and mutate
+     * bases or class dicts mid-walk.  We only publish to super_cache if both
+     * versions are non-zero and unchanged after the walk completes. */
+    int can_cache = exact_name && interp->types.mutation_depth == 0;
+    if (can_cache) {
+        if (su_type_ver == 0) {
+            (void)PyUnstable_Type_AssignVersionTag(su_type);
+            su_type_ver = _PyType_GetVersionForCurrentState(interp, su_type);
+        }
+        if (obj_type_ver == 0) {
+            (void)PyUnstable_Type_AssignVersionTag(su_obj_type);
+            obj_type_ver = _PyType_GetVersionForCurrentState(interp, su_obj_type);
+        }
+        if (su_type_ver == 0 || obj_type_ver == 0 ||
+            interp->types.mutation_depth != 0)
+        {
+            can_cache = 0;
+        }
+    }
+#endif
     PyObject *mro = lookup_tp_mro(su_obj_type);
     if (mro != NULL) {
         Py_INCREF(mro);
@@ -17378,7 +17401,6 @@ do_super_lookup_slow(superobject *su, PyTypeObject *su_type, PyValueBorrow su_ob
         }
         i++;  /* skip su_type (if any) */
 #ifndef Py_GIL_DISABLED
-        int exact_name = PyUnicode_CheckExact(name);
         PyObject *pinned_key = NULL;
         PyValue pinned_val = PyValue_NULL;
 #endif
@@ -17418,48 +17440,43 @@ do_super_lookup_slow(superobject *su, PyTypeObject *su_type, PyValueBorrow su_ob
         Py_DECREF(mro);
 
 #ifndef Py_GIL_DISABLED
-        if (found > 0 && pinned_key == name &&
-            interp->types.mutation_depth == 0)
+        if (can_cache && found > 0 && pinned_key == name &&
+            interp->types.mutation_depth == 0 &&
+            _PyType_GetVersionForCurrentState(interp, su_type) == su_type_ver &&
+            _PyType_GetVersionForCurrentState(interp, su_obj_type) == obj_type_ver)
         {
-            if (su_type_ver == 0) {
-                (void)PyUnstable_Type_AssignVersionTag(su_type);
-                su_type_ver = _PyType_GetVersionForCurrentState(interp, su_type);
+            uint32_t flags = 0;
+            if (!PyValue_IsObject(pinned_val)) {
+                flags = _Py_SUPER_CACHE_FLAG_IMMUTABLE_NO_DESCR;
             }
-            if (obj_type_ver == 0) {
-                (void)PyUnstable_Type_AssignVersionTag(su_obj_type);
-                obj_type_ver = _PyType_GetVersionForCurrentState(interp, su_obj_type);
-            }
-            if (su_type_ver != 0 && obj_type_ver != 0 &&
-                interp->types.mutation_depth == 0)
-            {
-                uint32_t flags = 0;
-                if (!PyValue_IsObject(pinned_val)) {
-                    flags = _Py_SUPER_CACHE_FLAG_IMMUTABLE_NO_DESCR;
-                }
-                else {
-                    PyTypeObject *dtp = Py_TYPE(
-                        _PyValue_AsKnownObjectBorrowPointer(pinned_val));
-                    if (dtp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) {
-                        if (dtp->tp_flags & Py_TPFLAGS_METHOD_DESCRIPTOR) {
-                            flags = _Py_SUPER_CACHE_FLAG_IMMUTABLE_METHOD_DESCR;
-                        }
-                        else if (dtp->tp_descr_get == NULL) {
-                            flags = _Py_SUPER_CACHE_FLAG_IMMUTABLE_NO_DESCR;
-                        }
+            else {
+                PyTypeObject *dtp = Py_TYPE(
+                    _PyValue_AsKnownObjectBorrowPointer(pinned_val));
+                /* Exclude PyModule_Type and its subtypes: object_set_class()
+                 * allows __class__ assignment on ModuleType instances without
+                 * invalidating owning classes' tp_version_tag. */
+                if ((dtp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) &&
+                    !PyType_IsSubtype(dtp, &PyModule_Type))
+                {
+                    if (dtp->tp_flags & Py_TPFLAGS_METHOD_DESCRIPTOR) {
+                        flags = _Py_SUPER_CACHE_FLAG_IMMUTABLE_METHOD_DESCR;
+                    }
+                    else if (dtp->tp_descr_get == NULL) {
+                        flags = _Py_SUPER_CACHE_FLAG_IMMUTABLE_NO_DESCR;
                     }
                 }
-                uint32_t idx = _PySuperCache_Index(su_type_ver, obj_type_ver, name);
-                _PyTypeCache_SuperCacheStore(
-                    interp, idx,
-                    (struct _super_lookup_entry){
-                        .su_type_ver = su_type_ver,
-                        .obj_type_ver = obj_type_ver,
-                        .name = pinned_key,
-                        .descr = pinned_val,
-                        .flags = flags,
-                        ._pad = 0,
-                    });
             }
+            uint32_t idx = _PySuperCache_Index(su_type_ver, obj_type_ver, name);
+            _PyTypeCache_SuperCacheStore(
+                interp, idx,
+                (struct _super_lookup_entry){
+                    .su_type_ver = su_type_ver,
+                    .obj_type_ver = obj_type_ver,
+                    .name = pinned_key,
+                    .descr = pinned_val,
+                    .flags = flags,
+                    ._pad = 0,
+                });
         }
 #endif
     }

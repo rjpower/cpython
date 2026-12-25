@@ -6875,7 +6875,7 @@ long_real_value(PyValueBorrow self, void *Py_UNUSED(closure))
     if (PyValue_IsInline(self)) {
         return PyValue_DUP(self);
     }
-    return PyValue_FromObjectSteal(
+    return _PyValue_FromObjectResult(
         long_long(PyValue_AsKnownObjectBorrow(self)));
 }
 

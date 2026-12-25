@@ -2703,6 +2703,10 @@ PySequence_Check(PyObject *s)
 Py_ssize_t
 (_PyValue_SequenceSize)(PyValueBorrow v)
 {
+    if (PyValue_IsNull(v)) {
+        null_error();
+        return -1;
+    }
     if (PyValue_IsInline(v)) {
         value_type_error("object of type '%.200s' has no len()", v);
         return -1;

@@ -425,11 +425,20 @@ reversed_next_value(PyObject *op)
 {
     reversedobject *ro = _reversedobject_CAST(op);
     Py_ssize_t index = FT_ATOMIC_LOAD_SSIZE_RELAXED(ro->index);
+    PyObject *seq = ro->seq;
 
-    if (index >= 0) {
-        PyValue item = _PyValue_SequenceGetItem(_Py_VALUE_ARG(ro->seq), index);
+    if (index >= 0 && seq != NULL) {
+        PyValue item = _PyValue_SequenceGetItem(_Py_VALUE_ARG(seq), index);
         if (!PyValue_IsNull(item)) {
-            FT_ATOMIC_STORE_SSIZE_RELAXED(ro->index, index - 1);
+            /* _PyValue_SequenceGetItem() can exhaust the iterator re-entrantly.
+             * Preserve the exhaustion sentinel if it is observed. */
+            if (FT_ATOMIC_LOAD_SSIZE_RELAXED(ro->index) >= 0
+#ifndef Py_GIL_DISABLED
+                && ro->seq != NULL
+#endif
+            ) {
+                FT_ATOMIC_STORE_SSIZE_RELAXED(ro->index, index - 1);
+            }
             return (_PyStatusValue){PYGEN_NEXT, item};
         }
         if (PyErr_ExceptionMatches(PyExc_IndexError) ||
@@ -455,11 +464,11 @@ reversed_len(PyObject *op, PyObject *Py_UNUSED(ignored))
     reversedobject *ro = _reversedobject_CAST(op);
     Py_ssize_t position, seqsize;
     Py_ssize_t index = FT_ATOMIC_LOAD_SSIZE_RELAXED(ro->index);
+    PyObject *seq = ro->seq;
 
-    if (index == -1)
+    if (index == -1 || seq == NULL)
         return PyLong_FromLong(0);
-    assert(ro->seq != NULL);
-    seqsize = _PyValue_SequenceSize(PyValue_FromObjectBorrow(ro->seq));
+    seqsize = _PyValue_SequenceSize(PyValue_FromObjectBorrow(seq));
     if (seqsize == -1)
         return NULL;
     position = index + 1;
@@ -473,8 +482,9 @@ reversed_reduce(PyObject *op, PyObject *Py_UNUSED(ignored))
 {
     reversedobject *ro = _reversedobject_CAST(op);
     Py_ssize_t index = FT_ATOMIC_LOAD_SSIZE_RELAXED(ro->index);
-    if (index != -1) {
-        return Py_BuildValue("O(O)n", Py_TYPE(ro), ro->seq, ro->index);
+    PyObject *seq = ro->seq;
+    if (index != -1 && seq != NULL) {
+        return Py_BuildValue("O(O)n", Py_TYPE(ro), seq, index);
     }
     else {
         return Py_BuildValue("O(())", Py_TYPE(ro));
@@ -489,18 +499,25 @@ reversed_setstate(PyObject *op, PyObject *state)
     if (index == -1 && PyErr_Occurred())
         return NULL;
     Py_ssize_t ro_index = FT_ATOMIC_LOAD_SSIZE_RELAXED(ro->index);
+    PyObject *seq = ro->seq;
     // if the iterator is exhausted we do not set the state
     // this is for backwards compatibility reasons. in practice this situation
     // will not occur, see gh-120971
-    if (ro_index != -1) {
-        Py_ssize_t n = _PyValue_SequenceSize(PyValue_FromObjectBorrow(ro->seq));
+    if (ro_index != -1 && seq != NULL) {
+        Py_ssize_t n = _PyValue_SequenceSize(PyValue_FromObjectBorrow(seq));
         if (n < 0)
             return NULL;
         if (index < -1)
             index = -1;
         else if (index > n-1)
             index = n-1;
-        FT_ATOMIC_STORE_SSIZE_RELAXED(ro->index, index);
+        if (FT_ATOMIC_LOAD_SSIZE_RELAXED(ro->index) != -1
+#ifndef Py_GIL_DISABLED
+            && ro->seq != NULL
+#endif
+        ) {
+            FT_ATOMIC_STORE_SSIZE_RELAXED(ro->index, index);
+        }
     }
     Py_RETURN_NONE;
 }

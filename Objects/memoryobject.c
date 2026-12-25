@@ -2276,82 +2276,95 @@ static int
 pack_single(PyMemoryViewObject *self, char *ptr, PyValueBorrow item,
             const char *fmt)
 {
-    /* The key's __index__ may have released the view (the object form checks
-       after converting the item). */
-    CHECK_RELEASED_INT_AGAIN(self);
+    /* Match pack_single_object() ordering: check release only after confirming
+     * item conversion succeeds (so a released view still invokes RHS __index__
+     * and raises TypeError for wrong-type RHS values before ValueError). */
     if (PyValue_IsInlineInt(item)) {
         int64_t v = PyValue_InlineInt64(item);
         switch (fmt[0]) {
         case 'b':
             if (v >= SCHAR_MIN && v <= SCHAR_MAX) {
+                CHECK_RELEASED_INT_AGAIN(self);
                 *((signed char *)ptr) = (signed char)v;
                 return 0;
             }
             break;
         case 'h':
             if (v >= SHRT_MIN && v <= SHRT_MAX) {
+                CHECK_RELEASED_INT_AGAIN(self);
                 PACK_SINGLE(ptr, v, short);
                 return 0;
             }
             break;
         case 'i':
             if (v >= INT_MIN && v <= INT_MAX) {
+                CHECK_RELEASED_INT_AGAIN(self);
                 PACK_SINGLE(ptr, v, int);
                 return 0;
             }
             break;
         case 'l':
             if (v >= LONG_MIN && v <= LONG_MAX) {
+                CHECK_RELEASED_INT_AGAIN(self);
                 PACK_SINGLE(ptr, v, long);
                 return 0;
             }
             break;
         case 'B':
             if (v >= 0 && v <= UCHAR_MAX) {
+                CHECK_RELEASED_INT_AGAIN(self);
                 *((unsigned char *)ptr) = (unsigned char)v;
                 return 0;
             }
             break;
         case 'H':
             if (v >= 0 && v <= USHRT_MAX) {
+                CHECK_RELEASED_INT_AGAIN(self);
                 PACK_SINGLE(ptr, v, unsigned short);
                 return 0;
             }
             break;
         case 'I':
             if (v >= 0 && v <= UINT_MAX) {
+                CHECK_RELEASED_INT_AGAIN(self);
                 PACK_SINGLE(ptr, v, unsigned int);
                 return 0;
             }
             break;
         case 'L':
             if (v >= 0 && (unsigned long long)v <= ULONG_MAX) {
+                CHECK_RELEASED_INT_AGAIN(self);
                 PACK_SINGLE(ptr, v, unsigned long);
                 return 0;
             }
             break;
         case 'q':
+            CHECK_RELEASED_INT_AGAIN(self);
             PACK_SINGLE(ptr, v, long long);
             return 0;
         case 'Q':
             if (v >= 0) {
+                CHECK_RELEASED_INT_AGAIN(self);
                 PACK_SINGLE(ptr, v, unsigned long long);
                 return 0;
             }
             break;
         case 'n':
             if (v >= PY_SSIZE_T_MIN && v <= PY_SSIZE_T_MAX) {
+                CHECK_RELEASED_INT_AGAIN(self);
                 PACK_SINGLE(ptr, v, Py_ssize_t);
                 return 0;
             }
             break;
         case 'N':
             if (v >= 0 && (unsigned long long)v <= SIZE_MAX) {
+                CHECK_RELEASED_INT_AGAIN(self);
                 PACK_SINGLE(ptr, v, size_t);
                 return 0;
             }
             break;
         case 'd':
+            CHECK_RELEASED_INT_AGAIN(self);
             PACK_SINGLE(ptr, v, double);
             return 0;
         default:
@@ -2359,6 +2372,7 @@ pack_single(PyMemoryViewObject *self, char *ptr, PyValueBorrow item,
         }
     }
     else if (PyValue_IsInlineFloat(item) && fmt[0] == 'd') {
+        CHECK_RELEASED_INT_AGAIN(self);
         double d = PyValue_InlineFloat(item);
         PACK_SINGLE(ptr, d, double);
         return 0;

@@ -589,7 +589,12 @@ set_add_entry_takeref_ex(PySetObject *so, PyValue key, Py_hash_t hash,
     Py_ssize_t minused = (mask <= PySet_MINSIZE * 2 - 1)
         ? so->used * 2
         : (so->used > 50000 ? so->used * 2 : so->used * 4);
-    return set_table_resize(so, minused);
+    if (set_table_resize(so, minused) < 0) {
+        /* entry->key already owns key in so->table; signal consumed-on-error
+         * (-2) to close_on_error==false callers so they do not double-close. */
+        return close_on_error ? -1 : -2;
+    }
+    return 0;
 
   found_active:
     PyValue_XCLOSE(key);
@@ -664,8 +669,11 @@ set_add_value_takeref_on_success(PySetObject *so, PyValue key)
 int
 _PySet_AddValueTakeRef(PySetObject *so, PyValue key)
 {
-    if (set_add_value_takeref_on_success(so, key) < 0) {
-        PyValue_XCLOSE(key);
+    int rc = set_add_value_takeref_on_success(so, key);
+    if (rc < 0) {
+        if (rc == -1) {
+            PyValue_XCLOSE(key);
+        }
         return -1;
     }
     return 0;
@@ -1708,9 +1716,12 @@ set_update_iterable_lock_held(PySetObject *so, PyObject *other)
         if (step.status == PYGEN_RETURN) {
             break;
         }
-        if (set_add_value_takeref_on_success(so, step.value) < 0) {
+        int rc = set_add_value_takeref_on_success(so, step.value);
+        if (rc < 0) {
             _PyObject_DecRefDraining(it);
-            _PyValue_XCloseDraining(step.value);
+            if (rc == -1) {
+                _PyValue_XCloseDraining(step.value);
+            }
             return -1;
         }
         _PyFinalizerQueue_DrainPending(tstate);

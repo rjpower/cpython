@@ -1112,16 +1112,24 @@ range_iterator___reduce___impl(_PyRangeIterObject *r)
 /*[clinic end generated code: output=012c49f64ed753ba input=75a25b7076dc2c54]*/
 {
     PyValue start = PyValue_FromInt64(r->start);
-    PyValue stop = PyValue_FromInt64(r->start + r->len * r->step);
-    PyValue step = PyValue_FromInt64(r->step);
-
-    /* create a range object for pickling */
-    PyObject *range = (PyObject*)make_range_object(&PyRange_Type,
-                                                   start, stop, step);
+    PyValue stop = PyValue_NULL;
+    PyValue step = PyValue_NULL;
+    PyObject *range = NULL;
+    if (!PyValue_IsNull(start)) {
+        stop = PyValue_FromInt64(r->start + r->len * r->step);
+    }
+    if (!PyValue_IsNull(stop)) {
+        step = PyValue_FromInt64(r->step);
+    }
+    if (!PyValue_IsNull(step)) {
+        /* create a range object for pickling */
+        range = (PyObject*)make_range_object(&PyRange_Type,
+                                             start, stop, step);
+    }
     if (range == NULL) {
-        PyValue_CLOSE(start);
-        PyValue_CLOSE(stop);
-        PyValue_CLOSE(step);
+        PyValue_XCLOSE(start);
+        PyValue_XCLOSE(stop);
+        PyValue_XCLOSE(step);
         return PyValue_NULL;
     }
     /* return the result */

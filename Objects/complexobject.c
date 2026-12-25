@@ -763,7 +763,7 @@ complex_cval(PyValueBorrow v)
                             "division by zero");                    \
             return PyValue_NULL;                                    \
         }                                                           \
-        return PyValue_FromObjectSteal(PyComplex_FromCComplex(a));  \
+        return _PyValue_FromObjectResult(PyComplex_FromCComplex(a)); \
    }                                                                \
    _Py_VALUE_THUNK_BINARY(complex_##NAME, complex_##NAME##_value)
 
@@ -825,7 +825,7 @@ complex_pow_value(PyValueBorrow v, PyValueBorrow w, PyValueBorrow z)
                         "complex exponentiation");
         return PyValue_NULL;
     }
-    return PyValue_FromObjectSteal(PyComplex_FromCComplex(p));
+    return _PyValue_FromObjectResult(PyComplex_FromCComplex(p));
 }
 _Py_VALUE_THUNK_TERNARY(complex_pow, complex_pow_value)
 
@@ -835,7 +835,7 @@ complex_neg_value(PyValueBorrow op)
     Py_complex neg = complex_cval(op);
     neg.real = -neg.real;
     neg.imag = -neg.imag;
-    return PyValue_FromObjectSteal(PyComplex_FromCComplex(neg));
+    return _PyValue_FromObjectResult(PyComplex_FromCComplex(neg));
 }
 _Py_VALUE_THUNK_UNARY(complex_neg, complex_neg_value)
 
@@ -846,7 +846,7 @@ complex_pos_value(PyValueBorrow op)
     if (PyComplex_CheckExact(v)) {
         return PyValue_FromObjectSteal(Py_NewRef(v));
     }
-    return PyValue_FromObjectSteal(PyComplex_FromCComplex(complex_cval(op)));
+    return _PyValue_FromObjectResult(PyComplex_FromCComplex(complex_cval(op)));
 }
 _Py_VALUE_THUNK_UNARY(complex_pos, complex_pos_value)
 

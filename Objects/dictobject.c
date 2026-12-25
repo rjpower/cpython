@@ -9993,10 +9993,13 @@ static PyObject *
 dictiter_reduce(PyObject *self, PyObject *Py_UNUSED(ignored))
 {
     dictiterobject *di = (dictiterobject *)self;
-    /* copy the iterator state */
+    /* copy the iterator state; detach di_result so draining tmp never aliases
+     * di->di_result and any lazily-allocated tmp.di_result is closed below. */
     dictiterobject tmp = *di;
+    tmp.di_result = NULL;
     Py_XINCREF(tmp.di_dict);
     PyObject *list = _PyValue_SequenceList(PyValue_FromObjectBorrow((PyObject*)&tmp));
+    Py_XDECREF(tmp.di_result);
     Py_XDECREF(tmp.di_dict);
     if (list == NULL) {
         return NULL;

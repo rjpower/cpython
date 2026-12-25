@@ -6933,6 +6933,9 @@ try_expand_send_async_gen(MJMethod *m, uint32_t w, MJBlockEmit *ebb_be)
         m, jit_block_id(ebb_be->bid), _PyJIT_OP_call_CValue2,
         call_args, 4, _PyJIT_NO_REF, 2, 0,
         succs, payload_slots, second_slots);
+    /* _PyMethodJit_SendAsyncGenStep directly mutates frame slots[slot_dst]
+     * and slots[slot_rcv..slot_rcv+2], including temporary slots. */
+    _PyMethodCfg_MarkCasesWritesSlotsDirect(m, jit_block_id(ebb_be->bid));
 
     /* Status dispatch: 0 -> done_bid, 2 -> exhaust_bid, 1 -> next_bid,
      * cold obs: 3 -> obs_exh_bid, 4 -> obs_done_bid, 5 -> obs_next_bid,

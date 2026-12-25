@@ -128,9 +128,11 @@ _PyMethodEffects_SummarizeTerm(const MJMethod *m, JitBlockId bid,
                                 _PyJIT_IEFF_READS_FRAME |
                                 _PyJIT_IEFF_WRITES_FRAME;
         }
-        if (cases->drain_after || mj_call_may_write_slots(cop)) {
+        if (cases->drain_after || cases->writes_slots_direct ||
+            mj_call_may_write_slots(cop))
+        {
             out->frame.flags |= _PyJIT_IEFF_WRITES_FRAME;
-            if (mj_call_writes_slots_directly(cop)) {
+            if (cases->writes_slots_direct || mj_call_writes_slots_directly(cop)) {
                 out->writes_all_slots = 1;
             }
             else {

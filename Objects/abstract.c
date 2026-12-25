@@ -4510,10 +4510,9 @@ PyAIter_Check(PyObject *obj)
             tp->tp_as_async->am_anext != &_PyObject_NextNotImplemented);
 }
 
-_PyStatusValue
-_PyValue_IterStep(PyObject *it)
+static inline _PyStatusValue
+iter_step_dispatch(PyObject *it)
 {
-    _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
     PyTypeObject *t = Py_TYPE(it);
     _Py_iternextvaluefunc f = _PyType_VALUE_SLOT(t, iternext);
     if (f != NULL) {
@@ -4524,6 +4523,23 @@ _PyValue_IterStep(PyObject *it)
         return r;
     }
     return adapt_iternext(t->tp_iternext, it);
+}
+
+_PyStatusValue
+_PyValue_IterStep(PyObject *it)
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (Py_UNLIKELY(_PyFinalizerQueue_Pending(tstate))) {
+        /* Callers frequently pass a borrowed iterator from a struct field;
+         * pinning `it` across the drain and dispatch prevents a pending
+         * finalizer from re-entering the caller and freeing `it` under us. */
+        Py_INCREF(it);
+        _PyFinalizerQueue_Drain(tstate);
+        _PyStatusValue r = iter_step_dispatch(it);
+        Py_DECREF(it);
+        return r;
+    }
+    return iter_step_dispatch(it);
 }
 
 /* When the iterator is exhausted it gives RETURN, whose value the

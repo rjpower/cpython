@@ -467,7 +467,8 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add7_Sample) {
     rop_Add_Generic_adapt_before_use_add7_TryPyMethod:
     adapt_before_use_add7_x_v4 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
     adapt_before_use_add7_y_v4 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.FindPyMethod", _PyRop_FindPyMethod(((_PyFbBinary *)IR_FB(IR_D(ir_word))), ROP_NUMERIC_NB_ADD, adapt_before_use_add7_x_v4, adapt_before_use_add7_y_v4))) {
+    IR_PUBLISH_IP();
+    if (!_PyRop_Extern(_PyHonesty_PYTHON, "fb.FindPyMethod", _PyRop_FindPyMethod(((_PyFbBinary *)IR_FB(IR_D(ir_word))), ROP_NUMERIC_NB_ADD, adapt_before_use_add7_x_v4, adapt_before_use_add7_y_v4))) {
         goto rop_Add_Generic_adapt_before_use_add7_NoArm;
     }
     adapt_before_use_add7_cm = ROP_HANDLER_Add_PyMethod;
@@ -1192,7 +1193,8 @@ IR_OUTLINED_FN(Cold_AttrWrite_Generic_adapt_before_use_setattr3_Sample) {
     IR_OUTLINE_HOT_GOTO(Out_AttrWrite_Generic_Store);
     rop_AttrWrite_Generic_adapt_before_use_setattr3_Sample:
     adapt_before_use_setattr3_o_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-    ret5 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifySetattr", _PyAttr_ClassifySetAttr(adapt_before_use_setattr3_o_v, this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word))), _PyRop_NameAt(frame, IR_B(ir_word)), &out4));
+    IR_PUBLISH_IP();
+    ret5 = _PyRop_Extern(_PyHonesty_PYTHON, "fb.ClassifySetattr", _PyAttr_ClassifySetAttr(adapt_before_use_setattr3_o_v, this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word))), _PyRop_NameAt(frame, IR_B(ir_word)), &out4));
     if (ret5 == 1) {
         adapt_before_use_setattr3_rShape = out4;
         goto rop_AttrWrite_Generic_adapt_before_use_setattr3_LShape;
@@ -3324,7 +3326,8 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_adapt_before_use_call_kw3_Sample) {
     IR_OUTLINE_HOT_GOTO(Out_CallKw_Generic_Python);
     rop_CallKw_Generic_adapt_before_use_call_kw3_Sample:
     adapt_before_use_call_kw3_fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    ret2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.ClassifyKw", _PyRop_ClassifyCallKw(this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))), adapt_before_use_call_kw3_fn_v, this_instr));
+    IR_PUBLISH_IP();
+    ret2 = _PyRop_Extern(_PyHonesty_PYTHON, "call.ClassifyKw", _PyRop_ClassifyCallKw(this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))), adapt_before_use_call_kw3_fn_v, this_instr));
     if (ret2 == 1) {
         goto rop_CallKw_Generic_adapt_before_use_call_kw3_Created;
     }
@@ -6123,7 +6126,8 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr3_Sample) {
     IR_OUTLINE_HOT_GOTO(Out_GetAttr_Generic_Framed);
     rop_GetAttr_Generic_adapt_before_use_getattr3_Sample:
     adapt_before_use_getattr3_o_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-    ret2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifyGetattr", _PyAttr_ClassifyGetAttr(adapt_before_use_getattr3_o_v, this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word))), _PyRop_NameAt(frame, IR_C(ir_word)), &out1));
+    IR_PUBLISH_IP();
+    ret2 = _PyRop_Extern(_PyHonesty_PYTHON, "fb.ClassifyGetattr", _PyAttr_ClassifyGetAttr(adapt_before_use_getattr3_o_v, this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word))), _PyRop_NameAt(frame, IR_C(ir_word)), &out1));
     if (ret2 == 1) {
         adapt_before_use_getattr3_rs = out1;
         goto rop_GetAttr_Generic_adapt_before_use_getattr3_Shape;
@@ -6658,7 +6662,8 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_adapt_before_use_getmethod2_Sample) {
     ROP_TAIL_DISPATCH();
     rop_GetMethod_Generic_adapt_before_use_getmethod2_Sample:
     adapt_before_use_getmethod2_o_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
-    ret8 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifyGetmethod", _PyAttr_ClassifyGetMethod(adapt_before_use_getmethod2_o_v, this_instr, ((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), _PyRop_NameAt(frame, IR_D(ir_word)), &out7));
+    IR_PUBLISH_IP();
+    ret8 = _PyRop_Extern(_PyHonesty_PYTHON, "fb.ClassifyGetmethod", _PyAttr_ClassifyGetMethod(adapt_before_use_getmethod2_o_v, this_instr, ((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), _PyRop_NameAt(frame, IR_D(ir_word)), &out7));
     if (ret8 == 1) {
         adapt_before_use_getmethod2_rn = out7;
         goto rop_GetMethod_Generic_adapt_before_use_getmethod2_NoDictCheck;
@@ -7184,7 +7189,8 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem9_Sample) {
     rop_GetItem_Generic_adapt_before_use_getitem9_Sample:
     adapt_before_use_getitem9_o_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
     adapt_before_use_getitem9_k_v = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-    ret1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifyGetitem", _PyRop_ClassifyGetItem(((_PyFbBinary *)IR_FB(IR_D(ir_word))), adapt_before_use_getitem9_o_v, adapt_before_use_getitem9_k_v));
+    IR_PUBLISH_IP();
+    ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "fb.ClassifyGetitem", _PyRop_ClassifyGetItem(((_PyFbBinary *)IR_FB(IR_D(ir_word))), adapt_before_use_getitem9_o_v, adapt_before_use_getitem9_k_v));
     if (ret1 == 1) {
         goto rop_GetItem_Generic_adapt_before_use_getitem9_TupleIndex;
     }
@@ -8235,7 +8241,8 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     goto rop_IterOpen_Generic_adapt_before_use_iter1_Run;
     rop_IterOpen_Generic_adapt_before_use_iter1_TryGenMethod:
     adapt_before_use_iter1_v_v3 = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
-    if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ValidateGenMethod", _PyRop_ValidateGenMethod(adapt_before_use_iter1_v_v3))) {
+    IR_PUBLISH_IP();
+    if (!_PyRop_Extern(_PyHonesty_PYTHON, "obj.ValidateGenMethod", _PyRop_ValidateGenMethod(adapt_before_use_iter1_v_v3))) {
         goto rop_IterOpen_Generic_adapt_before_use_iter1_Backoff;
     }
     adapt_before_use_iter1_c_gen = ROP_HANDLER_IterOpen_GenMethod;
@@ -9104,7 +9111,8 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     goto rop_IterOpen_Generic_adapt_before_use_iter1_Run;
     rop_IterOpen_Generic_adapt_before_use_iter1_TryGenMethod:
     adapt_before_use_iter1_v_v3 = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
-    if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ValidateGenMethod", _PyRop_ValidateGenMethod(adapt_before_use_iter1_v_v3))) {
+    IR_PUBLISH_IP();
+    if (!_PyRop_Extern(_PyHonesty_PYTHON, "obj.ValidateGenMethod", _PyRop_ValidateGenMethod(adapt_before_use_iter1_v_v3))) {
         goto rop_IterOpen_Generic_adapt_before_use_iter1_Backoff;
     }
     adapt_before_use_iter1_c_gen = ROP_HANDLER_IterOpen_GenMethod;
@@ -12254,7 +12262,8 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary11_Sample) {
     rop_Binary_Generic_adapt_before_use_binary11_TryPyMethod:
     adapt_before_use_binary11_x_v5 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
     adapt_before_use_binary11_y_v5 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.FindPyMethod", _PyRop_FindPyMethod(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), (uint32_t)IR_D(ir_word), adapt_before_use_binary11_x_v5, adapt_before_use_binary11_y_v5))) {
+    IR_PUBLISH_IP();
+    if (!_PyRop_Extern(_PyHonesty_PYTHON, "fb.FindPyMethod", _PyRop_FindPyMethod(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), (uint32_t)IR_D(ir_word), adapt_before_use_binary11_x_v5, adapt_before_use_binary11_y_v5))) {
         goto rop_Binary_Generic_adapt_before_use_binary11_NoArm;
     }
     adapt_before_use_binary11_cm = ROP_HANDLER_Binary_PyMethod;

@@ -1590,6 +1590,10 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
             }
         }
         if (found.handled) {
+            /* Fetch the live exception before recipe/slot teardown so a
+             * deallocator's internal OOM recovery (e.g. deque_clear ->
+             * PyErr_Clear) cannot wipe tstate->current_exception. */
+            PyObject *exc = _PyErr_GetRaisedException(tstate);
             if (found.recipe) {
                 error_apply_recipe(frame, found.recipe);
             }
@@ -1599,7 +1603,6 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 _PyFrame_WriteHome(frame, &frame->slots[first],
                     PyValue_TagIndex(_PyFrame_InstrOffset(frame, frame->instr_ptr)));
             }
-            PyObject *exc = _PyErr_GetRaisedException(tstate);
             _PyFrame_WriteHome(frame, &frame->slots[found.exc_slot],
                               PyValue_FromObjectSteal(exc));
             _PyInstr *next = _PyFrame_InstrAt(frame, found.handler);
@@ -1622,9 +1625,14 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
             return (_PyIRErrorResult){next, _PyIR_ERROR_HANDLED};
         }
         assert(_PyErr_Occurred(tstate));
+        /* Preserve tstate->current_exception across slot clearing and frame
+         * teardown so a deallocator's internal OOM recovery (e.g. deque_clear
+         * calling PyErr_Clear) cannot wipe the in-flight exception. */
+        PyObject *saved_exc = _PyErr_GetRaisedException(tstate);
         /* Even a direct evaluator exit owns its remaining scratch. Pass only
          * bindings to M2, rather than asking GEN retirement to scan old N. */
         error_clear_slots(frame, (int)_PyFrame_Exec(frame)->nfixed);
+        _PyErr_SetRaisedException(tstate, saved_exc);
         /* The finalizers of the cleared scratch, while the frame is on the
          * stack */
         _PyFinalizerQueue_DrainPending(tstate);
@@ -1639,7 +1647,9 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
         frame = tstate->current_frame = dying->previous;
         /* The frame does not go on at its resume point */
         _PyEval_SwitchDrop(tstate, frame);
+        saved_exc = _PyErr_GetRaisedException(tstate);
         _PyEval_clear_error_frame(tstate, dying);
+        _PyErr_SetRaisedException(tstate, saved_exc);
         if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
             tstate->current_frame = frame->previous;
             /* The finalizers of the cleared frame's values */

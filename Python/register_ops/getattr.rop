@@ -69,7 +69,7 @@ extern obj.ValueGetattr(%v: B, %n: Name)
 // stands for.  Arms that are not written nominate "none".
 extern fb.ClassifyGetattr(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
   cases(instance(%r: Recipe<Attr>), shape(%r: Recipe<Attr>), module(%r: Recipe<Attr>), hint(%r: Recipe<Attr>), value_slot(%r: Recipe<Attr>), pointer_slot(%r: Recipe<Attr>), class_(%r: Recipe<Attr>), nondescriptor_values(%r: Recipe<Attr>), nondescriptor_no_dict(%r: Recipe<Attr>), getset(%r: Recipe<Attr>), property(%r: Recipe<Attr>), getattribute_overridden(%r: Recipe<Attr>), none())
-  effects(reads, writes(AttrEntry.*, Type.version, Function.version, Code.*, DictKeys.version))
+  effects(reads, writes(AttrEntry.*, Type.version, Function.version, Code.*, DictKeys.version), allocates(absorbed))
   feedback(read(entry), write(entry))
   c _PyAttr_ClassifyGetAttr as case_index
   evidence(
@@ -103,7 +103,7 @@ extern fb.PolyInstanceReady(%at: Site, %f: Fb<Attr>)
 // nominate by evidence, and select poly when the site's table is ready.
 macro fb.AdaptBeforeUseGetattr(%f: Fb<Attr>, o: Src, %n: Name)
   cases(run(), cold changed(%t: Ticket<Attr>))
-  effects(reads, writes(AttrEntry.*, Code.*, DictKeys.version, Function.version, Raw.*, Type.version))
+  effects(reads, writes(AttrEntry.*, Code.*, DictKeys.version, Function.version, Raw.*, Type.version), allocates(absorbed))
   feedback(read(entry), write(entry), write(handler))
   adapts(quiet: run)
 {
@@ -986,7 +986,7 @@ extern obj.ValueGetmethod(%v: B, %n: Name)
 
 extern fb.ClassifyGetmethod(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
   cases(method_values(%r: Recipe<Attr>), no_dict(%r: Recipe<Attr>), lazy_dict(%r: Recipe<Attr>), classmethod(%r: Recipe<Attr>), module(%r: Recipe<Attr>), none())
-  effects(reads, writes(AttrEntry.*, Type.version, Function.version, Code.*, DictKeys.version))
+  effects(reads, writes(AttrEntry.*, Type.version, Function.version, Code.*, DictKeys.version), allocates(absorbed))
   feedback(read(entry), write(entry))
   c _PyAttr_ClassifyGetMethod as case_index
   evidence(
@@ -1005,7 +1005,7 @@ extern fb.PolyMethodReady(%at: Site, %f: Fb<Attr>)
 
 macro fb.AdaptBeforeUseGetmethod(%f: Fb<Attr>, o: Src, %n: Name)
   cases(run(), cold changed(%t: Ticket<Attr>))
-  effects(reads, writes(AttrEntry.*, Code.*, DictKeys.version, Function.version, Raw.*, Type.version))
+  effects(reads, writes(AttrEntry.*, Code.*, DictKeys.version, Function.version, Raw.*, Type.version), allocates(absorbed))
   feedback(read(entry), write(entry), write(handler))
   adapts(quiet: run)
 {

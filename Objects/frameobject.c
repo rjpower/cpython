@@ -108,14 +108,21 @@ framelocalsproxy_getval(_PyInterpreterFrame *frame, PyCodeObject *co, int i)
 static bool
 framelocalsproxy_hasval(_PyInterpreterFrame *frame, PyCodeObject *co, int i)
 {
-    if (PyValue_IsInline(_PyFrame_GetLocalsArray(frame)[i])) {
-        return true;
-    }
-    PyObject *value = framelocalsproxy_getval(frame, co, i);
-    if (value == NULL) {
+    PyValue *fast = _PyFrame_GetLocalsArray(frame);
+    if (PyValue_IsNull(fast[i])) {
         return false;
     }
-    Py_DECREF(value);
+    if (PyValue_IsInline(fast[i])) {
+        return true;
+    }
+    PyObject *value = PyValue_AsKnownObjectBorrow(fast[i]);
+    _PyLocals_Kind kind = _PyLocals_GetKind(co->co_localspluskinds, i);
+    if ((kind == CO_FAST_FREE || (kind & CO_FAST_CELL)) && PyCell_Check(value)) {
+        PyValue cv = _PyCell_GetValue((PyCellObject *)value);
+        bool has = !PyValue_IsNull(cv);
+        PyValue_XCLOSE(cv);
+        return has;
+    }
     return true;
 }
 
@@ -168,18 +175,20 @@ framelocalsproxy_getkeyindex(PyFrameObject *frame, PyObject *key, bool read, PyO
         PyObject *name = _PyTuple_GET_OBJECT(co->co_localsplusnames, i);
         if (name == key) {
             if (read) {
-                PyObject *value = framelocalsproxy_getval(frame->f_frame, co, i);
-                if (value != NULL) {
-                    if (value_ptr != NULL) {
-                        *value_ptr = value;
+                if (value_ptr == NULL) {
+                    if (framelocalsproxy_hasval(frame->f_frame, co, i)) {
+                        return i;
                     }
-                    else {
-                        Py_DECREF(value);
-                    }
-                    return i;
                 }
-                if (PyErr_Occurred()) {
-                    return -2;
+                else {
+                    PyObject *value = framelocalsproxy_getval(frame->f_frame, co, i);
+                    if (value != NULL) {
+                        *value_ptr = value;
+                        return i;
+                    }
+                    if (PyErr_Occurred()) {
+                        return -2;
+                    }
                 }
             } else {
                 if (!(_PyLocals_GetKind(co->co_localspluskinds, i) & CO_FAST_HIDDEN)) {
@@ -209,18 +218,20 @@ framelocalsproxy_getkeyindex(PyFrameObject *frame, PyObject *key, bool read, PyO
         }
         if (same) {
             if (read) {
-                PyObject *value = framelocalsproxy_getval(frame->f_frame, co, i);
-                if (value != NULL) {
-                    if (value_ptr != NULL) {
-                        *value_ptr = value;
+                if (value_ptr == NULL) {
+                    if (framelocalsproxy_hasval(frame->f_frame, co, i)) {
+                        return i;
                     }
-                    else {
-                        Py_DECREF(value);
-                    }
-                    return i;
                 }
-                if (PyErr_Occurred()) {
-                    return -2;
+                else {
+                    PyObject *value = framelocalsproxy_getval(frame->f_frame, co, i);
+                    if (value != NULL) {
+                        *value_ptr = value;
+                        return i;
+                    }
+                    if (PyErr_Occurred()) {
+                        return -2;
+                    }
                 }
             } else {
                 if (!(_PyLocals_GetKind(co->co_localspluskinds, i) & CO_FAST_HIDDEN)) {

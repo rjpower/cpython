@@ -72,7 +72,7 @@ extern arith.RunExtension(%f: Fb<Binary>, %a: B, %b: B)
 
 macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
   cases(run(), cold changed(%t: Ticket<Binary>))
-  effects(reads, writes(BinaryEntry.*, Code.*, Raw.*))
+  effects(reads, writes(BinaryEntry.*, Code.*, Raw.*), allocates(absorbed))
   feedback(read(entry), write(entry), write(handler))
   adapts(quiet: run)
 {

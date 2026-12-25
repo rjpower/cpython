@@ -1987,7 +1987,7 @@ arm py.MaterializeKwargs.Pending split
 // have a binding plan for the function, which this writes in the site's entry
 extern call.ClassifyKw(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
   cases(plan(), generator(), bound(), nonpy(), other())
-  effects(reads, writes(CallEntry.*, Type.version, Function.version, Code.*))
+  effects(reads, writes(CallEntry.*, Type.version, Function.version, Code.*), allocates(absorbed))
   feedback(read(entry), write(entry))
   c _PyRop_ClassifyCallKw as case_index
   evidence(
@@ -2059,7 +2059,7 @@ extern call.PlanGenerator(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>
 
 macro fb.AdaptBeforeUseCallKw(%f: Fb<Call>, fn: Src, a: Args)
   cases(run(), cold changed(%t: Ticket<Call>))
-  effects(reads, writes(CallEntry.*, Code.*, Function.version, Raw.*, Type.version))
+  effects(reads, writes(CallEntry.*, Code.*, Function.version, Raw.*, Type.version), allocates(absorbed))
   feedback(read(entry), write(entry), write(handler))
   adapts(quiet: run)
 {

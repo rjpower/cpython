@@ -537,14 +537,19 @@ struct _odictnode {
 #define _odict_FOREACH(od, node) \
     for (node = _odict_FIRST(od); node != NULL; node = _odictnode_NEXT(node))
 
-/* Return the index into the hash table, regardless of a valid node. */
+/* Return the index into the hash table, regardless of a valid node, and
+   optionally capture an owned PyValue of the entry without boxing. */
 static Py_ssize_t
-_odict_get_index_raw(PyODictObject *od, PyObject *key, Py_hash_t hash)
+_odict_get_index_raw_value(PyODictObject *od, PyObject *key, Py_hash_t hash,
+                           PyValue *val_out)
 {
     _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(od);
     PyValueBorrow value = PyValue_Borrow(PyValue_NULL);
     PyDictKeysObject *keys = ((PyDictObject *)od)->ma_keys;
     Py_ssize_t ix;
+    if (val_out != NULL) {
+        *val_out = PyValue_NULL;
+    }
     ix = _Py_dict_lookup((PyDictObject *)od, PyValue_FromObjectBorrow(key),
                          hash, &value);
     if (ix == DKIX_EMPTY) {
@@ -552,8 +557,17 @@ _odict_get_index_raw(PyODictObject *od, PyObject *key, Py_hash_t hash)
     }
     if (ix < 0)
         return -1;
+    if (val_out != NULL && !PyValue_IsNull(value)) {
+        *val_out = PyValue_DUP(value);
+    }
     /* We use pointer arithmetic to get the entry's index into the table. */
     return ix;
+}
+
+static Py_ssize_t
+_odict_get_index_raw(PyODictObject *od, PyObject *key, Py_hash_t hash)
+{
+    return _odict_get_index_raw_value(od, key, hash, NULL);
 }
 
 #define ONE ((Py_ssize_t)1)
@@ -595,9 +609,11 @@ _odict_resize(PyODictObject *od)
     return 0;
 }
 
-/* Return the index into the hash table, regardless of a valid node. */
+/* Return the index into the hash table, regardless of a valid node, and
+   optionally capture an owned PyValue of the entry without boxing. */
 static Py_ssize_t
-_odict_get_index(PyODictObject *od, PyObject *key, Py_hash_t hash)
+_odict_get_index_and_value(PyODictObject *od, PyObject *key, Py_hash_t hash,
+                           PyValue *val_out)
 {
     _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(od);
     PyDictKeysObject *keys;
@@ -609,11 +625,22 @@ _odict_get_index(PyODictObject *od, PyObject *key, Py_hash_t hash)
     if (od->od_resize_sentinel != keys ||
         od->od_fast_nodes_size != (ONE << (keys->dk_log2_size))) {
         int resize_res = _odict_resize(od);
-        if (resize_res < 0)
+        if (resize_res < 0) {
+            if (val_out != NULL) {
+                *val_out = PyValue_NULL;
+            }
             return -1;
+        }
     }
 
-    return _odict_get_index_raw(od, key, hash);
+    return _odict_get_index_raw_value(od, key, hash, val_out);
+}
+
+/* Return the index into the hash table, regardless of a valid node. */
+static Py_ssize_t
+_odict_get_index(PyODictObject *od, PyObject *key, Py_hash_t hash)
+{
+    return _odict_get_index_and_value(od, key, hash, NULL);
 }
 
 /* Returns NULL if there was some error or the key was not found. */
@@ -761,19 +788,23 @@ _odict_remove_node(PyODictObject *od, _ODictNode *node)
    we modify od_fast_nodes.
 */
 static int
-_odict_clear_node(PyODictObject *od, _ODictNode *node, PyObject *key,
-                  Py_hash_t hash)
+_odict_clear_node_and_get_value(PyODictObject *od, _ODictNode *node,
+                                PyObject *key, Py_hash_t hash,
+                                PyValue *val_out)
 {
     _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(od);
     Py_ssize_t i;
 
     assert(key != NULL);
+    if (val_out != NULL) {
+        *val_out = PyValue_NULL;
+    }
     if (_odict_EMPTY(od)) {
         /* Let later code decide if this is a KeyError. */
         return 0;
     }
 
-    i = _odict_get_index(od, key, hash);
+    i = _odict_get_index_and_value(od, key, hash, val_out);
     if (i < 0)
         return PyErr_Occurred() ? -1 : 0;
 
@@ -783,6 +814,10 @@ _odict_clear_node(PyODictObject *od, _ODictNode *node, PyObject *key,
     assert(node == od->od_fast_nodes[i]);
     if (node == NULL) {
         /* Let later code decide if this is a KeyError. */
+        if (val_out != NULL) {
+            PyValue_XCLOSE(*val_out);
+            *val_out = PyValue_NULL;
+        }
         return 0;
     }
 
@@ -791,6 +826,13 @@ _odict_clear_node(PyODictObject *od, _ODictNode *node, PyObject *key,
     _odict_remove_node(od, node);
     _odictnode_DEALLOC(node);
     return 0;
+}
+
+static int
+_odict_clear_node(PyODictObject *od, _ODictNode *node, PyObject *key,
+                  Py_hash_t hash)
+{
+    return _odict_clear_node_and_get_value(od, node, key, hash, NULL);
 }
 
 static void
@@ -1128,32 +1170,57 @@ OrderedDict_setdefault_impl(PyODictObject *self, PyValueBorrow key,
 
 /* pop() */
 
-static PyObject *
-_odict_popkey_hash(PyObject *od, PyObject *key, PyObject *failobj,
+static PyValue
+_odict_popkey_hash(PyObject *od, PyObject *key, PyValueBorrow failval,
                    Py_hash_t hash)
 {
     _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(od);
 
-    PyObject *value = NULL;
+    PyValue value = PyValue_NULL;
     _ODictNode *node = _odict_find_node_hash(_PyODictObject_CAST(od), key, hash);
     if (node != NULL) {
         /* Pop the node first to avoid a possible dict resize (due to
            eval loop reentrancy) and complications due to hash collision
-           resolution. */
-        int res = _odict_clear_node(_PyODictObject_CAST(od), node, key, hash);
+           resolution. Read the raw PyValue before removing the node and
+           pop from the underlying dict without boxing so OOM cannot abort
+           removal after the order node is freed. */
+        int res = _odict_clear_node_and_get_value(_PyODictObject_CAST(od),
+                                                  node, key, hash, &value);
         if (res < 0) {
             goto done;
         }
-        /* Now delete the value from the dict. */
-        if (_PyDict_Pop_KnownHash((PyDictObject *)od, key, hash,
-                                  &value) == 0) {
-            value = Py_NewRef(failobj);
+        /* Now delete the value from the dict without boxing. */
+        int pop_rc;
+        if ((((PyDictObject *)od)->_ma_watcher_tag & DICT_WATCHER_MASK) != 0 ||
+            PyValue_IsNull(value))
+        {
+            PyValue_XCLOSE(value);
+            value = PyValue_NULL;
+            pop_rc = _PyDict_PopValue((PyDictObject *)od,
+                                      PyValue_FromObjectBorrow(key), &value);
+        }
+        else {
+            pop_rc = _PyDict_Pop_KnownHash((PyDictObject *)od, key, hash, NULL);
+        }
+        if (pop_rc < 0) {
+            PyValue_XCLOSE(value);
+            value = PyValue_NULL;
+        }
+        else if (pop_rc == 0) {
+            PyValue_XCLOSE(value);
+            if (!PyValue_IsNull(failval)) {
+                value = PyValue_DUP(failval);
+            }
+            else {
+                value = PyValue_NULL;
+                PyErr_SetObject(PyExc_KeyError, key);
+            }
         }
     }
-    else if (value == NULL && !PyErr_Occurred()) {
+    else if (PyValue_IsNull(value) && !PyErr_Occurred()) {
         /* Apply the fallback value, if necessary. */
-        if (failobj) {
-            value = Py_NewRef(failobj);
+        if (!PyValue_IsNull(failval)) {
+            value = PyValue_DUP(failval);
         }
         else {
             PyErr_SetObject(PyExc_KeyError, key);
@@ -1191,19 +1258,10 @@ OrderedDict_pop_impl(PyODictObject *self, PyValueBorrow key,
     if (key_obj == NULL) {
         return PyValue_NULL;
     }
-    PyObject *default_obj = NULL;
-    if (!PyValue_IsNull(default_value)) {
-        default_obj = _PyValue_AsObjectAt(default_value, BOX_SITE_PARSER);
-        if (default_obj == NULL) {
-            Py_DECREF(key_obj);
-            return PyValue_NULL;
-        }
-    }
-    PyObject *res = _odict_popkey_hash((PyObject *)self, key_obj, default_obj,
-                                       hash);
+    PyValue res = _odict_popkey_hash((PyObject *)self, key_obj, default_value,
+                                     hash);
     Py_DECREF(key_obj);
-    Py_XDECREF(default_obj);
-    return _PyValue_FromObjectResult(res);
+    return res;
 }
 
 
@@ -1225,7 +1283,7 @@ static PyValue
 OrderedDict_popitem_impl(PyODictObject *self, int last)
 /*[clinic end generated code: output=0e1f4ecc2996e3c0 input=ebf1cc91579c9e54]*/
 {
-    PyObject *key, *value;
+    PyObject *key;
     _ODictNode *node;
 
     /* pull the item */
@@ -1237,12 +1295,14 @@ OrderedDict_popitem_impl(PyODictObject *self, int last)
 
     node = last ? _odict_LAST(self) : _odict_FIRST(self);
     key = Py_NewRef(_odictnode_KEY(node));
-    value = _odict_popkey_hash((PyObject *)self, key, NULL, _odictnode_HASH(node));
-    if (value == NULL) {
+    PyValue value = _odict_popkey_hash((PyObject *)self, key,
+                                       PyValue_Borrow(PyValue_NULL),
+                                       _odictnode_HASH(node));
+    if (PyValue_IsNull(value)) {
         Py_DECREF(key);
         return PyValue_NULL;
     }
-    return _PyValue_FromObjectResult(_PyTuple_FromPairTakeValue(PyValue_PrepareOwned(key), PyValue_PrepareOwned(value)));
+    return _PyValue_FromObjectResult(_PyTuple_FromPairTakeValue(PyValue_PrepareOwned(key), value));
 }
 
 /* keys() */

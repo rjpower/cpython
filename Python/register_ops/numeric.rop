@@ -301,7 +301,7 @@ extern fb.RecordOperands(%f: Fb<Binary>, %a: B, %b: B)
 // extension), by the sampled operands.
 macro fb.AdaptBeforeUseBinary(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>)
   cases(run(), cold changed(%t: Ticket<Binary>))
-  effects(reads, writes(BinaryEntry.*, Code.*, Raw.*))
+  effects(reads, writes(BinaryEntry.*, Code.*, Raw.*), allocates(absorbed))
   feedback(read(entry), write(entry), write(handler))
   adapts(quiet: run)
 {

@@ -68,7 +68,7 @@ static inline int _is_dead(PyObject *obj)
     Py_ssize_t shared = _Py_atomic_load_ssize_relaxed(&obj->ob_ref_shared);
     return shared == _Py_REF_SHARED(0, _Py_REF_MERGED);
 #else
-    return (Py_REFCNT(obj) == 0);
+    return _PyObject_IsInTrashcan(obj) || (Py_REFCNT(obj) == 0);
 #endif
 }
 

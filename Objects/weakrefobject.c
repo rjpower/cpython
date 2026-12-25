@@ -1363,81 +1363,45 @@ clear_managed_weakrefs(PyObject *object)
         return;
     }
 
-    /* Pass 1 (no Python execution, no decrefs): mark every weakref dead. */
-    for (PyWeakReference *cur = head; cur != NULL; cur = cur->wr_next) {
-        FT_ATOMIC_STORE_PTR(cur->wr_object, Py_None);
-        cur->wr_prev = NULL;
-    }
-
-    typedef struct {
-        PyObject *ref;
-        PyObject *callback;
-    } wr_cb_pair;
-    wr_cb_pair stack_buf[8];
-    wr_cb_pair *pairs = stack_buf;
-    size_t cap = Py_ARRAY_LENGTH(stack_buf);
-    size_t n = 0;
-
-    PyThreadState *tstate = _PyThreadState_GET();
-
-    /* Pass 2: unlink wr_next and collect (ref, callback) pairs. */
+    /* Pass 1 (no Python execution, no decrefs, no allocation):
+     * mark every weakref dead, unlink wr_prev/wr_next, and build an intrusive
+     * FIFO list of live weakrefs that have callbacks (holding an owned ref on
+     * each). Dying weakrefs (refcount 0 / parked in trashcan) keep their
+     * wr_callback for their own tp_dealloc -> clear_weakref() to release. */
+    PyWeakReference *cb_head = NULL;
+    PyWeakReference *cb_tail = NULL;
     for (PyWeakReference *cur = head; cur != NULL; ) {
         PyWeakReference *next = cur->wr_next;
+        FT_ATOMIC_STORE_PTR(cur->wr_object, Py_None);
+        cur->wr_prev = NULL;
         cur->wr_next = NULL;
-        PyObject *cb = cur->wr_callback;
-        if (cb != NULL) {
-            cur->wr_callback = NULL;
-            PyObject *ref = _Py_TryIncref((PyObject *)cur) ? (PyObject *)cur : NULL;
-            if (n == cap) {
-                size_t new_cap = cap * 2;
-                wr_cb_pair *new_buf;
-                if (pairs == stack_buf) {
-                    new_buf = PyMem_RawMalloc(new_cap * sizeof(wr_cb_pair));
-                    if (new_buf != NULL) {
-                        memcpy(new_buf, stack_buf, n * sizeof(wr_cb_pair));
-                    }
-                }
-                else {
-                    new_buf = PyMem_RawRealloc(pairs, new_cap * sizeof(wr_cb_pair));
-                }
-                if (new_buf != NULL) {
-                    pairs = new_buf;
-                    cap = new_cap;
-                }
-                else {
-                    /* OOM growing temp buffer: pin next, flush current batch. */
-                    int pinned_next = (next != NULL && _Py_TryIncref((PyObject *)next));
-                    for (size_t i = 0; i < n; i++) {
-                        if (pairs[i].ref != NULL) {
-                            _PyFinalizerQueue_PushCallback(tstate, pairs[i].ref, pairs[i].callback);
-                        }
-                        else {
-                            Py_DECREF(pairs[i].callback);
-                        }
-                    }
-                    n = 0;
-                    if (pinned_next) {
-                        Py_DECREF((PyObject *)next);
-                    }
-                }
+        if (cur->wr_callback != NULL && _Py_TryIncref((PyObject *)cur)) {
+            if (cb_tail == NULL) {
+                cb_head = cur;
             }
-            pairs[n].ref = ref;
-            pairs[n].callback = cb;
-            n++;
+            else {
+                cb_tail->wr_next = cur;
+            }
+            cb_tail = cur;
         }
         cur = next;
     }
 
-    for (size_t i = 0; i < n; i++) {
-        if (pairs[i].ref != NULL) {
-            _PyFinalizerQueue_PushCallback(tstate, pairs[i].ref, pairs[i].callback);
+    /* Pass 2: every weakref is already marked dead and unlinked from the
+     * target list; push each queued callback (non-allocating spill on OOM). */
+    PyThreadState *tstate = _PyThreadState_GET();
+    for (PyWeakReference *cur = cb_head; cur != NULL; ) {
+        PyWeakReference *next = cur->wr_next;
+        cur->wr_next = NULL;
+        PyObject *cb = cur->wr_callback;
+        cur->wr_callback = NULL;
+        if (cb != NULL) {
+            _PyFinalizerQueue_PushCallback(tstate, (PyObject *)cur, cb);
         }
         else {
-            Py_DECREF(pairs[i].callback);
+            Py_DECREF((PyObject *)cur);
         }
-    }
-    if (pairs != stack_buf) {
-        PyMem_RawFree(pairs);
+        cur = next;
     }
 }
 #endif

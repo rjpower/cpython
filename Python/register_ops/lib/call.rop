@@ -42,7 +42,7 @@ extern fb.FindExtension(%f: Fb<Binary>, %op: Enum<Numeric>, %a: B, %b: B)
 // and its version
 extern fb.FindPyMethod(%f: Fb<Binary>, %op: Enum<Numeric>, %a: B, %b: B)
   cases(hit(), absent())
-  effects(reads, writes(BinaryEntry.method, BinaryEntry.func_version, BinaryEntry.rhs_kind))
+  effects(reads, writes(BinaryEntry.method, BinaryEntry.func_version, BinaryEntry.rhs_kind, Code.*), allocates(absorbed))
   feedback(read(entry.lhs_version), read(entry.rhs_version), write(entry.method), write(entry.func_version),
            write(entry.rhs_kind))
   c _PyRop_FindPyMethod as bool_cases

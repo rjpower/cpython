@@ -904,13 +904,43 @@ _PyObject_ResurrectEnd(PyObject *op)
 }
 
 /* Tries to incref op and returns 1 if successful or 0 otherwise. */
+#ifdef _Py_NO_GC_HEAD
+/* Set in ob_flags while a dead GC object is parked in tstate->delete_later
+ * with its next pointer and GC tags stored in ob_refcnt/ob_overflow.
+ * Bit 3 is unused on non-free-threaded builds (only used as
+ * _Py_TYPE_REVEALED_FLAG under Py_GIL_DISABLED && Py_DEBUG). */
+#define _Py_OBJ_IN_TRASHCAN ((uint16_t)(1u << 3))
+static_assert((_Py_OBJ_IN_TRASHCAN & (_Py_IMMORTAL_FLAGS |
+                                      _Py_LEGACY_ABI_CHECK_FLAG |
+                                      _Py_STATICALLY_ALLOCATED_FLAG |
+                                      _Py_OBJ_NO_COUNTED_REFS |
+                                      _Py_OBJ_HAVE_GC |
+                                      _Py_SET_ASCII_STATE_MASK |
+                                      _Py_OBJ_LIST_EMBEDDED |
+                                      _Py_OBJ_HAS_WEAKREFS)) == 0,
+              "_Py_OBJ_IN_TRASHCAN must not overlap any ob_flags bit");
+
+static inline int
+_PyObject_IsInTrashcan(PyObject *op)
+{
+    return (op->ob_flags & _Py_OBJ_IN_TRASHCAN) != 0;
+}
+#else
+static inline int
+_PyObject_IsInTrashcan(PyObject *op)
+{
+    (void)op;
+    return 0;
+}
+#endif
+
 static inline int
 _Py_TryIncref(PyObject *op)
 {
 #ifdef Py_GIL_DISABLED
     return _Py_TryIncrefFast(op) || _Py_TryIncRefShared(op);
 #else
-    if (Py_REFCNT(op) > 0) {
+    if (!_PyObject_IsInTrashcan(op) && Py_REFCNT(op) > 0) {
         Py_INCREF(op);
         return 1;
     }

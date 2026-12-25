@@ -762,7 +762,7 @@ static int rop_leaf_27(const uint64_t *in, uint64_t *out)
 {
     _PyAttrRecipe o;
     memset(&o, 0, sizeof o);
-    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifySetattr", _PyAttr_ClassifySetAttr((PyValueBorrow){.bits = in[0]}, (_PyInstr *)(uintptr_t)in[1], (_PyFbAttr *)(uintptr_t)in[2], (PyObject *)(uintptr_t)in[3], &o));
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "fb.ClassifySetattr", _PyAttr_ClassifySetAttr((PyValueBorrow){.bits = in[0]}, (_PyInstr *)(uintptr_t)in[1], (_PyFbAttr *)(uintptr_t)in[2], (PyObject *)(uintptr_t)in[3], &o));
     out[0] = rop_struct_word(&o, sizeof(o));
     return (int)r;
 }
@@ -1586,7 +1586,7 @@ static int rop_leaf_95(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_96(const uint64_t *in, uint64_t *out)
 {
-    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.ClassifyKw", _PyRop_ClassifyCallKw((_PyInstr *)(uintptr_t)in[0], (_PyFbCall *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]}, (const _PyIRWord *)(uintptr_t)in[3]));
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "call.ClassifyKw", _PyRop_ClassifyCallKw((_PyInstr *)(uintptr_t)in[0], (_PyFbCall *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]}, (const _PyIRWord *)(uintptr_t)in[3]));
     return (int)r;
 }
 
@@ -2350,7 +2350,7 @@ static int rop_leaf_157(const uint64_t *in, uint64_t *out)
 {
     _PyAttrRecipe o;
     memset(&o, 0, sizeof o);
-    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifyGetattr", _PyAttr_ClassifyGetAttr((PyValueBorrow){.bits = in[0]}, (_PyInstr *)(uintptr_t)in[1], (_PyFbAttr *)(uintptr_t)in[2], (PyObject *)(uintptr_t)in[3], &o));
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "fb.ClassifyGetattr", _PyAttr_ClassifyGetAttr((PyValueBorrow){.bits = in[0]}, (_PyInstr *)(uintptr_t)in[1], (_PyFbAttr *)(uintptr_t)in[2], (PyObject *)(uintptr_t)in[3], &o));
     out[0] = rop_struct_word(&o, sizeof(o));
     return (int)r;
 }
@@ -2525,7 +2525,7 @@ static int rop_leaf_172(const uint64_t *in, uint64_t *out)
 {
     _PyAttrRecipe o;
     memset(&o, 0, sizeof o);
-    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifyGetmethod", _PyAttr_ClassifyGetMethod((PyValueBorrow){.bits = in[0]}, (_PyInstr *)(uintptr_t)in[1], (_PyFbAttr *)(uintptr_t)in[2], (PyObject *)(uintptr_t)in[3], &o));
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "fb.ClassifyGetmethod", _PyAttr_ClassifyGetMethod((PyValueBorrow){.bits = in[0]}, (_PyInstr *)(uintptr_t)in[1], (_PyFbAttr *)(uintptr_t)in[2], (PyObject *)(uintptr_t)in[3], &o));
     out[0] = rop_struct_word(&o, sizeof(o));
     return (int)r;
 }
@@ -2715,7 +2715,7 @@ static int rop_leaf_187(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_188(const uint64_t *in, uint64_t *out)
 {
-    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifyGetitem", _PyRop_ClassifyGetItem((_PyFbBinary *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]}));
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "fb.ClassifyGetitem", _PyRop_ClassifyGetItem((_PyFbBinary *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]}));
     return (int)r;
 }
 
@@ -3036,7 +3036,7 @@ static int rop_leaf_211(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_212(const uint64_t *in, uint64_t *out)
 {
-    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ValidateGenMethod", _PyRop_ValidateGenMethod((PyValueBorrow){.bits = in[0]}));
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ValidateGenMethod", _PyRop_ValidateGenMethod((PyValueBorrow){.bits = in[0]}));
     if (r) {
         return 0;
     }
@@ -3385,7 +3385,7 @@ static int rop_leaf_244(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_245(const uint64_t *in, uint64_t *out)
 {
-    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.FindPyMethod", _PyRop_FindPyMethod((_PyFbBinary *)(uintptr_t)in[0], (uint32_t)in[1], (PyValueBorrow){.bits = in[2]}, (PyValueBorrow){.bits = in[3]}));
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON, "fb.FindPyMethod", _PyRop_FindPyMethod((_PyFbBinary *)(uintptr_t)in[0], (uint32_t)in[1], (PyValueBorrow){.bits = in[2]}, (PyValueBorrow){.bits = in[3]}));
     if (r) {
         return 0;
     }

@@ -699,7 +699,7 @@ macro frame.DictStoreAtOrigin(%a0: B, %a1: B, %a2: B)
 // Adaptation (specialize.c): the evidence is the old nomination, collected
 extern fb.ClassifyGetitem(%f: Fb<Item>, %v: B, %k: B)
   cases(list_index(), tuple_index(), ascii(), unicode_char(), dict(), list_slice(), getitem(), none())
-  effects(reads, writes(ItemEntry.*, Type.version, HeapType.*, Function.version, Code.*))
+  effects(reads, writes(ItemEntry.*, Type.version, HeapType.*, Function.version, Code.*), allocates(absorbed))
   feedback(read(entry), write(entry))
   c _PyRop_ClassifyGetItem as case_index
   evidence(
@@ -721,7 +721,7 @@ extern fb.ClassifySetitem(%f: Fb<Item>, %v: B, %k: B)
 
 macro fb.AdaptBeforeUseGetitem(%f: Fb<Item>, o: Src, k: Src)
   cases(run(), cold changed(%t: Ticket<Item>))
-  effects(reads, writes(Code.*, Function.version, HeapType.*, ItemEntry.*, Raw.*, Type.version))
+  effects(reads, writes(Code.*, Function.version, HeapType.*, ItemEntry.*, Raw.*, Type.version), allocates(absorbed))
   feedback(read(entry), write(entry), write(handler))
   adapts(quiet: run)
 {

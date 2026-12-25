@@ -4727,7 +4727,10 @@ _PyTrash_thread_deposit_object(PyThreadState *tstate, PyObject *op)
     uintptr_t tagged_ptr = next_ptr | (uintptr_t)tracked | (uintptr_t)finalized;
     // Clear _Py_OBJ_HAVE_GC while parked in delete_later so mimalloc GC heap
     // walks skip this dead object even though ob_overflow holds next_ptr bits.
-    op->ob_flags &= (uint16_t)~_Py_OBJ_HAVE_GC;
+    // Set _Py_OBJ_IN_TRASHCAN so _Py_TryIncref() and _is_dead() never mistake
+    // the stored link/tag bits in ob_refcnt for a live reference count.
+    assert(!(op->ob_flags & _Py_OBJ_IN_TRASHCAN));
+    op->ob_flags = (uint16_t)((op->ob_flags & ~_Py_OBJ_HAVE_GC) | _Py_OBJ_IN_TRASHCAN);
     op->ob_refcnt = (uint32_t)tagged_ptr;
     op->ob_overflow = (uint16_t)(tagged_ptr >> 32);
 #else
@@ -4755,10 +4758,11 @@ _PyTrash_thread_destroy_chain(PyThreadState *tstate)
             _PyObject_GC_TRACK(op);
         }
 #elif defined(_Py_NO_GC_HEAD)
+        assert(op->ob_flags & _Py_OBJ_IN_TRASHCAN);
         uintptr_t tagged_ptr = ((uintptr_t)op->ob_overflow << 32) | op->ob_refcnt;
         op->ob_refcnt = 0;
         op->ob_overflow = 0;
-        op->ob_flags |= _Py_OBJ_HAVE_GC;
+        op->ob_flags = (uint16_t)((op->ob_flags & ~_Py_OBJ_IN_TRASHCAN) | _Py_OBJ_HAVE_GC);
         tstate->delete_later = (PyObject *)(tagged_ptr & ~(uintptr_t)3);
         if (tagged_ptr & 2) {
             _PyGC_SET_FINALIZED(op);

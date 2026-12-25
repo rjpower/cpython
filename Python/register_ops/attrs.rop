@@ -71,7 +71,7 @@ macro frame.DelattrAtOrigin(%n: Name, %a0: B)
 // descriptor rules) and installed by the macro below.
 extern fb.ClassifySetattr(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
   cases(instance(%r: Recipe<Attr>), shape(%r: Recipe<Attr>), shape_add(%r: Recipe<Attr>), hint(%r: Recipe<Attr>), slot(%r: Recipe<Attr>), none())
-  effects(reads, writes(AttrEntry.*, Type.version, Function.version, Code.*, DictKeys.version))
+  effects(reads, writes(AttrEntry.*, Type.version, Function.version, Code.*, DictKeys.version), allocates(absorbed))
   feedback(read(entry), write(entry))
   c _PyAttr_ClassifySetAttr as case_index
   evidence(
@@ -83,7 +83,7 @@ extern fb.ClassifySetattr(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
 
 macro fb.AdaptBeforeUseSetattr(%f: Fb<Attr>, o: Src, %n: Name)
   cases(run(), cold changed(%t: Ticket<Attr>))
-  effects(reads, writes(AttrEntry.*, Code.*, DictKeys.version, Function.version, Raw.*, Type.version))
+  effects(reads, writes(AttrEntry.*, Code.*, DictKeys.version, Function.version, Raw.*, Type.version), allocates(absorbed))
   feedback(read(entry), write(entry), write(handler))
   adapts(quiet: run)
 {

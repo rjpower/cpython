@@ -3952,8 +3952,8 @@ mj_lower_helper_terminators(MJMethod *m)
                     int16_t cls_slot = (int16_t)m->plan.max_tpl_slots;
                     int fast = _PyMethodSpecial_EmitAllocSlotsInit(
                         m, ai.word, &be, init_tp, ai.cls, ai.word,
-                        (int)ai.publish_ip, cls_slot, ai.result_slot,
-                        ok_bid, err_bid);
+                        (int)ai.publish_ip, (int)ai.retire_operands,
+                        cls_slot, ai.result_slot, ok_bid, err_bid);
                     if (fast < 0) {
                         return -1;
                     }
@@ -3978,7 +3978,9 @@ mj_lower_helper_terminators(MJMethod *m)
                 _PyMethodJit_BeFrame(&be),
                 ai.cls,
                 _PyMethodJit_BeConst(&be, _PyJIT_REP_PTR,
-                                     (int64_t)(uintptr_t)&m->words[ai.word]),
+                                     ai.retire_operands
+                                         ? (int64_t)(uintptr_t)&m->words[ai.word]
+                                         : 0),
             };
             int32_t succs[2] = { ok_bid, err_bid };
             int16_t pslots[2] = { ai.result_slot, -1 };

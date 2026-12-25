@@ -453,13 +453,15 @@ _PyMethodJit_AllocInit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     (void)tstate;
     PyObject *self_o = PyType_GenericAlloc(tp, 0);
     if (self_o == NULL) {
-        _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(head[0]);
-        PyValue *slots = _PyFrame_Slots(frame);
-        PyValue *home = &slots[IR_B(word)];
-        PyValue class_owner = *home;
-        *home = PyValue_NULL;
-        _PyEval_rop_call_retire_operands(frame, head);
-        *home = class_owner;
+        if (head != NULL) {
+            _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(head[0]);
+            PyValue *slots = _PyFrame_Slots(frame);
+            PyValue *home = &slots[IR_B(word)];
+            PyValue class_owner = *home;
+            *home = PyValue_NULL;
+            _PyEval_rop_call_retire_operands(frame, head);
+            *home = class_owner;
+        }
         return NULL;
     }
     return self_o;

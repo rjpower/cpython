@@ -1479,6 +1479,10 @@ _PyMethodJit_MaterializeCoro(PyThreadState *tstate,
     assert((code->co_flags & (CO_COROUTINE | CO_GENERATOR | CO_ASYNC_GENERATOR))
            == CO_COROUTINE);
     int nslots = _PyFrame_NumSlotsForCodeObject(code);
+    /* Preserve an already-raised exception across gen_alloc so materializing
+     * a raising coroutine does not run allocation with an active error or
+     * replace the original exception with MemoryError on OOM. */
+    PyObject *orig_exc = is_raise ? _PyErr_GetRaisedException(tstate) : NULL;
     PyGenObject *gen = gen_alloc(&PyCoro_Type, nslots);
     if (gen == NULL) {
         PyObject *oom_exc = _PyErr_GetRaisedException(tstate);
@@ -1504,7 +1508,11 @@ _PyMethodJit_MaterializeCoro(PyThreadState *tstate,
         PyValue_XCLOSE(old_cur);
         PyValue_XCLOSE(old_val);
         _PyFinalizerQueue_DrainPending(tstate);
-        if (oom_exc != NULL) {
+        if (orig_exc != NULL) {
+            Py_XDECREF(oom_exc);
+            _PyErr_SetRaisedException(tstate, orig_exc);
+        }
+        else if (oom_exc != NULL) {
             _PyErr_SetRaisedException(tstate, oom_exc);
         }
         else {
@@ -1516,6 +1524,9 @@ _PyMethodJit_MaterializeCoro(PyThreadState *tstate,
         act->exit_next = caller->ir_words + send_w;
         act->exit_entry = 0;
         return NULL;
+    }
+    if (orig_exc != NULL) {
+        _PyErr_SetRaisedException(tstate, orig_exc);
     }
     gen->gi_weakreflist = NULL;
     gen->gi_exc_state.exc_value = NULL;

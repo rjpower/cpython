@@ -96,6 +96,7 @@ typedef struct {
     _PyJitRef cls;
     int16_t result_slot;
     uint8_t publish_ip;      /* 1 => publish frame->instr_ptr on slow path */
+    uint8_t retire_operands; /* 1 => pass &m->words[word] so AllocInit retires root call operands on OOM */
 } MJTermAllocInit;
 
 /* Read-only aggregate views returned by _PyMethodCfg_* accessors. */
@@ -1656,8 +1657,8 @@ extern int32_t _PyMethodJit_EmitTuple2FastReturn(MJMethod *m, uint32_t build_w,
 extern int _PyMethodSpecial_EmitAllocSlotsInit(
     MJMethod *m, uint32_t py_word, MJBlockEmit *be,
     PyTypeObject *tp, _PyJitRef cls_ptr, uint32_t alloc_word,
-    int publish_ip_on_slow, int16_t cls_slot, int16_t self_slot,
-    int32_t post_alloc_bid, int32_t err_bid);
+    int publish_ip_on_slow, int retire_operands, int16_t cls_slot,
+    int16_t self_slot, int32_t post_alloc_bid, int32_t err_bid);
 
 /* Small-callee inliner (inline_{plan,vframe,call}.c) */
 extern int _PyMethodInline_IsCandidateHandler(uint16_t handler);

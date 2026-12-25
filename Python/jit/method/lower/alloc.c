@@ -2161,9 +2161,9 @@ int
 _PyMethodSpecial_EmitAllocSlotsInit(MJMethod *m, uint32_t py_word,
                                     MJBlockEmit *be, PyTypeObject *tp,
                                     _PyJitRef cls_ptr, uint32_t alloc_word,
-                                    int publish_ip_on_slow, int16_t cls_slot,
-                                    int16_t self_slot, int32_t post_alloc_bid,
-                                    int32_t err_bid)
+                                    int publish_ip_on_slow, int retire_operands,
+                                    int16_t cls_slot, int16_t self_slot,
+                                    int32_t post_alloc_bid, int32_t err_bid)
 {
 #if MJ_CAN_INLINE_MI_HEAP
     if (!mj_can_inline_freelist_alloc() || m->tier == MJ_TIER_BASELINE ||
@@ -2207,7 +2207,9 @@ _PyMethodSpecial_EmitAllocSlotsInit(MJMethod *m, uint32_t py_word,
         _PyMethodJit_BeFrame(&sbe),
         mj_load_tpl(&sbe, JIT_TPL_SLOT(cls_slot), _PyJIT_REP_PTR),
         _PyMethodJit_BeConst(&sbe, _PyJIT_REP_PTR,
-                             (int64_t)(uintptr_t)&m->words[alloc_word]),
+                             retire_operands
+                                 ? (int64_t)(uintptr_t)&m->words[alloc_word]
+                                 : 0),
     };
     init_alloc_slow_cases_block(
         &sbe, _PyJIT_OP_call_AllocInit, 0, slow_args, 4,
@@ -2243,8 +2245,8 @@ _PyMethodSpecial_EmitAllocSlotsInit(MJMethod *m, uint32_t py_word,
     return m->failed ? -1 : 1;
 #else
     (void)m; (void)py_word; (void)be; (void)tp; (void)cls_ptr;
-    (void)alloc_word; (void)publish_ip_on_slow; (void)cls_slot;
-    (void)self_slot; (void)post_alloc_bid; (void)err_bid;
+    (void)alloc_word; (void)publish_ip_on_slow; (void)retire_operands;
+    (void)cls_slot; (void)self_slot; (void)post_alloc_bid; (void)err_bid;
     return 0;
 #endif
 }

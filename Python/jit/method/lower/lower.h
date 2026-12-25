@@ -316,8 +316,8 @@ extern void _PyMethodSpecial_CommitTuple2FreelistRecycle(
 extern int _PyMethodSpecial_EmitAllocSlotsInit(
     MJMethod *m, uint32_t py_word, MJBlockEmit *be,
     PyTypeObject *tp, _PyJitRef cls_ptr, uint32_t alloc_word,
-    int publish_ip_on_slow, int16_t cls_slot, int16_t self_slot,
-    int32_t post_alloc_bid, int32_t err_bid);
+    int publish_ip_on_slow, int retire_operands, int16_t cls_slot,
+    int16_t self_slot, int32_t post_alloc_bid, int32_t err_bid);
 
 /* ---- L1 type-cache probe and attribute/method PIC (lower/attr.c) ---- */
 

@@ -474,9 +474,13 @@ _PyRop_PlanFits_inline(PyThreadState *tstate, _PyInterpreterFrame *frame,
     for (unsigned int rest = kwonly_mask; rest; rest &= rest - 1) {
         PyObject *name = _PyTuple_GET_OBJECT(code->co_localsplusnames,
                                              argcount + __builtin_ctz(rest));
-        PyValue value;
-        if (PyUnstable_Unicode_GET_CACHED_HASH(name) == -1 ||
-            !_PyDict_GetUnicodeValue((PyDictObject *)kwdefs, name, &value)) {
+        Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(name);
+        PyValueBorrow value;
+        if (hash == -1 ||
+            (_Py_dict_lookup)((PyDictObject *)kwdefs,
+                              PyValue_FromObjectBorrow(name),
+                              hash, &value) < 0 ||
+            PyValue_IsNull(value)) {
             return false;
         }
     }

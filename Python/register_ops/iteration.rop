@@ -122,10 +122,10 @@ extern frame.EnterForGenerator(%t: Thread, %f: Frame, %g: B)
     review: "FI. bytecodes.c _FOR_ITER_GEN_FRAME: gen_claim and IR_ENTER_GENERATOR, as"
             "_PyRop_EnterGenerator does for SEND_GEN, with None for the resume value, and its"
             "chain entry (_PyRop_EnterChain).",
-    contract: "The receiver is claimed (FRAME_EXECUTING). The frame returned is the deepest of the"
-              "chain that starts at the receiver's frame, whose previous is f, as enter_generator"
-              "states. None is its resume value. The deepest frame's recursion debit and resume"
-              "are the frame start's."
+    contract: "The receiver is claimed (FRAME_EXECUTING) and checked against py_recursion_limit."
+              "On recursion overflow, the claimed generator is cleared and RecursionError is raised."
+              "Otherwise the frame returned is the deepest of the chain that starts at the receiver's"
+              "frame, whose previous is f, as enter_generator states, with None as its resume value."
               "Writes: the generator's frame_state, its frame's previous link and exception link, the thread's exc_info and recursion budget, and the return slot of each delegated frame (gen_claim, _PyRop_LinkFrame, _PyRop_EnterChain, _PyFrame_SetReturnValue); exc_info and instr_ptr have no declared field.");
 
 // The claim of the generic step: the guards of claimable_for_generator and

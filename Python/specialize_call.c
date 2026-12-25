@@ -18,10 +18,13 @@ get_init_for_simple_managed_python_class(PyTypeObject *tp, unsigned int *tp_vers
         SPECIALIZATION_FAIL(IR_FAMILY_Call, SPEC_FAIL_EXPECTED_ERROR);
         return NULL;
     }
-    (void)_PyType_GetVersionForCurrentState(_PyInterpreterState_GET(), tp);
     PyValue init_value;
-    unsigned int version = _PyType_LookupValueAndVersion(
-        tp, &_Py_ID(__init__), &init_value);
+    unsigned int version = 0;
+    if (_PyType_TryLookupValueNoAlloc(tp, &_Py_ID(__init__),
+                                      &init_value, &version) != 1) {
+        SPECIALIZATION_FAIL(IR_FAMILY_Call, SPEC_FAIL_OTHER);
+        return NULL;
+    }
     *tp_version = version;
     if (PyValue_IsNull(init_value) || !PyValue_IsObject(init_value) ||
         !PyFunction_Check(PyValue_AsKnownObjectBorrow(init_value))) {

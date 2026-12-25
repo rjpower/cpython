@@ -19,6 +19,7 @@
 #include "pycore_function.h"
 #include "pycore_interpframe.h"
 #include "pycore_ir.h"
+#include "pycore_ir_exception.h"
 #include "pycore_opcode_utils.h"
 #include "pycore_pystate.h"
 #include "pycore_rop_metadata.h"
@@ -1511,7 +1512,11 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
         code->co_nfreevars > MJ_INLINE_MAX_FREEVARS || code->co_ncellvars > 8 ||
         (code->co_flags & (CO_GENERATOR | CO_ASYNC_GENERATOR |
                            CO_VARARGS | CO_VARKEYWORDS)) != 0 ||
-        (is_coro && code->co_ncellvars != 0) ||
+        (is_coro && (code->co_ncellvars != 0 ||
+                     code->_co_ir == NULL ||
+                     (code->co_exceptiontable != NULL &&
+                      PyBytes_GET_SIZE(code->co_exceptiontable) != 0) ||
+                     _PyIRSemantic_Stored(code).exceptions_size != 0)) ||
         _PyCode_IsObserved(code)) {
         return 0;
     }

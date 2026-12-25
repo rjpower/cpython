@@ -1551,7 +1551,7 @@ trace_dict_wants_subclass(compiler *c, _PyJitRef dict_val)
 static int
 trace_try_inline_dict_store(compiler *c, _PyJitRef dict_val,
                             _PyJitRef key_val, _PyJitRef val_val,
-                            _PyJitRef *out_payload)
+                            int allow_sub, _PyJitRef *out_payload)
 {
     PyObject *const_ko = NULL;
     Py_hash_t const_hash = -1;
@@ -1561,7 +1561,6 @@ trace_try_inline_dict_store(compiler *c, _PyJitRef dict_val,
         return 0;
     }
     int gc_state = trace_dict_val_gc_state(c, val_val);
-    int allow_sub = trace_dict_wants_subclass(c, dict_val);
     _PyJitEmitSink sink = trace_make_intrinsic_sink(c);
     int rc;
     if (trace_is_nonempty_build_map(c, dict_val) &&
@@ -2270,8 +2269,9 @@ _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyJitTplOp *op,
     }
     if (op->op == _PyJIT_OP_obj_DictStore && n == 3 &&
         arm == ROP_HANDLER_SetItem_Dict) {
+        int allow_sub = trace_dict_wants_subclass(c, args[0]);
         return trace_try_inline_dict_store(c, args[0], args[1], args[2],
-                                           out_payload);
+                                           allow_sub, out_payload);
     }
     if ((op->op == _PyJIT_OP_obj_ValueSetItem && n == 3 &&
          arm == ROP_HANDLER_SetItem_Generic) ||
@@ -2308,9 +2308,11 @@ _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyJitTplOp *op,
             rtp = trace_logged_operand_type(c, args[1], key_fallback);
         }
         if (op->op == _PyJIT_OP_obj_ValueSetItem) {
-            if (ltp == &PyDict_Type) {
+            if (ltp == &PyDict_Type && !trace_dict_wants_subclass(c, args[0])) {
+                /* SetItem.Generic has not checked DictAssignSlot, so never
+                 * widen to dict subclasses on stale feedback during cooldown. */
                 return trace_try_inline_dict_store(
-                    c, args[0], args[1], args[2], out_payload);
+                    c, args[0], args[1], args[2], 0, out_payload);
             }
             if (ltp != NULL && rtp != NULL) {
                 return trace_try_inline_buffer_setitem(

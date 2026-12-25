@@ -5554,6 +5554,48 @@ mj_snap_mark_forwarded_reclaim(MJEmitCtx *ec, uint32_t bi, uint32_t load_k,
 }
 
 static void
+mj_forward_temp_slot_load_one(MJEmitCtx *ec, uint32_t bi, JitBlockId bid,
+                              _PyJitIR *ir, JitInsSpan *sp,
+                              const MJSnapBlockPlan **bp, uint32_t nins,
+                              uint32_t k, int sl, _PyJitRef v, uint32_t st_k)
+{
+    MJMethod *m = ec->m;
+    uint8_t *bsk = mj_ensure_skip(&m->zone, &ec->ballocs[bi], nins);
+    if (bsk == NULL) {
+        return;
+    }
+    JitRewriter *rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
+    if (rw == NULL) {
+        return;
+    }
+    _PyJitRw_Replace(rw, (_PyJitRef)k, v);
+    JitChange ch = _PyJitRw_Commit(rw);
+    (void)ch;
+    uint32_t nhomes = 0;
+    const _PyJitHome *homes = _PyJitIR_Homes(ir, &nhomes);
+    for (uint32_t h = 0; h < nhomes; h++) {
+        if (homes[h].value == (_PyJitRef)k) {
+            _PyJitIR_SetHomeValue(ir, h, v);
+        }
+    }
+    *sp = _PyJitIR_Span(ir);
+    if (*bp != NULL && (*bp)->homes != NULL) {
+        MJSnapHome *mhs = ec->snap_plan.blocks[bi].homes;
+        uint32_t nh = ec->snap_plan.blocks[bi].nhomes;
+        for (uint32_t h = 0; h < nh; h++) {
+            if (mhs[h].val == (_PyJitRef)k) {
+                mhs[h].val = v;
+            }
+        }
+    }
+    bsk[k] = 1;
+    if ((mj_block_store_flags(*bp, st_k) & MJ_STORE_F_TRANSFERS_OWNED) != 0) {
+        mj_snap_mark_forwarded_reclaim(ec, bi, k, sl);
+        *bp = mj_snap_block_plan(&ec->snap_plan, bi);
+    }
+}
+
+static void
 mj_forward_temp_slot_loads_block(MJEmitCtx *ec, uint32_t bi, int nfixed)
 {
     MJMethod *m = ec->m;
@@ -5618,39 +5660,8 @@ mj_forward_temp_slot_loads_block(MJEmitCtx *ec, uint32_t bi, int nfixed)
             {
                 continue;
             }
-            uint8_t *bsk = mj_ensure_skip(&m->zone, &ec->ballocs[bi], nins);
-            if (bsk != NULL) {
-                JitRewriter *rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
-                if (rw != NULL) {
-                    _PyJitRw_Replace(rw, (_PyJitRef)k, v);
-                    JitChange ch = _PyJitRw_Commit(rw);
-                    (void)ch;
-                    uint32_t nhomes = 0;
-                    const _PyJitHome *homes = _PyJitIR_Homes(ir, &nhomes);
-                    for (uint32_t h = 0; h < nhomes; h++) {
-                        if (homes[h].value == (_PyJitRef)k) {
-                            _PyJitIR_SetHomeValue(ir, h, v);
-                        }
-                    }
-                    sp = _PyJitIR_Span(ir);
-                    if (bp != NULL && bp->homes != NULL) {
-                        MJSnapHome *mhs = ec->snap_plan.blocks[bi].homes;
-                        uint32_t nh = ec->snap_plan.blocks[bi].nhomes;
-                        for (uint32_t h = 0; h < nh; h++) {
-                            if (mhs[h].val == (_PyJitRef)k) {
-                                mhs[h].val = v;
-                            }
-                        }
-                    }
-                    bsk[k] = 1;
-                    if ((mj_block_store_flags(bp, slot_k[sl]) &
-                         MJ_STORE_F_TRANSFERS_OWNED) != 0)
-                    {
-                        mj_snap_mark_forwarded_reclaim(ec, bi, k, sl);
-                        bp = mj_snap_block_plan(&ec->snap_plan, bi);
-                    }
-                }
-            }
+            mj_forward_temp_slot_load_one(ec, bi, bid, ir, &sp, &bp, nins,
+                                          k, sl, v, slot_k[sl]);
             continue;
         }
         if (ins->op == _PyJIT_OP_own_Close) {

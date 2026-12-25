@@ -539,6 +539,86 @@ mj_dup_uses_borrowing(const MJMethod *m, JitBlockId bid, _PyJitRef ref,
     return 1;
 }
 
+static JitRewriter *
+mj_rc_ensure_rewriter(MJMethod *m, JitBlockId bid, JitRewriter **rw_p)
+{
+    if (*rw_p == NULL) {
+        *rw_p = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
+        if (*rw_p == NULL) {
+            m->failed = 1;
+        }
+    }
+    return *rw_p;
+}
+
+/* Case 2: uncounted-guarded temp dup (e.g. GetAttr -> Dup -> Store #t ->
+ * Guard ExactBool/BothInlineInt). Defer own.Dup to cold guard fixups in
+ * (st_k .. u_from - 1]; hot path stores s directly. */
+static int
+mj_try_cancel_uncounted_temp_dup(MJMethod *m, JitBlockId bid,
+                                 const _PyJitIR *ir, JitInsSpan sp,
+                                 uint32_t dup_k, _PyJitRef s, uint32_t st_k,
+                                 int temp_slot, uint32_t u_from,
+                                 MJGuardFixupList *fl)
+{
+    uint32_t u_guard = u_from - 1;
+    uint8_t rkind = 0;
+    int16_t rslot = -1;
+    int64_t rconst = 0;
+    int ok = mj_source_holds(ir, s, dup_k, u_guard, temp_slot, &rkind, &rslot, &rconst);
+    for (uint32_t k = st_k + 1; ok && k < u_from; k++) {
+        const _PyJitIns *ins = &sp.ins[k];
+        int sl = -1;
+        if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
+            if (sl == temp_slot || _PyJitSpan_Operands(sp, ins)[1] == (_PyJitRef)dup_k) {
+                ok = 0;
+            }
+        }
+        else if (mj_is_cur_frame_slot_load(ir, ins, &sl)) {
+            if (sl == temp_slot) {
+                ok = 0;
+            }
+        }
+        else if (mj_ins_may_read_frame_slots(ir, ins) || _PyJitOp_MayRelease(ins->op)) {
+            ok = 0;
+        }
+        else {
+            if (ins->keeper == (_PyJitRef)dup_k) {
+                ok = 0;
+            }
+            const _PyJitRef *args = _PyJitSpan_Operands(sp, ins);
+            for (int ai = 0; ai < ins->nargs; ai++) {
+                if (args[ai] == (_PyJitRef)dup_k &&
+                    (_PyJitIR_Spends(ir, k, ai) || _PyJitOp_IsStore(ins->op) ||
+                     _PyJitOp_IsTplSlot(ins->op))) {
+                    ok = 0;
+                }
+            }
+        }
+    }
+    uint16_t guards[MJ_MAX_GUARD_FIXUPS];
+    int ng = ok ? mj_collect_guards_in_range(ir, st_k, u_guard, guards, MJ_MAX_GUARD_FIXUPS) : -1;
+    if (!ok || ng < 0 || fl->n + ng > MJ_MAX_GUARD_FIXUPS) {
+        return 0;
+    }
+    JitRewriter *rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
+    if (rw == NULL) {
+        m->failed = 1;
+        return 0;
+    }
+    for (int gi = 0; gi < ng; gi++) {
+        mj_fixup_add(fl, guards[gi], (int16_t)temp_slot,
+                     MJ_FIXUP_INPLACE_DUP, -1, 0);
+    }
+    _PyJitRw_Replace(rw, (_PyJitRef)dup_k, s);
+    _PyJitRw_Erase(rw, dup_k);
+    if (_PyJitRw_Commit(rw) & JIT_CHANGE_ERROR) {
+        m->failed = 1;
+        return 0;
+    }
+    return 1;
+}
+
 /* Check whether temp slot t is stored from dup_k at st_k, then retired
  * (cleared to 0 at clr_k + closed at close_k) later in the same block. */
 static int
@@ -624,66 +704,14 @@ mj_try_cancel_intra_dup(MJMethod *m, JitBlockId bid, uint32_t dup_k, int nfixed,
         return 0;
     }
 
-    /* Case 2: uncounted-guarded temp dup (e.g. GetAttr -> Dup -> Store #t -> Guard ExactBool/BothInlineInt).
-     * Defer own.Dup to cold guard fixups in (st_k .. u_from - 1]; hot path stores s directly! */
+    /* Case 2: uncounted-guarded temp dup. */
     uint32_t u_from = (facts != NULL && !is_cold)
         ? _PyJitFacts_UncountedFrom(facts, (_PyJitRef)dup_k) : UINT32_MAX;
-    if (u_from > (uint32_t)st_k + 1 && u_from <= sp.n) {
-        uint32_t u_guard = u_from - 1;
-        uint8_t rkind = 0;
-        int16_t rslot = -1;
-        int64_t rconst = 0;
-        int ok = mj_source_holds(ir, s, dup_k, u_guard, temp_slot, &rkind, &rslot, &rconst);
-        for (uint32_t k = (uint32_t)st_k + 1; ok && k < u_from; k++) {
-            const _PyJitIns *ins = &sp.ins[k];
-            int sl = -1;
-            if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
-                if (sl == temp_slot || _PyJitSpan_Operands(sp, ins)[1] == (_PyJitRef)dup_k) {
-                    ok = 0;
-                }
-            }
-            else if (mj_is_cur_frame_slot_load(ir, ins, &sl)) {
-                if (sl == temp_slot) {
-                    ok = 0;
-                }
-            }
-            else if (mj_ins_may_read_frame_slots(ir, ins) || _PyJitOp_MayRelease(ins->op)) {
-                ok = 0;
-            }
-            else {
-                if (ins->keeper == (_PyJitRef)dup_k) {
-                    ok = 0;
-                }
-                const _PyJitRef *args = _PyJitSpan_Operands(sp, ins);
-                for (int ai = 0; ai < ins->nargs; ai++) {
-                    if (args[ai] == (_PyJitRef)dup_k &&
-                        (_PyJitIR_Spends(ir, k, ai) || _PyJitOp_IsStore(ins->op) ||
-                         _PyJitOp_IsTplSlot(ins->op))) {
-                        ok = 0;
-                    }
-                }
-            }
-        }
-        uint16_t guards[MJ_MAX_GUARD_FIXUPS];
-        int ng = ok ? mj_collect_guards_in_range(ir, (uint32_t)st_k, u_guard, guards, MJ_MAX_GUARD_FIXUPS) : -1;
-        if (ok && ng >= 0 && fl->n + ng <= MJ_MAX_GUARD_FIXUPS) {
-            JitRewriter *rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
-            if (rw == NULL) {
-                m->failed = 1;
-                return 0;
-            }
-            for (int gi = 0; gi < ng; gi++) {
-                mj_fixup_add(fl, guards[gi], (int16_t)temp_slot,
-                             MJ_FIXUP_INPLACE_DUP, -1, 0);
-            }
-            _PyJitRw_Replace(rw, (_PyJitRef)dup_k, s);
-            _PyJitRw_Erase(rw, dup_k);
-            if (_PyJitRw_Commit(rw) & JIT_CHANGE_ERROR) {
-                m->failed = 1;
-                return 0;
-            }
-            return 1;
-        }
+    if (u_from > (uint32_t)st_k + 1 && u_from <= sp.n &&
+        mj_try_cancel_uncounted_temp_dup(m, bid, ir, sp, dup_k, s,
+                                         (uint32_t)st_k, temp_slot, u_from, fl))
+    {
+        return 1;
     }
 
     /* Case 3: temp-slot intra-block dup -> store #t -> ... -> load #t +
@@ -2577,22 +2605,17 @@ mj_rc_prune_dead_tpl_stores(MJMethod *m, const uint8_t *reach, uint32_t reach_nb
                      ins->imm >= 0 && ins->imm < 64)
             {
                 uint64_t tbit = 1ULL << ins->imm;
-                if (!(live & tbit)) {
-                    _PyJitRef val = _PyJitSpan_Operands(sp, ins)[0];
-                    if (val < (uint32_t)k && sp.ins[val].own == _PyJIT_OWN_NONE) {
-                        if (rw == NULL) {
-                            rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
-                            if (rw == NULL) {
-                                m->failed = 1;
-                                return pruned;
-                            }
-                        }
-                        _PyJitRw_Erase(rw, (uint32_t)k);
-                        pruned = 1;
-                    }
-                }
-                else {
+                if (live & tbit) {
                     live &= ~tbit;
+                    continue;
+                }
+                _PyJitRef val = _PyJitSpan_Operands(sp, ins)[0];
+                if (val < (uint32_t)k && sp.ins[val].own == _PyJIT_OWN_NONE) {
+                    if (mj_rc_ensure_rewriter(m, bid, &rw) == NULL) {
+                        return pruned;
+                    }
+                    _PyJitRw_Erase(rw, (uint32_t)k);
+                    pruned = 1;
                 }
             }
         }
@@ -3583,12 +3606,8 @@ mj_rc_transfer_unc_block(MJMethod *m, JitBlockId bid, const MJRcUncState *in_st,
                 w.rtpl[k] = w.rtpl[v];
                 w.rtgen[k] = w.rtgen[v];
                 if (rewrite && is_unc) {
-                    if (rw == NULL) {
-                        rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
-                        if (rw == NULL) {
-                            m->failed = 1;
-                            break;
-                        }
+                    if (mj_rc_ensure_rewriter(m, bid, &rw) == NULL) {
+                        break;
                     }
                     _PyJitRw_Replace(rw, (_PyJitRef)k, v);
                     _PyJitRw_Erase(rw, k);
@@ -3608,12 +3627,8 @@ mj_rc_transfer_unc_block(MJMethod *m, JitBlockId bid, const MJRcUncState *in_st,
                 (w.runc[v] || (facts != NULL && _PyJitFacts_Uncounted(facts, v, k)));
             if (is_unc) {
                 if (rewrite) {
-                    if (rw == NULL) {
-                        rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
-                        if (rw == NULL) {
-                            m->failed = 1;
-                            break;
-                        }
+                    if (mj_rc_ensure_rewriter(m, bid, &rw) == NULL) {
+                        break;
                     }
                     _PyJitRw_Erase(rw, k);
                     _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_RC_ELIDED);

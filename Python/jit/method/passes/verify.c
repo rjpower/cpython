@@ -4500,6 +4500,115 @@ static void mj_verify_guard_and_owner_balance_v66(
     const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
     MJVerifyStage stage, const char *detail);
 
+/* Verify that every reachable MJ_TERM_MATERIALIZE block records a consistent
+ * depth-0 borrowed_param_mask for its (call_w, root_exec, tpl_base) frame and
+ * (at expansion time, before dom_opt elides uncounted dups) materializes a
+ * tpl_Load -> own_Dup -> tpl_Store sequence for every borrowed parameter. */
+static const _PyCodeExec *
+mj_verify_mat_root_exec(const MJMatDesc *md)
+{
+    if (md == NULL) {
+        return NULL;
+    }
+    if ((md->flags & MJ_MAT_F_CHAIN) != 0) {
+        const MJMatChain *ch = (const MJMatChain *)(const void *)md->callee_exec;
+        if (ch == NULL) {
+            return NULL;
+        }
+        return ch->outer_exec != NULL ? ch->outer_exec : ch->inner_exec;
+    }
+    return md->callee_exec;
+}
+
+static int
+mj_verify_block_dups_borrowed_slot(const _PyJitIR *ir, int64_t tsl)
+{
+    if (ir == NULL) {
+        return 0;
+    }
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    for (uint32_t k = 0; k < sp.n; k++) {
+        const _PyJitIns *st = &sp.ins[k];
+        if (st->op != _PyJIT_OP_tpl_Store || st->imm != tsl || st->nargs < 1) {
+            continue;
+        }
+        _PyJitRef dv = _PyJitSpan_Operands(sp, st)[0];
+        if (dv >= k || sp.ins[dv].op != _PyJIT_OP_own_Dup ||
+            sp.ins[dv].nargs < 1)
+        {
+            continue;
+        }
+        _PyJitRef lv = _PyJitSpan_Operands(sp, &sp.ins[dv])[0];
+        if (lv < dv && sp.ins[lv].op == _PyJIT_OP_tpl_Load &&
+            sp.ins[lv].imm == tsl)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void
+mj_verify_mat_borrowed_params(const MJMethod *m, const uint8_t *reach,
+                              uint32_t reach_nb, MJVerifyStage stage,
+                              const char *detail)
+{
+    uint32_t limit = m->cfg->nblocks < reach_nb ? m->cfg->nblocks : reach_nb;
+    for (uint32_t bi = 0; bi < limit; bi++) {
+        if (!reach[bi]) {
+            continue;
+        }
+        const MJBlock *b = &m->cfg->blocks[bi];
+        if (b->term != MJ_TERM_MATERIALIZE) {
+            continue;
+        }
+        const MJMatDesc *md = b->u.materialize.desc;
+        if (md == NULL) {
+            continue;
+        }
+        if (stage == MJ_VERIFY_EXPAND && b->mat_borrowed_param_mask != 0) {
+            for (uint32_t rest = b->mat_borrowed_param_mask;
+                 rest != 0; rest &= rest - 1u)
+            {
+                int s = __builtin_ctz(rest);
+                int64_t tsl = (int64_t)md->tpl_base + 2 + s;
+                MJ_VERIFY_CHECK(
+                    mj_verify_block_dups_borrowed_slot(b->ir, tsl),
+                    "B%u: MATERIALIZE missing own.Dup for borrowed param %d (tpl #%lld)",
+                    bi, s, (long long)tsl);
+            }
+        }
+        const _PyCodeExec *rex = mj_verify_mat_root_exec(md);
+        if (rex == NULL) {
+            continue;
+        }
+        for (uint32_t bj = bi + 1; bj < limit; bj++) {
+            if (!reach[bj]) {
+                continue;
+            }
+            const MJBlock *b2 = &m->cfg->blocks[bj];
+            if (b2->term != MJ_TERM_MATERIALIZE) {
+                continue;
+            }
+            const MJMatDesc *md2 = b2->u.materialize.desc;
+            if (md2 == NULL) {
+                continue;
+            }
+            if (md2->call_w == md->call_w &&
+                md2->tpl_base == md->tpl_base &&
+                mj_verify_mat_root_exec(md2) == rex)
+            {
+                MJ_VERIFY_CHECK(
+                    b->mat_borrowed_param_mask == b2->mat_borrowed_param_mask,
+                    "B%u vs B%u: mismatched mat_borrowed_param_mask (0x%x vs 0x%x) for call_w=%u tpl_base=%u",
+                    bi, bj, b->mat_borrowed_param_mask,
+                    b2->mat_borrowed_param_mask, md->call_w,
+                    (unsigned)md->tpl_base);
+            }
+        }
+    }
+}
+
 void
 _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
                       const char *detail)
@@ -4723,6 +4832,7 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
     /* Rule V61 (strict guard-coupling) & Rule V66 (local SSA owner balance)
      * across all reachable blocks. */
     mj_verify_guard_and_owner_balance_v66(m, reach, nb, stage, detail);
+    mj_verify_mat_borrowed_params(m, reach, nb, stage, detail);
 
     mj_verify_must_raise(m, reach, nb, stage, detail);
 

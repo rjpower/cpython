@@ -187,6 +187,7 @@ _PyMethodInline_NewMatBlock(MJInlineCtx *ic, uint32_t origin_cw,
     if (bid < 0) {
         return -1;
     }
+    assert(ic->outer_ic == NULL || ic->borrowed_param_mask == 0);
     const MJInlineCtx *borrow_ic = (ic->outer_ic != NULL) ? ic->outer_ic : ic;
     uint32_t bmask = borrow_ic->borrowed_param_mask;
     if (bmask != 0) {
@@ -195,7 +196,7 @@ _PyMethodInline_NewMatBlock(MJInlineCtx *ic, uint32_t origin_cw,
         for (uint32_t rest = bmask; rest; rest &= rest - 1) {
             int s = __builtin_ctz(rest);
             int16_t tsl = borrow_ic->vslot_tpl[s];
-            assert(tsl >= 0);
+            assert(tsl == (int16_t)(md->tpl_base + 2u + (uint16_t)s));
             _PyJitRef bv = _PyMethodJit_BeLoadTpl(&mbe, jit_tpl_slot((uint16_t)tsl), _PyJIT_REP_WORD);
             _PyJitRef dv = _PyMethodJit_BeDup(&mbe, bv);
             _PyMethodJit_BeStoreTpl(&mbe, jit_tpl_slot((uint16_t)tsl), dv);
@@ -204,7 +205,7 @@ _PyMethodInline_NewMatBlock(MJInlineCtx *ic, uint32_t origin_cw,
             return -1;
         }
     }
-    _PyMethodCfg_SetMaterialize(m, jit_block_id(bid), md);
+    _PyMethodCfg_SetMaterialize(m, jit_block_id(bid), md, bmask);
     return bid;
 }
 
@@ -832,6 +833,7 @@ inl_new_post_close_mat_block(MJInlineCtx *ic, uint32_t origin_cw,
     if (bid < 0) {
         return -1;
     }
+    assert(ic->outer_ic == NULL || ic->borrowed_param_mask == 0);
     const MJInlineCtx *borrow_ic = (ic->outer_ic != NULL) ? ic->outer_ic : ic;
     uint32_t bmask = borrow_ic->borrowed_param_mask;
     if (bmask != 0) {
@@ -840,7 +842,7 @@ inl_new_post_close_mat_block(MJInlineCtx *ic, uint32_t origin_cw,
         for (uint32_t rest = bmask; rest; rest &= rest - 1) {
             int s = __builtin_ctz(rest);
             int16_t tsl = borrow_ic->vslot_tpl[s];
-            assert(tsl >= 0);
+            assert(tsl == (int16_t)(md->tpl_base + 2u + (uint16_t)s));
             _PyJitRef bv = _PyMethodJit_BeLoadTpl(&mbe, jit_tpl_slot((uint16_t)tsl), _PyJIT_REP_WORD);
             _PyJitRef dv = _PyMethodJit_BeDup(&mbe, bv);
             _PyMethodJit_BeStoreTpl(&mbe, jit_tpl_slot((uint16_t)tsl), dv);
@@ -849,7 +851,7 @@ inl_new_post_close_mat_block(MJInlineCtx *ic, uint32_t origin_cw,
             return -1;
         }
     }
-    _PyMethodCfg_SetMaterialize(m, jit_block_id(bid), md);
+    _PyMethodCfg_SetMaterialize(m, jit_block_id(bid), md, bmask);
     return bid;
 }
 

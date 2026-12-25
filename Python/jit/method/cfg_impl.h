@@ -47,6 +47,7 @@ struct MJBlock {
     uint64_t always_int_slots;
     uint64_t always_float_slots;
     uint32_t annot_flags;
+    uint32_t mat_borrowed_param_mask; /* borrowed depth-0 Mode-1 params for MJ_TERM_MATERIALIZE */
     uint8_t nsunk_copies;
     uint16_t sunk_dst[MJ_MAX_SUNK_COPIES];
     uint16_t sunk_src[MJ_MAX_SUNK_COPIES];

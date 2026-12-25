@@ -1976,6 +1976,9 @@ inl_cfg_visit_nested_call(MJInlinePlan *plan, uint32_t cw, int h, uint32_t len,
         if (nested.may_alloc) {
             plan->may_alloc = 1;
         }
+        if (nested.has_user_exc_handler) {
+            plan->has_user_exc_handler = 1;
+        }
         if (nested.max_depth_used > plan->max_depth_used) {
             plan->max_depth_used = nested.max_depth_used;
         }
@@ -2712,6 +2715,43 @@ inl_has_hot_exception_or_raise_path(const MJInlinePlan *plan,
     return 0;
 }
 
+/* Return 1 if `plan->code` has any user exception handler (target !=
+ * Intrinsic.StopIteration) covering any reachable word in `plan->reach[]`. */
+static int
+inl_code_has_reachable_exc_handler(const MJInlinePlan *plan)
+{
+    const _PyCodeExec *exec = plan->exec;
+    PyCodeObject *code = plan->code;
+    if (code == NULL || code->_co_ir == NULL) {
+        return 1;
+    }
+    _PyIRSemanticMap smap = _PyIRSemantic_Stored(code);
+    const unsigned char *scan = smap.exceptions;
+    const unsigned char *end = smap.exceptions + smap.exceptions_size;
+    while (scan < end) {
+        _PyIRExceptionEntry entry;
+        if (_PyIR_ExceptionNext(&scan, end, &entry) < 0) {
+            return 1;
+        }
+        if (entry.target < 0 || (uint32_t)entry.target >= exec->nwords) {
+            return 1;
+        }
+        if (IR_HANDLER(exec->words[entry.target]) ==
+            ROP_HANDLER_Intrinsic_StopIteration)
+        {
+            continue;
+        }
+        int s = entry.start < 0 ? 0 : entry.start;
+        int e = entry.end > (int)exec->nwords ? (int)exec->nwords : entry.end;
+        for (int cw = s; cw < e; cw++) {
+            if (plan->reach[cw]) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 static int
 inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode, int depth)
 {
@@ -2794,6 +2834,9 @@ inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode, int depth)
         return 0;
     }
     inl_compute_ro_params(plan);
+    if (inl_code_has_reachable_exc_handler(plan)) {
+        plan->has_user_exc_handler = 1;
+    }
     return 1;
 }
 
@@ -2871,13 +2914,8 @@ inl_cfg_visit_truth_or_contains(MJInlinePlan *plan, uint32_t cw, int h,
     return 1;
 }
 
-/* Analyze callee CFG in Mode 0 (pure / 2PC) or Mode 1 (owned + materialize).
- * When reuse_heads is nonzero, plan->is_head and plan->wlen are already
- * populated from a failed Mode-0 attempt on the same callee. */
 static int
-analyze_callee_cfg(MJInlinePlan *plan, int depth,
-                   const _PyCodeExec *const *ancestors, int owned_mode,
-                   int reuse_heads)
+inl_reset_plan_cfg_state(MJInlinePlan *plan, int owned_mode, int reuse_heads)
 {
     const _PyCodeExec *exec = plan->exec;
     uint32_t start_w = plan->start_w;
@@ -2920,6 +2958,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
     memset(plan->is_builtin_call, 0, exec->nwords);
     memset(plan->is_commit_tail, 0, exec->nwords);
     memset(plan->vslot_touched, 0, plan->nslots);
+    plan->has_user_exc_handler = 0;
     /* Seed BFS from start_w; track every parameter and freevar slot as touched
      * so virtual-frame allocation covers the callee's ABI inputs. */
     for (int s = 0; s < (int)plan->total_params; s++) {
@@ -2929,6 +2968,23 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
         plan->vslot_touched[plan->free_base + i] = 1;
     }
     plan->max_mat_slots = (uint16_t)(plan->nslots + FRAME_SPECIALS_SIZE);
+    return 1;
+}
+
+/* Analyze callee CFG in Mode 0 (pure / 2PC) or Mode 1 (owned + materialize).
+ * When reuse_heads is nonzero, plan->is_head and plan->wlen are already
+ * populated from a failed Mode-0 attempt on the same callee. */
+static int
+analyze_callee_cfg(MJInlinePlan *plan, int depth,
+                   const _PyCodeExec *const *ancestors, int owned_mode,
+                   int reuse_heads)
+{
+    const _PyCodeExec *exec = plan->exec;
+    uint32_t start_w = plan->start_w;
+
+    if (!inl_reset_plan_cfg_state(plan, owned_mode, reuse_heads)) {
+        return 0;
+    }
 
     plan->leader[start_w] = 1;
     plan->reach[start_w] = 1;
@@ -3135,48 +3191,16 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
  * callee whose reachable non-materialized body executes an unpack with targets. */
 /* A sync-inlined coroutine materializes its PyCoroObject lazily on
  * suspension, deopt, or exception.  If gen_alloc() hits OOM during
- * materialization, the runtime discards the virtual frame and unwinds
- * directly to the caller without entering any exception handler inside the
- * coroutine.  Decline sync-coro inlining whenever any reachable word (inlined
- * or mat_only) is covered by a user exception handler (i.e., any IR exception
- * table entry whose target is not the compiler's implicit outer
- * Intrinsic.StopIteration wrapper). */
+ * materialization, the runtime discards the virtual frame (and any nested
+ * inlined callee frames in the chain) and unwinds directly to the caller
+ * without entering any exception handler inside the coroutine or its nested
+ * callees.  Decline sync-coro inlining whenever any reachable word in the
+ * coroutine or any nested inlined callee is covered by a user exception
+ * handler. */
 static int
 inl_sync_coro_has_reachable_exc_handler(const MJInlinePlan *plan)
 {
-    if (!plan->is_sync_coro) {
-        return 0;
-    }
-    const _PyCodeExec *exec = plan->exec;
-    PyCodeObject *code = plan->code;
-    if (code == NULL || code->_co_ir == NULL) {
-        return 1;
-    }
-    _PyIRSemanticMap smap = _PyIRSemantic_Stored(code);
-    const unsigned char *scan = smap.exceptions;
-    const unsigned char *end = smap.exceptions + smap.exceptions_size;
-    while (scan < end) {
-        _PyIRExceptionEntry entry;
-        if (_PyIR_ExceptionNext(&scan, end, &entry) < 0) {
-            return 1;
-        }
-        if (entry.target < 0 || (uint32_t)entry.target >= exec->nwords) {
-            return 1;
-        }
-        if (IR_HANDLER(exec->words[entry.target]) ==
-            ROP_HANDLER_Intrinsic_StopIteration)
-        {
-            continue;
-        }
-        int s = entry.start < 0 ? 0 : entry.start;
-        int e = entry.end > (int)exec->nwords ? (int)exec->nwords : entry.end;
-        for (int cw = s; cw < e; cw++) {
-            if (plan->reach[cw]) {
-                return 1;
-            }
-        }
-    }
-    return 0;
+    return plan->is_sync_coro && plan->has_user_exc_handler;
 }
 
 static int

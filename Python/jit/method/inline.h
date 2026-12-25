@@ -115,6 +115,7 @@ typedef struct {
     uint8_t is_commit_tail[MJ_INLINE_MAX_WORDS];
     uint8_t vslot_touched[MJ_INLINE_MAX_SLOTS];
     uint8_t may_alloc;          /* 1 if any inlined word/call may allocate */
+    uint8_t has_user_exc_handler; /* 1 if plan or any nested callee has reachable user exc handler */
 
     /* Straight-line commit tail (Mode 0, depth <= 2 inside Mode-1 parent) */
     int32_t commit_start_w;

@@ -1889,6 +1889,8 @@ extern const MJTermAllocInit *_PyMethodCfg_TermAllocInit(const MJMethod *m,
                                                          JitBlockId bid);
 extern const MJTermMaterialize *_PyMethodCfg_TermMaterialize(const MJMethod *m,
                                                              JitBlockId bid);
+extern uint32_t _PyMethodCfg_MatBorrowedParamMask(const MJMethod *m,
+                                                  JitBlockId bid);
 extern const MJTermGenSuspend *_PyMethodCfg_TermGenSuspend(const MJMethod *m,
                                                            JitBlockId bid);
 extern const MJTermGenReturn *_PyMethodCfg_TermGenReturn(const MJMethod *m,
@@ -1931,7 +1933,8 @@ extern void _PyMethodCfg_SetAllocInit(MJMethod *m, JitBlockId bid,
                                       JitBlockId ok_bid, JitBlockId err_bid,
                                       const MJTermAllocInit *spec);
 extern void _PyMethodCfg_SetMaterialize(MJMethod *m, JitBlockId bid,
-                                        const MJMatDesc *desc);
+                                        const MJMatDesc *desc,
+                                        uint32_t borrowed_param_mask);
 extern void _PyMethodCfg_SetGenSuspend(MJMethod *m, JitBlockId bid,
                                        const MJTermGenSuspend *spec);
 extern void _PyMethodCfg_SetGenReturn(MJMethod *m, JitBlockId bid,

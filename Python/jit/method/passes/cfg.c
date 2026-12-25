@@ -1160,6 +1160,14 @@ _PyMethodCfg_TermMaterialize(const MJMethod *m, JitBlockId bid)
     return &b->u.materialize;
 }
 
+uint32_t
+_PyMethodCfg_MatBorrowedParamMask(const MJMethod *m, JitBlockId bid)
+{
+    const MJBlock *b = mj_cfg_blk(m, bid);
+    assert(b->term == MJ_TERM_MATERIALIZE);
+    return b->mat_borrowed_param_mask;
+}
+
 const MJTermGenSuspend *
 _PyMethodCfg_TermGenSuspend(const MJMethod *m, JitBlockId bid)
 {
@@ -2162,6 +2170,9 @@ void
 _PyMethodCfg_ResetBlockTerm(MJBlock *b, MJTermKind term)
 {
     b->term = term;
+    if (term != MJ_TERM_MATERIALIZE) {
+        b->mat_borrowed_param_mask = 0;
+    }
     mj_cfg_clear_unused_succs(b, 0);
 }
 
@@ -2487,13 +2498,15 @@ _PyMethodCfg_SetAllocInit(MJMethod *m, JitBlockId bid,
 }
 
 void
-_PyMethodCfg_SetMaterialize(MJMethod *m, JitBlockId bid, const MJMatDesc *desc)
+_PyMethodCfg_SetMaterialize(MJMethod *m, JitBlockId bid, const MJMatDesc *desc,
+                            uint32_t borrowed_param_mask)
 {
     MJBlock *b = mj_cfg_blk_mut(m, bid);
     b->term = MJ_TERM_MATERIALIZE;
     b->fast_drain_after = 0;
     b->term_loc = JIT_LOC_NONE;
     b->u.materialize.desc = desc;
+    b->mat_borrowed_param_mask = borrowed_param_mask;
     mj_cfg_clear_unused_succs(b, 0);
     mj_cfg_bump_epoch(m);
 }
@@ -2651,6 +2664,7 @@ _PyMethodCfg_CopyTerm(MJMethod *m, JitBlockId dst_bid, JitBlockId src_bid)
     dst->term = src->term;
     dst->fast_drain_after = src->fast_drain_after;
     dst->term_loc = src->term_loc;
+    dst->mat_borrowed_param_mask = src->mat_borrowed_param_mask;
     dst->u = src->u;
     int nsucc = mj_cfg_block_nsucc_raw(src);
     for (int i = 0; i < nsucc; i++) {

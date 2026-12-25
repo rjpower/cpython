@@ -2300,7 +2300,7 @@ unregister_task(TaskObj *task)
 static int
 enter_task(_PyThreadStateImpl *ts, PyObject *loop, PyObject *task)
 {
-    if (ts->asyncio_running_loop != loop) {
+    if (!_PyObject_IsSame(ts->asyncio_running_loop, loop)) {
         PyErr_Format(PyExc_RuntimeError, "loop %R is not the running loop", loop);
         return -1;
     }
@@ -2321,12 +2321,12 @@ enter_task(_PyThreadStateImpl *ts, PyObject *loop, PyObject *task)
 static int
 leave_task(_PyThreadStateImpl *ts, PyObject *loop, PyObject *task)
 {
-    if (ts->asyncio_running_loop != loop) {
+    if (!_PyObject_IsSame(ts->asyncio_running_loop, loop)) {
         PyErr_Format(PyExc_RuntimeError, "loop %R is not the running loop", loop);
         return -1;
     }
 
-    if (ts->asyncio_running_task != task) {
+    if (!_PyObject_IsSame(ts->asyncio_running_task, task)) {
         PyErr_Format(
             PyExc_RuntimeError,
             "Invalid attempt to leave task %R while " \
@@ -2341,7 +2341,7 @@ leave_task(_PyThreadStateImpl *ts, PyObject *loop, PyObject *task)
 static PyObject *
 swap_current_task(_PyThreadStateImpl *ts, PyObject *loop, PyObject *task)
 {
-    if (ts->asyncio_running_loop != loop) {
+    if (!_PyObject_IsSame(ts->asyncio_running_loop, loop)) {
         PyErr_Format(PyExc_RuntimeError, "loop %R is not the running loop", loop);
         return NULL;
     }
@@ -3338,7 +3338,7 @@ task_step_handle_result_impl(asyncio_state *state, TaskObj *task, PyObject *resu
         FutureObj *fut = (FutureObj*)result;
 
         /* Check if `result` future is attached to a different loop */
-        if (fut->fut_loop != task->task_loop) {
+        if (!_PyObject_IsSame(fut->fut_loop, task->task_loop)) {
             goto different_loop;
         }
 
@@ -3432,7 +3432,7 @@ task_step_handle_result_impl(asyncio_state *state, TaskObj *task, PyObject *resu
         if (oloop == NULL) {
             goto fail;
         }
-        if (oloop != task->task_loop) {
+        if (!_PyObject_IsSame(oloop, task->task_loop)) {
             Py_DECREF(oloop);
             goto different_loop;
         }
@@ -4120,7 +4120,7 @@ _asyncio_current_task_impl(PyObject *module, PyValueBorrow loop)
     _PyThreadStateImpl *ts = (_PyThreadStateImpl *)_PyThreadState_GET();
     // Fast path for the current running loop of current thread
     // no locking or stop the world pause is required
-    if (ts->asyncio_running_loop == loop_obj) {
+    if (_PyObject_IsSame(ts->asyncio_running_loop, loop_obj)) {
         if (ts->asyncio_running_task != NULL) {
             Py_DECREF(loop_obj);
             return PyValue_DUP(PyValue_FromObjectBorrow(ts->asyncio_running_task));
@@ -4136,7 +4136,7 @@ _asyncio_current_task_impl(PyObject *module, PyValueBorrow loop)
     _PyEval_StopTheWorld(interp);
     _Py_FOR_EACH_TSTATE_BEGIN(interp, p) {
         ts = (_PyThreadStateImpl *)p;
-        if (ts->asyncio_running_loop == loop_obj) {
+        if (_PyObject_IsSame(ts->asyncio_running_loop, loop_obj)) {
             if (ts->asyncio_running_task != NULL) {
                 ret = Py_NewRef(ts->asyncio_running_task);
             }
@@ -4158,7 +4158,7 @@ add_one_task(asyncio_state *state, PyObject *tasks, PyObject *task, PyObject *lo
     if (Task_CheckExact(state, task)) {
         int pending = 0;
         Py_BEGIN_CRITICAL_SECTION(task);
-        pending = ((TaskObj *)task)->task_state == STATE_PENDING && ((TaskObj *)task)->task_loop == loop;
+        pending = ((TaskObj *)task)->task_state == STATE_PENDING && _PyObject_IsSame(((TaskObj *)task)->task_loop, loop);
         Py_END_CRITICAL_SECTION();
         if (pending) {
             if (PySet_AddValue(tasks, PyValue_FromObjectBorrow(task)) < 0) {
@@ -4180,7 +4180,7 @@ add_one_task(asyncio_state *state, PyObject *tasks, PyObject *task, PyObject *lo
     if (task_loop == NULL) {
         return -1;
     }
-    if (task_loop == loop) {
+    if (_PyObject_IsSame(task_loop, loop)) {
         if (PySet_AddValue(tasks, PyValue_FromObjectBorrow(task)) < 0) {
             Py_DECREF(task_loop);
             return -1;
@@ -4292,7 +4292,7 @@ _asyncio_all_tasks_impl(PyObject *module, PyValueBorrow loop)
     }
 
     _PyThreadStateImpl *ts = (_PyThreadStateImpl *)_PyThreadState_GET();
-    if (ts->asyncio_running_loop == loop_obj) {
+    if (_PyObject_IsSame(ts->asyncio_running_loop, loop_obj)) {
         // Fast path for the current running loop of current thread
         // no locking or stop the world pause is required
         struct llist_node *head = &ts->asyncio_tasks_head;

@@ -1321,8 +1321,10 @@ load_data(zoneinfo_state *state, PyZoneInfo_ZoneInfo *self, PyObject *file_obj)
         }
 
         _ttinfo *tti = &(self->_ttinfos[idx]);
-        build_tzrule(state, tti->tzname, NULL, tti->utcoff_seconds, 0, NULL,
-                     NULL, &(self->tzrule_after));
+        if (build_tzrule(state, tti->tzname, NULL, tti->utcoff_seconds, 0, NULL,
+                         NULL, &(self->tzrule_after))) {
+            goto error;
+        }
 
         // We've abused the build_tzrule constructor to construct an STD-only
         // rule mimicking whatever ttinfo we've picked up, but it's possible
@@ -1820,8 +1822,10 @@ parse_tz_str(zoneinfo_state *state, PyObject *tz_str_obj, _tzrule *out)
     }
 
 complete:
-    build_tzrule(state, std_abbr, dst_abbr, std_offset, dst_offset,
-                 start, end, out);
+    if (build_tzrule(state, std_abbr, dst_abbr, std_offset, dst_offset,
+                     start, end, out)) {
+        goto error;
+    }
     Py_DECREF(std_abbr);
     Py_XDECREF(dst_abbr);
 

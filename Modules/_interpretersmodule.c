@@ -142,12 +142,13 @@ unwrap_not_shareable(PyThreadState *tstate, _PyXI_failure *failure)
 /* The buffer shared with another interpreter.  The exporting interpreter
  * keeps view.obj as a root (PyGC_AddRoot()): no reference it can trace
  * reaches it, since the receiving interpreter's memoryview reaches it only
- * through raw memory.  Once received, the view belongs to the receiving
- * xibufferview, which releases it, root and all, in the exporting
- * interpreter. */
+ * through raw memory.  Two owners may hold it concurrently: the _PyXIData_t
+ * (refcount=1) and, once received via _memoryview_from_xid(), the receiving
+ * xibufferview (+1).  Whichever owner drops the last reference releases the
+ * buffer (and root) in the exporting interpreter and frees this struct. */
 struct xibuffer {
     Py_buffer view;
-    int used;
+    int refcount;
 };
 
 static int
@@ -181,7 +182,7 @@ xibufferview_from_buffer(PyTypeObject *cls, struct xibuffer *shared,
         .shared = shared,
         .interpid = interpid,
     };
-    shared->used = 1;
+    _Py_atomic_add_int(&shared->refcount, 1);
     return (PyObject *)self;
 }
 
@@ -190,6 +191,10 @@ xibufferview_release(xibufferview *self)
 {
     struct xibuffer *shared = self->shared;
     self->shared = NULL;
+    if (_Py_atomic_add_int(&shared->refcount, -1) != 1) {
+        /* _pybuffer_shared_free still owns a reference and will release it. */
+        return;
+    }
     PyInterpreterState *interp = _PyInterpreterState_LookUpID(self->interpid);
     if (interp == NULL) {
         /* The interpreter is no longer alive, and its roots with it. */
@@ -266,7 +271,7 @@ _memoryview_from_xid(_PyXIData_t *data)
     assert(_PyXIData_OBJ(data) == NULL);
     assert(_PyXIData_INTERPID(data) >= 0);
     struct xibuffer *shared = (struct xibuffer *)_PyXIData_DATA(data);
-    assert(!shared->used);
+    assert(_Py_atomic_load_int(&shared->refcount) == 1);
 
     PyTypeObject *cls = _get_current_xibufferview_type();
     if (cls == NULL) {
@@ -290,8 +295,9 @@ static void
 _pybuffer_shared_free(void* data)
 {
     struct xibuffer *shared = (struct xibuffer *)data;
-    if (shared->used) {
-        // The xibufferview that received it releases and frees it.
+    if (_Py_atomic_add_int(&shared->refcount, -1) != 1) {
+        // The xibufferview that received it still owns a reference and will
+        // release and free it.
         return;
     }
     xibuffer_release(shared);
@@ -306,7 +312,7 @@ _pybuffer_shared(PyThreadState *tstate, PyObject *obj, _PyXIData_t *data)
         PyErr_NoMemory();
         return -1;
     }
-    shared->used = 0;
+    shared->refcount = 1;
     /* This will increment the memoryview's export count, which won't get
      * decremented until the view sent to other interpreters is released. */
     if (PyObject_GetBuffer(obj, &shared->view, PyBUF_FULL_RO) < 0) {

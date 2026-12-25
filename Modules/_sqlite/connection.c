@@ -1776,11 +1776,11 @@ pysqlite_connection_enable_load_extension_impl(pysqlite_Connection *self,
 
     if (PySys_Audit("sqlite3.enable_load_extension",
                     "OO", self, onoff ? Py_True : Py_False) < 0) {
-        return NULL;
+        return PyValue_NULL;
     }
 
     if (!pysqlite_check_thread(self) || !pysqlite_check_connection(self)) {
-        return NULL;
+        return PyValue_NULL;
     }
 
     rc = sqlite3_enable_load_extension(self->db, onoff);
@@ -1788,9 +1788,9 @@ pysqlite_connection_enable_load_extension_impl(pysqlite_Connection *self,
     if (rc != SQLITE_OK) {
         PyErr_SetString(self->OperationalError,
                         "Error enabling load extension");
-        return NULL;
+        return PyValue_NULL;
     } else {
-        Py_RETURN_NONE;
+        return PyValue_None;
     }
 }
 
@@ -1815,19 +1815,19 @@ pysqlite_connection_load_extension_impl(pysqlite_Connection *self,
     char* errmsg;
 
     if (PySys_Audit("sqlite3.load_extension", "Os", self, extension_name) < 0) {
-        return NULL;
+        return PyValue_NULL;
     }
 
     if (!pysqlite_check_thread(self) || !pysqlite_check_connection(self)) {
-        return NULL;
+        return PyValue_NULL;
     }
 
     rc = sqlite3_load_extension(self->db, extension_name, entrypoint, &errmsg);
     if (rc != 0) {
         PyErr_SetString(self->OperationalError, errmsg);
-        return NULL;
+        return PyValue_NULL;
     } else {
-        Py_RETURN_NONE;
+        return PyValue_None;
     }
 }
 #endif

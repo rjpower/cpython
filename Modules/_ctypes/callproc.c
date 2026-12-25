@@ -303,9 +303,9 @@ _ctypes_get_last_error_impl(PyObject *module)
 /*[clinic end generated code: output=228bd73248806635 input=d25599a79c030bb4]*/
 {
     if (PySys_Audit("ctypes.get_last_error", NULL) < 0) {
-        return NULL;
+        return PyValue_NULL;
     }
-    return get_error_internal(module, 1);
+    return _PyValue_FromObjectResult(get_error_internal(module, 1));
 }
 
 /*[clinic input]
@@ -320,9 +320,9 @@ _ctypes_set_last_error_impl(PyObject *module, int value)
 /*[clinic end generated code: output=5de5381ff8c2b068 input=1a3f4ba970902db7]*/
 {
     if (PySys_Audit("ctypes.set_last_error", "i", value) < 0) {
-        return NULL;
+        return PyValue_NULL;
     }
-    return set_error_internal(module, value, 1);
+    return _PyValue_FromObjectResult(set_error_internal(module, value, 1));
 }
 
 static WCHAR *FormatError(DWORD code)
@@ -524,9 +524,11 @@ static PyValue
 _ctypes__check_HRESULT_impl(PyObject *module, int hr)
 /*[clinic end generated code: output=23304a16274ebc08 input=75e2334791d6cf29]*/
 {
-    if (FAILED(hr))
-        return PyErr_SetFromWindowsErr(hr);
-    return PyLong_FromLong(hr);
+    if (FAILED(hr)) {
+        PyErr_SetFromWindowsErr(hr);
+        return PyValue_NULL;
+    }
+    return PyValue_FromInt64(hr);
 }
 
 #endif
@@ -1491,7 +1493,7 @@ _ctypes_FormatError_impl(PyObject *module, int code)
     } else {
         result = PyUnicode_FromString("<no description>");
     }
-    return result;
+    return _PyValue_FromObjectResult(result);
 }
 
 /*[clinic input]
@@ -1515,12 +1517,12 @@ _ctypes_LoadLibrary_impl(PyObject *module, PyObject *nameobj, int load_flags)
     DWORD err;
 
     if (PySys_Audit("ctypes.dlopen", "O", nameobj) < 0) {
-        return NULL;
+        return PyValue_NULL;
     }
 
     WCHAR *name = PyUnicode_AsWideCharString(nameobj, NULL);
     if (!name)
-        return NULL;
+        return PyValue_NULL;
 
     Py_BEGIN_ALLOW_THREADS
     /* bpo-36085: Limit DLL search directories to avoid pre-loading
@@ -1537,14 +1539,15 @@ _ctypes_LoadLibrary_impl(PyObject *module, PyObject *nameobj, int load_flags)
                       "dependencies). Try using the full path with "
                       "constructor syntax."),
                      nameobj);
-        return NULL;
+        return PyValue_NULL;
     } else if (err) {
-        return PyErr_SetFromWindowsErr(err);
+        PyErr_SetFromWindowsErr(err);
+        return PyValue_NULL;
     }
 #ifdef _WIN64
-    return PyLong_FromVoidPtr(hMod);
+    return _PyValue_FromObjectResult(PyLong_FromVoidPtr(hMod));
 #else
-    return PyLong_FromLong((int)hMod);
+    return PyValue_FromInt64((int)hMod);
 #endif
 }
 
@@ -1570,9 +1573,10 @@ _ctypes_FreeLibrary_impl(PyObject *module, void *hMod)
     Py_END_ALLOW_THREADS
 
     if (!result) {
-        return PyErr_SetFromWindowsErr(err);
+        PyErr_SetFromWindowsErr(err);
+        return PyValue_NULL;
     }
-    Py_RETURN_NONE;
+    return PyValue_None;
 }
 
 /*[clinic input]
@@ -1614,7 +1618,7 @@ _ctypes_CopyComPointer_impl(PyObject *module, PyValueBorrow p1,
   done:
     Py_XDECREF(a.keep);
     Py_XDECREF(b.keep);
-    return r;
+    return _PyValue_FromObjectResult(r);
 }
 #else
 #ifdef __APPLE__
@@ -1667,25 +1671,31 @@ _ctypes__dyld_shared_cache_contains_path_impl(PyObject *module,
      if (HAVE_DYLD_SHARED_CACHE_CONTAINS_PATH_RUNTIME) {
          int r;
 
-         if (name == Py_None)
-             Py_RETURN_FALSE;
+         if (PyValue_IsNone(name))
+             return PyValue_False;
 
-         if (PyUnicode_FSConverter(name, &name2) == 0)
-             return NULL;
+         PyObject *name_obj = _PyValue_AsObjectAt(name, BOX_SITE_PARSER);
+         if (name_obj == NULL) {
+             return PyValue_NULL;
+         }
+         int converted = PyUnicode_FSConverter(name_obj, &name2);
+         Py_DECREF(name_obj);
+         if (converted == 0)
+             return PyValue_NULL;
          name_str = PyBytes_AS_STRING(name2);
 
          r = _dyld_shared_cache_contains_path(name_str);
          Py_DECREF(name2);
 
          if (r) {
-             Py_RETURN_TRUE;
+             return PyValue_True;
          } else {
-             Py_RETURN_FALSE;
+             return PyValue_False;
          }
 
      } else {
          PyErr_SetString(PyExc_NotImplementedError, "_dyld_shared_cache_contains_path symbol is missing");
-         return NULL;
+         return PyValue_NULL;
      }
 
  }
@@ -2055,12 +2065,7 @@ static int
 _parse_voidp_object(PyValueBorrow obj, void *arg)
 {
     PyObject **address = (PyObject **)arg;
-    PyObject *o = _PyValue_AsObjectAt(obj, BOX_SITE_PARSER);
-    if (o == NULL) {
-        return 0;
-    }
-    *address = _PyValue_IntAsVoidPtr(PyValue_FromObjectBorrow(o));
-    Py_DECREF(o);
+    *address = _PyValue_IntAsVoidPtr(obj);
     return *address != NULL;
 }
 
@@ -2075,6 +2080,22 @@ static PyValue
 _ctypes_PyObj_FromPtr_impl(PyObject *module, PyObject *ob)
 /*[clinic end generated code: output=828bef29f73594f6 input=1baea4849458fe7c]*/
 {
+    uintptr_t raw = (uintptr_t)ob;
+    if (raw >= Py_DOUBLE_OFFSET) {
+        PyValueBorrow val = { .bits = raw };
+        if (PyValue_IsLanguageValue(val)) {
+            PyObject *boxed = _PyValue_AsObjectAt(val, BOX_SITE_FIELD);
+            if (boxed == NULL) {
+                return PyValue_NULL;
+            }
+            if (PySys_Audit("ctypes.PyObj_FromPtr", "(O)", boxed) < 0) {
+                Py_DECREF(boxed);
+                return PyValue_NULL;
+            }
+            Py_DECREF(boxed);
+            return PyValue_DUP(val);
+        }
+    }
     if (PySys_Audit("ctypes.PyObj_FromPtr", "(O)", ob) < 0) {
         return PyValue_NULL;
     }

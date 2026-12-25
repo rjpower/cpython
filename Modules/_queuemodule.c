@@ -426,8 +426,7 @@ _queue_SimpleQueue_get_impl(simplequeueobject *self, PyTypeObject *cls,
 
     for (;;) {
         if (!RingBuf_IsEmpty(&self->buf)) {
-            return _PyValue_FromObjectResult(_PyValue_AsObjectStealAt(RingBuf_Get(&self->buf),
-                                            BOX_SITE_FIELD));
+            return RingBuf_Get(&self->buf);
         }
 
         if (!block) {

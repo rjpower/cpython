@@ -789,6 +789,7 @@ state_init_value(SRE_STATE* state, PatternObject* pattern,
 {
     PyObject *string_obj = _PyValue_AsObjectAt(string, BOX_SITE_PARSER);
     if (string_obj == NULL) {
+        memset(state, 0, sizeof(SRE_STATE));
         return 0;
     }
     int ok = state_init(state, pattern, string_obj, start, end) != NULL;

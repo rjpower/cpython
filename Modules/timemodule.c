@@ -601,7 +601,7 @@ time_gmtime_impl(PyObject *module, PyValueBorrow ot)
 #ifdef HAVE_STRUCT_TM_TM_ZONE
     return _PyValue_FromObjectResult(tmtotuple(state, &buf));
 #else
-    return tmtotuple(state, &buf, "UTC", 0);
+    return _PyValue_FromObjectResult(tmtotuple(state, &buf, "UTC", 0));
 #endif
 }
 
@@ -651,7 +651,7 @@ time_localtime_impl(PyObject *module, PyValueBorrow ot)
         time_t gmtoff;
         strftime(zone, sizeof(zone), "%Z", &buf);
         gmtoff = timegm(&buf) - when;
-        return tmtotuple(state, &local, zone, gmtoff);
+        return _PyValue_FromObjectResult(tmtotuple(state, &local, zone, gmtoff));
     }
 #endif
 }
@@ -1239,7 +1239,7 @@ time_mktime_impl(PyObject *module, PyValueBorrow tm_tuple)
            same issue when working in 32 bit mode. */
         PyErr_SetString(PyExc_OverflowError,
                         "mktime argument out of range");
-        return NULL;
+        return PyValue_NULL;
     }
 #endif
 
@@ -1848,7 +1848,7 @@ time_get_clock_info_impl(PyObject *module, const char *name)
 #ifdef __APPLE__
         } else {
             PyErr_SetString(PyExc_ValueError, "unknown clock");
-            return NULL;
+            return PyValue_NULL;
         }
 #endif
     }

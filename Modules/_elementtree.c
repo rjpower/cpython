@@ -78,6 +78,8 @@ _joined_init(PyValue *p, unsigned char *joined)
 static void
 _set_joined(PyValue *p, unsigned char *joined_p, PyValue new_value, int joined)
 {
+    assert(!joined || (PyValue_IsObject(new_value) &&
+                       PyList_CheckExact(PyValue_AsKnownObjectBorrow(new_value))));
     PyValue old = *p;
     *p = new_value;
     *joined_p = (unsigned char)joined;
@@ -899,6 +901,7 @@ _elementtree_Element___deepcopy___impl(ElementObject *self, PyObject *memo)
         goto error;
     }
 
+    int src_text_joined = self->text_joined;
     PyValueBorrow text_obj_v = PyValue_Borrow(self->text);
     PyObject *text_obj = PyValue_IsNull(text_obj_v) ? NULL : _PyValue_AsObjectAt(text_obj_v, BOX_SITE_FIELD);
     if (!text_obj)
@@ -907,8 +910,10 @@ _elementtree_Element___deepcopy___impl(ElementObject *self, PyObject *memo)
     Py_DECREF(text_obj);
     if (!text)
         goto error;
-    _set_joined(&element->text, &element->text_joined, PyValue_PrepareOwned(text), self->text_joined);
+    int text_joined = src_text_joined && PyList_CheckExact(text);
+    _set_joined(&element->text, &element->text_joined, PyValue_PrepareOwned(text), text_joined);
 
+    int src_tail_joined = self->tail_joined;
     PyValueBorrow tail_obj_v = PyValue_Borrow(self->tail);
     PyObject *tail_obj = PyValue_IsNull(tail_obj_v) ? NULL : _PyValue_AsObjectAt(tail_obj_v, BOX_SITE_FIELD);
     if (!tail_obj)
@@ -917,7 +922,8 @@ _elementtree_Element___deepcopy___impl(ElementObject *self, PyObject *memo)
     Py_DECREF(tail_obj);
     if (!tail)
         goto error;
-    _set_joined(&element->tail, &element->tail_joined, PyValue_PrepareOwned(tail), self->tail_joined);
+    int tail_joined = src_tail_joined && PyList_CheckExact(tail);
+    _set_joined(&element->tail, &element->tail_joined, PyValue_PrepareOwned(tail), tail_joined);
 
     assert(!element->extra || !element->extra->length);
     if (self->extra) {

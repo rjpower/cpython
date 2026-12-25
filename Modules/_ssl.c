@@ -4880,20 +4880,20 @@ _ssl__SSLContext_load_verify_locations_impl(PySSLContext *self,
 
     if (cafile_obj == NULL && capath_obj == NULL && cadata_obj == NULL) {
         PyErr_SetString(PyExc_TypeError,
-                        "cafile_obj, capath_obj and cadata_obj cannot be all omitted");
+                        "cafile, capath and cadata cannot be all omitted");
         goto error;
     }
     if (cafile_obj && !PyUnicode_FSConverter(cafile_obj, &cafile_bytes)) {
         if (PyErr_ExceptionMatches(PyExc_TypeError)) {
             PyErr_SetString(PyExc_TypeError,
-                            "cafile_obj should be a valid filesystem path");
+                            "cafile should be a valid filesystem path");
         }
         goto error;
     }
     if (capath_obj && !PyUnicode_FSConverter(capath_obj, &capath_bytes)) {
         if (PyErr_ExceptionMatches(PyExc_TypeError)) {
             PyErr_SetString(PyExc_TypeError,
-                            "capath_obj should be a valid filesystem path");
+                            "capath should be a valid filesystem path");
         }
         goto error;
     }
@@ -4926,7 +4926,7 @@ _ssl__SSLContext_load_verify_locations_impl(PySSLContext *self,
             if (buf.ndim > 1) {
                 PyBuffer_Release(&buf);
                 PyErr_SetString(PyExc_TypeError,
-                                "cadata_obj should be a contiguous buffer with "
+                                "cadata should be a contiguous buffer with "
                                 "a single dimension");
                 goto error;
             }
@@ -4939,7 +4939,7 @@ _ssl__SSLContext_load_verify_locations_impl(PySSLContext *self,
         else {
   invalid_cadata:
             PyErr_SetString(PyExc_TypeError,
-                            "cadata_obj should be an ASCII string or a "
+                            "cadata should be an ASCII string or a "
                             "bytes-like object");
             goto error;
         }

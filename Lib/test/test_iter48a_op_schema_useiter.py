@@ -308,9 +308,10 @@ class TestExhaustiveMjTermRefs(unittest.TestCase):
             self.assertIn(layout, ref_layouts, f"{kind} -> {layout}")
 
         # Verify MJ_TERM_VISIT_REFS handles every MJ_REFS_* exhaustively with no default:.
+        cfg_impl_h = (METHOD_INTERNAL_H.parent / "cfg_impl.h").read_text()
         m_visit = re.search(
             r"#define MJ_TERM_VISIT_REFS\(b, EMIT\)(.*?)while \(0\)",
-            internal_h,
+            cfg_impl_h,
             re.DOTALL,
         )
         self.assertIsNotNone(m_visit)

@@ -46,14 +46,16 @@ _C_HARNESS_SRC = r"""
 #include "pycore_jit_memory.h"
 
 #ifdef _PY_JIT_SUPPORTED
+#define PYJIT_ALLOW_CFG_IMPL 1
+#include "cfg_impl.h"
 #include "cfg_iter.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* Provide _PyMethodTermSpec[] locally from MJ_TERM_LIST so the harness links
- * cleanly without libpython. */
+/* Provide _PyMethodTermSpec[] and CFG pull-iterator constructors locally so
+ * the standalone harness links cleanly without libpython. */
 #define MJ_TEST_TERM_ROW(kind, tname, skind, smin, smax, eff, ew, lowered) \
     [(unsigned)(kind)] = {                                                 \
         .name = (tname),                                                   \
@@ -70,6 +72,84 @@ const MJTermSpec _PyMethodTermSpec[MJ_TERM_COUNT] = {
 };
 #undef MJ_TEST_TERM_ROW
 
+static int
+test_block_nsucc(const MJBlock *b)
+{
+    int n = (int)_PyMethodTermSpec[b->term].nsucc_max;
+    if (b->term == MJ_TERM_CASES) {
+        n = (int)b->u.cases.ncases;
+    }
+    if (n > MJ_MAX_CASES) {
+        n = MJ_MAX_CASES;
+    }
+    return n;
+}
+
+MJSuccIter
+_PyMethodCfg_SuccIter(const MJMethod *m, JitBlockId bid)
+{
+    MJSuccIter it;
+    it.pos = 0;
+    it.idx = -1;
+    if (m == NULL || bid.v < 0 || (uint32_t)bid.v >= m->nblocks) {
+        it.nsucc = 0;
+        return it;
+    }
+    const MJBlock *b = &m->blocks[bid.v];
+    int n = test_block_nsucc(b);
+    it.nsucc = n;
+    for (int i = 0; i < n; i++) {
+        it.succ[i] = b->succ[i];
+    }
+    return it;
+}
+
+MJEdgeIter
+_PyMethodCfg_EdgeIter(const MJMethod *m, JitBlockId bid, uint8_t kinds)
+{
+    MJEdgeIter it;
+    it.guard_targets = NULL;
+    it.pos = 0u;
+    it.kinds = kinds;
+    it.kind = 0u;
+    it.idx = 0u;
+    if (m == NULL || bid.v < 0 || (uint32_t)bid.v >= m->nblocks || kinds == 0u) {
+        it.nsucc = 0u;
+        it.nguards = 0u;
+        it.phase = 3u;
+        return it;
+    }
+    const MJBlock *b = &m->blocks[bid.v];
+    it.nsucc = (kinds & MJ_EDGE_SUCC) ? (uint16_t)test_block_nsucc(b) : 0u;
+    for (uint16_t i = 0; i < it.nsucc; i++) {
+        it.succ[i] = b->succ[i];
+    }
+    it.guard_targets = b->guard_targets;
+    it.nguards = ((kinds & MJ_EDGE_GUARD) && b->guard_targets != NULL)
+        ? b->nguards : 0u;
+    if (kinds & MJ_EDGE_AUX) {
+#define MJ_TEST_COLLECT_AUX(id, field, cond)                               \
+        do {                                                               \
+            it.aux[(id)] = (cond) ? (field) : -1;                          \
+        } while (0);
+        MJ_BLOCK_AUX_EDGES(b, MJ_TEST_COLLECT_AUX)
+#undef MJ_TEST_COLLECT_AUX
+    }
+    if (it.nsucc > 0u) {
+        it.phase = 0u;
+    }
+    else if (it.nguards > 0u) {
+        it.phase = 1u;
+    }
+    else if (kinds & MJ_EDGE_AUX) {
+        it.phase = 2u;
+    }
+    else {
+        it.phase = 3u;
+    }
+    return it;
+}
+
 static int failures = 0;
 
 #define CHECK(cond, msg)                                                   \
@@ -81,9 +161,12 @@ static int failures = 0;
     } while (0)
 
 static void
-init_block(MJBlock *b, MJTermKind term)
+init_block(MJMethod *m, MJBlock *b, MJTermKind term)
 {
+    memset(m, 0, sizeof(*m));
     memset(b, 0, sizeof(*b));
+    m->blocks = b;
+    m->nblocks = 1u;
     b->term = term;
     b->fast_t2_bid = -1;
     b->viter_divert_bid = -1;
@@ -95,26 +178,28 @@ init_block(MJBlock *b, MJTermKind term)
 static void
 test_succ_iter(void)
 {
-    /* NULL block */
-    MJSuccIter it = mj_succ_iter_init(NULL);
+    /* NULL method / invalid block id */
+    MJSuccIter it = mj_succ_iter_init(NULL, JIT_BLOCK_NONE);
     int32_t dst = -1;
-    CHECK(!mj_succ_next(&it, &dst), "NULL block must yield 0 succs");
+    CHECK(!mj_succ_next(&it, &dst), "NULL method must yield 0 succs");
 
     /* Exit terminator ignores stale succ[] entries */
+    MJMethod m;
     MJBlock b;
-    init_block(&b, MJ_TERM_EXIT_INTERPRET);
+    JitBlockId bid = jit_block_id(0);
+    init_block(&m, &b, MJ_TERM_EXIT_INTERPRET);
     b.succ[0] = 10;
     b.succ[1] = 20;
     b.succ[2] = 30;
-    it = mj_succ_iter_init(&b);
+    it = mj_succ_iter_init(&m, bid);
     CHECK(!mj_succ_next(&it, &dst), "EXIT_INTERPRET must yield 0 succs");
 
     /* JUMP yields only succ[0] */
-    init_block(&b, MJ_TERM_JUMP);
+    init_block(&m, &b, MJ_TERM_JUMP);
     b.succ[0] = 7;
     b.succ[1] = 88;
     b.succ[2] = 99;
-    it = mj_succ_iter_init(&b);
+    it = mj_succ_iter_init(&m, bid);
     int count = 0;
     while (mj_succ_next(&it, &dst)) {
         CHECK(count == 0 && dst == 7 && it.idx == 0, "JUMP single succ");
@@ -123,11 +208,11 @@ test_succ_iter(void)
     CHECK(count == 1, "JUMP count == 1");
 
     /* BRANCH yields succ[0], succ[1], skips -1 and preserves idx */
-    init_block(&b, MJ_TERM_BRANCH);
+    init_block(&m, &b, MJ_TERM_BRANCH);
     b.succ[0] = -1;
     b.succ[1] = 42;
     b.succ[2] = 99;
-    it = mj_succ_iter_init(&b);
+    it = mj_succ_iter_init(&m, bid);
     count = 0;
     while (mj_succ_next(&it, &dst)) {
         CHECK(count == 0 && dst == 42 && it.idx == 1, "BRANCH skipped -1 preserves idx=1");
@@ -137,12 +222,12 @@ test_succ_iter(void)
 
     /* CASES with ncases=1, 2, 3 and over-max clamping */
     for (uint8_t nc = 1; nc <= 3; nc++) {
-        init_block(&b, MJ_TERM_CASES);
+        init_block(&m, &b, MJ_TERM_CASES);
         b.u.cases.ncases = nc;
         b.succ[0] = 100;
         b.succ[1] = 200;
         b.succ[2] = 300;
-        it = mj_succ_iter_init(&b);
+        it = mj_succ_iter_init(&m, bid);
         int32_t got[4] = {-1, -1, -1, -1};
         int n = 0;
         while (mj_succ_next(&it, &dst)) {
@@ -156,12 +241,12 @@ test_succ_iter(void)
     }
 
     /* Over-max ncases safely clamped to MJ_MAX_CASES */
-    init_block(&b, MJ_TERM_CASES);
+    init_block(&m, &b, MJ_TERM_CASES);
     b.u.cases.ncases = 9;
     b.succ[0] = 1;
     b.succ[1] = 2;
     b.succ[2] = 3;
-    it = mj_succ_iter_init(&b);
+    it = mj_succ_iter_init(&m, bid);
     count = 0;
     while (mj_succ_next(&it, &dst)) {
         count++;
@@ -169,10 +254,10 @@ test_succ_iter(void)
     CHECK(count == MJ_MAX_CASES, "CASES clamps ncases > MJ_MAX_CASES");
 
     /* Snapshot safety: mutating b.succ during iteration does not corrupt walk */
-    init_block(&b, MJ_TERM_BRANCH);
+    init_block(&m, &b, MJ_TERM_BRANCH);
     b.succ[0] = 11;
     b.succ[1] = 22;
-    it = mj_succ_iter_init(&b);
+    it = mj_succ_iter_init(&m, bid);
     int32_t seen[2] = {-1, -1};
     count = 0;
     while (mj_succ_next(&it, &dst)) {
@@ -183,12 +268,12 @@ test_succ_iter(void)
     CHECK(count == 2 && seen[0] == 11 && seen[1] == 22, "snapshot safety");
 
     /* Native break works cleanly inside while loop */
-    init_block(&b, MJ_TERM_CASES);
+    init_block(&m, &b, MJ_TERM_CASES);
     b.u.cases.ncases = 3;
     b.succ[0] = 5;
     b.succ[1] = 6;
     b.succ[2] = 7;
-    it = mj_succ_iter_init(&b);
+    it = mj_succ_iter_init(&m, bid);
     int32_t stopped = -1;
     while (mj_succ_next(&it, &dst)) {
         if (dst == 6) {
@@ -204,8 +289,10 @@ test_edge_iter(void)
 {
     /* Multi-case MJ_TERM_CASES + guard_targets + aux edges with ir == NULL
      * (proves target-only traversal never touches b->ir). */
+    MJMethod m;
     MJBlock b;
-    init_block(&b, MJ_TERM_CASES);
+    JitBlockId bid = jit_block_id(0);
+    init_block(&m, &b, MJ_TERM_CASES);
     b.ir = NULL;
     b.u.cases.ncases = 3;
     b.succ[0] = 10;
@@ -221,7 +308,7 @@ test_edge_iter(void)
     b.has_viter_divert = 1;
     b.viter_divert_bid = 31;
 
-    MJEdgeIter eit = mj_edge_iter_init(&b);
+    MJEdgeIter eit = mj_edge_iter_init(&m, bid);
     int32_t got_dst[16];
     int got_guard[16];
     uint8_t got_kind[16];
@@ -247,13 +334,13 @@ test_edge_iter(void)
     CHECK(got_dst[7] == 31 && got_guard[7] == 0 && got_kind[7] == MJ_EDGE_AUX && got_idx[7] == MJ_AUX_DIVERT, "edge 7");
 
     /* EXIT_DISPATCH aux edge gating: fast_call vs leaf_call */
-    init_block(&b, MJ_TERM_EXIT_DISPATCH);
+    init_block(&m, &b, MJ_TERM_EXIT_DISPATCH);
     b.u.dispatch.fast_call = 1;
     b.u.dispatch.ret1_bid = 50;
     b.u.dispatch.ret2_bid = 51;
     b.u.dispatch.tail_t2_bid = 52;
     b.u.dispatch.leaf_fb_bid = 99; /* inactive because leaf_call == 0 */
-    eit = mj_edge_iter_init(&b);
+    eit = mj_edge_iter_init(&m, bid);
     n = 0;
     while (mj_edge_next(&eit, &dst, NULL)) {
         got_dst[n++] = dst;
@@ -262,17 +349,17 @@ test_edge_iter(void)
           "EXIT_DISPATCH fast_call aux edges exclude inactive leaf_fb_bid");
 
     /* mj_block_targets with kinds filtering */
-    CHECK(mj_block_targets(&b, 51, MJ_EDGE_ALL) == 1, "targets aux under ALL");
-    CHECK(mj_block_targets(&b, 51, MJ_EDGE_SUCC | MJ_EDGE_GUARD) == 0, "targets aux false without AUX");
-    CHECK(mj_block_targets(&b, 99, MJ_EDGE_ALL) == 0, "inactive aux not targeted");
-    CHECK(mj_block_targets(&b, -1, MJ_EDGE_ALL) == 0, "negative target always 0");
+    CHECK(mj_block_targets(&m, bid, 51, MJ_EDGE_ALL) == 1, "targets aux under ALL");
+    CHECK(mj_block_targets(&m, bid, 51, MJ_EDGE_SUCC | MJ_EDGE_GUARD) == 0, "targets aux false without AUX");
+    CHECK(mj_block_targets(&m, bid, 99, MJ_EDGE_ALL) == 0, "inactive aux not targeted");
+    CHECK(mj_block_targets(&m, bid, -1, MJ_EDGE_ALL) == 0, "negative target always 0");
 
-    /* Guard-only iteration and NULL block */
-    init_block(&b, MJ_TERM_JUMP);
+    /* Guard-only iteration and NULL method */
+    init_block(&m, &b, MJ_TERM_JUMP);
     b.succ[0] = 1;
     b.guard_targets = guards;
     b.nguards = 4;
-    eit = mj_edge_iter_init_kinds(&b, MJ_EDGE_GUARD);
+    eit = mj_edge_iter_init_kinds(&m, bid, MJ_EDGE_GUARD);
     n = 0;
     while (mj_edge_next(&eit, &dst, &is_guard)) {
         CHECK(is_guard == 1 && eit.kind == MJ_EDGE_GUARD, "guard-only mask");
@@ -280,8 +367,8 @@ test_edge_iter(void)
     }
     CHECK(n == 3, "guard-only yields 3 non-neg guards");
 
-    eit = mj_edge_iter_init(NULL);
-    CHECK(!mj_edge_next(&eit, &dst, NULL), "NULL block edge iter");
+    eit = mj_edge_iter_init(NULL, JIT_BLOCK_NONE);
+    CHECK(!mj_edge_next(&eit, &dst, NULL), "NULL method edge iter");
 }
 
 static void
@@ -428,8 +515,9 @@ class PullIteratorStaticContractTests(unittest.TestCase):
             "mj_rpo_next",
         ):
             self.assertIn(sym, text)
-        # Never use nested for-loop macros.
+        # Never use nested for-loop macros or include sealed cfg_impl.h.
         self.assertIsNone(re.search(r"#\s*define\s+\w+\([^)]*\)\s+for\s*\(", text))
+        self.assertNotIn("cfg_impl.h", text)
 
     def test_no_hardcoded_max_cases_in_pea(self):
         pea = (REPO_ROOT / "Python/jit/method/passes/pea.c").read_text(encoding="utf-8")
@@ -466,7 +554,7 @@ class PullIteratorStaticContractTests(unittest.TestCase):
             "MJEdgeIter",
             "MJRpoIter",
             "mj_work",
-            "mj_cfg_seal_pending",
+            "_PyMethodCfg_SealPending",
         ):
             self.assertIn(token, tpl)
 

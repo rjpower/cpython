@@ -321,12 +321,12 @@ class TestSharedMarkDeadAndCseTable(unittest.TestCase):
 
     def test_both_tiers_use_shared_markdead_and_cse_table(self):
         trace_dce = (REPO_ROOT / "Python/jit/trace/passes/dce.c").read_text()
-        method_pass = (REPO_ROOT / "Python/jit/method/passes/pass.c").read_text()
+        method_cfg = (REPO_ROOT / "Python/jit/method/passes/cfg.c").read_text()
         trace_fold = (REPO_ROOT / "Python/jit/trace/passes/fold.c").read_text()
         method_late = (REPO_ROOT / "Python/jit/method/passes/late_cleanup.c").read_text()
 
         self.assertIn("_PyJitIR_MarkDead(", trace_dce)
-        self.assertIn("_PyJitIR_MarkDead(", method_pass)
+        self.assertIn("_PyJitIR_MarkDead(", method_cfg)
         self.assertIn("_PyJitCse_Find(", trace_fold)
         self.assertIn("_PyJitCse_Slot(", trace_fold)
         self.assertIn("_PyJitCse_Slot(", method_late)

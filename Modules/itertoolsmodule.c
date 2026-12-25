@@ -224,20 +224,25 @@ batched_next_value(PyObject *op)
     batchedobject *bo = batchedobject_CAST(op);
     Py_ssize_t i;
     Py_ssize_t n = FT_ATOMIC_LOAD_SSIZE_RELAXED(bo->batch_size);
-    PyObject *it = bo->it;
     PyObject *result;
 
     if (n < 0) {
         return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
     }
+    PyObject *it = Py_XNewRef(bo->it);
+    if (it == NULL) {
+        return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
+    }
     result = PyTuple_New(n);
     if (result == NULL) {
+        _PyObject_DecRefDraining(it);
         return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
     }
     PyValue *items = _PyTuple_ITEMS(result);
     for (i=0 ; i < n ; i++) {
         _PyStatusValue next = _PyValue_IterNext(it);
         if (next.status != PYGEN_NEXT) {
+            _PyObject_DecRefDraining(it);
             _PyValue_XCloseDraining(next.value);
             if (next.status < 0) {
                 FT_ATOMIC_STORE_SSIZE_RELAXED(bo->batch_size, -1);
@@ -277,6 +282,7 @@ batched_next_value(PyObject *op)
         }
         items[i] = next.value;
     }
+    _PyObject_DecRefDraining(it);
     return (_PyStatusValue){PYGEN_NEXT, _PyValue_FromObjectResult(result)};
 }
 
@@ -388,7 +394,9 @@ pairwise_next_value(PyObject *op)
         return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
     }
     if (PyValue_IsNull(po->old)) {
+        Py_INCREF(it);
         _PyStatusValue first = _PyValue_IterStep(it);
+        _PyObject_DecRefDraining(it);
         if (first.status != PYGEN_NEXT) {
             PyObject *old_it = po->it;
             po->it = NULL;
@@ -408,7 +416,9 @@ pairwise_next_value(PyObject *op)
         }
     }
     PyValue old = PyValue_DUP(po->old);
+    Py_INCREF(it);
     _PyStatusValue step = _PyValue_IterStep(it);
+    _PyObject_DecRefDraining(it);
     if (step.status != PYGEN_NEXT) {
         PyObject *old_it = po->it;
         po->it = NULL;
@@ -1387,16 +1397,20 @@ cycle_next_value(PyObject *op)
     Py_ssize_t index = FT_ATOMIC_LOAD_SSIZE_RELAXED(lz->index);
 
     if (index < 0) {
-        _PyStatusValue item = _PyValue_IterNext(lz->it);
-        if (item.status == PYGEN_NEXT) {
-            if (PyList_AppendValue(lz->saved, item.value) < 0) {
-                _PyValue_XCloseDraining(item.value);
-                return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
+        PyObject *it = Py_XNewRef(lz->it);
+        if (it != NULL) {
+            _PyStatusValue item = _PyValue_IterNext(it);
+            _PyObject_DecRefDraining(it);
+            if (item.status == PYGEN_NEXT) {
+                if (PyList_AppendValue(lz->saved, item.value) < 0) {
+                    _PyValue_XCloseDraining(item.value);
+                    return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
+                }
+                return item;
             }
-            return item;
+            if (item.status < 0)
+                return item;
         }
-        if (item.status < 0)
-            return item;
         index = 0;
         FT_ATOMIC_STORE_SSIZE_RELAXED(lz->index, 0);
 #ifndef Py_GIL_DISABLED
@@ -1826,7 +1840,9 @@ islice_next_value(PyObject *op)
         return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
 
     while (lz->cnt < lz->next) {
+        Py_INCREF(it);
         _PyStatusValue skipped = _PyValue_IterStep(it);
+        _PyObject_DecRefDraining(it);
         if (skipped.status != PYGEN_NEXT) {
             PyObject *old_it = lz->it;
             lz->it = NULL;
@@ -1846,7 +1862,9 @@ islice_next_value(PyObject *op)
         _PyObject_XDecRefDraining(old_it);
         return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
     }
+    Py_INCREF(it);
     _PyStatusValue item = _PyValue_IterStep(it);
+    _PyObject_DecRefDraining(it);
     if (item.status != PYGEN_NEXT) {
         PyObject *old_it = lz->it;
         lz->it = NULL;
@@ -2110,7 +2128,9 @@ chain_next_lock_held(chainobject *lz)
 {
     while (lz->source != NULL) {
         if (lz->active == NULL) {
-            _PyStatusValue source = _PyValue_IterNext(lz->source);
+            PyObject *src = Py_NewRef(lz->source);
+            _PyStatusValue source = _PyValue_IterNext(src);
+            _PyObject_DecRefDraining(src);
             if (source.status == PYGEN_ERROR) {
                 PyObject *old_source = lz->source;
                 lz->source = NULL;
@@ -2124,6 +2144,7 @@ chain_next_lock_held(chainobject *lz)
                 _PyObject_XDecRefDraining(old_source);
                 return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
             }
+            _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
             PyObject *active = _PyValue_GetIter(source.value);
             if (active == NULL) {
                 _PyValue_XCloseDraining(source.value);
@@ -2141,7 +2162,9 @@ chain_next_lock_held(chainobject *lz)
             }
         }
 
-        _PyStatusValue item = _PyValue_IterNext(lz->active);
+        PyObject *act = Py_NewRef(lz->active);
+        _PyStatusValue item = _PyValue_IterNext(act);
+        _PyObject_DecRefDraining(act);
         if (item.status == PYGEN_NEXT || item.status == PYGEN_ERROR) {
             return item;
         }
@@ -3354,11 +3377,7 @@ static PyObject *
 accumulate_next_impl(accumulateobject *self)
 /*[clinic end generated code: output=30d3f9b40248d8a6 input=758a144b7cfb1ef4]*/
 {
-    _PyStatusValue r = accumulate_next_lock_held(self);
-    if (r.status != PYGEN_NEXT) {
-        return NULL;
-    }
-    return _PyValue_AsObjectStealAt(r.value, BOX_SITE_ITERATION);
+    return _PyValue_IterNextThunkExit(accumulate_next_lock_held(self));
 }
 
 static _PyStatusValue
@@ -3745,8 +3764,9 @@ itertools_count_impl(PyTypeObject *type, PyValueBorrow long_cnt,
         cnt_value = PyValue_DUP(long_cnt);
     }
 
-    /* If not specified, step defaults to 1 */
-    PyValue step_value = PyValue_IsNull(long_step)
+    /* In fast mode (step == 1) or when omitted, use exact 1 so int subclasses
+       don't invoke overridden __radd__. */
+    PyValue step_value = (fast_mode || PyValue_IsNull(long_step))
         ? PyValue_FromInlineInt(1)
         : PyValue_DUP(long_step);
 
@@ -4173,20 +4193,31 @@ zip_longest_item(ziplongestobject *lz, Py_ssize_t i)
     if (it == NULL) {
         return (_PyStatusValue){PYGEN_NEXT, PyValue_DUP(lz->fillvalue)};
     }
+    Py_INCREF(it);
     _PyStatusValue step = _PyValue_IterNext(it);
+    _PyObject_DecRefDraining(it);
     if (step.status == PYGEN_NEXT) {
         return step;
     }
-    lz->numactive -= 1;
-    if (lz->numactive <= 0 || step.status == PYGEN_ERROR) {
+    if (step.status == PYGEN_ERROR) {
         lz->numactive = 0;
         return step;
     }
     /* Re-read ittuple[i] in case a re-entrant __del__ inside _PyValue_IterNext
-     * already exhausted and cleared this slot. */
+     * already exhausted and cleared this slot (and decremented numactive). */
     PyValue old_it = _PyTuple_CAST(lz->ittuple)->ob_item[i];
-    _PyTuple_CAST(lz->ittuple)->ob_item[i] = PyValue_NULL;
-    _PyValue_XCloseDraining(old_it);
+    if (!PyValue_IsNull(old_it)) {
+        lz->numactive -= 1;
+        if (lz->numactive <= 0) {
+            lz->numactive = 0;
+            return step;
+        }
+        _PyTuple_CAST(lz->ittuple)->ob_item[i] = PyValue_NULL;
+        _PyValue_XCloseDraining(old_it);
+    }
+    else if (lz->numactive <= 0) {
+        return step;
+    }
     /* Drain queued finalizers from the exhausted iterator before advancing
      * subsequent iterators. */
     _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
@@ -4249,11 +4280,7 @@ static PyObject *
 zip_longest_next_impl(ziplongestobject *self)
 /*[clinic end generated code: output=11bc756cf896c576 input=5b1e3b52098852a9]*/
 {
-    _PyStatusValue r = zip_longest_next_lock_held(self);
-    if (r.status != PYGEN_NEXT) {
-        return NULL;
-    }
-    return _PyValue_AsObjectStealAt(r.value, BOX_SITE_ITERATION);
+    return _PyValue_IterNextThunkExit(zip_longest_next_lock_held(self));
 }
 
 static _PyStatusValue

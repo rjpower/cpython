@@ -827,7 +827,7 @@ buffer_callmethod_noargs(textio *self, PyObject *name)
         return PyValue_NULL;
     }
 
-    PyValue res = _PyValue_CallMethodNoArgs(_PyValue_FromObjectKnown(buffer),
+    PyValue res = _PyValue_CallMethodNoArgs(PyValue_FromObjectBorrow(buffer),
                                             name);
     Py_DECREF(buffer);
     return res;
@@ -841,7 +841,7 @@ buffer_callmethod_onearg(textio *self, PyObject *name, PyValueBorrow arg)
         return PyValue_NULL;
     }
 
-    PyValue res = _PyValue_CallMethodOneArg(_PyValue_FromObjectKnown(buffer),
+    PyValue res = _PyValue_CallMethodOneArg(PyValue_FromObjectBorrow(buffer),
                                             name, arg);
     Py_DECREF(buffer);
     return res;
@@ -1149,7 +1149,7 @@ _textiowrapper_fix_encoder_state(textio *self)
     if (cmp == 0) {
         self->encoding_start_of_stream = 0;
         PyValue res = _PyValue_CallMethodOneArg(
-            _PyValue_FromObjectKnown(self->encoder), &_Py_ID(setstate),
+            PyValue_FromObjectBorrow(self->encoder), &_Py_ID(setstate),
             PyValue_FromInt64(0));
         if (PyValue_IsNull(res)) {
             return -1;
@@ -2211,7 +2211,7 @@ _io_TextIOWrapper_read_impl(textio *self, Py_ssize_t n)
             PyErr_SetString(PyExc_BlockingIOError, "Read returned None.");
             return PyValue_NULL;
         }
-        PyObject *bytes = buffer_bytes_result(bytes_result, "read");
+        PyObject *bytes = _PyValue_AsObjectStealAt(bytes_result, BOX_SITE_CALL);
         if (bytes == NULL)
             goto fail;
 
@@ -3016,7 +3016,8 @@ _io_TextIOWrapper_tell_impl(textio *self)
 #endif
     }
     else {
-        PyErr_Format(PyExc_TypeError, "an integer is required (got type %.200s)",
+        PyErr_Format(PyExc_TypeError,
+                     "'%.200s' object cannot be interpreted as an integer",
                      PyValue_TYPE(pos_result)->tp_name);
     }
     PyValue_CLOSE(pos_result);

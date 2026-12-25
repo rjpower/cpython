@@ -130,7 +130,7 @@ _steal_accumulate(PyUnicodeWriter *writer, PyObject *stolen);
 static int
 encoder_write_string(PyEncoderObject *s, PyUnicodeWriter *writer, PyObject *obj);
 static int
-encoder_write_float(PyEncoderObject *s, PyUnicodeWriter *writer, double i);
+encoder_write_float(PyEncoderObject *s, PyUnicodeWriter *writer, PyValueBorrow obj);
 
 static PyObject *
 encoder_encode_float(PyEncoderObject *s, PyValueBorrow obj);
@@ -1577,7 +1577,7 @@ encoder_call(PyThreadState *tstate, PyObject *op, const PyValue *args,
     }
     PyObject *result = _PyTuple_PackValues(1, (PyValueBorrow[]){PyValue_FromObjectBorrow(str)});
     Py_DECREF(str);
-    return PyValue_FromObjectSteal(result);
+    return _PyValue_FromObjectResult(result);
 }
 
 static PyObject *
@@ -1622,21 +1622,37 @@ value_float_as_double(PyValueBorrow obj)
     return PyFloat_AS_DOUBLE(PyValue_AsKnownObjectBorrow(obj));
 }
 
-static int
-encoder_write_float(PyEncoderObject *s, PyUnicodeWriter *writer, double i)
+static void
+encoder_nonfinite_error(PyValueBorrow obj, double d)
 {
-    if (!isfinite(i)) {
-        if (!s->allow_nan) {
-            PyObject *text = float_repr_text(i);
-            if (text == NULL) {
-                return -1;
-            }
+    if (PyValue_IsObject(obj)) {
+        PyObject *o = PyValue_AsKnownObjectBorrow(obj);
+        if (!PyFloat_CheckExact(o)) {
             PyErr_Format(
                     PyExc_ValueError,
-                    "Out of range float values are not JSON compliant: %U",
-                    text
-                    );
-            Py_DECREF(text);
+                    "Out of range float values are not JSON compliant: %R",
+                    o);
+            return;
+        }
+    }
+    PyObject *text = float_repr_text(d);
+    if (text == NULL) {
+        return;
+    }
+    PyErr_Format(
+            PyExc_ValueError,
+            "Out of range float values are not JSON compliant: %U",
+            text);
+    Py_DECREF(text);
+}
+
+static int
+encoder_write_float(PyEncoderObject *s, PyUnicodeWriter *writer, PyValueBorrow obj)
+{
+    double i = value_float_as_double(obj);
+    if (!isfinite(i)) {
+        if (!s->allow_nan) {
+            encoder_nonfinite_error(obj, i);
             return -1;
         }
         if (i > 0) {
@@ -1666,16 +1682,7 @@ encoder_encode_float(PyEncoderObject *s, PyValueBorrow obj)
     double i = value_float_as_double(obj);
     if (!isfinite(i)) {
         if (!s->allow_nan) {
-            PyObject *text = float_repr_text(i);
-            if (text == NULL) {
-                return NULL;
-            }
-            PyErr_Format(
-                    PyExc_ValueError,
-                    "Out of range float values are not JSON compliant: %U",
-                    text
-                    );
-            Py_DECREF(text);
+            encoder_nonfinite_error(obj, i);
             return NULL;
         }
         if (i > 0) {
@@ -1806,7 +1813,7 @@ encoder_listencode_obj(PyEncoderObject *s, PyUnicodeWriter *writer,
         if (PyValue_IsInlineInt(obj_value)) {
             return write_inline_int(writer, obj_value);
         }
-        return encoder_write_float(s, writer, PyValue_InlineFloat(obj_value));
+        return encoder_write_float(s, writer, obj_value);
     }
 
     if (obj == Py_None) {
@@ -1834,7 +1841,7 @@ encoder_listencode_obj(PyEncoderObject *s, PyUnicodeWriter *writer,
         return _steal_accumulate(writer, encoded);
     }
     else if (PyFloat_Check(obj)) {
-        return encoder_write_float(s, writer, PyFloat_AS_DOUBLE(obj));
+        return encoder_write_float(s, writer, obj_value);
     }
     else if (PyList_Check(obj) || PyTuple_Check(obj)) {
         if (_Py_EnterRecursiveCall(" while encoding a JSON object"))
@@ -2113,7 +2120,7 @@ _encoder_iterate_fast_seq_lock_held(PyEncoderObject *s, PyUnicodeWriter *writer,
     Py_ssize_t indent_level, PyObject *indent_cache, PyObject *separator)
 {
     bool is_list = PyList_Check(s_fast);
-    bool sep_ascii = PyUnicode_IS_ASCII(separator);
+    bool sep_ascii = PyUnicode_CheckExact(separator) && PyUnicode_IS_ASCII(separator);
     const char *sep_data = sep_ascii ? (const char *)PyUnicode_1BYTE_DATA(separator) : NULL;
     Py_ssize_t sep_len = sep_ascii ? PyUnicode_GET_LENGTH(separator) : 0;
     for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(s_fast); i++) {
@@ -2129,7 +2136,7 @@ _encoder_iterate_fast_seq_lock_held(PyEncoderObject *s, PyUnicodeWriter *writer,
                     return -1;
                 }
             }
-            if (encoder_write_float(s, writer, PyValue_InlineFloat(item)) < 0) {
+            if (encoder_write_float(s, writer, item) < 0) {
                 _PyErr_FormatNote("when serializing %T item %zd", seq, i);
                 return -1;
             }

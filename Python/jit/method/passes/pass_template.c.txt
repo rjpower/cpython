@@ -37,7 +37,7 @@ mj_example_block_eligible(const MJMethod *m, JitBlockId bid)
     int32_t dst;
     int is_guard;
     while (mj_edge_next(&eit, &dst, &is_guard)) {
-        if ((uint32_t)dst >= m->nblocks) {
+        if ((uint32_t)dst >= _PyMethodCfg_NumBlocks(m)) {
             return 0;
         }
         (void)is_guard;

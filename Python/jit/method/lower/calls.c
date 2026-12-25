@@ -330,8 +330,8 @@ emit_call_poly_exact_inline(MJMethod *m, uint32_t w, int32_t entry_bid,
     int fn_slot = (int)IR_B(head);
     int fn_local = (head & IR_F_LOCAL_B) != 0;
 
-    if (m->max_tpl_slots < 1) {
-        m->max_tpl_slots = 1;
+    if (m->plan.max_tpl_slots < 1) {
+        m->plan.max_tpl_slots = 1;
     }
     int32_t probe_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
     int32_t push_bid = _PyMethodCfg_AddBlock(m, -1, 0).v;
@@ -508,8 +508,8 @@ _PyMethodJit_ExpandCallPolyExactAt(MJMethod *m, uint32_t w, int32_t entry_bid,
     if (exact_bid < 0 || bound_bid < 0 || miss_bid < 0) {
         return -1;
     }
-    if (m->max_tpl_slots < 1) {
-        m->max_tpl_slots = 1;
+    if (m->plan.max_tpl_slots < 1) {
+        m->plan.max_tpl_slots = 1;
     }
 
     /* Entry: call.PolyProbe(tstate, frame, fn_v, &words[w], fb) */
@@ -962,8 +962,8 @@ emit_native_cfunc_dispatch(const MJInlineSite *site, MJBlockEmit *be,
     assert(nargs >= 0 && nargs <= 2);
     MJMethod *m = site->m;
     const PyMethodDef *hint_ml = NULL;
-    if (fn_slot >= 0 && fn_slot < 64 && m->cfunc_ml_hint[fn_slot] != NULL) {
-        hint_ml = m->cfunc_ml_hint[fn_slot];
+    if (fn_slot >= 0 && fn_slot < 64 && m->plan.cfunc_ml_hint[fn_slot] != NULL) {
+        hint_ml = m->plan.cfunc_ml_hint[fn_slot];
     }
     if (hint_ml != NULL && hint_ml->ml_meth != NULL) {
         int raw = hint_ml->ml_flags;
@@ -1623,7 +1623,7 @@ cfunc_resolve_callee_target(const MJMethod *m, MJBlockEmit *ebb_be,
             PyObject *co = PyValue_AsKnownObjectBorrow(cv);
             if (!Py_IS_TYPE(co, &PyCFunction_Type) ||
                 (out->from_baked_hint &&
-                 (out->hint_builtin ? m->builtins_cell : m->globals_cell) == NULL))
+                 (out->hint_builtin ? m->plan.builtins_cell : m->plan.globals_cell) == NULL))
             {
                 out->is_const_cf = 0;
             }
@@ -1647,7 +1647,7 @@ cfunc_resolve_callee_target(const MJMethod *m, MJBlockEmit *ebb_be,
     }
     if (out->ml == NULL) {
         int src_slot = fn_slot;
-        if ((src_slot < 0 || src_slot >= 64 || m->cfunc_ml_hint[src_slot] == NULL) &&
+        if ((src_slot < 0 || src_slot >= 64 || m->plan.cfunc_ml_hint[src_slot] == NULL) &&
             ebb != NULL && ebb_ir != NULL && fn_slot >= 0 &&
             fn_slot < (int)ebb->nslots_used &&
             ebb->slot_val[fn_slot] != _PyJIT_NO_REF)
@@ -1666,7 +1666,7 @@ cfunc_resolve_callee_target(const MJMethod *m, MJBlockEmit *ebb_be,
             }
         }
         if (src_slot >= 0 && src_slot < 64) {
-            out->ml = m->cfunc_ml_hint[src_slot];
+            out->ml = m->plan.cfunc_ml_hint[src_slot];
         }
     }
     return (out->ml != NULL && out->ml->ml_meth != NULL) ? 1 : 0;

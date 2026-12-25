@@ -65,8 +65,8 @@ mj_dom_emit_hdr_ext_adapter(MJMethod *m, uint32_t h_bid, uint32_t entry_w,
             return -1;
         }
     }
-    if (m->epoch_tpl_slot_plus1 != 0) {
-        mj_dom_emit_save_epoch_be(&be, (uint16_t)(m->epoch_tpl_slot_plus1 - 1u));
+    if (m->plan.epoch_tpl_slot_plus1 != 0) {
+        mj_dom_emit_save_epoch_be(&be, (uint16_t)(m->plan.epoch_tpl_slot_plus1 - 1u));
     }
     _PyMethodCfg_SetJump(m, ext_bid, h_id);
     return m->failed ? -1 : ext_bid.v;

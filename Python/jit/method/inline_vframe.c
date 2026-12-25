@@ -143,8 +143,8 @@ _PyMethodInline_NewMatBlock(MJInlineCtx *ic, uint32_t origin_cw,
             return -1;
         }
         assert(ic->vframe_tpl_base >= outer->vframe_tpl_base + 2u + outer->plan->nslots);
-        ch->next = m->mat_chains;
-        m->mat_chains = ch;
+        ch->next = m->regions.mat_chains;
+        m->regions.mat_chains = ch;
         ch->outer_exec = outer->plan->exec;
         ch->inner_exec = ic->plan->exec;
         ch->outer_call_w = outer->root_call_w;
@@ -770,8 +770,8 @@ inl_new_post_close_mat_block(MJInlineCtx *ic, uint32_t origin_cw,
         m->failed = 1;
         return -1;
     }
-    ch->next = m->mat_chains;
-    m->mat_chains = ch;
+    ch->next = m->regions.mat_chains;
+    m->regions.mat_chains = ch;
     if (ic->outer_ic != NULL) {
         MJInlineCtx *outer = ic->outer_ic;
         assert(ic->vframe_tpl_base >= outer->vframe_tpl_base + 2u + outer->plan->nslots);
@@ -2332,8 +2332,8 @@ inl_expand_testbranch_set_contains(MJInlineCtx *ic, MJBlockEmit *be,
         return -2;
     }
     uint16_t ekey_slot = (*ic->next_tpl_slot)++;
-    if ((uint32_t)ekey_slot + 1u > m->max_tpl_slots) {
-        m->max_tpl_slots = (uint32_t)ekey_slot + 1u;
+    if ((uint32_t)ekey_slot + 1u > m->plan.max_tpl_slots) {
+        m->plan.max_tpl_slots = (uint32_t)ekey_slot + 1u;
     }
     if (inl_emit_set_contains_epilogue(ic, yes_bid, cw,
                                        slot_x, local_x, slot_y, local_y,

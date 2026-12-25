@@ -104,7 +104,7 @@ inl_drain_after_word(MJInlineCtx *ic, MJBlockEmit *pbe, uint32_t cw,
             }
         }
     }
-    uint32_t end_nblocks = m->nblocks;
+    uint32_t end_nblocks = _PyMethodCfg_NumBlocks(m);
     for (uint32_t idx = 0; idx <= end_nblocks - pre_nblocks; idx++) {
         int32_t bi = (idx == 0) ? pre_bid : (int32_t)(pre_nblocks + idx - 1);
         if (bi < 0 || (uint32_t)bi >= end_nblocks) {
@@ -363,8 +363,8 @@ inl_emit_binary_reflect_bid(MJMethod *m, uint32_t call_w, uint8_t bin_op,
     if (reflect_bid < 0 || ok_bid < 0 || err_bid < 0) {
         return -1;
     }
-    if (m->max_tpl_slots < 1) {
-        m->max_tpl_slots = 1;
+    if (m->plan.max_tpl_slots < 1) {
+        m->plan.max_tpl_slots = 1;
     }
     _PyIRWord w0 = m->words[call_w];
     int dst_slot = (int)IR_A(w0);
@@ -660,7 +660,7 @@ inl_commit_call_result(MJMethod *m, MJInlineCtx *outer_ic, MJBlockEmit *be,
                            ret_w < m->nwords &&
                            total_pre > 0 &&
                            nextra_closes <= 4 &&
-                           m->max_tpl_slots + 1u + (uint32_t)nextra_closes <= MJ_EBB_MAX_TPL &&
+                           m->plan.max_tpl_slots + 1u + (uint32_t)nextra_closes <= MJ_EBB_MAX_TPL &&
                            _PyMethodCfg_NumGuards(be->m, jit_block_id(be->bid)) +
                                (uint32_t)total_pre < MJ_MAX_BLOCK_GUARDS - 8);
 
@@ -686,12 +686,12 @@ inl_commit_call_result(MJMethod *m, MJInlineCtx *outer_ic, MJBlockEmit *be,
             }
             if (may_dealloc) {
                 if (rv_slot < 0) {
-                    rv_slot = (int)m->max_tpl_slots++;
+                    rv_slot = (int)m->plan.max_tpl_slots++;
                     _PyMethodJit_BeStoreTpl(be, jit_tpl_slot((uint16_t)rv_slot), ret_owned);
                 }
                 for (int j = i + 1; j < nextra_closes; j++) {
                     if (extra_tpl[j] < 0) {
-                        extra_tpl[j] = (int16_t)m->max_tpl_slots++;
+                        extra_tpl[j] = (int16_t)m->plan.max_tpl_slots++;
                         _PyMethodJit_BeStoreTpl(
                             be, jit_tpl_slot((uint16_t)extra_tpl[j]), extra_closes[j]);
                     }
@@ -723,7 +723,7 @@ inl_commit_call_result(MJMethod *m, MJInlineCtx *outer_ic, MJBlockEmit *be,
             }
             if (may_dealloc) {
                 if (rv_slot < 0) {
-                    rv_slot = (int)m->max_tpl_slots++;
+                    rv_slot = (int)m->plan.max_tpl_slots++;
                     _PyMethodJit_BeStoreTpl(be, jit_tpl_slot((uint16_t)rv_slot), ret_owned);
                 }
                 if (inl_emit_pre_store_drain_guard(
@@ -1119,7 +1119,7 @@ inl_emit_pre_deliver_drain_rem(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
         if (rv < bsp.n &&
             bsp.ins[rv].op == _PyJIT_OP_tpl_Load &&
             bsp.ins[rv].imm >= 0 &&
-            bsp.ins[rv].imm < m->max_tpl_slots)
+            bsp.ins[rv].imm < m->plan.max_tpl_slots)
         {
             int64_t existing = bsp.ins[rv].imm;
             int conflict = 0;
@@ -3071,7 +3071,7 @@ inl_expand_body(MJInlineCtx *ic, MJBlockEmit *be,
             uint16_t word_tpl_mark = *ic->next_tpl_slot;
             int32_t pre_bid = pbe->bid;
             uint32_t pre_nins = _PyJitIR_NIns(_PyMethodCfg_BlockIR(m, jit_block_id(pbe->bid)));
-            uint32_t pre_nblocks = m->nblocks;
+            uint32_t pre_nblocks = _PyMethodCfg_NumBlocks(m);
             int is_attrwrite_slot = inl_is_attrwrite_slot_handler(
                 (int)plan->eff_handler[cw]);
             int32_t next_cw = is_attrwrite_slot
@@ -3805,8 +3805,8 @@ _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *eb
         return 0;
     }
     if (!(m->code->co_flags & CO_OPTIMIZED) ||
-        m->nblocks >= MJ_INLINE_MAX_CALLER_BLKS ||
-        m->inline_words_used >= MJ_INLINE_CALLER_BUDGET ||
+        _PyMethodCfg_NumBlocks(m) >= MJ_INLINE_MAX_CALLER_BLKS ||
+        m->plan.inline_words_used >= MJ_INLINE_CALLER_BUDGET ||
         _PyMethodCfg_NumGuards(m, jit_block_id(ebb_be->bid)) >=
             MJ_MAX_BLOCK_GUARDS - 32)
     {
@@ -3821,7 +3821,7 @@ _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *eb
     }
     int in_loop = (w < m->nwords && m->winfo[w].in_loop);
     uint32_t eff_cost = inl_plan_budget_cost(&plan, in_loop);
-    if (m->inline_words_used + eff_cost > MJ_INLINE_CALLER_BUDGET) {
+    if (m->plan.inline_words_used + eff_cost > MJ_INLINE_CALLER_BUDGET) {
         return 0;
     }
     int high_value = (plan.call_kind == MJ_INL_INIT ||
@@ -3836,8 +3836,8 @@ _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *eb
             nonloop_limit = MJ_INLINE_NONLOOP_POLY_HOT_WORDS;
         }
         if (plan.hot_words > nonloop_limit ||
-            m->inline_words_used + eff_cost > MJ_INLINE_NONLOOP_CALLER_BUDGET ||
-            m->nblocks >= MJ_INLINE_NONLOOP_MAX_BLKS)
+            m->plan.inline_words_used + eff_cost > MJ_INLINE_NONLOOP_CALLER_BUDGET ||
+            _PyMethodCfg_NumBlocks(m) >= MJ_INLINE_NONLOOP_MAX_BLKS)
         {
             return 0;
         }
@@ -3856,7 +3856,7 @@ _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *eb
     if (inl_emit_call_arm(m, w, &plan, ebb_be, fallback_bid, next_bid, ancestors) < 0) {
         return -1;
     }
-    m->inline_words_used += eff_cost;
+    m->plan.inline_words_used += eff_cost;
     if (w < m->nwords) {
         m->winfo[w].inlined_call = 1;
     }
@@ -3876,8 +3876,8 @@ int
 _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w)
 {
     if (!(m->code->co_flags & CO_OPTIMIZED) ||
-        m->nblocks >= MJ_INLINE_MAX_CALLER_BLKS ||
-        m->inline_words_used >= MJ_INLINE_CALLER_BUDGET) {
+        _PyMethodCfg_NumBlocks(m) >= MJ_INLINE_MAX_CALLER_BLKS ||
+        m->plan.inline_words_used >= MJ_INLINE_CALLER_BUDGET) {
         return 0;
     }
     _PyIRWord head = m->words[w];
@@ -3925,13 +3925,13 @@ _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w)
     if (nplans == 0 ||
         (total_entries > 3 && !(total_entries <= 4 && nplans >= 2 && total_hot <= 64)) ||
         total_hot > MJ_INLINE_POLY_HOT_WORDS ||
-        m->inline_words_used + total_cost > MJ_INLINE_CALLER_BUDGET) {
+        m->plan.inline_words_used + total_cost > MJ_INLINE_CALLER_BUDGET) {
         return 0;
     }
     if (!in_loop &&
         (total_hot > MJ_INLINE_NONLOOP_POLY_HOT_WORDS ||
-         m->inline_words_used + total_cost > MJ_INLINE_NONLOOP_CALLER_BUDGET ||
-         m->nblocks >= MJ_INLINE_NONLOOP_MAX_BLKS))
+         m->plan.inline_words_used + total_cost > MJ_INLINE_NONLOOP_CALLER_BUDGET ||
+         _PyMethodCfg_NumBlocks(m) >= MJ_INLINE_NONLOOP_MAX_BLKS))
     {
         return 0;
     }
@@ -3967,7 +3967,7 @@ _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w)
                 (unsigned)plans[ai].hot_words, plans[ai].exec->nwords,
                 (unsigned)plans[ai].use_owned);
     }
-    m->inline_words_used += total_cost;
+    m->plan.inline_words_used += total_cost;
     if (w < m->nwords) {
         m->winfo[w].inlined_call = 1;
     }

@@ -10,14 +10,14 @@
  * sentinel convention.
  *
  * MJSuccIter copies active succ[0..nsucc-1] at init time via passes/cfg.c,
- * so mutating successors or growing m->blocks[] during iteration never reads
- * stale slots or dangling pointers.
+ * so mutating successors or growing MJCfgStore.blocks[] during iteration never
+ * reads stale slots or dangling pointers.
  *
  * MJEdgeIter is strictly target-only: it visits succ[], guard_targets[], and
  * active auxiliary edges without scanning block IR for guard departure
  * indices. Callers that need exact mid-block guard departure positions must
- * use _PyMethodCfg_ForEachEdge() instead. Do not grow m->blocks[] while an
- * MJEdgeIter is live if it may visit MJ_EDGE_GUARD.
+ * use _PyMethodCfg_ForEachEdge() instead. Do not grow MJCfgStore.blocks[]
+ * while an MJEdgeIter is live if it may visit MJ_EDGE_GUARD.
  */
 
 #ifndef Py_JIT_METHOD_CFG_ITER_H

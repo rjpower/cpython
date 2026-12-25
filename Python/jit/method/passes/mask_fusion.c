@@ -420,7 +420,7 @@ mj_count_preds_excluding(const MJMethod *m, int32_t target,
                          int32_t ignore1, int32_t ignore2)
 {
     MJPredTargetCtx pc = { .target = target, .cnt = 0 };
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+    for (uint32_t bi = 0; bi < _PyMethodCfg_NumBlocks(m); bi++) {
         if ((int32_t)bi == ignore1 || (int32_t)bi == ignore2) {
             continue;
         }
@@ -642,7 +642,7 @@ mj_scan_mul_uses(const _PyJitIR *ir, JitInsSpan sp, uint32_t mul_k,
 static int
 mj_fuse_mul_and_mask(MJMethod *m, const MJDomTree *dt)
 {
-    uint32_t nb = m->nblocks;
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
     int any = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (dt != NULL && !dt->reach[bi]) {

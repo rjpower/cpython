@@ -691,7 +691,7 @@ _PyMethodSnap_BuildPlan(MJMethod *m, const uint8_t *reachable,
                         int32_t w0_entry_block, MJSnapPlan *plan)
 {
     memset(plan, 0, sizeof(*plan));
-    if (m->tier == MJ_TIER_BASELINE || m->code == NULL || m->nblocks == 0) {
+    if (m->tier == MJ_TIER_BASELINE || m->code == NULL || _PyMethodCfg_NumBlocks(m) == 0) {
         return 0;
     }
     int nfixed = _PyCode_IRFixed(m->code);
@@ -704,7 +704,7 @@ _PyMethodSnap_BuildPlan(MJMethod *m, const uint8_t *reachable,
         return 0;
     }
 
-    uint32_t nb = m->nblocks;
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
     /* Fast exit if no reachable hot block has any IR instructions. */
     int any_cand = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
@@ -759,7 +759,7 @@ int
 _PyMethodSnap_MarkCommitPoint(MJMethod *m, MJSnapPlan *plan,
                               uint32_t bi, uint32_t ins, uint8_t extra_flags)
 {
-    if (m == NULL || plan == NULL || bi >= m->nblocks) {
+    if (m == NULL || plan == NULL || bi >= _PyMethodCfg_NumBlocks(m)) {
         return 0;
     }
     const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, jit_block_id((int32_t)bi));
@@ -769,12 +769,12 @@ _PyMethodSnap_MarkCommitPoint(MJMethod *m, MJSnapPlan *plan,
     }
     if (plan->blocks == NULL) {
         MJSnapBlockPlan *blocks = _PyJitZone_ReserveArray(
-            &m->zone, m->nblocks, sizeof(MJSnapBlockPlan));
+            &m->zone, _PyMethodCfg_NumBlocks(m), sizeof(MJSnapBlockPlan));
         if (blocks == NULL) {
             return -1;
         }
         plan->blocks = blocks;
-        plan->nblocks = m->nblocks;
+        plan->nblocks = _PyMethodCfg_NumBlocks(m);
         plan->nfixed = (m->code != NULL) ? _PyCode_IRFixed(m->code) : 0;
     }
     if (bi >= plan->nblocks) {
@@ -809,17 +809,17 @@ _PyMethodSnap_AppendCarryHome(MJMethod *m, MJSnapPlan *plan,
                               uint32_t bi, uint16_t guard,
                               uint16_t slot, _PyJitRef val)
 {
-    if (m == NULL || plan == NULL || bi >= m->nblocks) {
+    if (m == NULL || plan == NULL || bi >= _PyMethodCfg_NumBlocks(m)) {
         return -1;
     }
     if (plan->blocks == NULL) {
         MJSnapBlockPlan *blocks = _PyJitZone_ReserveArray(
-            &m->zone, m->nblocks, sizeof(MJSnapBlockPlan));
+            &m->zone, _PyMethodCfg_NumBlocks(m), sizeof(MJSnapBlockPlan));
         if (blocks == NULL) {
             return -1;
         }
         plan->blocks = blocks;
-        plan->nblocks = m->nblocks;
+        plan->nblocks = _PyMethodCfg_NumBlocks(m);
         plan->nfixed = (m->code != NULL) ? _PyCode_IRFixed(m->code) : 0;
     }
     if (bi >= plan->nblocks) {
@@ -1060,7 +1060,7 @@ _PyMethodSnap_VerifyPlan(const MJMethod *m, const uint8_t *reachable,
     if (nslots > MJ_DEAD_STORE_SLOTS) {
         nslots = MJ_DEAD_STORE_SLOTS;
     }
-    uint32_t limit = m->nblocks < plan->nblocks ? m->nblocks : plan->nblocks;
+    uint32_t limit = _PyMethodCfg_NumBlocks(m) < plan->nblocks ? _PyMethodCfg_NumBlocks(m) : plan->nblocks;
     for (uint32_t bi = 0; bi < limit; bi++) {
         JitBlockId bid = jit_block_id((int32_t)bi);
         if (!reachable[bi] || _PyMethodCfg_IsCold(m, bid)) {

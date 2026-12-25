@@ -565,7 +565,7 @@ mj_elide_writeslot_retire_close(MJMethod *m, JitBlockId bid, int nfixed,
                 _PyJitRw_Erase(rw, k);
                 _PyJitRw_Erase(rw, k_ld);
                 _PyJitRw_Erase(rw, k_clr);
-                m->dead_stores_elided += 2;
+                m->stats.dead_stores_elided += 2;
                 _PyMethodCfg_OrAnnotFlags(m, bid, MJ_ANNOT_F_DEAD_STORE_ELIDED);
                 changed = 1;
                 /* Slot sl remained 0; do not clear kz bit for k. */
@@ -611,7 +611,7 @@ _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
 {
     const MJDomTree *dt = _PyMethodAn_DomIfValid(ctx, MJ_AN_DOM_STRUCT);
     const uint8_t *reach = (dt != NULL) ? dt->reach : NULL;
-    if (m->code == NULL || m->nblocks == 0) {
+    if (m->code == NULL || _PyMethodCfg_NumBlocks(m) == 0) {
         return 0;
     }
     int nfixed = _PyCode_IRFixed(m->code);
@@ -627,7 +627,7 @@ _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
     uint64_t lmask_hi = (nfixed <= 64) ? 0ULL
         : (nfixed >= 128 ? ~0ULL : ((UINT64_C(1) << (nfixed - 64)) - 1ULL));
     int any = 0;
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+    for (uint32_t bi = 0; bi < _PyMethodCfg_NumBlocks(m); bi++) {
         JitBlockId bid = jit_block_id((int32_t)bi);
         if ((reach != NULL && !reach[bi]) || _PyMethodCfg_IsCold(m, bid)) {
             continue;
@@ -642,7 +642,7 @@ _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
                 int32_t w0_entry = (m->nwords > 0 && m->winfo[0].is_head && m->winfo[0].lowered)
                     ? m->winfo[0].entry_block : -1;
                 kz_in = _PyMethodOpt_ComputeKnownZero(
-                    m, reach, m->nblocks, w0_entry, dt, nfixed, nslots);
+                    m, reach, _PyMethodCfg_NumBlocks(m), w0_entry, dt, nfixed, nslots);
                 kz_computed = 1;
             }
             if (kz_in != NULL &&

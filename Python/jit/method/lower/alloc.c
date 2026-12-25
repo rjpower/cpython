@@ -1084,7 +1084,7 @@ try_inline_build_map_fixed_keys(const MJInlineSite *site, MJBlockEmit *be,
     MJMethod *m = site->m;
     if (npairs < 1 || npairs > 8 ||
         _PyMethodCfg_NumGuards(be->m, jit_block_id(be->bid)) >= MJ_MAX_BLOCK_GUARDS - 14 ||
-        m->max_tpl_slots + 2u > MJ_EBB_MAX_TPL)
+        m->plan.max_tpl_slots + 2u > MJ_EBB_MAX_TPL)
     {
         return 0;
     }
@@ -1113,8 +1113,8 @@ try_inline_build_map_fixed_keys(const MJInlineSite *site, MJBlockEmit *be,
     }
 #endif
 
-    uint16_t items_slot = (uint16_t)(m->max_tpl_slots++);
-    uint16_t dk_slot = (uint16_t)(m->max_tpl_slots++);
+    uint16_t items_slot = (uint16_t)(m->plan.max_tpl_slots++);
+    uint16_t dk_slot = (uint16_t)(m->plan.max_tpl_slots++);
     mj_store_tpl(be, JIT_TPL_SLOT(items_slot), args[0]);
 
     int32_t slow_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;

@@ -724,8 +724,8 @@ int
 _PyMethodSpecial_ExpandVirtualIterPrologue(MJMethod *m, uint32_t w)
 {
     int vid = m->winfo[w].viter_id;
-    assert(vid >= 0 && vid < m->nviter_loops);
-    MJVirtualIterLoop *vl = &m->viters[vid];
+    assert(vid >= 0 && vid < m->regions.nviter_loops);
+    MJVirtualIterLoop *vl = &m->regions.viters[vid];
     int32_t entry_bid = m->winfo[w].entry_block;
     int32_t bail_bid = _PyMethodCfg_GetInterpretBlock(m, vl->prologue_w).v;
     int32_t header_bid = _PyMethodJit_TargetWordBlock(m, vl->for_w);
@@ -1607,8 +1607,8 @@ int
 _PyMethodSpecial_ExpandVirtualIterHeader(MJMethod *m, uint32_t w)
 {
     int vid = m->winfo[w].viter_id;
-    assert(vid >= 0 && vid < m->nviter_loops);
-    MJVirtualIterLoop *vl = &m->viters[vid];
+    assert(vid >= 0 && vid < m->regions.nviter_loops);
+    MJVirtualIterLoop *vl = &m->regions.viters[vid];
     int32_t entry_bid = m->winfo[w].entry_block;
     int32_t body_bid = _PyMethodJit_TargetWordBlock(m, vl->body_start_w);
     int32_t done_bid = _PyMethodJit_TargetWordBlock(m, vl->done_w);
@@ -1796,12 +1796,12 @@ viter_remap_edge_cb(int32_t target, void *vctx)
 int
 _PyMethodSpecial_FinalizeVirtualIters(MJMethod *m)
 {
-    for (int vid = 0; vid < m->nviter_loops; vid++) {
-        const MJVirtualIterLoop *vl = &m->viters[vid];
+    for (int vid = 0; vid < m->regions.nviter_loops; vid++) {
+        const MJVirtualIterLoop *vl = &m->regions.viters[vid];
         if (!vl->expanded || vl->body_entry_bid < 0) {
             continue;
         }
-        uint32_t orig_nblocks = m->nblocks;
+        uint32_t orig_nblocks = _PyMethodCfg_NumBlocks(m);
         uint8_t *in_body = _PyJitZone_Alloc(&m->zone, orig_nblocks);
         uint8_t *needs_mat = _PyJitZone_Alloc(&m->zone, orig_nblocks);
         int32_t *queue = _PyJitZone_Alloc(&m->zone, (size_t)orig_nblocks * sizeof(int32_t));

@@ -127,7 +127,7 @@ _PyMethodSpecial_EmitBakedHintGuard(MJBlockEmit *be, _PyJitRef val_ref,
 {
     MJMethod *m = be->m;
     if (need_cell_guard) {
-        MJDictCell *cell = is_builtin ? m->builtins_cell : m->globals_cell;
+        MJDictCell *cell = is_builtin ? m->plan.builtins_cell : m->plan.globals_cell;
         if (cell == NULL) {
             return -1;
         }

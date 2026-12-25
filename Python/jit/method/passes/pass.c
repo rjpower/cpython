@@ -178,7 +178,7 @@ _PyMethodAn_DomIfValid(const MJPassCtx *ctx, uint16_t need)
         return NULL;
     }
     const MJAnalysisCache *ac = m->an_cache;
-    if (ac == NULL || !ac->dom_valid || ac->dom_epoch != m->cfg_epoch) {
+    if (ac == NULL || !ac->dom_valid || ac->dom_epoch != _PyMethodCfg_Epoch(m)) {
         return NULL;
     }
     mj_dom_assert_fresh(&ac->dt);
@@ -190,11 +190,11 @@ _PyMethodAn_CandScan(MJPassCtx *ctx)
 {
     assert(ctx != NULL && ctx->m != NULL);
     const MJMethod *m = ctx->m;
-    if (ctx->cand_scan_valid && ctx->cand_scan_epoch == m->cfg_epoch) {
+    if (ctx->cand_scan_valid && ctx->cand_scan_epoch == _PyMethodCfg_Epoch(m)) {
         return &ctx->cand_scan;
     }
     int hp = 0, ha = 0, ht = 0;
-    for (uint32_t bi = 0; bi < m->nblocks && !(hp && ha && ht); bi++) {
+    for (uint32_t bi = 0; bi < _PyMethodCfg_NumBlocks(m) && !(hp && ha && ht); bi++) {
         JitBlockId bid = jit_block_id((int32_t)bi);
         if (_PyMethodCfg_IsCold(m, bid)) {
             continue;
@@ -244,7 +244,7 @@ _PyMethodAn_CandScan(MJPassCtx *ctx)
     ctx->cand_scan.has_alloc_tuple = (uint8_t)ha;
     ctx->cand_scan.has_tuple_track = (uint8_t)ht;
     ctx->cand_scan_valid = 1;
-    ctx->cand_scan_epoch = m->cfg_epoch;
+    ctx->cand_scan_epoch = _PyMethodCfg_Epoch(m);
     return &ctx->cand_scan;
 }
 
@@ -271,7 +271,7 @@ static uint64_t
 mj_ir_state_fingerprint(const MJMethod *m)
 {
     uint64_t h = 0xcbf29ce484222325ULL;
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+    for (uint32_t bi = 0; bi < _PyMethodCfg_NumBlocks(m); bi++) {
         JitBlockId bid = jit_block_id((int32_t)bi);
         const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
         uint64_t v = ((uint64_t)_PyJitIR_Epoch(ir) << 1) |
@@ -290,7 +290,7 @@ mj_verify_dom_honesty(MJMethod *m, const MJPassCtx *ctx)
 {
     assert((ctx->valid_an & MJ_AN_DOM_STRUCT) != 0);
     const MJAnalysisCache *ac = m->an_cache;
-    assert(ac != NULL && ac->dom_valid && ac->dom_epoch == m->cfg_epoch);
+    assert(ac != NULL && ac->dom_valid && ac->dom_epoch == _PyMethodCfg_Epoch(m));
     const MJDomTree *dt = &ac->dt;
     mj_dom_assert_fresh(dt);
     MJDomTree check_dt;
@@ -432,7 +432,7 @@ mj_validate_pass_registry_once(void)
     }
     /* Validate minimal (mask=0) plus COMPACT, NORMAL (with/without loops), and FULL. */
     MJMethod dummy_noloop = {0};
-    MJMethod dummy_loop = {.nsites = 1};
+    MJMethod dummy_loop = {.plan = {.nsites = 1}};
     uint32_t compact_mask = mj_select_optimization_passes(&dummy_noloop,
                                                           MJ_EFFORT_COMPACT);
     uint32_t normal_noloop = mj_select_optimization_passes(&dummy_noloop,
@@ -480,7 +480,7 @@ mj_select_optimization_passes(const MJMethod *m, MJCompileEffort effort)
                    MJ_PASS_ELIDE_RC |
                    MJ_PASS_DOM_OPT |
                    MJ_PASS_SWITCH |
-                   ((m->nsites + (uint32_t)m->nviter_loops) > 0
+                   ((m->plan.nsites + (uint32_t)m->regions.nviter_loops) > 0
                     ? MJ_PASS_FORITER : 0u) |
                    MJ_PASS_LOWER_TUP |
                    MJ_PASS_FWD_SLOTS |
@@ -494,7 +494,7 @@ mj_select_optimization_passes(const MJMethod *m, MJCompileEffort effort)
 static void
 mj_compact_method_dead_ir(MJMethod *m)
 {
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+    for (uint32_t bi = 0; bi < _PyMethodCfg_NumBlocks(m); bi++) {
         JitBlockId bid = jit_block_id((int32_t)bi);
         if (!_PyMethodCfg_IsIRDirty(m, bid)) {
             continue;
@@ -511,11 +511,11 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
     memset(&ctx, 0, sizeof(ctx));
     ctx.m = m;
     const PyInterpreterState *interp = _PyInterpreterState_GET();
-    uint32_t total_loops = m->nsites + (uint32_t)m->nviter_loops;
+    uint32_t total_loops = m->plan.nsites + (uint32_t)m->regions.nviter_loops;
     MJCompileEffort effort = (m->unit != NULL)
         ? (MJCompileEffort)m->unit->effort
         : (MJCompileEffort)_PyJitPolicy_SelectEffort(
-              interp, m->exec, m->nblocks, total_loops);
+              interp, m->exec, _PyMethodCfg_NumBlocks(m), total_loops);
     uint32_t mask = mj_select_optimization_passes(m, effort);
     if (_PyMethodCfg_SyncRegions(m) < 0) {
         return -1;
@@ -535,14 +535,14 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
                 return req_rc;
             }
         }
-        if (!mj_work(m, (uint64_t)m->nblocks + 1u)) {
+        if (!mj_work(m, (uint64_t)_PyMethodCfg_NumBlocks(m) + 1u)) {
             return MJ_PASS_BUDGET;
         }
-        uint32_t epoch_before = m->cfg_epoch;
+        uint32_t epoch_before = _PyMethodCfg_Epoch(m);
 #if !defined(NDEBUG) || defined(Py_DEBUG)
         uint64_t fp_before = _PyMethodOpt_CfgFingerprint(m);
         uint64_t ir_fp_before = mj_ir_state_fingerprint(m);
-        uint32_t nb_before = m->nblocks;
+        uint32_t nb_before = _PyMethodCfg_NumBlocks(m);
         uint16_t valid_before = ctx.valid_an;
 #endif
         int rc = desc->run(m, &ctx);
@@ -555,8 +555,8 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
 #if !defined(NDEBUG) || defined(Py_DEBUG)
         uint64_t fp_after = _PyMethodOpt_CfgFingerprint(m);
         uint64_t ir_fp_after = mj_ir_state_fingerprint(m);
-        int cfg_mutated = (fp_after != fp_before || m->nblocks != nb_before ||
-                           m->cfg_epoch != epoch_before);
+        int cfg_mutated = (fp_after != fp_before || _PyMethodCfg_NumBlocks(m) != nb_before ||
+                           _PyMethodCfg_Epoch(m) != epoch_before);
         int ir_mutated = (ir_fp_after != ir_fp_before);
         /* V49: verify pass honesty against observed CFG and IR epoch deltas. */
         assert(rc != 0 || (!cfg_mutated && !ir_mutated));
@@ -585,9 +585,7 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
 #endif
         if (rc > 0) {
             ctx.any_changed = 1;
-            if (m->regions.viter_seal_pending ||
-                m->regions.lease_seal_pending)
-            {
+            if (_PyMethodCfg_HasPendingSeals(m)) {
                 if (_PyMethodCfg_SealPending(m) < 0) {
                     return -1;
                 }
@@ -595,8 +593,8 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
             }
             if (rc & MJ_PASS_CHANGED_CFG) {
                 ctx.valid_an &= ~(uint16_t)MJ_AN_DOM_ALL;
-                if (m->cfg_epoch == epoch_before) {
-                    mj_cfg_bump_epoch(m);
+                if (_PyMethodCfg_Epoch(m) == epoch_before) {
+                    _PyMethodCfg_BumpEpoch(m);
                 }
                 /* A pass may rebuild MJAnalysisCache mid-pass at a newer
                  * cfg_epoch (e.g., DomOpt after LICM) and then edit block IR
@@ -637,7 +635,7 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
         if (_PyMethodCfg_SealPending(m) < 0) {
             return -1;
         }
-        mj_cfg_bump_epoch(m);
+        _PyMethodCfg_BumpEpoch(m);
         _PyMethodJit_VerifyIR(m, MJ_VERIFY_OPT, NULL);
     }
     /* CFG is already threaded and deduped; codegen only needs a second

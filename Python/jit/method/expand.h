@@ -127,8 +127,8 @@ alloc_tpl_slot(WordCtx *wc)
         return 0;
     }
     int16_t s = (int16_t)wc->next_slot++;
-    if (wc->next_slot > wc->m->max_tpl_slots) {
-        wc->m->max_tpl_slots = wc->next_slot;
+    if (wc->next_slot > wc->m->plan.max_tpl_slots) {
+        wc->m->plan.max_tpl_slots = wc->next_slot;
     }
     return s;
 }

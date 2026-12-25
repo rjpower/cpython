@@ -1251,8 +1251,8 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, _PyJitRef *args,
                          (c_nlocals > 0 ? ((1ULL << c_nlocals) - 1) : 0ULL);
     uint8_t disc_may_write = 1;
     if (c_nlocals > 0 && _PyMethodPlan_EnsureLocalMayWrite(wc->m)) {
-        may_write = wc->m->local_may_write[wc->w];
-        disc_may_write = wc->m->discard_may_write[wc->w];
+        may_write = wc->m->plan.local_may_write[wc->w];
+        disc_may_write = wc->m->plan.discard_may_write[wc->w];
     }
     int hwm = 0;
     for (int s = 0; s < (int)c_nlocals; s++) {
@@ -1312,7 +1312,7 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, _PyJitRef *args,
          * call; use the compact _PyRop_RetireFixed helper (with pruned hwm) when
          * > 1 local is live instead of inlining a burst of own.Close diamonds. */
         int max_inline_live =
-            (wc->m->nsites > 0 && !wc->m->winfo[wc->w].in_loop) ? 1 : 16;
+            (wc->m->plan.nsites > 0 && !wc->m->winfo[wc->w].in_loop) ? 1 : 16;
         if (nlive > max_inline_live ||
             _PyMethodCfg_NumGuards(be->m, jit_block_id(be->bid)) +
                 (uint32_t)nlive + 6 >= MJ_MAX_BLOCK_GUARDS)
@@ -1359,10 +1359,10 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, _PyJitRef *args,
      * locals, while sharing one funcobj-close+pop -> ^Deliver tail across
      * all inline RetireFixed sites. */
     int use_shared_ret =
-        wc->m->enable_shared_ret_tails && !wc->force_cold &&
-        wc->m->shared_ret_deliver_bid_plus1 != 0 &&
-        deliver_bid == wc->m->shared_ret_deliver_bid_plus1 - 1;
-    if (use_shared_ret && wc->m->shared_ret_funcobj_bid_plus1 == 0) {
+        wc->m->plan.enable_shared_ret_tails && !wc->force_cold &&
+        wc->m->plan.shared_ret_deliver_bid_plus1 != 0 &&
+        deliver_bid == wc->m->plan.shared_ret_deliver_bid_plus1 - 1;
+    if (use_shared_ret && wc->m->plan.shared_ret_funcobj_bid_plus1 == 0) {
         int32_t fbid = _PyMethodCfg_AddBlock(wc->m, -1, 0).v;
         if (fbid < 0) {
             return -1;
@@ -1374,7 +1374,7 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, _PyJitRef *args,
         {
             return -1;
         }
-        wc->m->shared_ret_funcobj_bid_plus1 = fbid + 1;
+        wc->m->plan.shared_ret_funcobj_bid_plus1 = fbid + 1;
     }
 
     int32_t cold_bid = _PyMethodCfg_AddBlock(wc->m, -1, 1).v;
@@ -1436,10 +1436,10 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, _PyJitRef *args,
         return -1;
     }
     wc_flush_recipes(wc, be);
-    if (use_shared_ret && wc->m->shared_ret_funcobj_bid_plus1 != 0) {
+    if (use_shared_ret && wc->m->plan.shared_ret_funcobj_bid_plus1 != 0) {
         assert(_PyMethodCfg_TermKind(be->m, jit_block_id(be->bid)) == MJ_TERM_NONE);
         _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid),
-                             jit_block_id(wc->m->shared_ret_funcobj_bid_plus1 - 1));
+                             jit_block_id(wc->m->plan.shared_ret_funcobj_bid_plus1 - 1));
     }
     else if (mj_emit_retire_funcobj_and_pop(wc->m, be, wc->w, dying_ref, deliver_bid) < 0) {
         return -1;
@@ -3388,7 +3388,7 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
 
 /* Resolve a compile-time snapshot for GlobalRead.Module(_T) or
  * GlobalRead.Builtin(_T) from the triggering frame's watched dicts and
- * register the key hash on m->globals_cell / m->builtins_cell.
+ * register the key hash on m->plan.globals_cell / m->plan.builtins_cell.
  * Shared by expand.c and inline_vframe.c. */
 int
 _PyMethodJit_PrepareBakedGlobal(MJMethod *m, PyCodeObject *code,
@@ -3409,11 +3409,11 @@ _PyMethodJit_PrepareBakedGlobal(MJMethod *m, PyCodeObject *code,
         default:
             return 0;
     }
-    if (m->compile_globals == NULL || !PyDict_CheckExact(m->compile_globals)) {
+    if (m->plan.compile_globals == NULL || !PyDict_CheckExact(m->plan.compile_globals)) {
         return 0;
     }
     if (is_builtin &&
-        (m->compile_builtins == NULL || !PyDict_CheckExact(m->compile_builtins))) {
+        (m->plan.compile_builtins == NULL || !PyDict_CheckExact(m->plan.compile_builtins))) {
         return 0;
     }
     _PyIRWord word = words[w];
@@ -3438,7 +3438,7 @@ _PyMethodJit_PrepareBakedGlobal(MJMethod *m, PyCodeObject *code,
     if (fb->globals_version == 0) {
         return 0;
     }
-    PyDictObject *gd = (PyDictObject *)m->compile_globals;
+    PyDictObject *gd = (PyDictObject *)m->plan.compile_globals;
     PyDictKeysObject *gk = gd->ma_keys;
     if (gd->ma_values != NULL || gk->dk_kind != DICT_KEYS_UNICODE ||
         gk->dk_version != fb->globals_version) {
@@ -3449,13 +3449,13 @@ _PyMethodJit_PrepareBakedGlobal(MJMethod *m, PyCodeObject *code,
         if (fb->builtins_version == 0) {
             return 0;
         }
-        PyDictObject *bd = (PyDictObject *)m->compile_builtins;
+        PyDictObject *bd = (PyDictObject *)m->plan.compile_builtins;
         PyDictKeysObject *bk = bd->ma_keys;
         if (bd->ma_values != NULL || bk->dk_kind != DICT_KEYS_UNICODE ||
             bk->dk_version != fb->builtins_version) {
             return 0;
         }
-        int in_globals = _PyDict_Contains_KnownHash(m->compile_globals, name, hash);
+        int in_globals = _PyDict_Contains_KnownHash(m->plan.compile_globals, name, hash);
         if (in_globals != 0) {
             if (in_globals < 0) {
                 PyErr_Clear();
@@ -3480,23 +3480,23 @@ _PyMethodJit_PrepareBakedGlobal(MJMethod *m, PyCodeObject *code,
         return 0;
     }
     PyInterpreterState *interp = _PyInterpreterState_GET();
-    if (m->globals_cell == NULL) {
-        m->globals_cell = _PyMethodJit_AcquireDictCell(interp, m->compile_globals);
-        if (m->globals_cell == NULL) {
+    if (m->plan.globals_cell == NULL) {
+        m->plan.globals_cell = _PyMethodJit_AcquireDictCell(interp, m->plan.compile_globals);
+        if (m->plan.globals_cell == NULL) {
             return 0;
         }
     }
-    if (_PyMethodJit_DictCellAddKey(m->globals_cell, hash) < 0) {
+    if (_PyMethodJit_DictCellAddKey(m->plan.globals_cell, hash) < 0) {
         return 0;
     }
     if (is_builtin) {
-        if (m->builtins_cell == NULL) {
-            m->builtins_cell = _PyMethodJit_AcquireDictCell(interp, m->compile_builtins);
-            if (m->builtins_cell == NULL) {
+        if (m->plan.builtins_cell == NULL) {
+            m->plan.builtins_cell = _PyMethodJit_AcquireDictCell(interp, m->plan.compile_builtins);
+            if (m->plan.builtins_cell == NULL) {
                 return 0;
             }
         }
-        if (_PyMethodJit_DictCellAddKey(m->builtins_cell, hash) < 0) {
+        if (_PyMethodJit_DictCellAddKey(m->plan.builtins_cell, hash) < 0) {
             return 0;
         }
     }
@@ -3537,9 +3537,9 @@ emit_baked_global_guards_ex(MJBlockEmit *be, int is_builtin,
         _PyJitRef g_ok = _PyMethodJit_BeEmitBinop(
             be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
             gdict, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                        (int64_t)(uintptr_t)m->compile_globals));
+                                        (int64_t)(uintptr_t)m->plan.compile_globals));
         if (_PyMethodJit_BeEmitGuard(be, g_ok, id_miss_bid) < 0 ||
-            emit_dict_valid_guard(be, &m->globals_cell->valid, valid_miss_bid) < 0) {
+            emit_dict_valid_guard(be, &m->plan.globals_cell->valid, valid_miss_bid) < 0) {
             return -1;
         }
         if (is_builtin) {
@@ -3548,9 +3548,9 @@ emit_baked_global_guards_ex(MJBlockEmit *be, int is_builtin,
             _PyJitRef b_ok = _PyMethodJit_BeEmitBinop(
                 be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
                 bdict, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                            (int64_t)(uintptr_t)m->compile_builtins));
+                                            (int64_t)(uintptr_t)m->plan.compile_builtins));
             if (_PyMethodJit_BeEmitGuard(be, b_ok, id_miss_bid) < 0 ||
-                emit_dict_valid_guard(be, &m->builtins_cell->valid, valid_miss_bid) < 0) {
+                emit_dict_valid_guard(be, &m->plan.builtins_cell->valid, valid_miss_bid) < 0) {
                 return -1;
             }
         }
@@ -3567,7 +3567,7 @@ emit_baked_global_guards_ex(MJBlockEmit *be, int is_builtin,
         _PyJitRef eq = _PyMethodJit_BeEmitBinop(
             be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
             fg, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                     (int64_t)(uintptr_t)m->compile_globals));
+                                     (int64_t)(uintptr_t)m->plan.compile_globals));
         if (_PyMethodJit_BeEmitGuard(be, eq, id_miss_bid) < 0) {
             return -1;
         }
@@ -3576,7 +3576,7 @@ emit_baked_global_guards_ex(MJBlockEmit *be, int is_builtin,
         }
     }
     if (ebb == NULL || !ebb->globals_valid_ok) {
-        if (emit_dict_valid_guard(be, &m->globals_cell->valid, valid_miss_bid) < 0) {
+        if (emit_dict_valid_guard(be, &m->plan.globals_cell->valid, valid_miss_bid) < 0) {
             return -1;
         }
         if (ebb != NULL) {
@@ -3592,7 +3592,7 @@ emit_baked_global_guards_ex(MJBlockEmit *be, int is_builtin,
             _PyJitRef beq = _PyMethodJit_BeEmitBinop(
                 be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
                 fb_dict, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                              (int64_t)(uintptr_t)m->compile_builtins));
+                                              (int64_t)(uintptr_t)m->plan.compile_builtins));
             if (_PyMethodJit_BeEmitGuard(be, beq, id_miss_bid) < 0) {
                 return -1;
             }
@@ -3601,7 +3601,7 @@ emit_baked_global_guards_ex(MJBlockEmit *be, int is_builtin,
             }
         }
         if (ebb == NULL || !ebb->builtins_valid_ok) {
-            if (emit_dict_valid_guard(be, &m->builtins_cell->valid, valid_miss_bid) < 0) {
+            if (emit_dict_valid_guard(be, &m->plan.builtins_cell->valid, valid_miss_bid) < 0) {
                 return -1;
             }
             if (ebb != NULL) {
@@ -3780,7 +3780,7 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
     }
     if (!is_temp && dst_slot >= 0 && dst_slot < 64 &&
         dst_slot < (int)m->exec->const_first &&
-        m->cfunc_ml_hint[dst_slot] == NULL &&
+        m->plan.cfunc_ml_hint[dst_slot] == NULL &&
         PyValue_IsObject(baked))
     {
         PyObject *bo = PyValue_AsKnownObjectBorrow(baked);
@@ -3789,7 +3789,7 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
             if (cf->m_ml != NULL && cf->m_ml->ml_meth != NULL &&
                 (_PyCFunction_GET_RAW_FLAGS(bo) & METH_VALUE) != 0)
             {
-                m->cfunc_ml_hint[dst_slot] = cf->m_ml;
+                m->plan.cfunc_ml_hint[dst_slot] = cf->m_ml;
             }
         }
     }
@@ -3845,11 +3845,11 @@ const MJTryHandlerInfo *
 _PyMethodJit_FindTryHandler(const MJMethod *m, uint32_t py_word,
                             PyObject *exc_type)
 {
-    if (m == NULL || m->try_handlers == NULL || m->ntry_handlers == 0) {
+    if (m == NULL || m->regions.try_handlers == NULL || m->regions.ntry_handlers == 0) {
         return NULL;
     }
-    for (uint16_t i = 0; i < m->ntry_handlers; i++) {
-        const MJTryHandlerInfo *th = &m->try_handlers[i];
+    for (uint16_t i = 0; i < m->regions.ntry_handlers; i++) {
+        const MJTryHandlerInfo *th = &m->regions.try_handlers[i];
         if (py_word >= th->try_start && py_word < th->try_end &&
             th->exc_type == (PyTypeObject *)exc_type)
         {
@@ -4271,7 +4271,7 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
                 dp.call_w = w;
                 dp.ret_w = ret_w;
                 dp.dst_slot = dst_slot;
-                if (m->can_fast_tuple2 &&
+                if (m->plan.can_fast_tuple2 &&
                     m->winfo[w].tuple2_call_ret_w == ret_w) {
                     dp.tail_tuple2 = 1;
                 }
@@ -4748,7 +4748,7 @@ try_reuse_shared_ret_deliver(WordCtx *wc, int handler, uint8_t force_cold,
 {
     MJMethod *m = wc->m;
     const _PyJitTpl *t = wc->tpl;
-    if (handler != ROP_HANDLER_Return_Empty || !m->enable_shared_ret_tails ||
+    if (handler != ROP_HANDLER_Return_Empty || !m->plan.enable_shared_ret_tails ||
         force_cold || raw_miss_bid >= 0 ||
         _PyMethodCfg_IsCold(m, jit_block_id(entry_bid)) ||
         m->winfo[wc->w].is_tuple2_const_ret ||
@@ -4778,18 +4778,18 @@ try_reuse_shared_ret_deliver(WordCtx *wc, int handler, uint8_t force_cold,
     if (deliver_bi < 0) {
         return 0;
     }
-    if (m->shared_ret_deliver_bid_plus1 == 0) {
-        m->shared_ret_deliver_bid_plus1 = wc->tb_block[deliver_bi] + 1;
-        m->shared_ret_deliver_p0 = dp0;
-        m->shared_ret_deliver_p1 = dp1;
+    if (m->plan.shared_ret_deliver_bid_plus1 == 0) {
+        m->plan.shared_ret_deliver_bid_plus1 = wc->tb_block[deliver_bi] + 1;
+        m->plan.shared_ret_deliver_p0 = dp0;
+        m->plan.shared_ret_deliver_p1 = dp1;
         return 0;
     }
-    if (dp0 != m->shared_ret_deliver_p0 || dp1 != m->shared_ret_deliver_p1) {
+    if (dp0 != m->plan.shared_ret_deliver_p0 || dp1 != m->plan.shared_ret_deliver_p1) {
         return 0;
     }
     /* Redirect ^Deliver to the shared block and skip re-emitting
      * ^Deliver and any template blocks only reachable via it. */
-    wc->tb_block[deliver_bi] = m->shared_ret_deliver_bid_plus1 - 1;
+    wc->tb_block[deliver_bi] = m->plan.shared_ret_deliver_bid_plus1 - 1;
     uint8_t pre_deliver[MJ_MAX_TPL_BLOCKS] = {0};
     mark_pre_deliver_tpl_blocks(t, deliver_bi, pre_deliver);
     for (int bi = 0; bi < t->nblocks; bi++) {
@@ -4970,7 +4970,7 @@ expand_template_word_ex(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
         }
     }
     if (handler == ROP_HANDLER_Return_Empty && !force_cold &&
-        raw_miss_bid < 0 && m->can_fast_entry) {
+        raw_miss_bid < 0 && m->plan.can_fast_entry) {
         int marked = reused_shared_deliver;
         for (int bi = 0; bi < t->nblocks && !marked; bi++) {
             const _PyJitTplBlock *tb = TPL_BLOCK(t, bi);
@@ -4988,8 +4988,8 @@ expand_template_word_ex(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
             }
         }
         if (!marked) {
-            m->can_fast_entry = 0;
-            m->can_fast_tuple2 = 0;
+            m->plan.can_fast_entry = 0;
+            m->plan.can_fast_tuple2 = 0;
         }
     }
     if (mod_attr_ml_hint != NULL && mod_attr_dst_slot >= 0) {
@@ -5001,9 +5001,9 @@ expand_template_word_ex(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
         }
         if (mod_attr_dst_slot < 64 &&
             mod_attr_dst_slot < (int)m->exec->const_first &&
-            m->cfunc_ml_hint[mod_attr_dst_slot] == NULL)
+            m->plan.cfunc_ml_hint[mod_attr_dst_slot] == NULL)
         {
-            m->cfunc_ml_hint[mod_attr_dst_slot] = mod_attr_ml_hint;
+            m->plan.cfunc_ml_hint[mod_attr_dst_slot] = mod_attr_ml_hint;
         }
     }
     if (out_ebb_continued != NULL) {
@@ -5471,7 +5471,7 @@ try_expand_leaf_call(MJMethod *m, uint32_t w, int handler, MJBlockEmit *ebb_be)
         return 0;
     }
     int is_self = (callee_exec == m->exec);
-    if (is_self ? !m->can_leaf_entry : (callee_exec->jit_leaf_entry == NULL)) {
+    if (is_self ? !m->plan.can_leaf_entry : (callee_exec->jit_leaf_entry == NULL)) {
         return 0;
     }
     PyCodeObject *cco = callee_exec->code;
@@ -6136,7 +6136,7 @@ try_expand_planned_call(MJMethod *m, uint32_t w, int handler, MJBlockEmit *ebb_b
     dp.call_w = w;
     dp.ret_w = pc.ret_w;
     dp.dst_slot = dst_slot;
-    if (m->can_fast_tuple2 && m->winfo[w].tuple2_call_ret_w == pc.ret_w) {
+    if (m->plan.can_fast_tuple2 && m->winfo[w].tuple2_call_ret_w == pc.ret_w) {
         dp.tail_tuple2 = 1;
     }
     if (_PyMethodPlan_CodeMayFastTuple2(pc.callee_exec) &&
@@ -6262,7 +6262,7 @@ expand_unpack_is_compact_polymorphic(const MJMethod *m, uint32_t w, uint16_t h)
         return 0;
     }
     int n = (int)IR_A(m->words[w]);
-    if (!m->compact_unpack && n <= MJ_UNPACK_SINGLE_INLINE_MAX) {
+    if (!m->plan.compact_unpack && n <= MJ_UNPACK_SINGLE_INLINE_MAX) {
         return 0;
     }
     if ((m->code->co_flags & CO_OPTIMIZED) == 0) {
@@ -6362,7 +6362,7 @@ try_expand_send_async_gen(MJMethod *m, uint32_t w, MJBlockEmit *ebb_be)
     if (done_w < 0 || (uint32_t)done_w >= m->nwords) {
         return 0;
     }
-    if (m->max_tpl_slots >= MJ_EBB_MAX_TPL) {
+    if (m->plan.max_tpl_slots >= MJ_EBB_MAX_TPL) {
         return 0;
     }
     /* Find the covering IR exception handler for word w and verify it is an
@@ -6469,7 +6469,7 @@ try_expand_send_async_gen(MJMethod *m, uint32_t w, MJBlockEmit *ebb_be)
         return -1;
     }
 
-    uint16_t tag_tpl = (uint16_t)m->max_tpl_slots++;
+    uint16_t tag_tpl = (uint16_t)m->plan.max_tpl_slots++;
 
     /* Entry block: guard ExactAsyncGenASend(recv) and vacant cursor, then call
      * _PyMethodJit_SendAsyncGenStep via call.CValue2. */
@@ -6595,7 +6595,7 @@ prescan_method_expansion(const MJMethod *m, int is_baseline,
 static void
 mj_expand_compact_dead_consts(MJMethod *m)
 {
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+    for (uint32_t bi = 0; bi < _PyMethodCfg_NumBlocks(m); bi++) {
         (void)_PyMethodCfg_CompactBlockIR(m, jit_block_id((int32_t)bi));
     }
 }
@@ -6605,7 +6605,7 @@ mj_emit_entry_global_identity_guards(MJMethod *m)
 {
     if (m->tier != MJ_TIER_OPT || m->code == NULL ||
         (m->code->co_flags & CO_OPTIMIZED) == 0 ||
-        m->compile_globals == NULL ||
+        m->plan.compile_globals == NULL ||
         m->nwords <= 2 ||
         !m->winfo[0].is_head || !m->winfo[0].lowered ||
         m->winfo[0].handler != ROP_HANDLER_Start_Frame ||
@@ -6637,18 +6637,18 @@ mj_emit_entry_global_identity_guards(MJMethod *m)
      * loop span) so a single cold/rare branch global load (e.g. a 10% hit path
      * calling math.sqrt) does not pay an unconditional entry guard on 100% of
      * calls. */
-    uint8_t *blk_flags = _PyJitZone_Alloc(&m->zone, (size_t)m->nblocks);
-    uint32_t *work = _PyJitZone_Alloc(&m->zone, (size_t)m->nblocks * sizeof(uint32_t));
+    uint8_t *blk_flags = _PyJitZone_Alloc(&m->zone, (size_t)_PyMethodCfg_NumBlocks(m));
+    uint32_t *work = _PyJitZone_Alloc(&m->zone, (size_t)_PyMethodCfg_NumBlocks(m) * sizeof(uint32_t));
     if (blk_flags == NULL || work == NULL) {
         m->failed = 1;
         return -1;
     }
-    memset(blk_flags, 0, (size_t)m->nblocks);
+    memset(blk_flags, 0, (size_t)_PyMethodCfg_NumBlocks(m));
     /* Bit 1: unconditional hot entry path from w2_bid (follows single-hot-
      * successor blocks such as MJ_TERM_JUMP or hot-fast-path vs cold-fallback
      * MJ_TERM_CASES/MJ_TERM_BRANCH, stopping at multi-hot-way Python branches). */
     int32_t cur = w2_bid;
-    while (cur >= 0 && (uint32_t)cur < m->nblocks &&
+    while (cur >= 0 && (uint32_t)cur < _PyMethodCfg_NumBlocks(m) &&
            !_PyMethodCfg_IsCold(m, jit_block_id(cur)) && (blk_flags[cur] & 1u) == 0)
     {
         blk_flags[cur] |= 1u;
@@ -6658,7 +6658,7 @@ mj_emit_entry_global_identity_guards(MJMethod *m)
         int nhot = 0;
         for (int si = 0; si < ns; si++) {
             int32_t sb = _PyMethodCfg_Succ(m, cbid, si).v;
-            if (sb >= 0 && (uint32_t)sb < m->nblocks &&
+            if (sb >= 0 && (uint32_t)sb < _PyMethodCfg_NumBlocks(m) &&
                 !_PyMethodCfg_IsCold(m, jit_block_id(sb))) {
                 if (nhot == 0 || sb != hot_succ) {
                     hot_succ = sb;
@@ -6681,7 +6681,7 @@ mj_emit_entry_global_identity_guards(MJMethod *m)
             m->winfo[w].in_loop && m->winfo[w].entry_block >= 0)
         {
             uint32_t ebid = (uint32_t)m->winfo[w].entry_block;
-            if (ebid < m->nblocks &&
+            if (ebid < _PyMethodCfg_NumBlocks(m) &&
                 !_PyMethodCfg_IsCold(m, jit_block_id((int32_t)ebid)) &&
                 (blk_flags[ebid] & 2u) == 0)
             {
@@ -6695,7 +6695,7 @@ mj_emit_entry_global_identity_guards(MJMethod *m)
         int ns = mj_term_nsucc(m, ubid);
         for (int si = 0; si < ns; si++) {
             int32_t sb = _PyMethodCfg_Succ(m, ubid, si).v;
-            if (sb >= 0 && (uint32_t)sb < m->nblocks &&
+            if (sb >= 0 && (uint32_t)sb < _PyMethodCfg_NumBlocks(m) &&
                 !_PyMethodCfg_IsCold(m, jit_block_id(sb)) &&
                 _PyMethodCfg_PyWord(m, jit_block_id(sb)) < 0 &&
                 (blk_flags[sb] & 2u) == 0)
@@ -6708,7 +6708,7 @@ mj_emit_entry_global_identity_guards(MJMethod *m)
 
     uint32_t g_blocks = 0, b_blocks = 0;
     int g_hot_worthy = 0, b_hot_worthy = 0;
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+    for (uint32_t bi = 0; bi < _PyMethodCfg_NumBlocks(m); bi++) {
         JitBlockId bid = jit_block_id((int32_t)bi);
         const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
         if (_PyMethodCfg_IsCold(m, bid) || ir == NULL) {
@@ -6741,7 +6741,7 @@ mj_emit_entry_global_identity_guards(MJMethod *m)
             if (ins->field == _PyJIT_FIELD_Function_globals) {
                 blk_g = 1;
             }
-            else if (m->compile_builtins != NULL) {
+            else if (m->plan.compile_builtins != NULL) {
                 blk_b = 1;
             }
         }
@@ -6785,7 +6785,7 @@ mj_emit_entry_global_identity_guards(MJMethod *m)
         _PyJitRef ok = _PyMethodJit_BeEmitBinop(
             &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, fg,
             _PyMethodJit_BeConst(&be, _PyJIT_REP_PTR,
-                                 (int64_t)(uintptr_t)m->compile_globals));
+                                 (int64_t)(uintptr_t)m->plan.compile_globals));
         if (_PyMethodJit_BeEmitGuard(&be, ok, bail_bid) < 0) {
             return -1;
         }
@@ -6796,7 +6796,7 @@ mj_emit_entry_global_identity_guards(MJMethod *m)
         _PyJitRef ok = _PyMethodJit_BeEmitBinop(
             &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, fb,
             _PyMethodJit_BeConst(&be, _PyJIT_REP_PTR,
-                                 (int64_t)(uintptr_t)m->compile_builtins));
+                                 (int64_t)(uintptr_t)m->plan.compile_builtins));
         if (_PyMethodJit_BeEmitGuard(&be, ok, bail_bid) < 0) {
             return -1;
         }
@@ -6844,11 +6844,11 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
     /* Gate shared Return.Empty / Yield tails so small hot methods keep
      * per-site BTB prediction and avoid tpl spill/reload overhead while
      * large / high-multiplicity functions still get full I-cache compaction. */
-    m->enable_shared_ret_tails = (!is_baseline &&
+    m->plan.enable_shared_ret_tails = (!is_baseline &&
         (n_hot_ret_empty >= 3 || (n_hot_ret_empty >= 2 && m->nwords >= 48)))
         ? 1 : 0;
-    m->compact_unpack = (unpack_elems_total > MJ_UNPACK_INLINE_BUDGET) ? 1 : 0;
-    m->local_read_mask = (m->compact_unpack || unpack_elems_total > (uint32_t)MJ_UNPACK_SINGLE_INLINE_MAX)
+    m->plan.compact_unpack = (unpack_elems_total > MJ_UNPACK_INLINE_BUDGET) ? 1 : 0;
+    m->plan.local_read_mask = (m->plan.compact_unpack || unpack_elems_total > (uint32_t)MJ_UNPACK_SINGLE_INLINE_MAX)
         ? compute_local_read_mask(m) : ~0ULL;
 
 #if !defined(Py_GIL_DISABLED) && !defined(Py_TRACE_REFS) && !defined(WITH_DTRACE)
@@ -7045,7 +7045,7 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
             return -1;
         }
     }
-    if (!is_baseline && m->nviter_loops > 0) {
+    if (!is_baseline && m->regions.nviter_loops > 0) {
         if (_PyMethodSpecial_FinalizeVirtualIters(m) < 0 || m->failed) {
             return -1;
         }
@@ -7344,8 +7344,8 @@ _PyMethodJit_EmitTuple2FastReturn(MJMethod *m, uint32_t build_w,
             : (nlocals > 0 ? ((1ULL << nlocals) - 1) : 0ULL);
         uint8_t disc_mw = 1;
         if (nlocals > 0 && _PyMethodPlan_EnsureLocalMayWrite(m)) {
-            may_write = m->local_may_write[ret_w];
-            disc_mw = m->discard_may_write[ret_w];
+            may_write = m->plan.local_may_write[ret_w];
+            disc_mw = m->plan.discard_may_write[ret_w];
         }
         nlive = 0;
         for (int s = 0; s < nlocals; s++) {

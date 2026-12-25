@@ -51,6 +51,7 @@ extern int _PyMethodAn_DomEnsure(MJMethod *m, uint16_t need,
                                  uint16_t *valid_an_io,
                                  const MJDomTree **out_dt);
 extern void _PyMethodAn_InvalidateDomSummaries(MJMethod *m);
+extern void _PyMethodCfg_BumpEpoch(MJMethod *m);
 
 #endif  /* _PY_JIT_SUPPORTED */
 #endif /* !Py_JIT_METHOD_PASS_IMPL_H */

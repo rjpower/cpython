@@ -71,7 +71,7 @@ typedef struct {
 } MJSnapBlockPlan;
 
 typedef struct {
-    MJSnapBlockPlan *blocks;    /* [m->nblocks], zone-allocated */
+    MJSnapBlockPlan *blocks;    /* [_PyMethodCfg_NumBlocks(m)], zone-allocated */
     uint32_t nblocks;
     int nfixed;
 } MJSnapPlan;

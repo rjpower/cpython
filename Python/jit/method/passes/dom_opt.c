@@ -638,21 +638,21 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
     MJFcMap fc = {0};
     int want_fc = (m->tier != MJ_TIER_BASELINE &&
                    (ro_slots != 0 ||
-                    m->compile_globals != NULL ||
-                    m->compile_builtins != NULL));
+                    m->plan.compile_globals != NULL ||
+                    m->plan.compile_builtins != NULL));
     if (want_fc) {
         mj_dom_collect_fc_edges(m, dt, &fc);
     }
 
-    uint32_t orig_epoch = m->cfg_epoch;
+    uint32_t orig_epoch = _PyMethodCfg_Epoch(m);
     int any_changed = 0;
     int any_cross = 0;
     int cfg_changed = 0;
     int converged = 1;
     int32_t *licm_ph_of_hdr = NULL;
     uint32_t licm_ph_len = 0;
-    int16_t epoch_slot = (m->epoch_tpl_slot_plus1 != 0)
-        ? (int16_t)(m->epoch_tpl_slot_plus1 - 1u) : -1;
+    int16_t epoch_slot = (m->plan.epoch_tpl_slot_plus1 != 0)
+        ? (int16_t)(m->plan.epoch_tpl_slot_plus1 - 1u) : -1;
 
     if (dt->nloops == 0 && !fc.has_fc_ret && !dt->has_cold_dom_k) {
         /* Acyclic hot CFG without fast_call returns: single RPO pass */
@@ -787,15 +787,15 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
         }
     }
 
-    int newly_allocated_epoch = (epoch_slot >= 0 && m->epoch_tpl_slot_plus1 == 0);
+    int newly_allocated_epoch = (epoch_slot >= 0 && m->plan.epoch_tpl_slot_plus1 == 0);
     if (newly_allocated_epoch) {
-        m->epoch_tpl_slot_plus1 = (uint16_t)(epoch_slot + 1);
+        m->plan.epoch_tpl_slot_plus1 = (uint16_t)(epoch_slot + 1);
         if ((uint32_t)epoch_slot < MJ_EBB_MAX_TPL) {
-            m->cache_tpl_mask |= (1ULL << (uint32_t)epoch_slot);
+            m->plan.cache_tpl_mask |= (1ULL << (uint32_t)epoch_slot);
         }
     }
 
-    if (converged && m->nsites == 0) {
+    if (converged && m->plan.nsites == 0) {
         int retire_inlined = mj_inline_hot_retire_fixed(
             m, dt, in_f, used_cross, &any_cross);
         if (retire_inlined < 0) {
@@ -836,7 +836,7 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
     if (any_changed || newly_allocated_epoch) {
         rc |= MJ_PASS_CHANGED_IR;
     }
-    if (cfg_changed || m->cfg_epoch != orig_epoch) {
+    if (cfg_changed || _PyMethodCfg_Epoch(m) != orig_epoch) {
         rc |= MJ_PASS_CHANGED_CFG;
     }
     return rc;

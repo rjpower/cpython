@@ -3265,6 +3265,7 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep)
     }
     CDataObjectsDictObject *objects = (CDataObjectsDictObject *)ob->b_objects;
     PyValueBorrow keep_v = PyValue_FromObjectBorrow(keep);
+    PyValueBorrow key_v = PyValue_FromObjectBorrow(key);
     if (PyValue_IsInline(keep_v) && !_Py_IsImmortal(keep)) {
         if (objects->pinned_boxes == NULL) {
             objects->pinned_boxes = PyDict_New();
@@ -3281,29 +3282,49 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep)
             return -1;
         }
         /* capsule now owns the reference to keep (stolen from caller) */
+        PyValue old_capsule_v = PyValue_NULL;
+        int has_old = PyDict_GetValue(objects->pinned_boxes, key_v, &old_capsule_v);
+        if (has_old < 0) {
+            Py_DECREF(capsule);
+            Py_DECREF(key);
+            return -1;
+        }
         result = PyDict_SetValue(objects->pinned_boxes,
-                                 PyValue_FromObjectBorrow(key),
+                                 key_v,
                                  PyValue_FromObjectBorrow(capsule));
         Py_DECREF(capsule);
         if (result < 0) {
+            PyValue_XCLOSE(old_capsule_v);
             Py_DECREF(key);
             return -1;
         }
-        result = PyDict_SetValue(ob->b_objects,
-                                 PyValue_FromObjectBorrow(key),
-                                 keep_v);
+        result = PyDict_SetValue(ob->b_objects, key_v, keep_v);
+        if (result < 0) {
+            PyObject *exc = PyErr_GetRaisedException();
+            if (!PyValue_IsNull(old_capsule_v)) {
+                if (PyDict_SetValue(objects->pinned_boxes,
+                                    key_v,
+                                    PyValue_Borrow(old_capsule_v)) < 0) {
+                    PyErr_Clear();
+                }
+            }
+            else {
+                if (PyDict_PopValue(objects->pinned_boxes, key_v, NULL) < 0) {
+                    PyErr_Clear();
+                }
+            }
+            PyErr_SetRaisedException(exc);
+        }
+        PyValue_XCLOSE(old_capsule_v);
         Py_DECREF(key);
         return result;
     }
-    if (objects->pinned_boxes != NULL) {
-        if (PyDict_PopValue(objects->pinned_boxes,
-                            PyValue_FromObjectBorrow(key), NULL) < 0) {
-            Py_DECREF(key);
-            Py_DECREF(keep);
-            return -1;
+    result = PyDict_SetValue(ob->b_objects, key_v, keep_v);
+    if (result == 0 && objects->pinned_boxes != NULL) {
+        if (PyDict_PopValue(objects->pinned_boxes, key_v, NULL) < 0) {
+            PyErr_Clear();
         }
     }
-    result = PyDict_SetValue(ob->b_objects, PyValue_FromObjectBorrow(key), keep_v);
     Py_DECREF(key);
     Py_DECREF(keep);
     return result;
@@ -3748,31 +3769,67 @@ PyCData_get(ctypes_state *st, PyObject *type, GETFUNC getfunc, PyObject *src,
 }
 
 /*
-  Helper function for PyCData_set below.
+  Stage pointer-storing setfunc writes (O_set, z_set, Z_set) on the stack
+  and commit into ptr only after KeepRef succeeds so OOM in KeepRef never
+  leaves a dangling transient PyObject* box or buffer pointer in C memory.
 */
-static PyObject *
+static int
+ctypes_setfunc_and_keepref(CDataObject *mem, SETFUNC setfunc,
+                           PyObject *value, Py_ssize_t index,
+                           Py_ssize_t size, char *ptr)
+{
+    PyObject *result;
+    if (size == (Py_ssize_t)sizeof(void *) &&
+        (setfunc == _ctypes_get_fielddesc("O")->setfunc ||
+         setfunc == _ctypes_get_fielddesc("z")->setfunc ||
+         setfunc == _ctypes_get_fielddesc("Z")->setfunc))
+    {
+        void *staged = NULL;
+        result = setfunc(&staged, value, size);
+        if (result == NULL) {
+            return -1;
+        }
+        /* KeepRef steals a refcount from its last argument. */
+        if (KeepRef(mem, index, result) < 0) {
+            return -1;
+        }
+        memcpy(ptr, &staged, sizeof(void *));
+        return 0;
+    }
+
+    result = setfunc(ptr, value, size);
+    if (result == NULL) {
+        return -1;
+    }
+    /* KeepRef steals a refcount from its last argument. */
+    return KeepRef(mem, index, result);
+}
+
+/*
+  Helper function for PyCData_set below.
+  Calls KeepRef before committing pointer-bearing data to ptr so KeepRef OOM
+  cannot leave dangling pointers in dst memory.
+*/
+static int
 _PyCData_set(ctypes_state *st,
-           CDataObject *dst, PyObject *type, SETFUNC setfunc, PyObject *value,
-           Py_ssize_t size, char *ptr)
+             CDataObject *dst, PyObject *type, SETFUNC setfunc, PyObject *value,
+             Py_ssize_t index, Py_ssize_t size, char *ptr)
 {
     _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(dst);
     CDataObject *src;
     int err;
 
     if (setfunc) {
-        PyObject *res;
-        res = setfunc(ptr, value, size);
-        return res;
+        return ctypes_setfunc_and_keepref(dst, setfunc, value, index, size, ptr);
     }
     if (!CDataObject_Check(st, value)) {
         StgInfo *info;
         if (PyStgInfo_FromType(st, type, &info) < 0) {
-            return NULL;
+            return -1;
         }
         if (info && info->setfunc) {
-            PyObject *res;
-            res = info->setfunc(ptr, value, size);
-            return res;
+            return ctypes_setfunc_and_keepref(dst, info->setfunc, value,
+                                              index, size, ptr);
         }
         /*
            If value is a tuple, we try to call the type with the tuple
@@ -3781,55 +3838,63 @@ _PyCData_set(ctypes_state *st,
         assert(PyType_Check(type));
         if (PyTuple_Check(value)) {
             PyObject *ob;
-            PyObject *result;
+            int result;
             ob = PyObject_CallObject(type, value);
             if (ob == NULL) {
                 _ctypes_extend_error(PyExc_RuntimeError, "(%s) ",
                                   ((PyTypeObject *)type)->tp_name);
-                return NULL;
+                return -1;
             }
             result = _PyCData_set(st, dst, type, setfunc, ob,
-                                size, ptr);
+                                  index, size, ptr);
             Py_DECREF(ob);
             return result;
         } else if (value == Py_None && PyCPointerTypeObject_Check(st, type)) {
             *(void **)ptr = NULL;
-            Py_RETURN_NONE;
+            return 0;
         } else {
             PyErr_Format(PyExc_TypeError,
                          "expected %s instance, got %s",
                          ((PyTypeObject *)type)->tp_name,
                          Py_TYPE(value)->tp_name);
-            return NULL;
+            return -1;
         }
     }
     src = (CDataObject *)value;
 
     err = PyObject_IsInstance(value, type);
     if (err == -1)
-        return NULL;
+        return -1;
     if (err) {
+        PyObject *keep;
         Py_BEGIN_CRITICAL_SECTION(src);
-        memcpy(ptr, src->b_ptr, size);
-        value = GetKeepedObjects(src);
+        keep = GetKeepedObjects(src);
+        Py_XINCREF(keep);
         Py_END_CRITICAL_SECTION();
-        if (value == NULL)
-            return NULL;
-
-        return Py_NewRef(value);
+        if (keep == NULL) {
+            return -1;
+        }
+        if (KeepRef(dst, index, keep) < 0) {
+            return -1;
+        }
+        Py_BEGIN_CRITICAL_SECTION(src);
+        memmove(ptr, src->b_ptr, (size_t)size);
+        Py_END_CRITICAL_SECTION();
+        return 0;
     }
 
     if (PyCPointerTypeObject_Check(st, type)
         && ArrayObject_Check(st, value)) {
         PyObject *keep;
+        void *src_ptr;
 
         StgInfo *p1, *p2;
         if (PyStgInfo_FromObject(st, value, &p1) < 0) {
-            return NULL;
+            return -1;
         }
         assert(p1); /* Cannot be NULL for array instances */
         if (PyStgInfo_FromType(st, type, &p2) < 0) {
-            return NULL;
+            return -1;
         }
         assert(p2); /* Cannot be NULL for pointer types */
 
@@ -3838,15 +3903,16 @@ _PyCData_set(ctypes_state *st,
                          "incompatible types, %s instance instead of %s instance",
                          Py_TYPE(value)->tp_name,
                          ((PyTypeObject *)type)->tp_name);
-            return NULL;
+            return -1;
         }
         Py_BEGIN_CRITICAL_SECTION(src);
-        *(void **)ptr = src->b_ptr;
-
+        src_ptr = src->b_ptr;
         keep = GetKeepedObjects(src);
+        Py_XINCREF(keep);
         Py_END_CRITICAL_SECTION();
-        if (keep == NULL)
-            return NULL;
+        if (keep == NULL) {
+            return -1;
+        }
 
         /*
           We are assigning an array object to a field which represents
@@ -3856,13 +3922,24 @@ _PyCData_set(ctypes_state *st,
           only it's object list.  So we create a tuple, containing
           b_objects list PLUS the array itself, and return that!
         */
-        return _PyTuple_PackValues(2, (PyValueBorrow[]){PyValue_FromObjectBorrow(keep), PyValue_FromObjectBorrow(value)});
+        PyObject *keep_tuple = _PyTuple_PackValues(
+            2, (PyValueBorrow[]){PyValue_FromObjectBorrow(keep),
+                                 PyValue_FromObjectBorrow(value)});
+        Py_DECREF(keep);
+        if (keep_tuple == NULL) {
+            return -1;
+        }
+        if (KeepRef(dst, index, keep_tuple) < 0) {
+            return -1;
+        }
+        memcpy(ptr, &src_ptr, sizeof(void *));
+        return 0;
     }
     PyErr_Format(PyExc_TypeError,
                  "incompatible types, %s instance instead of %s instance",
                  Py_TYPE(value)->tp_name,
                  ((PyTypeObject *)type)->tp_name);
-    return NULL;
+    return -1;
 }
 
 /*
@@ -3877,7 +3954,6 @@ PyCData_set(ctypes_state *st,
     _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(dst);
 
     CDataObject *mem = (CDataObject *)dst;
-    PyObject *result;
 
     if (!CDataObject_Check(st, dst)) {
         PyErr_SetString(PyExc_TypeError,
@@ -3885,15 +3961,8 @@ PyCData_set(ctypes_state *st,
         return -1;
     }
 
-    result = _PyCData_set(st, mem, type, setfunc, value,
-                        size, ptr);
-    if (result == NULL)
-        return -1;
-
-    /* KeepRef steals a refcount from it's last argument */
-    /* If KeepRef fails, we are stumped.  The dst memory block has already
-       been changed */
-    return KeepRef(mem, index, result);
+    return _PyCData_set(st, mem, type, setfunc, value,
+                        index, size, ptr);
 }
 
 
@@ -5905,8 +5974,6 @@ static int
 _ctypes_Simple_value_set_impl(CDataObject *self, PyObject *value)
 /*[clinic end generated code: output=f267186118939863 input=977af9dc9e71e857]*/
 {
-    PyObject *result;
-
     ctypes_state *st = get_module_state_by_def(Py_TYPE(Py_TYPE(self)));
     StgInfo *info;
     if (PyStgInfo_FromObject(st, (PyObject *)self, &info) < 0) {
@@ -5915,12 +5982,8 @@ _ctypes_Simple_value_set_impl(CDataObject *self, PyObject *value)
     assert(info); /* Cannot be NULL for CDataObject instances */
     assert(info->setfunc);
 
-    result = info->setfunc(self->b_ptr, value, info->size);
-    if (!result)
-        return -1;
-
-    /* consumes the refcount the setfunc returns */
-    return KeepRef(self, 0, result);
+    return ctypes_setfunc_and_keepref(self, info->setfunc, value, 0,
+                                      info->size, self->b_ptr);
 }
 
 
@@ -6222,7 +6285,9 @@ Pointer_set_contents_lock_held(PyObject *op, PyObject *value, void *closure)
     }
 
     dst = (CDataObject *)value;
-    *((void **)self->b_ptr) = dst->b_ptr;
+    keep = GetKeepedObjects(dst);
+    if (keep == NULL)
+        return -1;
 
     /*
        A Pointer instance must keep the value it points to alive.  So, a
@@ -6233,9 +6298,7 @@ Pointer_set_contents_lock_held(PyObject *op, PyObject *value, void *closure)
     if (-1 == KeepRef(self, 1, value))
         return -1;
 
-    keep = GetKeepedObjects(dst);
-    if (keep == NULL)
-        return -1;
+    *((void **)self->b_ptr) = dst->b_ptr;
 
     Py_INCREF(keep);
     return KeepRef(self, 0, keep);

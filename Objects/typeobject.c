@@ -15250,10 +15250,20 @@ slot_tp_finalize(PyObject *self)
     if (unbound >= 0) {
         PyValue res = vectorcall_unbound_value(tstate, unbound, del, stack, 1);
         if (PyValue_IsNull(res)) {
+            PyObject *del_exc = _PyErr_GetRaisedException(tstate);
             PyObject *del_object = _PyValue_AsObjectAt(del, BOX_SITE_ATTRIBUTE);
-            PyErr_FormatUnraisable("Exception ignored while "
-                                   "calling deallocator %R", del_object);
-            Py_XDECREF(del_object);
+            if (del_object == NULL) {
+                _PyErr_Clear(tstate);
+                _PyErr_SetRaisedException(tstate, del_exc);
+                PyErr_FormatUnraisable("Exception ignored while "
+                                       "calling deallocator");
+            }
+            else {
+                _PyErr_SetRaisedException(tstate, del_exc);
+                PyErr_FormatUnraisable("Exception ignored while "
+                                       "calling deallocator %R", del_object);
+                Py_DECREF(del_object);
+            }
         }
         else {
             PyValue_CLOSE(res);

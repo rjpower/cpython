@@ -301,12 +301,105 @@ chunk_base_ptr(size_t c)
     return memory.base + c * THP_CHUNK_SIZE;
 }
 
+/* Re-back an already-faulted hot-code 2 MiB chunk as a genuine 2 MiB THP by
+   saving its live RX pages, discarding the 4 KiB PTEs, advising MADV_HUGEPAGE
+   before first write, restoring the live pages (faulting a 2 MiB THP on the
+   first write), and sealing the unified 2 MiB chunk back to RX.  Runs under
+   memory.lock and the GIL (no other thread can execute JIT code).
+   Returns 1 if promoted, 0 on OOM fallback, or -1 if RW protection failed. */
+static int
+chunk_reback_as_thp(size_t c, JitChunk *chunk)
+{
+    size_t page_size = memory.page_size;
+    size_t ppc = memory.pages_per_chunk;
+    size_t p_start = c * ppc;
+    size_t p_end = p_start + ppc;
+    uint8_t *base = chunk_base_ptr(c);
+    size_t nlive = chunk->live_pages;
+    uint8_t *backup = PyMem_RawMalloc(nlive * page_size);
+    if (backup == NULL) {
+        return 0;
+    }
+    size_t copied = 0;
+    for (size_t p = p_start; p < p_end; p++) {
+        if (memory.used[p] != PAGE_FREE) {
+            memcpy(backup + copied * page_size,
+                   memory.base + p * page_size, page_size);
+            copied++;
+        }
+    }
+    assert(copied == nlive);
+    if (_PyJitOs_Protect(base, THP_CHUNK_SIZE, JIT_PROT_RW) < 0) {
+        PyMem_RawFree(backup);
+        return -1;
+    }
+    if (_PyJitOs_DiscardPages(base, THP_CHUNK_SIZE) < 0) {
+        PyMem_RawFree(backup);
+        if (_PyJitOs_Protect(base, THP_CHUNK_SIZE, JIT_PROT_RX) < 0) {
+            Py_FatalError("jit memory: failed to restore RX permissions after THP fallback");
+        }
+        chunk->thp_advised = (_PyJitOs_PromoteThp(base, THP_CHUNK_SIZE) == 0) ? 1 : 0;
+        chunk->is_thp = 1;
+        chunk->thp_is_rx = 1;
+        return 1;
+    }
+    int advised = (_PyJitOs_PromoteThp(base, THP_CHUNK_SIZE) == 0) ? 1 : 0;
+    _PyJitOs_CodeWriteBegin();
+    size_t restored = 0;
+    for (size_t p = p_start; p < p_end; p++) {
+        if (memory.used[p] != PAGE_FREE) {
+            memcpy(memory.base + p * page_size,
+                   backup + restored * page_size, page_size);
+            restored++;
+        }
+    }
+    assert(restored == copied);
+    _PyJitOs_FlushIcache(base, THP_CHUNK_SIZE);
+    _PyJitOs_CodeWriteEnd();
+    PyMem_RawFree(backup);
+    if (_PyJitOs_Protect(base, THP_CHUNK_SIZE, JIT_PROT_RX) < 0) {
+        Py_FatalError("jit memory: failed to restore RX permissions after THP promotion");
+    }
+    chunk->thp_advised = (uint8_t)advised;
+    chunk->is_thp = 1;
+    chunk->thp_is_rx = 1;
+    return 1;
+}
+
+/* Pre-advise a completely empty 2 MiB hot chunk as RW + MADV_HUGEPAGE before
+   its first page fault once the process already holds >= THP_MIN_PAGES live
+   hot pages, so subsequent hot chunks fault directly into a 2 MiB THP with
+   zero copy overhead while tiny processes stay on 4 KiB pages. */
+static void
+chunk_try_preadvise_hot(size_t c)
+{
+    if (memory.chunks == NULL || memory.hot_pages_in_use < THP_MIN_PAGES) {
+        return;
+    }
+    size_t code_limit = memory.nchunks > RESERVED_DATA_CHUNKS
+        ? memory.nchunks - RESERVED_DATA_CHUNKS : memory.nchunks;
+    if (c >= code_limit) {
+        return;
+    }
+    JitChunk *chunk = &memory.chunks[c];
+    if (chunk->is_thp || chunk->live_pages != 0 ||
+        chunk->cold_pages != 0 || chunk->data_pages != 0)
+    {
+        return;
+    }
+    uint8_t *base = chunk_base_ptr(c);
+    if (_PyJitOs_Protect(base, THP_CHUNK_SIZE, JIT_PROT_RW) == 0) {
+        chunk->thp_advised = (_PyJitOs_PromoteThp(base, THP_CHUNK_SIZE) == 0) ? 1 : 0;
+        chunk->is_thp = 1;
+        chunk->thp_is_rx = 0;
+    }
+}
+
 /* Promote a hot-code-only 2 MiB chunk to a unified RX THP mapping once it
    holds at least THP_MIN_PAGES (256 KiB) live hot pages and has zero
    currently-writable, cold, or permanently-RW data pages.  Keeping cold chunks
    and tiny (<256 KiB) workloads on 4 KiB pages avoids 2 MiB THP RSS waste
-   while large hot code working sets still get 2 MiB iTLB coverage via
-   asynchronous MADV_HUGEPAGE. */
+   while large hot code working sets get immediate 2 MiB iTLB backing. */
 static void
 chunk_try_promote(size_t c)
 {
@@ -317,6 +410,9 @@ chunk_try_promote(size_t c)
     if (chunk->is_thp || chunk->rw_pages != 0 || chunk->data_pages != 0 ||
         chunk->cold_pages != 0 || chunk->hot_pages < THP_MIN_PAGES)
     {
+        return;
+    }
+    if (chunk_reback_as_thp(c, chunk) != 0) {
         return;
     }
     uint8_t *base = chunk_base_ptr(c);
@@ -714,6 +810,9 @@ slab_create_locked(_PyJitMemPool pool)
     }
     uint8_t *page_start = memory.base + first * memory.page_size;
     JitChunk *chunk = memory.chunks != NULL ? &memory.chunks[chunk_index(first)] : NULL;
+    if (chunk != NULL && !chunk->is_thp && pool == _PyJIT_MEM_HOT) {
+        chunk_try_preadvise_hot(chunk_index(first));
+    }
     if (chunk != NULL && chunk->is_thp) {
         if (chunk_ensure_rw(chunk_index(first)) < 0) {
             PyMem_RawFree(slab);
@@ -1156,6 +1255,12 @@ alloc_locked(size_t size, _PyJitMemPool pool, int is_data, _PyJitCode *code)
             if (first < memory.npages) {
                 if (is_data) {
                     jit_memory_assert_no_thp(first, count);
+                }
+                else if (pool == _PyJIT_MEM_HOT && memory.chunks != NULL &&
+                         count < memory.pages_per_chunk &&
+                         chunk_index(first) == chunk_index(first + count - 1))
+                {
+                    chunk_try_preadvise_hot(chunk_index(first));
                 }
                 uint8_t *start = memory.base + first * page_size;
                 if (whole_range_make_rw(first, count) == 0) {

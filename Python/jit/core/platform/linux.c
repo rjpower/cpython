@@ -162,9 +162,10 @@ int
 _PyJitOs_PromoteThp(void *addr, size_t len)
 {
 #ifdef MADV_HUGEPAGE
-    /* Advise asynchronous THP promotion via khugepaged only; never call
-     * synchronous MADV_COLLAPSE on the mutator thread, which stalls +12-100ms
-     * under host memory compaction pressure and poisons compile_ns. */
+    /* Advise MADV_HUGEPAGE on a 2 MiB-aligned range.  Calling this on an
+     * unfaulted 2 MiB RW VMA before first write lets Linux back the chunk
+     * with a 2 MiB THP synchronously on first page fault without calling
+     * MADV_COLLAPSE (which stalls under host compaction pressure). */
     return madvise(addr, len, MADV_HUGEPAGE);
 #else
     (void)addr;

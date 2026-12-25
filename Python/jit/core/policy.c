@@ -169,11 +169,17 @@ _PyJitPolicy_CompilesLeft(const _PyCodeExec *exec)
 }
 
 #define _PyJIT_SMALL_METHOD_WORDS       48u
+#define _PyJIT_TINY_HELPER_WORDS        24u
+#define _PyJIT_SMALL_HELPER_MAX_BLOCKS  128u
+#define _PyJIT_TINY_HELPER_MAX_BLOCKS   72u
 #define _PyJIT_TINY_CALL_METHOD_WORDS   16u
 #define _PyJIT_LOOPFREE_SCALE_WORDS     128u
 #define _PyJIT_LARGE_LOOP_SCALE_WORDS   256u
 #define _PyJIT_GIANT_METHOD_WORDS       400u
 #define _PyJIT_GIANT_EST_BLOCKS         640u
+#define _PyJIT_SPEND_SINGLE_CAP_WORDS   300u
+#define _PyJIT_SPEND_SINGLE_CAP_BLOCKS  512u
+#define _PyJIT_SPEND_SINGLE_CAP_NS      (5ULL * 1000000ULL)
 /* Hard per-method IR word ceiling enforced even under PYTHON_JIT=always so
  * giant methods decline Method-JIT compilation in O(1) and fall back cleanly
  * to interpreter/Trace-JIT.  8192 words admits large linear functions (e.g.
@@ -254,16 +260,18 @@ _PyJitPolicy_CompilesLeft(const _PyCodeExec *exec)
  * block thresholds.  In healthy Band 0, only genuinely giant functions
  * (>= 400 IR words or >= 1024 expanded blocks) start at linear O(N) COMPACT
  * effort on initial warmup so medium-large hot kernels (200-399 words) compile
- * directly at FULL; under Band 1-2 spend pressure, tighten COMPACT-first
- * stratification to >= 200 IR words or >= 512 expanded blocks. */
+ * directly at FULL; under Band 1-2 spend pressure, stratify >= 320 IR words
+ * or >= 768 expanded blocks to COMPACT-first while preserving NORMAL/FULL
+ * quality for medium hot kernels. */
 #define _PyJIT_GIANT_INIT_WORDS_BAND0    400u
 #define _PyJIT_GIANT_INIT_BLOCKS_BAND0  1024u
-#define _PyJIT_GIANT_INIT_WORDS_STORM    200u
-#define _PyJIT_GIANT_INIT_BLOCKS_STORM   512u
+#define _PyJIT_GIANT_INIT_WORDS_STORM    320u
+#define _PyJIT_GIANT_INIT_BLOCKS_STORM   768u
 #define _PyJIT_EFFORT_LF_STORM_BLKS      96u
+#define _PyJIT_EFFORT_LF_STORM_COMPACT   96u
 #define _PyJIT_EFFORT_LF_NORMAL_BLKS    256u
 #define _PyJIT_EFFORT_LF_COMPACT_BLKS   448u
-#define _PyJIT_EFFORT_LOOP_STORM_BLKS   256u
+#define _PyJIT_EFFORT_LOOP_STORM_BLKS   512u
 #define _PyJIT_EFFORT_LOOP_MED_BLKS     384u
 #define _PyJIT_EFFORT_LOOP_MED_COMPACT  896u
 #define _PyJIT_EFFORT_LOOP_NORMAL_BLKS 1024u
@@ -349,6 +357,7 @@ typedef struct {
     uint32_t storm_window_id;    /* increments each time spend_band enters >0 */
     PyTime_t budget_start_ns;    /* process-age monotonic anchor (JIT init) */
     uint64_t compile_ns;
+    uint64_t storm_compile_ns;   /* outlier-capped spend for band detection */
     uint64_t compile_attempts;
     uint64_t compile_successes;
     uint64_t compile_recompiles;
@@ -588,6 +597,7 @@ compile_spend_band(const PyInterpreterState *interp)
                             interp->ceval.jit_live_cold_bytes;
     uint64_t compiles = interp->ceval.jit_compiles;
 
+    uint64_t storm_ns = s->storm_compile_ns > 0 ? s->storm_compile_ns : s->compile_ns;
     PyTime_t now_ns = 0;
     uint64_t elapsed_ns = s->compile_ns;
     if (PyTime_MonotonicRaw(&now_ns) == 0 && now_ns > s->budget_start_ns) {
@@ -597,9 +607,9 @@ compile_spend_band(const PyInterpreterState *interp)
         }
     }
     uint64_t ratio_permille = (elapsed_ns > 0)
-        ? ((s->compile_ns <= (UINT64_MAX / 1000ULL))
-           ? (s->compile_ns * 1000ULL) / elapsed_ns
-           : s->compile_ns / (elapsed_ns / 1000ULL + 1ULL))
+        ? ((storm_ns <= (UINT64_MAX / 1000ULL))
+           ? (storm_ns * 1000ULL) / elapsed_ns
+           : storm_ns / (elapsed_ns / 1000ULL + 1ULL))
         : 0ULL;
 
     uint8_t cur = s->spend_band;
@@ -608,11 +618,11 @@ compile_spend_band(const PyInterpreterState *interp)
     int past_med_grace =
         compiles >= _PyJIT_SPEND_GRACE_COMPILES ||
         (compiles >= _PyJIT_SPEND_GRACE_TIME_COMPILES &&
-         s->compile_ns >= _PyJIT_SPEND_GRACE_COMPILE_NS);
+         storm_ns >= _PyJIT_SPEND_GRACE_COMPILE_NS);
     int past_high_grace =
         compiles >= _PyJIT_SPEND_COMPILES_HIGH ||
         (compiles >= _PyJIT_SPEND_TIME_COMPILES_HIGH &&
-         s->compile_ns >= _PyJIT_SPEND_COMPILE_NS_HIGH);
+         storm_ns >= _PyJIT_SPEND_COMPILE_NS_HIGH);
     int high_volume_med =
         compiles >= _PyJIT_SPEND_BACKSTOP_CMP_MED ||
         live_emitted >= _PyJIT_SPEND_BACKSTOP_BYTES_MED;
@@ -730,6 +740,17 @@ _PyJitPolicy_RecordMethodCompile(PyInterpreterState *interp,
         }
     }
     s->compile_ns += compile_ns;
+    /* Cap an isolated giant function's contribution to storm_compile_ns so one
+     * cold/one-shot mega-function cannot slam small/medium hot functions into
+     * Band 2 while genuine multi-function compile storms still trigger cleanly. */
+    uint64_t storm_add = compile_ns;
+    if (storm_add > _PyJIT_SPEND_SINGLE_CAP_NS &&
+        ((exec != NULL && exec->nwords >= _PyJIT_SPEND_SINGLE_CAP_WORDS) ||
+         expanded_blocks >= _PyJIT_SPEND_SINGLE_CAP_BLOCKS))
+    {
+        storm_add = _PyJIT_SPEND_SINGLE_CAP_NS;
+    }
+    s->storm_compile_ns += storm_add;
     s->compile_attempts++;
     if (succeeded) {
         s->compile_successes++;
@@ -1043,28 +1064,38 @@ pressure_scaled_warmup(const PyInterpreterState *interp,
         mult = exec->jit_est_mult;
     }
 
-    /* Tiny clean leaves (<= 48 words, cost mult == 1, and not callee-dominated)
-     * emit minimal hot bytes per avoided JIT<->interpreter transition.  Tiny
-     * fast active-loop kernels stay eager (1x) through Band 1 (matching medium
-     * active-loop kernels below) and scale to 2x under Band 2 or hot-code
-     * pressure; loop-free tiny wrappers scale to 2x in Band 1 / med pressure
-     * and 4x in Band 2. */
-    if (exec->nwords <= _PyJIT_SMALL_METHOD_WORDS && exec->jit_est_mult <= 1u &&
+    /* Small helpers (<= 48 words, bounded predicted blocks, not C-dominated)
+     * compile cheaply (<0.5 ms) and eliminate high-frequency JIT<->interpreter
+     * EXIT_SWITCH ping-pong with their compiled callers.  Tiny clean leaves
+     * (cost mult <= 1) stay eager at 1x in Band 0 (and Band 1 when looping)
+     * and cap at 2x under pressure.  Small helpers with call sites or generic
+     * fallbacks cap at 2x (2048) in Band 0/1 (and in Band 2 for <= 24-word
+     * tiny helpers) or 4x (4096) for 25..48-word helpers in Band 2 / high
+     * hot-code pressure instead of inflating to 16x-32x. */
+    if (exec->nwords <= _PyJIT_SMALL_METHOD_WORDS &&
+        exec->jit_est_blocks <= _PyJIT_SMALL_HELPER_MAX_BLOCKS &&
         slow_tier == 0u)
     {
-        uint64_t tiny_mult = 1ULL;
-        if (has_loop) {
-            if (spend >= 2u || live_hot >= _PyJIT_HOT_PRESSURE_MED) {
-                tiny_mult = 2ULL;
+        uint64_t small_mult = 2ULL;
+        if (exec->jit_est_mult <= 1u) {
+            small_mult = 1ULL;
+            if (has_loop) {
+                if (spend >= 2u || live_hot >= _PyJIT_HOT_PRESSURE_MED) {
+                    small_mult = 2ULL;
+                }
+            }
+            else if (spend >= 1u || live_hot >= _PyJIT_HOT_PRESSURE_MED) {
+                small_mult = 2ULL;
             }
         }
-        else if (spend >= 2u) {
-            tiny_mult = 4ULL;
+        else if (live_hot >= _PyJIT_HOT_PRESSURE_HIGH ||
+                 (spend >= 2u &&
+                  (exec->nwords > _PyJIT_TINY_HELPER_WORDS ||
+                   exec->jit_est_blocks > _PyJIT_TINY_HELPER_MAX_BLOCKS)))
+        {
+            small_mult = 4ULL;
         }
-        else if (spend >= 1u || live_hot >= _PyJIT_HOT_PRESSURE_MED) {
-            tiny_mult = 2ULL;
-        }
-        return base_warmup * tiny_mult;
+        return base_warmup * small_mult;
     }
 
     if (live_hot >= _PyJIT_HOT_PRESSURE_HIGH) {
@@ -1290,8 +1321,12 @@ static _PyJitCompileEffort
 effort_for_spend(uint32_t spend, int has_active_loop, uint32_t expanded_blocks)
 {
     if (!has_active_loop) {
-        if (spend >= 2u || expanded_blocks >= _PyJIT_EFFORT_LF_COMPACT_BLKS) {
+        if (expanded_blocks >= _PyJIT_EFFORT_LF_COMPACT_BLKS) {
             return _PyJIT_EFFORT_COMPACT;
+        }
+        if (spend >= 2u) {
+            return expanded_blocks >= _PyJIT_EFFORT_LF_STORM_COMPACT
+                ? _PyJIT_EFFORT_COMPACT : _PyJIT_EFFORT_NORMAL;
         }
         if (expanded_blocks >= _PyJIT_EFFORT_LF_NORMAL_BLKS) {
             return spend >= 1u ? _PyJIT_EFFORT_COMPACT : _PyJIT_EFFORT_NORMAL;
@@ -1963,18 +1998,35 @@ _PyJitPolicy_RequestRecompile(PyInterpreterState *interp,
                 return _PyJIT_RECOMP_DENY;
             }
             /* Prevent downgrade -> promote thrash inside an active storm:
-             * refuse promotion while in severe Band 2, refuse giant-function
-             * promotion while in Band 1+, and refuse promotion while other
-             * functions are still actively compiling in the same storm window.
-             * Once compilation settles or steady-state work amortizes spend
-             * back to Band 0, allow one bounded promotion to target effort. */
-            if (spend >= 2u ||
-                (spend >= 1u &&
-                 (is_giant_initial_candidate(exec, (uint32_t)ec->last_blocks,
-                                              spend) ||
-                  (s != NULL &&
-                   ec->downgrade_storm_id == s->storm_window_id &&
-                   interp->ceval.jit_compiles > ec->downgrade_interp_compiles))))
+             * refuse promotion while other functions are still actively
+             * compiling in the same storm window.  Hot active-loop kernels
+             * stuck at COMPACT (< ALWAYS_COMPACT) may promote once compilation
+             * settles (even before spend_band amortizes back to Band 0), and
+             * advance their quiet-window watermark on deny so they do not stay
+             * trapped at COMPACT permanently.  Loop-free and NORMAL units wait
+             * until Band 2 clears and giant units settle. */
+            int storm_active =
+                (s != NULL &&
+                 ec->downgrade_storm_id == s->storm_window_id &&
+                 interp->ceval.jit_compiles > ec->downgrade_interp_compiles);
+            int hot_compact_loop =
+                (unit->effort == _PyJIT_EFFORT_COMPACT &&
+                 exec_has_active_loop(interp, exec) &&
+                 (uint32_t)ec->last_blocks < _PyJIT_EFFORT_ALWAYS_COMPACT);
+            if (hot_compact_loop) {
+                if (storm_active) {
+                    ec->downgrade_interp_compiles = interp->ceval.jit_compiles;
+                    if (backoff_out != NULL) {
+                        *backoff_out = _PyJIT_EFFORT_PROMOTE_HEAT;
+                    }
+                    return _PyJIT_RECOMP_DENY;
+                }
+            }
+            else if (spend >= 2u ||
+                     (spend >= 1u &&
+                      (is_giant_initial_candidate(exec, (uint32_t)ec->last_blocks,
+                                                   spend) ||
+                       storm_active)))
             {
                 if (backoff_out != NULL) {
                     *backoff_out = _PyJIT_EFFORT_PROMOTE_HEAT;

@@ -22,6 +22,7 @@
 #include "pycore_jit_unwind.h"
 #include "jit_method.h"
 #include "jit_osr.h"
+#include "jit_policy.h"
 #include "jit_target.h"
 
 #ifdef _PY_JIT_SUPPORTED
@@ -9126,6 +9127,36 @@ mj_emit_divert_stubs(MJEmitCtx *ec, MJTrampolines *tramps, const MJWbEmit *wb)
     }
 }
 
+/* Return 1 if [hdr_w, backedge_w) contains lowered specialized numeric
+ * arithmetic (Binary.Int*, Binary.Float*, or Add.Float*) that benefits from
+ * Trace-JIT unboxing; ignores cold-pruned branches and generic/string ops so
+ * Band 1/2 non-numeric loops skip hot _PyTraceSlot entry-counter traffic. */
+static int
+mj_loop_is_numeric_compute(const MJMethod *m, uint32_t hdr_w,
+                           uint32_t backedge_w)
+{
+    const _PyIRWord *words = m->words;
+    uint32_t end = backedge_w < m->nwords ? backedge_w : m->nwords;
+    for (uint32_t u = hdr_w; u < end; ) {
+        uint32_t ulen = (uint32_t)_PyIR_WordLength(words[u]);
+        if (ulen == 0) {
+            break;
+        }
+        if (m->winfo[u].is_head && m->winfo[u].lowered) {
+            int h = (int)IR_HANDLER(words[u]);
+            if ((h >= ROP_HANDLER_Binary_Int_NB_INPLACE_ADD_LLL &&
+                 h <= ROP_HANDLER_Binary_Float_NB_INPLACE_POWER) ||
+                h == ROP_HANDLER_Add_Float ||
+                h == ROP_HANDLER_Add_Float_TTT)
+            {
+                return 1;
+            }
+        }
+        u += ulen;
+    }
+    return 0;
+}
+
 static int
 mj_prepare_code_stream_targets(MJEmitCtx *ec)
 {
@@ -9215,7 +9246,9 @@ mj_prepare_code_stream_targets(MJEmitCtx *ec)
                     (interp != NULL &&
                      interp->ceval.jit_config.trace_mode == _PyTRACE_ON &&
                      ((site->mj_loop_flags & _PyJIT_OSR_LOOP_OPT_BUFFER) != 0 ||
-                      _PyJitOsr_BackedgeIsPermanentlyBlacklisted(m->exec, slot->word)));
+                      _PyJitOsr_BackedgeIsPermanentlyBlacklisted(m->exec, slot->word) ||
+                      (_PyJitPolicy_SpendBand(interp) >= 1u &&
+                       !mj_loop_is_numeric_compute(m, hdr_w, slot->word))));
                 if (trace_enabled && !is_peekable_for_iter && !skip_entry_slot &&
                     cg_blocks[s0].loop_entry_slot == NULL &&
                     s0 != ec->w0_entry_block) {

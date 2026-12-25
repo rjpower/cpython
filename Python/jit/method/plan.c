@@ -2275,6 +2275,8 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
             uh == ROP_HANDLER_Call_BoundGeneral ||
             uh == ROP_HANDLER_Call_PolyExact ||
             uh == ROP_HANDLER_Call_Generic ||
+            uh == ROP_HANDLER_AttrWrite_Generic ||
+            uh == ROP_HANDLER_GetAttr_Generic ||
             uh == ROP_HANDLER_ForIter_Gen ||
             _PyIR_HandlerFamily[uh] == IR_FAMILY_CallKw ||
             ((ufmt->effects & _PyIR_PUSHES_FRAME) != 0 &&
@@ -2361,10 +2363,11 @@ viter_enum_trace_unviable(const MJMethod *m, PyInterpreterState *interp,
         u += ulen;
     }
     uint32_t scan_end = (last_be > for_w) ? last_be : done_w;
-    if (scan_end - for_w > 128u) {
+    if (scan_end - for_w > 64u) {
         return 1;
     }
     uint32_t n_branches = 0;
+    int has_trace_payoff = 0;
     for (uint32_t u = for_w; u < scan_end; ) {
         uint32_t ulen = (uint32_t)_PyIR_WordLength(words[u]);
         if (ulen == 0) {
@@ -2374,7 +2377,8 @@ viter_enum_trace_unviable(const MJMethod *m, PyInterpreterState *interp,
         if (h >= ROP_FIRST_HANDLER && h < ROP_FIRST_HANDLER + ROP_NUM_HANDLERS) {
             int fam = _PyRop_Arms[h - ROP_FIRST_HANDLER].family;
             if (fam == ROP_FAMILY_Yield || fam == ROP_FAMILY_YieldFrom ||
-                fam == ROP_FAMILY_Send || h == ROP_HANDLER_ForIter_Gen)
+                fam == ROP_FAMILY_Send || h == ROP_HANDLER_ForIter_Gen ||
+                fam == ROP_FAMILY_CallKw || fam == ROP_FAMILY_CallEx)
             {
                 return 1;
             }
@@ -2382,14 +2386,21 @@ viter_enum_trace_unviable(const MJMethod *m, PyInterpreterState *interp,
                 fam == ROP_FAMILY_BranchNone ||
                 fam == ROP_FAMILY_TestBranch)
             {
-                if (++n_branches > 10u) {
+                if (++n_branches > 4u) {
                     return 1;
                 }
+            }
+            if ((h >= ROP_HANDLER_Binary_Int_NB_INPLACE_ADD_LLL &&
+                 h <= ROP_HANDLER_Binary_Float_NB_INPLACE_POWER) ||
+                (h >= ROP_HANDLER_Add_Int_TLL && h <= ROP_HANDLER_Add_Float) ||
+                fam == ROP_FAMILY_GetItem || fam == ROP_FAMILY_SetItem)
+            {
+                has_trace_payoff = 1;
             }
         }
         u += ulen;
     }
-    return 0;
+    return !has_trace_payoff;
 }
 
 static void

@@ -103,6 +103,7 @@ typedef struct _PyBcFacts {
 typedef struct {
     bool analyzed;    /* true if bytecode stack model succeeded */
     bool accepted;    /* true if upstream accepted a target on new_lineno */
+    bool error;       /* true if an exception (e.g. MemoryError) was set */
     PyBcPC best;      /* chosen target instruction (may be END_FOR) */
     PyBcPC landing;   /* post-END_FOR/POP_ITER landing unit (or best) */
 } _PyBcJumpTarget;

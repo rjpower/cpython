@@ -1674,7 +1674,10 @@ handle_weakref_callbacks_vec(PyThreadState *tstate, gc_objvec *unreachable,
             _PyWeakref_ClearRef(wr);
             _PyObject_ASSERT((PyObject *)wr, wr->wr_object == Py_None);
 
-            if (((PyObject *)wr)->ob_gc_bits & _PyGC_BITS_COLLECTING) {
+            if (_PyObject_IsInTrashcan((PyObject *)wr) ||
+                Py_REFCNT((PyObject *)wr) == 0 ||
+                (((PyObject *)wr)->ob_gc_bits & _PyGC_BITS_COLLECTING))
+            {
                 continue;
             }
             if (gc_objvec_push(&wrcb_to_call, (PyObject *)wr)) {
@@ -3216,7 +3219,10 @@ handle_weakref_callbacks(PyGC_Head *unreachable, PyGC_Head *old,
              * to imagine how calling it later could create a problem for us.  wr
              * is moved to wrcb_to_call in this case.
              */
-            if (gc_is_collecting(AS_GC((PyObject *)wr))) {
+            if (_PyObject_IsInTrashcan((PyObject *)wr) ||
+                Py_REFCNT((PyObject *)wr) == 0 ||
+                gc_is_collecting(AS_GC((PyObject *)wr)))
+            {
                 continue;
             }
 

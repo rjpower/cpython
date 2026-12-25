@@ -73,6 +73,10 @@ extern _PyFrameJumpStoppedState _PyFrameJump_StoppedState(
 extern int _PyFrameJump_BindStoppedState(PyFrameObject *self,
                                          _PyFrameJumpAnalysis *analysis,
                                          _PyFrameJumpStoppedState *phase);
+enum {
+    _PY_FRAME_JUMP_CONTEXT_ERROR = -3,
+};
+
 extern int _PyFrameJump_ContextNormal(PyCodeObject *code, int pc, int taken,
                                       _PyFrameJumpAnalysis *analysis,
                                       int context, int *origins);

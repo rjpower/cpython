@@ -2044,51 +2044,50 @@ PyTypeObject PyMap_Type = {
 
 
 /* AC: cannot convert yet, as needs PEP 457 group support in inspect */
-static PyObject *
-builtin_next(PyObject *self, PyObject *const *args, Py_ssize_t nargs)
+static PyValue
+builtin_next(PyValueBorrow self, const PyValue *args, Py_ssize_t nargs,
+             PyObject *kwnames)
 {
-    PyObject *it;
+    if (!_PyArg_CheckPositional("next", nargs, 1, 2)) {
+        return PyValue_NULL;
+    }
 
-    if (!_PyArg_CheckPositional("next", nargs, 1, 2))
-        return NULL;
-
-    it = args[0];
-    if (!PyIter_Check(it)) {
+    PyValueBorrow it_v = PyValue_Borrow(args[0]);
+    if (!PyValue_IsObject(it_v) ||
+        !PyIter_Check(PyValue_AsKnownObjectBorrow(it_v)))
+    {
         PyErr_Format(PyExc_TypeError,
             "'%.200s' object is not an iterator",
-            Py_TYPE(it)->tp_name);
-        return NULL;
+            PyValue_TYPE(it_v)->tp_name);
+        return PyValue_NULL;
     }
+    PyObject *it = PyValue_AsKnownObjectBorrow(it_v);
 
     // The raw step (R11): an iterator's return value reaches the caller
     // as StopIteration(value), as from the iterator's own __next__().
     _PyStatusValue res = _PyValue_IterStep(it);
     if (res.status == PYGEN_NEXT) {
-        // next() returns an object: an inline item is boxed here.
-        if (PyValue_IsInline(res.value)) {
-            return _PyValue_AsObjectAt(res.value, BOX_SITE_ITERATION);
-        }
-        return PyValue_AsKnownObjectSteal(res.value);
+        return res.value;
     } else if (nargs > 1) {
-        PyObject *def = args[1];
         if (res.status == PYGEN_ERROR) {
-            if(!PyErr_ExceptionMatches(PyExc_StopIteration))
-                return NULL;
+            if (!PyErr_ExceptionMatches(PyExc_StopIteration)) {
+                return PyValue_NULL;
+            }
             PyErr_Clear();
         }
         else {
             _PyValue_XCloseDraining(res.value);
         }
-        return Py_NewRef(def);
+        return PyValue_DUP(PyValue_Borrow(args[1]));
     } else if (res.status == PYGEN_ERROR) {
-        return NULL;
+        return PyValue_NULL;
     } else if (PyValue_IsNull(res.value)) {
         PyErr_SetNone(PyExc_StopIteration);
-        return NULL;
+        return PyValue_NULL;
     } else {
         (void)_PyGen_SetStopIterationValue(res.value);
         PyValue_CLOSE(res.value);
-        return NULL;
+        return PyValue_NULL;
     }
 }
 
@@ -3861,8 +3860,13 @@ zip_next_value(PyObject *self)
                 _PyValue_XCloseDraining(old1);
                 return (_PyStatusValue){PYGEN_NEXT, PyValue_FromObjectSteal(result)};
             }
+            result = _PyTuple_New2Untracked();
+            if (result == NULL) {
+                return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
+            }
             PyValue v0, v1;
             if (!zip_fast_seqiter_next(it0, &v0)) {
+                _PyObject_DecRefDraining(result);
                 if (lz->strict) {
                     i = 0;
                     item = (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
@@ -3871,6 +3875,7 @@ zip_next_value(PyObject *self)
                 return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
             }
             if (!zip_fast_seqiter_next(it1, &v1)) {
+                _PyObject_DecRefDraining(result);
                 _PyValue_XCloseDraining(v0);
                 if (lz->strict) {
                     i = 1;
@@ -3879,9 +3884,15 @@ zip_next_value(PyObject *self)
                 }
                 return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
             }
-            result = _PyTuple_FromPairTakeValue(v0, v1);
-            if (result == NULL) {
-                return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
+            _PyTuple_CAST(result)->ob_item[0] = v0;
+            _PyTuple_CAST(result)->ob_item[1] = v1;
+            _PyValue_CheckHome(v0);
+            _PyValue_CheckHome(v1);
+            if (_PyTuple_ValueMaybeTracked(v0) || _PyTuple_ValueMaybeTracked(v1)) {
+                _PyObject_GC_TRACK(result);
+            }
+            else if (!PyValue_RefcountOnObject(v0) && !PyValue_RefcountOnObject(v1)) {
+                _PyObject_SetNoCountedRefs(result);
             }
             return (_PyStatusValue){PYGEN_NEXT, PyValue_FromObjectSteal(result)};
         }
@@ -4110,7 +4121,7 @@ static PyMethodDef builtin_methods[] = {
     BUILTIN_LOCALS_METHODDEF
     {"max", _PyCFunction_CAST(builtin_max), METH_VALUE | METH_KEYWORDS, max_doc},
     {"min", _PyCFunction_CAST(builtin_min), METH_VALUE | METH_KEYWORDS, min_doc},
-    {"next", _PyCFunction_CAST(builtin_next), METH_FASTCALL, next_doc},
+    {"next", _PyCFunction_CAST(builtin_next), METH_VALUE, next_doc},
     BUILTIN_OCT_METHODDEF
     BUILTIN_ORD_METHODDEF
     BUILTIN_POW_METHODDEF

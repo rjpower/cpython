@@ -4719,12 +4719,16 @@ _PyTrash_thread_deposit_object(PyThreadState *tstate, PyObject *op)
     op->ob_tid = tagged_ptr;
 #elif defined(_Py_NO_GC_HEAD)
     int finalized = _PyGC_FINALIZED(op) ? 2 : 0;
+    int uncounted = (op->ob_gc_bits & _PyGC_BITS_UNCOUNTED) ? 4 : 0;
     uintptr_t next_ptr = (uintptr_t)tstate->delete_later;
-    assert((next_ptr & 3) == 0);
+    static_assert(_Alignof(PyObject) >= 8,
+                  "PyObject alignment must leave 3 low tag bits for delete_later");
+    assert((next_ptr & 7) == 0);
+    assert(!(tracked && uncounted));
     // Relies on the same 48-bit user VA invariant as pycore_value.h's tagged PyValue pointers.
     assert((next_ptr >> 48) == 0);
     assert(op->ob_gc_refs == 0);
-    uintptr_t tagged_ptr = next_ptr | (uintptr_t)tracked | (uintptr_t)finalized;
+    uintptr_t tagged_ptr = next_ptr | (uintptr_t)tracked | (uintptr_t)finalized | (uintptr_t)uncounted;
     // Clear _Py_OBJ_HAVE_GC while parked in delete_later so mimalloc GC heap
     // walks skip this dead object even though ob_overflow holds next_ptr bits.
     // Set _Py_OBJ_IN_TRASHCAN so _Py_TryIncref() and _is_dead() never mistake
@@ -4763,7 +4767,10 @@ _PyTrash_thread_destroy_chain(PyThreadState *tstate)
         op->ob_refcnt = 0;
         op->ob_overflow = 0;
         op->ob_flags = (uint16_t)((op->ob_flags & ~_Py_OBJ_IN_TRASHCAN) | _Py_OBJ_HAVE_GC);
-        tstate->delete_later = (PyObject *)(tagged_ptr & ~(uintptr_t)3);
+        tstate->delete_later = (PyObject *)(tagged_ptr & ~(uintptr_t)7);
+        if (tagged_ptr & 4) {
+            op->ob_gc_bits |= _PyGC_BITS_UNCOUNTED;
+        }
         if (tagged_ptr & 2) {
             _PyGC_SET_FINALIZED(op);
         }

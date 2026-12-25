@@ -926,10 +926,14 @@ _PyFrameJump_ContextNormal(PyCodeObject *code, int pc, int taken,
         /* A move transports the labels of its sources to its destinations
          * and vacates the sources it does not keep */
         const _PyIRWord *wp = &_PyCode_IRWords(code)[pc];
-        int *moved = PyMem_Malloc(Py_MAX(analysis->nt, 1) * sizeof(int));
+        int stack_moved[64];
+        int *moved = analysis->nt <= (int)Py_ARRAY_LENGTH(stack_moved)
+            ? stack_moved
+            : PyMem_Malloc((size_t)analysis->nt * sizeof(int));
         if (moved == NULL) {
             memset(origins, 0, (size_t)analysis->nt * sizeof(int));
-            return REGISTER_CONTEXT_AMBIGUOUS;
+            PyErr_NoMemory();
+            return _PY_FRAME_JUMP_CONTEXT_ERROR;
         }
         int copy = IR_HANDLER(word) == ROP_SELECT_Move_copy;
         for (int j = 0; j < analysis->nt; j++) {
@@ -939,7 +943,9 @@ _PyFrameJump_ContextNormal(PyCodeObject *code, int pc, int taken,
                      : (!copy && _PyIR_MoveReads(wp, home)) ? 0 : origins[j];
         }
         memcpy(origins, moved, (size_t)analysis->nt * sizeof(int));
-        PyMem_Free(moved);
+        if (moved != stack_moved) {
+            PyMem_Free(moved);
+        }
         return context;
     }
     int family = _PyIR_HandlerFamily[IR_HANDLER(word)];
@@ -1082,6 +1088,9 @@ _PyFrameJump_BindStoppedState(PyFrameObject *self, _PyFrameJumpAnalysis *analysi
     memcpy(origins, phase->origins, (size_t)analysis->nt * sizeof(int));
     int context = _PyFrameJump_ContextNormal(code, pc, phase->scope.edge, analysis,
                                           phase->context, origins);
+    if (context == _PY_FRAME_JUMP_CONTEXT_ERROR) {
+        return -1;
+    }
     _PyIRObservedHomes homes;
     if (!_PyIR_ObservedHomes(word, phase->scope.edge, analysis->nl,
                             analysis->nl + analysis->nt, &homes))
@@ -1222,6 +1231,11 @@ register_resume_contexts(PyCodeObject *code, _PyFrameJumpAnalysis *analysis)
                 memcpy(work, before, (size_t)nt * sizeof(int));
                 int after = _PyFrameJump_ContextNormal(code, i, k, analysis, context,
                                                       work);
+                if (after == _PY_FRAME_JUMP_CONTEXT_ERROR) {
+                    PyMem_Free(work);
+                    PyMem_Free(error);
+                    return -1;
+                }
                 changed |= register_context_join(analysis, next[k], after, work);
                 for (int r = analysis->source_heads[i]; r >= 0;
                      r = analysis->source_next[r])

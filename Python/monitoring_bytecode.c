@@ -765,6 +765,7 @@ _PyBc_SelectJumpTarget(PyCodeObject *code, PyBcPC anchor, bool anchor_exact,
     _PyBcJumpTarget res = {
         .analyzed = false,
         .accepted = false,
+        .error = false,
         .best = _PyBc_NO_PC,
         .landing = _PyBc_NO_PC,
     };
@@ -782,6 +783,8 @@ _PyBc_SelectJumpTarget(PyCodeObject *code, PyBcPC anchor, bool anchor_exact,
         PyMem_Free(stacks);
         PyMem_Free(prev_inst);
         PyMem_Free(is_target);
+        PyErr_NoMemory();
+        res.error = true;
         return res;
     }
     for (int i = 0; i < bc_len; i++) {

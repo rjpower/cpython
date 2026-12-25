@@ -925,12 +925,14 @@ remove_tools(PyCodeObject * code, int offset, int event, int tools)
     _PyCoMonitoringData *monitoring = code->_co_monitoring;
     assert(monitoring && monitoring->tools);
     if (in_stop_tools(code, offset, event)) {
-        assert(monitoring->stop_tools);
-        monitoring->stop_tools[offset] &= ~tools;
+        if (monitoring->stop_tools != NULL) {
+            monitoring->stop_tools[offset] &= ~tools;
+        }
     }
     else if (in_left_tools(code, offset, event)) {
-        assert(monitoring->left_tools);
-        monitoring->left_tools[offset] &= ~tools;
+        if (monitoring->left_tools != NULL) {
+            monitoring->left_tools[offset] &= ~tools;
+        }
     }
     else {
         monitoring->tools[offset] &= ~tools;
@@ -3683,6 +3685,18 @@ force_instrument_lock_held(PyCodeObject *code, PyInterpreterState *interp)
      * even when both identities select the same event bit. */
     removed_events.tools[PY_MONITORING_EVENT_LINE] |= old_line & stale_line;
     new_events.tools[PY_MONITORING_EVENT_LINE] |= new_line & stale_line;
+    /* Acquire the OPT instruction mask before committing active_monitors so
+     * an OOM here leaves active_monitors unchanged and retryable. */
+    uint8_t new_per_instruction_tools = new_events.tools[PY_MONITORING_EVENT_INSTRUCTION];
+    const uint8_t *opt_mask = NULL;
+    if (new_per_instruction_tools &&
+        (exec->jit_lower_flags & _PyEXEC_F_FAST_LOWERED) != 0)
+    {
+        opt_mask = _PyCode_GetOptInstrMask(code, exec);
+        if (opt_mask == NULL && PyErr_Occurred()) {
+            return -1;
+        }
+    }
     code->_co_monitoring->active_monitors = active_events;
     if (monitors_are_empty(new_events) && monitors_are_empty(removed_events)) {
         goto done;
@@ -3755,7 +3769,6 @@ force_instrument_lock_held(PyCodeObject *code, PyInterpreterState *interp)
 #endif
 
     uint8_t new_line_tools = new_events.tools[PY_MONITORING_EVENT_LINE];
-    uint8_t new_per_instruction_tools = new_events.tools[PY_MONITORING_EVENT_INSTRUCTION];
 
     if (new_line_tools) {
         _PyCoLineInstrumentationData *line_data = code->_co_monitoring->lines;
@@ -3768,13 +3781,6 @@ force_instrument_lock_held(PyCodeObject *code, PyInterpreterState *interp)
         }
     }
     if (new_per_instruction_tools) {
-        const uint8_t *opt_mask = NULL;
-        if ((exec->jit_lower_flags & _PyEXEC_F_FAST_LOWERED) != 0) {
-            opt_mask = _PyCode_GetOptInstrMask(code, exec);
-            if (opt_mask == NULL && PyErr_Occurred()) {
-                return -1;
-            }
-        }
         for (int i = _PyCode_FirstTraceable(code), length; i < code_len; i += length) {
             length = _PyCode_InstrLength(code, i);
             if (_PyIR_HandlerFamily[base_handler(code, i)] == IR_FAMILY_Resume) {

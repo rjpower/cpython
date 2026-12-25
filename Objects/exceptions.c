@@ -188,21 +188,22 @@ _PyException_MaterializeLazyTB(PyBaseExceptionObject *bexc)
     _PyInterpreterFrame *frame = state->lazy_tb[slot].frame;
     assert(frame != NULL);
     assert(state->lazy_tb[slot].exc == bexc);
-    state->lazy_tb[slot].frame = NULL;
-    state->lazy_tb[slot].exc = NULL;
-    state->lazy_tb_mask &= (uint16_t)~(1u << slot);
-    bexc->lazy_tb_slot = 0;
-    frame->flags &= (uint8_t)~_PyFRAME_F_HAS_LAZY_TB;
 
+    /* Allocate the frame object and traceback before clearing the lazy slot
+     * so an OOM leaves the lazy traceback intact for subsequent reads. */
     PyFrameObject *f = _PyFrame_GetFrameObject(frame);
     if (f == NULL) {
-        frame_clear_cold_flag_if_plain(frame);
         return -1;
     }
     PyObject *newtb = _PyTraceBack_FromFrameAndLasti(bexc->traceback, f, lasti);
     if (newtb == NULL) {
         return -1;
     }
+    state->lazy_tb[slot].frame = NULL;
+    state->lazy_tb[slot].exc = NULL;
+    state->lazy_tb_mask &= (uint16_t)~(1u << slot);
+    bexc->lazy_tb_slot = 0;
+    frame->flags &= (uint8_t)~_PyFRAME_F_HAS_LAZY_TB;
     Py_XSETREF(bexc->traceback, newtb);
     return 0;
 }
@@ -226,6 +227,7 @@ _PyFrame_MaterializeLazyTB(_PyInterpreterFrame *frame)
             tstate->current_exception = NULL;
             if (_PyException_MaterializeLazyTB(bexc) < 0) {
                 PyErr_Clear();
+                _PyException_DetachLazyTB(bexc);
             }
             tstate->current_exception = saved;
             return;
@@ -276,6 +278,8 @@ _PyException_AttachLazyTB(PyThreadState *tstate,
         tstate->current_exception = NULL;
         if (_PyException_MaterializeLazyTB(victim) < 0) {
             PyErr_Clear();
+            tstate->current_exception = saved;
+            return 1;
         }
         tstate->current_exception = saved;
         assert((state->lazy_tb_mask & (1u << slot)) == 0);

@@ -19,6 +19,7 @@ Data members:
 #include "pycore_call.h"          // _PyObject_CallNoArgs()
 #include "pycore_ceval.h"         // _PyEval_SetAsyncGenFinalizer()
 #include "pycore_dict.h"          // PyDict_PopValue()
+#include "pycore_exceptions.h"    // _PyException_MaterializeLazyTB()
 #include "pycore_frame.h"         // _PyInterpreterFrame
 #include "pycore_import.h"        // _PyImport_SetDLOpenFlags()
 #include "pycore_initconfig.h"    // _PyStatus_EXCEPTION()
@@ -923,6 +924,17 @@ sys_exc_info_impl(PyObject *module)
 /*[clinic end generated code: output=e61c7b5ef61b5c24 input=b5c5bf077788a3e5]*/
 {
     _PyErr_StackItem *err_info = _PyErr_GetTopmostException(_PyThreadState_GET());
+#ifndef Py_GIL_DISABLED
+    if (err_info->exc_value != NULL && err_info->exc_value != Py_None) {
+        assert(PyExceptionInstance_Check(err_info->exc_value));
+        PyBaseExceptionObject *bexc = (PyBaseExceptionObject *)err_info->exc_value;
+        if (Py_UNLIKELY(bexc->lazy_tb_slot != 0)) {
+            if (_PyException_MaterializeLazyTB(bexc) < 0) {
+                return PyValue_NULL;
+            }
+        }
+    }
+#endif
     return _PyValue_FromObjectResult(_PyErr_StackItemToExcInfoTuple(err_info));
 }
 

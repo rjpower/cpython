@@ -382,7 +382,7 @@ PyImport_GetModule(PyObject *name)
            removed it (due to import failure) between our import_get_module()
            call and the _initializing check in import_ensure_initialized(). */
         PyObject *mod_check = import_get_module(tstate, name);
-        if (mod_check != mod) {
+        if (!_PyObject_IsSame(mod_check, mod)) {
             Py_XDECREF(mod_check);
             if (_PyErr_Occurred(tstate)) {
                 goto error;
@@ -4107,7 +4107,7 @@ PyImport_ImportModuleLevelObject(PyObject *name, PyObject *globals,
            caller gets the exception from the actual import failure rather
            than a synthetic error. */
         PyObject *mod_check = import_get_module(tstate, abs_name);
-        if (mod_check != mod) {
+        if (!_PyObject_IsSame(mod_check, mod)) {
             Py_XDECREF(mod_check);
             if (_PyErr_Occurred(tstate)) {
                 goto error;
@@ -4440,7 +4440,7 @@ done:
 static int
 lazy_submodule_matches(PyObject *value, void *expected)
 {
-    return value == expected;
+    return _PyObject_IsSame(value, (PyObject *)expected);
 }
 
 PyObject *

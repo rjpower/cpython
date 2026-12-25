@@ -22,12 +22,14 @@
 #include "pycore_modsupport.h"    // _PyArg_CheckPositional()
 #include "pycore_object.h"        // _PyObject_GC_UNTRACK()
 #include "pycore_pyatomic_ft_wrappers.h" // FT_ATOMIC_LOAD_UINT64_RELAXED()
+#include "pycore_pyerrors.h"      // _PyErr_SetKeyErrorValue()
 #include "pycore_setobject.h"     // PySet_AddValue()
 #include "pycore_tstate.h"
 #include "pycore_tuple.h"         // _PyTuple_FromPair
 #include "pycore_unicodeobject.h" // _PyUnicode_Equal()
 #include "pycore_value_ops.h"     // _PyValue_GetItem()
 #include "pycore_value_api.h"     // _PyValue_AsObjectAt()
+#include "pycore_value_call.h"    // METH_VALUE
 #include "pycore_weakref.h"       // FT_CLEAR_WEAKREFS()
 
 #include "frameobject.h"          // PyFrameLocalsProxyObject
@@ -1042,66 +1044,48 @@ framelocalsproxy_setdefault(PyObject* self, PyObject *const *args, Py_ssize_t na
     return result;
 }
 
-static PyObject*
-framelocalsproxy_pop(PyObject* self, PyObject *const *args, Py_ssize_t nargs)
+static PyValue
+framelocalsproxy_pop(PyValueBorrow self_v, const PyValue *args, Py_ssize_t nargs,
+                     PyObject *kwnames)
 {
     if (!_PyArg_CheckPositional("pop", nargs, 1, 2)) {
-        return NULL;
+        return PyValue_NULL;
     }
 
-    PyObject *key = args[0];
-    PyObject *default_value = NULL;
+    PyValueBorrow key_v = PyValue_Borrow(args[0]);
+    PyFrameObject *frame = PyFrameLocalsProxyObject_CAST(
+        PyValue_AsKnownObjectBorrow(self_v))->frame;
+
+    if (PyValue_IsObject(key_v)) {
+        int i = framelocalsproxy_getkeyindex(
+            frame, PyValue_AsKnownObjectBorrow(key_v), false, NULL);
+        if (i == -2) {
+            return PyValue_NULL;
+        }
+        if (i >= 0) {
+            PyErr_SetString(PyExc_ValueError,
+                            "cannot remove local variables from FrameLocalsProxy");
+            return PyValue_NULL;
+        }
+    }
+
+    if (frame->f_extra_locals != NULL) {
+        PyValue popped;
+        if (_PyDict_PopValue((PyDictObject *)frame->f_extra_locals,
+                             key_v, &popped) < 0)
+        {
+            return PyValue_NULL;
+        }
+        if (!PyValue_IsNull(popped)) {
+            return popped;
+        }
+    }
 
     if (nargs == 2) {
-        default_value = args[1];
+        return PyValue_DUP(PyValue_Borrow(args[1]));
     }
-
-    PyFrameObject *frame = PyFrameLocalsProxyObject_CAST(self)->frame;
-
-    int i = framelocalsproxy_getkeyindex(frame, key, false, NULL);
-    if (i == -2) {
-        return NULL;
-    }
-
-    if (i >= 0) {
-        PyErr_SetString(PyExc_ValueError, "cannot remove local variables from FrameLocalsProxy");
-        return NULL;
-    }
-
-    PyObject *result = NULL;
-
-    if (frame->f_extra_locals == NULL) {
-        if (default_value != NULL) {
-            return Py_XNewRef(default_value);
-        } else {
-            _PyErr_SetKeyError(key);
-            return NULL;
-        }
-    }
-
-    PyValue popped;
-    if (_PyDict_PopValue((PyDictObject *)frame->f_extra_locals, PyValue_FromObjectBorrow(key), &popped) < 0) {
-        return NULL;
-    }
-
-    if (!PyValue_IsNull(popped)) {
-        result = _PyValue_AsObjectAt(popped, BOX_SITE_DICT);
-        PyValue_CLOSE(popped);
-        if (result == NULL) {
-            return NULL;
-        }
-    }
-
-    if (result == NULL) {
-        if (default_value != NULL) {
-            return Py_XNewRef(default_value);
-        } else {
-            _PyErr_SetKeyError(key);
-            return NULL;
-        }
-    }
-
-    return result;
+    _PyErr_SetKeyErrorValue(key_v);
+    return PyValue_NULL;
 }
 
 static PyObject*
@@ -1162,7 +1146,7 @@ static PyMethodDef framelocalsproxy_methods[] = {
     {"values", framelocalsproxy_values, METH_NOARGS, NULL},
     {"items", _PyCFunction_CAST(framelocalsproxy_items), METH_NOARGS, NULL},
     {"get", _PyCFunction_CAST(framelocalsproxy_get), METH_FASTCALL, NULL},
-    {"pop", _PyCFunction_CAST(framelocalsproxy_pop), METH_FASTCALL, NULL},
+    {"pop", _PyCFunction_CAST(framelocalsproxy_pop), METH_VALUE, NULL},
     {
         "setdefault",
         _PyCFunction_CAST(framelocalsproxy_setdefault),
@@ -1844,6 +1828,11 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
                                               &analysis, analysis.context[event.from],
                                               origins);
         PyMem_Free(origins);
+        if (context == _PY_FRAME_JUMP_CONTEXT_ERROR) {
+            _PyFrameJump_AnalysisClear(&analysis);
+            _PyFrameJump_PlanClear(&plan);
+            return -1;
+        }
         bool same_saves = _PyFrameJump_ScopeEdgeMatches(_PyCode_IR(code),
                                                         event.from, current);
         if (context < 0 || context != analysis.context[current] || !same_saves) {
@@ -1883,6 +1872,11 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         _PyBcJumpTarget bc_target = _PyBc_SelectJumpTarget(
             code, anchor, anchor_exact, new_lineno,
             frame_same_ir_word, &current);
+        if (bc_target.error) {
+            _PyFrameJump_AnalysisClear(&analysis);
+            _PyFrameJump_PlanClear(&plan);
+            return -1;
+        }
         if (bc_target.accepted) {
             upstream_accepted = true;
         }

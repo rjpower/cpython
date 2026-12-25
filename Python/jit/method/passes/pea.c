@@ -22,6 +22,7 @@
 #include "pycore_interp_structs.h"
 #include "pycore_interpframe.h"
 #include "pycore_ir.h"
+#include "pycore_ir_exception.h"
 #include "pycore_mimalloc.h"
 #include "jit_ir.h"
 #include "jit_simplify.h"
@@ -2752,6 +2753,163 @@ mj_pea_verify_noncloned_pred(const MJPeaCtx *ctx, uint32_t bid, uint32_t p)
 }
 
 static int
+mj_pea_code_word_in_try(PyCodeObject *code, uint32_t w)
+{
+    if (code == NULL || code->_co_ir == NULL) {
+        return 0;
+    }
+    _PyIRSemanticMap semantic = _PyIRSemantic_Stored(code);
+    const unsigned char *cursor = semantic.exceptions;
+    const unsigned char *end = cursor + semantic.exceptions_size;
+    while (cursor < end) {
+        _PyIRExceptionEntry e;
+        if (_PyIR_ExceptionNext(&cursor, end, &e) < 0) {
+            return 1;
+        }
+        if ((int)w < e.start) {
+            break;
+        }
+        if ((int)w < e.end) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int
+mj_pea_mat_desc_in_try(const MJMethod *m, const MJMatDesc *md)
+{
+    if (md == NULL) {
+        return 1;
+    }
+    if ((md->flags & MJ_MAT_F_CHAIN) != 0) {
+        const MJMatChain *ch = (const MJMatChain *)(const void *)md->callee_exec;
+        if (ch == NULL) {
+            return 1;
+        }
+        if (mj_pea_code_word_in_try(m->code, ch->outer_call_w)) {
+            return 1;
+        }
+        if (ch->outer_exec != NULL &&
+            mj_pea_code_word_in_try(ch->outer_exec->code, ch->inner_call_w))
+        {
+            return 1;
+        }
+        if (ch->inner_exec != NULL &&
+            mj_pea_code_word_in_try(ch->inner_exec->code, md->origin_cw))
+        {
+            return 1;
+        }
+        return 0;
+    }
+    if (mj_pea_code_word_in_try(m->code, md->call_w)) {
+        return 1;
+    }
+    if (md->callee_exec != NULL &&
+        mj_pea_code_word_in_try(md->callee_exec->code, md->origin_cw))
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static int32_t
+mj_pea_block_enclosing_py_word(const MJMethod *m, const MJDomTree *dt,
+                               uint32_t bi)
+{
+    int32_t cur = (int32_t)bi;
+    while (cur >= 0 && (uint32_t)cur < _PyMethodCfg_NumBlocks(m)) {
+        int32_t pw = _PyMethodCfg_PyWord(m, jit_block_id(cur));
+        if (pw >= 0) {
+            return pw;
+        }
+        if (dt == NULL || (uint32_t)cur >= dt->nb) {
+            break;
+        }
+        int32_t next = dt->idom[cur];
+        if (next == cur) {
+            break;
+        }
+        cur = next;
+    }
+    return -1;
+}
+
+/* True if the MemoryError raised when a cold materialization stub fails to
+ * allocate would be caught by an exception handler in `m->code` or in an
+ * inlined callee frame materialized by the OOM exit. */
+static int
+mj_pea_oom_raise_in_try(const MJMethod *m, const MJPeaCtx *ctx, int32_t orig_tgt)
+{
+    if (ctx->kind == MJ_PEA_KIND_INST && orig_tgt >= 0 &&
+        (uint32_t)orig_tgt < _PyMethodCfg_NumBlocks(m))
+    {
+        JitBlockId obid = jit_block_id(orig_tgt);
+        MJTermKind otk = _PyMethodCfg_TermKind(m, obid);
+        if (otk == MJ_TERM_MATERIALIZE) {
+            return mj_pea_mat_desc_in_try(
+                m, _PyMethodCfg_TermMaterialize(m, obid)->desc);
+        }
+        if (otk == MJ_TERM_JUMP) {
+            int32_t os0 = _PyMethodCfg_Succ(m, obid, 0).v;
+            if (os0 >= 0 && (uint32_t)os0 < _PyMethodCfg_NumBlocks(m) &&
+                _PyMethodCfg_TermKind(m, jit_block_id(os0)) == MJ_TERM_MATERIALIZE)
+            {
+                return mj_pea_mat_desc_in_try(
+                    m, _PyMethodCfg_TermMaterialize(m, jit_block_id(os0))->desc);
+            }
+        }
+        else if (_PyMethodCfg_IsCold(m, obid) && otk == MJ_TERM_CASES) {
+            const MJTermCases *otc = _PyMethodCfg_TermCases(m, obid);
+            int32_t os1 = _PyMethodCfg_Succ(m, obid, 1).v;
+            if (otc->ncases == 2 &&
+                otc->call_op == _PyJIT_OP_call_CValue1 &&
+                os1 >= 0 && (uint32_t)os1 < _PyMethodCfg_NumBlocks(m) &&
+                _PyMethodCfg_IsCold(m, jit_block_id(os1)))
+            {
+                int32_t cur = os1;
+                for (int hops = 0; hops < 4 && cur >= 0 &&
+                     (uint32_t)cur < _PyMethodCfg_NumBlocks(m) &&
+                     _PyMethodCfg_IsCold(m, jit_block_id(cur));
+                     hops++)
+                {
+                    JitBlockId cbid = jit_block_id(cur);
+                    MJTermKind ctk = _PyMethodCfg_TermKind(m, cbid);
+                    if (ctk == MJ_TERM_EXIT_RAISE) {
+                        return mj_pea_code_word_in_try(
+                            m->code, _PyMethodCfg_TermExitRaise(m, cbid)->word);
+                    }
+                    if (ctk == MJ_TERM_MATERIALIZE &&
+                        (_PyMethodCfg_TermMaterialize(m, cbid)->desc->flags &
+                         MJ_MAT_F_RAISE))
+                    {
+                        return mj_pea_mat_desc_in_try(
+                            m, _PyMethodCfg_TermMaterialize(m, cbid)->desc);
+                    }
+                    if (ctk != MJ_TERM_JUMP) {
+                        break;
+                    }
+                    cur = _PyMethodCfg_Succ(m, cbid, 0).v;
+                }
+            }
+        }
+    }
+    if (ctx->err_bid >= 0 && (uint32_t)ctx->err_bid < _PyMethodCfg_NumBlocks(m)) {
+        JitBlockId ebid = jit_block_id(ctx->err_bid);
+        MJTermKind etk = _PyMethodCfg_TermKind(m, ebid);
+        if (etk == MJ_TERM_MATERIALIZE) {
+            return mj_pea_mat_desc_in_try(
+                m, _PyMethodCfg_TermMaterialize(m, ebid)->desc);
+        }
+        if (etk == MJ_TERM_EXIT_RAISE) {
+            return mj_pea_code_word_in_try(
+                m->code, _PyMethodCfg_TermExitRaise(m, ebid)->word);
+        }
+    }
+    return mj_pea_code_word_in_try(m->code, ctx->raise_word);
+}
+
+static int
 mj_pea_verify_region(MJPeaCtx *ctx)
 {
     const MJMethod *m = ctx->m;
@@ -2912,8 +3070,56 @@ mj_pea_verify_region(MJPeaCtx *ctx)
         if (m->plan.max_tpl_slots + need > MJ_EBB_MAX_TPL) return 0;
         for (int ei = 0; ei < ctx->nexits; ei++) {
             const MJPeaExit *ge = &ctx->exits[ei];
-            if (ge->close_only || ge->loc_kind != MJ_PEA_LOC_TPL) continue;
-            if (!mj_pea_exit_tpl_target_ok(m, ctx, ge)) return 0;
+            if (ge->close_only) {
+                continue;
+            }
+            if (ge->loc_kind == MJ_PEA_LOC_TPL &&
+                !mj_pea_exit_tpl_target_ok(m, ctx, ge))
+            {
+                return 0;
+            }
+            /* Reject deferred materialization when a MemoryError on the cold
+             * allocation stub would be caught by an active exception handler:
+             * the OOM exit closes virtual fields while leaving any local slot
+             * that held or was overwritten by the virtual object zeroed. */
+            if (mj_pea_oom_raise_in_try(m, ctx, ge->exit_tgt)) {
+                return 0;
+            }
+            int32_t gpw = mj_pea_block_enclosing_py_word(m, ctx->dt, ge->bid);
+            if (gpw >= 0 && mj_pea_code_word_in_try(m->code, (uint32_t)gpw)) {
+                return 0;
+            }
+            if (ge->exit_tgt >= 0 && (uint32_t)ge->exit_tgt < nb) {
+                JitBlockId obid = jit_block_id(ge->exit_tgt);
+                MJTermKind otk = _PyMethodCfg_TermKind(m, obid);
+                if ((otk == MJ_TERM_EXIT_INTERPRET || otk == MJ_TERM_EXIT_MISS) &&
+                    mj_pea_code_word_in_try(
+                        m->code, _PyMethodCfg_TermExit(m, obid)->word))
+                {
+                    return 0;
+                }
+            }
+        }
+        if (has_any_cg || njw > 0) {
+            if (mj_pea_oom_raise_in_try(m, ctx, -1)) {
+                return 0;
+            }
+            for (int i = 0; i < ctx->nblks; i++) {
+                if (ctx->blks[i].is_jump_warm_backedge &&
+                    mj_pea_code_word_in_try(m->code, ctx->blks[i].jw_word))
+                {
+                    return 0;
+                }
+                if (ctx->blks[i].has_close_guard) {
+                    int32_t bpw = mj_pea_block_enclosing_py_word(
+                        m, ctx->dt, ctx->blks[i].bid);
+                    if (bpw >= 0 &&
+                        mj_pea_code_word_in_try(m->code, (uint32_t)bpw))
+                    {
+                        return 0;
+                    }
+                }
+            }
         }
     }
     if (ctx->kind != MJ_PEA_KIND_INST && ctx->init_loc_kind == MJ_PEA_LOC_TPL) {

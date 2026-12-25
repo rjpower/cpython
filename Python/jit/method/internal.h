@@ -70,6 +70,7 @@ typedef struct {
     uint8_t call_nargs;
     uint8_t ncases;
     uint8_t drain_after;
+    uint8_t writes_slots_direct;
     _PyJitRef call_args[_PyJIT_MAX_ARGS + 1];
     _PyJitRef call_out_slot;
     int16_t payload_slot[MJ_MAX_CASES];  // >= 0: tpl_slot index, -1: none
@@ -1917,6 +1918,8 @@ extern void _PyMethodCfg_SetCases(MJMethod *m, JitBlockId bid, uint16_t call_op,
 extern void _PyMethodCfg_SetCases2(MJMethod *m, JitBlockId bid,
                                    uint16_t call_op, _PyJitRef arg0,
                                    JitBlockId dst0, JitBlockId dst1);
+extern void _PyMethodCfg_MarkCasesWritesSlotsDirect(MJMethod *m,
+                                                    JitBlockId bid);
 extern void _PyMethodCfg_SetTakeArgs(MJMethod *m, JitBlockId bid,
                                      JitBlockId target,
                                      const MJTermTakeArgs *spec);

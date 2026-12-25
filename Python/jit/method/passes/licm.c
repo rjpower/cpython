@@ -131,9 +131,9 @@ mj_licm_is_lease_field(uint16_t field)
            field <= _PyJIT_FIELD_BufferLeaseView_fmt_code;
 }
 
-/* Verify that slot `sl` is proven (in hf or hoist_f) to hold a non-NULL
- * PyObject* whose C layout safely owns `field` before emitting a speculative
- * preheader load. */
+/* Verify that slot `sl` is proven (in non-NULL hf or hoist_f) to hold a
+ * non-NULL PyObject* whose C layout safely owns `field` before emitting a
+ * speculative preheader load. */
 static int
 mj_licm_slot_proves_field_layout(const MJDomFacts *hf, const MJDomFacts *hoist_f,
                                  int sl, uint16_t field)
@@ -142,19 +142,29 @@ mj_licm_slot_proves_field_layout(const MJDomFacts *hf, const MJDomFacts *hoist_f
         return 0;
     }
     uint64_t bit = 1ULL << sl;
-    uint64_t non_obj = hf->slot_is_int | hf->slot_is_float |
-                       hf->slot_is_tagged_index |
-                       hoist_f->slot_is_int | hoist_f->slot_is_float |
-                       hoist_f->slot_is_tagged_index;
+    uint64_t non_obj = 0;
+    uint64_t obj_bits = 0;
+    const MJSlotObjFact *hso = NULL;
+    const MJSlotObjFact *lso = NULL;
+    if (hf != NULL) {
+        non_obj |= hf->slot_is_int | hf->slot_is_float |
+                   hf->slot_is_tagged_index;
+        obj_bits |= hf->slot_is_obj;
+        hso = _PyMethodOpt_DomFindObjConst(hf, sl);
+    }
+    if (hoist_f != NULL) {
+        non_obj |= hoist_f->slot_is_int | hoist_f->slot_is_float |
+                   hoist_f->slot_is_tagged_index;
+        obj_bits |= hoist_f->slot_is_obj;
+        lso = _PyMethodOpt_DomFindObjConst(hoist_f, sl);
+    }
     if ((non_obj & bit) != 0) {
         return 0;
     }
-    const MJSlotObjFact *hso = _PyMethodOpt_DomFindObjConst(hf, sl);
-    const MJSlotObjFact *lso = _PyMethodOpt_DomFindObjConst(hoist_f, sl);
     const void *exact_tp = (hso != NULL && hso->exact_tp != NULL)
         ? hso->exact_tp
         : ((lso != NULL) ? lso->exact_tp : NULL);
-    int is_obj = (((hf->slot_is_obj | hoist_f->slot_is_obj) & bit) != 0) ||
+    int is_obj = ((obj_bits & bit) != 0) ||
                  (exact_tp != NULL) ||
                  (hso != NULL && (hso->type_ver != 0 || hso->shape != 0)) ||
                  (lso != NULL && (lso->type_ver != 0 || lso->shape != 0));
@@ -1377,10 +1387,14 @@ mj_licm_node_satisfies_fact(const MJLicmDag *dag, int16_t ni, uint8_t fact,
         return 0;
     }
     const MJLicmNode *n = &dag->nodes[ni];
-    uint64_t known_int = hf->slot_is_int | hoist_f->slot_is_int;
-    uint64_t known_flt = hf->slot_is_float | hoist_f->slot_is_float;
-    uint64_t known_obj = hf->slot_is_obj | hoist_f->slot_is_obj;
-    uint64_t known_idx = hf->slot_is_tagged_index | hoist_f->slot_is_tagged_index;
+    uint64_t known_int = (hf != NULL ? hf->slot_is_int : 0) |
+                         (hoist_f != NULL ? hoist_f->slot_is_int : 0);
+    uint64_t known_flt = (hf != NULL ? hf->slot_is_float : 0) |
+                         (hoist_f != NULL ? hoist_f->slot_is_float : 0);
+    uint64_t known_obj = (hf != NULL ? hf->slot_is_obj : 0) |
+                         (hoist_f != NULL ? hoist_f->slot_is_obj : 0);
+    uint64_t known_idx = (hf != NULL ? hf->slot_is_tagged_index : 0) |
+                         (hoist_f != NULL ? hoist_f->slot_is_tagged_index : 0);
 
     switch (fact) {
         case _PyJIT_FACT_INLINE_INT:
@@ -1435,8 +1449,10 @@ mj_licm_node_satisfies_fact(const MJLicmDag *dag, int16_t ni, uint8_t fact,
                 if ((known_obj & (1ULL << n->slot)) != 0) {
                     return 1;
                 }
-                const MJSlotObjFact *hso = _PyMethodOpt_DomFindObjConst(hf, n->slot);
-                const MJSlotObjFact *lso = _PyMethodOpt_DomFindObjConst(hoist_f, n->slot);
+                const MJSlotObjFact *hso = (hf != NULL)
+                    ? _PyMethodOpt_DomFindObjConst(hf, n->slot) : NULL;
+                const MJSlotObjFact *lso = (hoist_f != NULL)
+                    ? _PyMethodOpt_DomFindObjConst(hoist_f, n->slot) : NULL;
                 return (hso != NULL && (hso->exact_tp != NULL || hso->type_ver != 0 || hso->shape != 0)) ||
                        (lso != NULL && (lso->exact_tp != NULL || lso->type_ver != 0 || lso->shape != 0));
             }
@@ -2111,7 +2127,9 @@ mj_licm_detect_loop_lease(const MJMethod *m,
         return 0;
     }
     uint64_t bit = 1ULL << lease_slot;
-    if ((hf->slot_is_int | hf->slot_is_float | hf->slot_is_tagged_index) & bit) {
+    if (hf != NULL &&
+        ((hf->slot_is_int | hf->slot_is_float | hf->slot_is_tagged_index) & bit))
+    {
         return 0;
     }
     *out_slot = lease_slot;

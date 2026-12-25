@@ -953,8 +953,10 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m,
         }
     }
     _PyJitCodegen_EmitHonestyLeave(c, info);
-    if (m->plan.npinned_locals > 0 && mj_call_may_write_slots(cs->call_op)) {
-        if (mj_call_writes_slots_directly(cs->call_op)) {
+    if (m->plan.npinned_locals > 0 &&
+        (cs->writes_slots_direct || mj_call_may_write_slots(cs->call_op)))
+    {
+        if (cs->writes_slots_direct || mj_call_writes_slots_directly(cs->call_op)) {
             _PyMethodTarget_ReloadPinnedLocals(c, me);
         }
         else {
@@ -7476,6 +7478,9 @@ mj_compact_tpl_slots(MJEmitCtx *ec)
                                       cs.call_nargs, cs.call_out_slot,
                                       cs.ncases, cs.drain_after, succs,
                                       cs.payload_slot, cs.second_slot);
+                if (cs.writes_slots_direct) {
+                    _PyMethodCfg_MarkCasesWritesSlotsDirect(m, bid);
+                }
             }
         }
         MJCarry *cy = &ec->carries[bi];

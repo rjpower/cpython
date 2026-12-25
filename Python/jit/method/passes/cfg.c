@@ -2386,6 +2386,7 @@ _PyMethodCfg_SetCases(MJMethod *m, JitBlockId bid, uint16_t call_op,
     b->u.cases.call_nargs = call_nargs;
     b->u.cases.ncases = ncases;
     b->u.cases.drain_after = drain_after;
+    b->u.cases.writes_slots_direct = 0;
     b->u.cases.call_out_slot = call_out_slot;
     for (uint8_t i = 0; i < call_nargs; i++) {
         b->u.cases.call_args[i] = call_args[i];
@@ -2413,6 +2414,16 @@ _PyMethodCfg_SetCases2(MJMethod *m, JitBlockId bid, uint16_t call_op,
     int32_t succs[2] = { dst0.v, dst1.v };
     _PyMethodCfg_SetCases(m, bid, call_op, &arg0, 1, _PyJIT_NO_REF, 2, 0,
                           succs, NULL, NULL);
+}
+
+void
+_PyMethodCfg_MarkCasesWritesSlotsDirect(MJMethod *m, JitBlockId bid)
+{
+    assert(bid.v >= 0 && (uint32_t)bid.v < m->cfg->nblocks);
+    MJBlock *b = &m->cfg->blocks[bid.v];
+    assert(b->term == MJ_TERM_CASES);
+    b->u.cases.writes_slots_direct = 1;
+    mj_cfg_bump_epoch(m);
 }
 
 void

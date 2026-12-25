@@ -218,6 +218,9 @@ _PyMethodSpecial_ExpandBinaryGeneric(MJMethod *m, uint32_t w, int is_add, int32_
     };
     mj_lower_retire_then_publish(&be, close_slots, 2, NULL, 0, dst_slot, res);
     _PyMethodCfg_SetJump(be.m, jit_block_id(be.bid), jit_block_id(next_bid));
+    _PyMethodCfg_SetFastDrainAfter(m, jit_block_id(be.bid), 1);
+    _PyMethodCfg_SetTermLoc(m, jit_block_id(be.bid),
+                            mj_make_drain_loc(m, w, w + wlen));
 
     /* Failed: retire temporary operands [y, x] before raising */
     _PyMethodJit_BeInit(&be, m, failed_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
@@ -360,6 +363,9 @@ _PyMethodSpecial_ExpandUnaryNegFast(MJMethod *m, uint32_t w,
     _PyMethodJit_BeStoreHome(&be, dst_slot, res);
     _PyMethodJit_BeClose(&be, old_dst);
     _PyMethodCfg_SetJump(be.m, jit_block_id(be.bid), jit_block_id(next_bid));
+    _PyMethodCfg_SetFastDrainAfter(m, jit_block_id(be.bid), 1);
+    _PyMethodCfg_SetTermLoc(m, jit_block_id(be.bid),
+                            mj_make_drain_loc(m, w, w + wlen));
 
     _PyMethodCfg_SetExitRaise(m, jit_block_id(failed_bid), w,
                               ROP_POINT_Unary_Failed, 0);

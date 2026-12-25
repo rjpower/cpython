@@ -4801,6 +4801,348 @@ try_reuse_shared_ret_deliver(WordCtx *wc, int handler, uint8_t force_cold,
 }
 
 static int
+wc_term_is_frame_exit_or_fence(const MJMethod *m, JitBlockId bid)
+{
+    MJTermKind term = _PyMethodCfg_TermKind(m, bid);
+    switch (term) {
+        case MJ_TERM_EXIT_INTERPRET:
+        case MJ_TERM_EXIT_MISS:
+        case MJ_TERM_EXIT_RAISE:
+        case MJ_TERM_EXIT_REDIRECT:
+        case MJ_TERM_MATERIALIZE:
+        case MJ_TERM_GEN_SUSPEND:
+        case MJ_TERM_GEN_RETURN:
+        case MJ_TERM_EXIT_DISPATCH:
+            return 1;
+        case MJ_TERM_CASES:
+            return _PyMethodCfg_TermCases(m, bid)->call_op == _PyJIT_OP_frame_EndPoll;
+        case MJ_TERM_JUMP:
+            return _PyMethodCfg_FastDrainAfter(m, bid) != 0 ||
+                   _PyMethodCfg_FastRet(m, bid).kind != 0;
+        default:
+            return 0;
+    }
+}
+
+static uint32_t
+wc_find_exit_word(const WordCtx *wc, int32_t bid)
+{
+    for (int ei = 0; ei < wc->nexit_bids; ei++) {
+        if (wc->exit_bids[ei] == bid) {
+            return wc->exit_words[ei];
+        }
+    }
+    return UINT32_MAX;
+}
+
+static uint32_t
+wc_resume_word_for_target(const WordCtx *wc, JitBlockId tgt)
+{
+    int32_t tpw = _PyMethodCfg_PyWord(wc->m, tgt);
+    if (tpw >= 0 && (uint32_t)tpw < wc->m->nwords) {
+        return (uint32_t)tpw;
+    }
+    uint32_t next_w = wc->w + wc->wlen;
+    return (next_w < wc->m->nwords) ? next_w : wc->w;
+}
+
+static int32_t
+wc_make_cold_fence_tramp(MJMethod *m, JitBlockId tgt_bid,
+                         uint32_t origin_w, uint32_t resume_w)
+{
+    JitBlockId tramp = _PyMethodCfg_AddBlock(m, -1, 1);
+    if (!jit_block_is_valid(tramp)) {
+        return -1;
+    }
+    _PyMethodCfg_SetJump(m, tramp, tgt_bid);
+    _PyMethodCfg_SetFastDrainAfter(m, tramp, 1);
+    _PyMethodCfg_SetTermLoc(m, tramp, mj_make_drain_loc(m, origin_w, resume_w));
+    return m->failed ? -1 : tramp.v;
+}
+
+/* Clone a guard-free MJ_TERM_JUMP publish block into a cold copy carrying
+ * fast_drain_after=1 so cold TryInline* fallbacks divert on newly armed
+ * monitoring/f_trace without adding an observer check to the hot fast path. */
+static int32_t
+wc_clone_simple_jump_with_fence(MJMethod *m, JitBlockId src_bid,
+                                uint32_t origin_w, uint32_t resume_w)
+{
+    JitBlockId dst_bid = _PyMethodCfg_AddBlock(m, -1, 1);
+    if (!jit_block_is_valid(dst_bid)) {
+        return -1;
+    }
+    const _PyJitIR *src_ir = _PyMethodCfg_BlockIR(m, src_bid);
+    _PyJitIR *dst_ir = _PyMethodCfg_BlockIRMut(m, dst_bid);
+    JitInsSpan sp = _PyJitIR_Span(src_ir);
+    _PyJitRef dummy[1] = {0};
+    for (uint32_t k = 0; k < sp.n; k++) {
+        _PyJitIns ins = sp.ins[k];
+        const _PyJitRef *ops = ins.nargs > 0
+            ? _PyJitSpan_Operands(sp, &sp.ins[k])
+            : dummy;
+        (void)_PyJitIR_EmitLike(dst_ir, src_ir, k, &ins, ops);
+    }
+    if (_PyJitIR_Error(dst_ir)) {
+        m->failed = 1;
+        return -1;
+    }
+    JitBlockId tgt = _PyMethodCfg_Succ(m, src_bid, 0);
+    _PyMethodCfg_SetJump(m, dst_bid, tgt);
+    _PyMethodCfg_SetFastDrainAfter(m, dst_bid, 1);
+    _PyMethodCfg_SetTermLoc(m, dst_bid, mj_make_drain_loc(m, origin_w, resume_w));
+    return m->failed ? -1 : dst_bid.v;
+}
+
+static int
+wc_block_has_switch_fence_before_term(const MJMethod *m, JitBlockId bid)
+{
+    JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(m, bid));
+    for (uint32_t k = 0; k < sp.n; k++) {
+        if (sp.ins[k].op == _PyJIT_OP_own_DrainFence &&
+            (sp.ins[k].imm & _PyJIT_DRAIN_FENCE_SWITCH) != 0)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Guarantee every normal path leaving a Python-reentrant MJ_TERM_CASES
+ * (drain_after == 1) block in word `wc->w` passes through an observer-diversion
+ * check before crossing into another Python word.  Handles template-lowered
+ * calls, TryInline* cold fallbacks (cloning shared hot publish blocks so fast
+ * paths remain zero-overhead), and direct-to-next_bid void fallbacks. */
+static int
+wc_ensure_drain_cases_observer_fences(WordCtx *wc, uint32_t first_new_bid,
+                                      int32_t initial_ebb_bid,
+                                      int32_t next_override_bid)
+{
+    MJMethod *m = wc->m;
+    if (wc->is_return_arm) {
+        return 0;
+    }
+    uint32_t end_bid = _PyMethodCfg_NumBlocks(m);
+    uint32_t nnew = (end_bid > first_new_bid) ? (end_bid - first_new_bid) : 0;
+
+    /* Collect all drain_after MJ_TERM_CASES producers emitted for this word. */
+    int32_t prod_stack[32];
+    uint32_t nprod = 0;
+    int32_t pre_bids[2] = { wc->entry_bid, initial_ebb_bid };
+    for (int pi = 0; pi < 2; pi++) {
+        int32_t pb = pre_bids[pi];
+        if (pb < 0 || (uint32_t)pb >= first_new_bid) {
+            continue;
+        }
+        if (pi == 1 && pb == pre_bids[0]) {
+            continue;
+        }
+        JitBlockId pbid = jit_block_id(pb);
+        if (_PyMethodCfg_TermKind(m, pbid) == MJ_TERM_CASES) {
+            const MJTermCases *cs = _PyMethodCfg_TermCases(m, pbid);
+            if (cs->drain_after != 0 && cs->call_op != _PyJIT_OP_frame_EndPoll) {
+                prod_stack[nprod++] = pb;
+            }
+        }
+    }
+    for (uint32_t bi = first_new_bid; bi < end_bid; bi++) {
+        JitBlockId pbid = jit_block_id((int32_t)bi);
+        if (_PyMethodCfg_TermKind(m, pbid) == MJ_TERM_CASES) {
+            const MJTermCases *cs = _PyMethodCfg_TermCases(m, pbid);
+            if (cs->drain_after != 0 && cs->call_op != _PyJIT_OP_frame_EndPoll) {
+                if (nprod < Py_ARRAY_LENGTH(prod_stack)) {
+                    prod_stack[nprod++] = (int32_t)bi;
+                }
+            }
+        }
+    }
+    if (nprod == 0) {
+        return 0;
+    }
+
+    uint8_t seen_stack[256];
+    int32_t wq_stack[256];
+    uint8_t *seen = (nnew <= 256)
+        ? seen_stack
+        : (uint8_t *)_PyJitZone_Alloc(&m->zone, (size_t)nnew);
+    int32_t *wq = (nnew <= 256)
+        ? wq_stack
+        : (int32_t *)_PyJitZone_Alloc(&m->zone, (size_t)nnew * sizeof(int32_t));
+    if (nnew > 0 && (seen == NULL || wq == NULL)) {
+        m->failed = 1;
+        return -1;
+    }
+    if (nnew > 0 && seen == seen_stack) {
+        memset(seen, 0, (size_t)nnew);
+    }
+
+    uint32_t wqh = 0, wqt = 0;
+    for (uint32_t pi = 0; pi < nprod; pi++) {
+        JitBlockId pbid = jit_block_id(prod_stack[pi]);
+        int p_cold = _PyMethodCfg_IsCold(m, pbid);
+        int ncases = _PyMethodCfg_TermCases(m, pbid)->ncases;
+        for (int ci = 0; ci < ncases; ci++) {
+            JitBlockId tgt = _PyMethodCfg_Succ(m, pbid, ci);
+            if (!jit_block_is_valid(tgt) ||
+                wc_term_is_frame_exit_or_fence(m, tgt))
+            {
+                continue;
+            }
+            int is_internal = (tgt.v >= (int32_t)first_new_bid &&
+                               (uint32_t)tgt.v < end_bid &&
+                               tgt.v != next_override_bid &&
+                               _PyMethodCfg_PyWord(m, tgt) < 0);
+            if (!is_internal) {
+                /* Direct jump from drain_after CASES to another word block
+                 * (e.g. void SetItem/DictStore/SetAdd/DictPut fallback):
+                 * interpose a cold zero-IR fence trampoline. */
+                uint32_t rw = wc_resume_word_for_target(wc, tgt);
+                int32_t tramp = wc_make_cold_fence_tramp(m, tgt, wc->w, rw);
+                if (tramp < 0) {
+                    return -1;
+                }
+                _PyMethodCfg_SetSucc(m, pbid, ci, jit_block_id(tramp));
+                continue;
+            }
+            /* When a cold TryInline* fallback targets a hot guard-free
+             * MJ_TERM_JUMP exit block of this word, clone it into a cold
+             * fenced copy so the hot fast path stays zero-overhead. */
+            if (p_cold && !_PyMethodCfg_IsCold(m, tgt) &&
+                _PyMethodCfg_TermKind(m, tgt) == MJ_TERM_JUMP &&
+                _PyMethodCfg_NumGuards(m, tgt) == 0 &&
+                !_PyMethodCfg_HasBodyGate(m, tgt) &&
+                _PyMethodCfg_FastRet(m, tgt).kind == 0 &&
+                !_PyMethodCfg_HasAuxEdges(m, tgt))
+            {
+                JitBlockId s0 = _PyMethodCfg_Succ(m, tgt, 0);
+                int s0_ext = (s0.v == next_override_bid ||
+                              _PyMethodCfg_PyWord(m, s0) >= 0 ||
+                              s0.v < (int32_t)first_new_bid);
+                if (s0_ext && !wc_term_is_frame_exit_or_fence(m, s0)) {
+                    uint32_t ew = wc_find_exit_word(wc, tgt.v);
+                    if (ew >= m->nwords) {
+                        ew = wc_resume_word_for_target(wc, s0);
+                    }
+                    int32_t clone = wc_clone_simple_jump_with_fence(
+                        m, tgt, wc->w, ew);
+                    if (clone < 0) {
+                        return -1;
+                    }
+                    _PyMethodCfg_SetSucc(m, pbid, ci, jit_block_id(clone));
+                    continue;
+                }
+            }
+            uint32_t idx = (uint32_t)tgt.v - first_new_bid;
+            if (!seen[idx]) {
+                seen[idx] = 1;
+                wq[wqt++] = tgt.v;
+            }
+        }
+    }
+
+    while (wqh < wqt) {
+        JitBlockId ubid = jit_block_id(wq[wqh++]);
+        if (wc_term_is_frame_exit_or_fence(m, ubid)) {
+            continue;
+        }
+        /* Check guard targets first: any guard exiting directly to another
+         * word needs a cold fence trampoline; internal targets join BFS. */
+        uint16_t ng = _PyMethodCfg_NumGuards(m, ubid);
+        for (uint16_t g = 0; g < ng; g++) {
+            JitBlockId gt = _PyMethodCfg_GuardTarget(m, ubid, g);
+            if (!jit_block_is_valid(gt) ||
+                wc_term_is_frame_exit_or_fence(m, gt))
+            {
+                continue;
+            }
+            int gt_internal = (gt.v >= (int32_t)first_new_bid &&
+                               (uint32_t)gt.v < end_bid &&
+                               gt.v != next_override_bid &&
+                               _PyMethodCfg_PyWord(m, gt) < 0);
+            if (!gt_internal) {
+                uint32_t rw = wc_resume_word_for_target(wc, gt);
+                int32_t tramp = wc_make_cold_fence_tramp(m, gt, wc->w, rw);
+                if (tramp < 0) {
+                    return -1;
+                }
+                _PyMethodCfg_SetGuardTarget(m, ubid, g, jit_block_id(tramp));
+            }
+            else {
+                uint32_t idx = (uint32_t)gt.v - first_new_bid;
+                if (!seen[idx]) {
+                    seen[idx] = 1;
+                    wq[wqt++] = gt.v;
+                }
+            }
+        }
+        if (wc_block_has_switch_fence_before_term(m, ubid)) {
+            continue;
+        }
+        MJTermKind term = _PyMethodCfg_TermKind(m, ubid);
+        if (term == MJ_TERM_JUMP) {
+            JitBlockId s0 = _PyMethodCfg_Succ(m, ubid, 0);
+            if (!jit_block_is_valid(s0) ||
+                wc_term_is_frame_exit_or_fence(m, s0))
+            {
+                continue;
+            }
+            int s0_internal = (s0.v >= (int32_t)first_new_bid &&
+                               (uint32_t)s0.v < end_bid &&
+                               s0.v != next_override_bid &&
+                               _PyMethodCfg_PyWord(m, s0) < 0);
+            if (!s0_internal) {
+                uint32_t ew = wc_find_exit_word(wc, ubid.v);
+                if (ew >= m->nwords) {
+                    ew = wc_resume_word_for_target(wc, s0);
+                }
+                _PyMethodCfg_SetFastDrainAfter(m, ubid, 1);
+                _PyMethodCfg_SetTermLoc(
+                    m, ubid, mj_make_drain_loc(m, wc->w, ew));
+                if (m->failed) {
+                    return -1;
+                }
+            }
+            else {
+                uint32_t idx = (uint32_t)s0.v - first_new_bid;
+                if (!seen[idx]) {
+                    seen[idx] = 1;
+                    wq[wqt++] = s0.v;
+                }
+            }
+            continue;
+        }
+        int nsucc = _PyMethodCfg_TermNSucc(m, ubid);
+        for (int si = 0; si < nsucc; si++) {
+            JitBlockId s = _PyMethodCfg_Succ(m, ubid, si);
+            if (!jit_block_is_valid(s) ||
+                wc_term_is_frame_exit_or_fence(m, s))
+            {
+                continue;
+            }
+            int s_internal = (s.v >= (int32_t)first_new_bid &&
+                              (uint32_t)s.v < end_bid &&
+                              s.v != next_override_bid &&
+                              _PyMethodCfg_PyWord(m, s) < 0);
+            if (!s_internal) {
+                uint32_t rw = wc_resume_word_for_target(wc, s);
+                int32_t tramp = wc_make_cold_fence_tramp(m, s, wc->w, rw);
+                if (tramp < 0) {
+                    return -1;
+                }
+                _PyMethodCfg_SetSucc(m, ubid, si, jit_block_id(tramp));
+            }
+            else {
+                uint32_t idx = (uint32_t)s.v - first_new_bid;
+                if (!seen[idx]) {
+                    seen[idx] = 1;
+                    wq[wqt++] = s.v;
+                }
+            }
+        }
+    }
+    return m->failed ? -1 : 0;
+}
+
+static int
 expand_template_word_ex(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
                         uint8_t force_cold, int32_t raw_miss_bid,
                         MJBlockEmit *ebb_be, uint32_t ebb_next_w,
@@ -4834,6 +5176,8 @@ expand_template_word_ex(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
         return 0;
     }
     WordCtx wc;
+    uint32_t first_new_bid = _PyMethodCfg_NumBlocks(m);
+    int32_t initial_ebb_bid = (ebb_be != NULL) ? ebb_be->bid : -1;
     wc.m = m;
     wc.w = w;
     const _PyJitTpl *base_tpl = template_of(handler);
@@ -4958,16 +5302,10 @@ expand_template_word_ex(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
             *ebb_be = be;
         }
     }
-    if (wc.has_drain_cases && !wc.has_end_poll && !wc.is_return_arm) {
-        for (int ei = 0; ei < wc.nexit_bids; ei++) {
-            JitBlockId ebid = jit_block_id(wc.exit_bids[ei]);
-            if (_PyMethodCfg_TermKind(m, ebid) == MJ_TERM_JUMP &&
-                _PyMethodCfg_FastRet(m, ebid).kind == 0) {
-                _PyMethodCfg_SetFastDrainAfter(m, ebid, 1);
-                _PyMethodCfg_SetTermLoc(
-                    m, ebid, mj_make_drain_loc(m, w, wc.exit_words[ei]));
-            }
-        }
+    if (wc_ensure_drain_cases_observer_fences(
+            &wc, first_new_bid, initial_ebb_bid, next_override_bid) < 0)
+    {
+        return -1;
     }
     if (handler == ROP_HANDLER_Return_Empty && !force_cold &&
         raw_miss_bid < 0 && m->plan.can_fast_entry) {

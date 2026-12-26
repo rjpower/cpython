@@ -1660,7 +1660,7 @@ static int rop_leaf_102(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_103(const uint64_t *in, uint64_t *out)
 {
-    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.ClassifyEx", _PyRop_ClassifyCallEx((_PyInstr *)(uintptr_t)in[0], (_PyFbCall *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]}, (const _PyIRWord *)(uintptr_t)in[3]));
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "call.ClassifyEx", _PyRop_ClassifyCallEx((_PyInstr *)(uintptr_t)in[0], (_PyFbCall *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]}, (const _PyIRWord *)(uintptr_t)in[3]));
     return (int)r;
 }
 

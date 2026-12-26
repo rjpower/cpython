@@ -1050,8 +1050,8 @@ item_getitem_cached(PyTypeObject *tp)
 /* The dunder that the left operand's type runs for a binary operator
  * (NB_ADD ... NB_INPLACE_XOR); an in-place operator runs the plain one when
  * the type has no in-place method, which the admission tests */
-static PyObject *
-binary_dunder_name(uint32_t op)
+PyObject *
+_PyRop_BinaryDunderName(uint32_t op)
 {
     switch (op) {
         case NB_ADD: case NB_INPLACE_ADD: return &_Py_ID(__add__);
@@ -1079,7 +1079,7 @@ binary_dunder_name(uint32_t op)
 bool
 _PyRop_FindPyMethod(_PyFbBinary *fb, uint32_t op, PyValueBorrow lhs, PyValueBorrow rhs)
 {
-    PyObject *name = binary_dunder_name(op);
+    PyObject *name = _PyRop_BinaryDunderName(op);
     if (name == NULL || !PyValue_IsObject(lhs) ||
         is_shared_entry((_PyFbHeader *)fb) ||
         !_PyInterpreterState_IsSpecializationEnabled(_PyInterpreterState_GET()))

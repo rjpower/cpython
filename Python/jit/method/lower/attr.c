@@ -2356,11 +2356,13 @@ mj_pic_rows_same_payload(const MJAttrPicRow *a, const MJAttrPicRow *b)
            a->basicsize == b->basicsize &&
            a->ix == b->ix &&
            a->allow_none == b->allow_none &&
+           a->after_items == b->after_items &&
            a->member_offset == b->member_offset &&
            a->class_val == b->class_val &&
            a->prop_fget == b->prop_fget &&
            a->prop_exec == b->prop_exec &&
-           a->prop_fver == b->prop_fver;
+           a->prop_fver == b->prop_fver &&
+           a->prop_nslots == b->prop_nslots;
 }
 
 static int

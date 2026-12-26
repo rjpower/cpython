@@ -3352,7 +3352,7 @@ extern call.NotPyCallableEx(%fn: B)
 // sees in the site's entry
 extern call.ClassifyEx(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
   cases(py(), nonpy(), other())
-  effects(reads, writes(CallEntry.*))
+  effects(reads, writes(CallEntry.*, Type.version, Code.*), allocates(absorbed))
   feedback(read(entry), write(entry))
   c _PyRop_ClassifyCallEx as case_index
   evidence(
@@ -3360,11 +3360,12 @@ extern call.ClassifyEx(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
             "vectorcall is py (CALL_EX_PY), any other object nonpy (CALL_EX_NON_PY_GENERAL).",
     contract: "Writes the site's entry (callable_type_version, func_version, plan) and sets no"
               "handler.  No Python runs."
-              "Writes: the site's entry (memset, callable_type_version, plan, func_version) (_PyRop_ClassifyCallEx, _PyBindPlan_Init).");
+              "Writes: the site's entry, type version, and the lowering of the callee's code"
+              "(_PyRop_ClassifyCallEx, _PySpec_PrepareFunctionExec, _PyBindPlan_Init).");
 
 macro fb.AdaptBeforeUseCallEx(%f: Fb<Call>, fn: Src, a: Args)
   cases(run(), cold changed(%t: Ticket<Call>))
-  effects(reads, writes(CallEntry.*, Code.*, Raw.*))
+  effects(reads, writes(CallEntry.*, Type.version, Code.*, Raw.*), allocates(absorbed))
   feedback(read(entry), write(entry), write(handler))
   adapts(quiet: run)
 {

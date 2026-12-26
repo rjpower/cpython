@@ -25,6 +25,7 @@
 #include "pycore_rop_metadata.h"
 #include "pycore_typeobject.h"
 #include "pycore_value.h"
+#include "pycore_value_ops.h"
 #include "jit_intrinsics.h"
 #include "jit_ir.h"
 #include "jit_method.h"
@@ -144,6 +145,45 @@ inl_is_noncall_handler(int h)
            h == ROP_HANDLER_Add_PyMethod ||
            h == ROP_HANDLER_GetAttr_Property ||
            h == ROP_HANDLER_GetItem_Getitem;
+}
+
+/* Validate a non-owning _PyFbBinary.method pointer against the live LHS
+ * heap type version and its current dunder descriptor before dereferencing. */
+static PyFunctionObject *
+inl_resolve_live_binary_method(const _PyFbBinary *bfb, uint32_t op)
+{
+    if (bfb == NULL || bfb->method == NULL || bfb->lhs_version == 0 ||
+        !_PyFunction_IsVersionValid(bfb->func_version))
+    {
+        return NULL;
+    }
+    PyTypeObject *tp = _PyType_LookupByVersion(bfb->lhs_version);
+    if (tp == NULL || !PyType_Check(tp) ||
+        !(tp->tp_flags & Py_TPFLAGS_HEAPTYPE) ||
+        tp->tp_version_tag != bfb->lhs_version)
+    {
+        return NULL;
+    }
+    PyObject *name = _PyRop_BinaryDunderName(op);
+    if (name == NULL) {
+        return NULL;
+    }
+    PyValue desc = PyValue_NULL;
+    unsigned int tv = 0;
+    PyFunctionObject *live = NULL;
+    if (_PyType_TryLookupValueNoAlloc(tp, name, &desc, &tv) == 1) {
+        if (tv == bfb->lhs_version && PyValue_IsObject(desc)) {
+            PyObject *obj = PyValue_AsKnownObjectBorrow(desc);
+            if (obj == (PyObject *)bfb->method &&
+                Py_IS_TYPE(obj, &PyFunction_Type) &&
+                ((PyFunctionObject *)obj)->func_version == bfb->func_version)
+            {
+                live = (PyFunctionObject *)obj;
+            }
+        }
+        PyValue_CLOSE(desc);
+    }
+    return live;
 }
 
 /* Snapshot a compile-time constant field from a callee feedback entry. */
@@ -1971,7 +2011,9 @@ inl_cfg_visit_nested_call(MJInlinePlan *plan, uint32_t cw, int h, uint32_t len,
             PyFunctionObject *fn = NULL;
             if (fh != NULL && fh->kind == FB_BINARY &&
                 (h == ROP_HANDLER_Binary_PyMethod || h == ROP_HANDLER_Add_PyMethod)) {
-                fn = ((const _PyFbBinary *)fh)->method;
+                uint32_t op = (h == ROP_HANDLER_Add_PyMethod)
+                    ? (uint32_t)NB_ADD : (uint32_t)IR_D(exec->words[cw]);
+                fn = inl_resolve_live_binary_method((const _PyFbBinary *)fh, op);
             }
             else if (fh != NULL && fh->kind == FB_ATTR &&
                      h == ROP_HANDLER_GetAttr_Property) {
@@ -3550,14 +3592,16 @@ _PyMethodInline_AnalyzeCallee(const _PyIRWord *caller_words, uint32_t call_w,
             return 0;
         }
         const _PyFbBinary *bfb = (const _PyFbBinary *)fh;
-        if (bfb->method == NULL || bfb->lhs_version == 0 ||
-            !_PyFunction_IsVersionValid(bfb->func_version) ||
+        uint32_t op = (call_handler == ROP_HANDLER_Add_PyMethod)
+            ? (uint32_t)NB_ADD : (uint32_t)IR_D(head);
+        PyFunctionObject *live_method = inl_resolve_live_binary_method(bfb, op);
+        if (live_method == NULL ||
             bfb->rhs_kind > 2 || (bfb->rhs_kind == 0 && bfb->rhs_version == 0)) {
             return 0;
         }
         return _PyMethodInline_AnalyzeCalleeFromParts(
             caller_words, call_w, call_handler, bfb->func_version, bfb->lhs_version,
-            bfb->method, NULL, NULL, bfb, depth, allow_owned, ancestors, plan);
+            live_method, NULL, NULL, bfb, depth, allow_owned, ancestors, plan);
     }
     if (call_handler == ROP_HANDLER_GetAttr_Property) {
         uint32_t fb_idx = IR_D(head);

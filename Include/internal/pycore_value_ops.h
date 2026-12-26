@@ -115,6 +115,7 @@ PyAPI_DATA(const _PyValue_binaryop) _PyValue_BinaryOps[];
    has returned NotImplemented: the right type's slot, then the TypeError. */
 PyAPI_FUNC(int) _PyNumber_PyMethodAdmits(uint32_t op, PyTypeObject *tv,
                                          PyTypeObject *tw);
+PyAPI_FUNC(PyObject *) _PyRop_BinaryDunderName(uint32_t op);
 PyAPI_FUNC(PyValue) _PyNumber_BinaryAfterFirst(uint32_t op, PyValueBorrow v,
                                                PyValueBorrow w);
 

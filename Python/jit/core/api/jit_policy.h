@@ -209,6 +209,11 @@ extern void _PyJitPolicy_UpdateWarmup(PyInterpreterState *interp);
 extern int _PyJitPolicy_AllowTraceRoot(const PyInterpreterState *interp,
                                        const PyCodeObject *co);
 
+/* Return nonzero if `exec` is currently registered as a live _PyCodeExec in
+ * `interp` (safe liveness check before dereferencing a non-owning pointer). */
+extern int _PyJit_IsLiveExec(PyInterpreterState *interp,
+                             const _PyCodeExec *exec);
+
 #endif  /* _PY_JIT_SUPPORTED */
 
 #ifdef __cplusplus

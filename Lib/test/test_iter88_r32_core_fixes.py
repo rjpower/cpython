@@ -181,7 +181,7 @@ class PyirV2ValidationAndRecipesTests(unittest.TestCase):
         self.assertGreater(nrecipes, 0)
 
         co_plain = marshal.loads(plain)
-        co_with = marshal.loads(raw)
+        co_with = marshal._loads_pyc(raw)
         self.assertGreater(sys.getsizeof(co_with), sys.getsizeof(co_plain))
         fn = types.FunctionType(co_with, {"KeyError": KeyError, "TypeError": TypeError})
         self.assertEqual(fn([1, 2], [2, 3], {1: 10, 2: 20}),
@@ -200,7 +200,7 @@ class PyirV2ValidationAndRecipesTests(unittest.TestCase):
         w2 = struct.unpack_from("=Q", raw, words_off + 16)[0]
         w2 = (w2 & ~(0xFFF << 28)) | (4095 << 28)
         struct.pack_into("=Q", raw, words_off + 16, w2)
-        co = marshal.loads(_forge_pyir_v2_checksum(raw))
+        co = marshal._loads_pyc(_forge_pyir_v2_checksum(raw))
         ns = {}
         self.assertEqual(types.FunctionType(co, ns)(7), 7)
         self.assertEqual(ns["_ITER88_G"], 7)
@@ -229,7 +229,7 @@ class PyirV2ValidationAndRecipesTests(unittest.TestCase):
                             if ((w >> shift) & 0xFFF) == small_idx:
                                 w = (w & ~(0xFFF << shift)) | (bad_idx << shift)
                         struct.pack_into("=Q", raw, words_off + i * 8, w)
-                co = marshal.loads(_forge_pyir_v2_checksum(raw))
+                co = marshal._loads_pyc(_forge_pyir_v2_checksum(raw))
                 res = types.FunctionType(co, {"len": len})(lambda **kw: kw, 42)
                 self.assertEqual(res, ({"a": 42}, 5, 1))
 
@@ -254,7 +254,7 @@ class PyirV2ValidationAndRecipesTests(unittest.TestCase):
         raw[exc_off : exc_off + len(fake)] = fake
         for k in range(len(fake), nexc):
             raw[exc_off + k] = 0x80
-        co = marshal.loads(_forge_pyir_v2_checksum(raw))
+        co = marshal._loads_pyc(_forge_pyir_v2_checksum(raw))
         self.assertEqual(types.FunctionType(co, {"ValueError": ValueError})(), -1)
 
     def test_forged_records_oob_under_monitoring_rejected(self):
@@ -276,7 +276,7 @@ class PyirV2ValidationAndRecipesTests(unittest.TestCase):
         if nrecipes > 0:
             raw[recipes_off : recipes_off + nrecipes * 4] = b"\x00" * (nrecipes * 4)
         struct.pack_into("=7i", raw, rec_off, 999999, 999999, 0, 999999, 4095, 0, 999999)
-        co = marshal.loads(_forge_pyir_v2_checksum(raw))
+        co = marshal._loads_pyc(_forge_pyir_v2_checksum(raw))
 
         tool = 3
         try:
@@ -309,7 +309,7 @@ class PyirV2ValidationAndRecipesTests(unittest.TestCase):
         raw[words_off + (nwords - 1) * 8 : words_off + nwords * 8] = (
             raw[words_off + 8 : words_off + 16]
         )
-        co = marshal.loads(_forge_pyir_v2_checksum(raw))
+        co = marshal._loads_pyc(_forge_pyir_v2_checksum(raw))
         self.assertEqual(types.FunctionType(co, {})(5), 6)
 
         # Duplicate a consuming instruction to break temp-slot liveness
@@ -325,7 +325,7 @@ class PyirV2ValidationAndRecipesTests(unittest.TestCase):
         wo2 = idx2 + 32 + PYIR_EH_SIZE
         raw2 = bytearray(base2)
         raw2[wo2 + 12 * 8 : wo2 + 13 * 8] = raw2[wo2 + 14 * 8 : wo2 + 15 * 8]
-        co2 = marshal.loads(_forge_pyir_v2_checksum(raw2))
+        co2 = marshal._loads_pyc(_forge_pyir_v2_checksum(raw2))
         self.assertEqual(types.FunctionType(co2, {"range": range})(2.0, 1.0),
                          f_arith(2.0, 1.0))
 

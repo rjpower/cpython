@@ -320,7 +320,7 @@ class PycIRTrailerHardeningTests(unittest.TestCase):
         return f
 
     def _run_loaded(self, payload, expected):
-        co = marshal.loads(payload)
+        co = marshal._loads_pyc(payload)
         res = types.FunctionType(co, {"range": range})(1.0)
         self.assertAlmostEqual(res, expected, places=12)
 
@@ -355,7 +355,7 @@ class PycIRTrailerHardeningTests(unittest.TestCase):
         w2 = (w2 & ~(0xFFF << 16)) | (0xFFE << 16)
         struct.pack_into("=Q", raw, words_off + 2 * 8, w2)
         forged = _forge_pyir_v2_checksum(raw)
-        co = marshal.loads(forged)
+        co = marshal._loads_pyc(forged)
         self.assertEqual(types.FunctionType(co, {})(41), 42)
 
     def test_forged_oob_first_traceable_and_nfixed_rejected(self):
@@ -420,7 +420,7 @@ class PycIRTrailerHardeningTests(unittest.TestCase):
             b"\x08\x00\xff\x0f\x00\x00\xf9/"
         )
         ns = {}
-        exec(marshal.loads(data_overflow), ns)
+        exec(marshal._loads_pyc(data_overflow), ns)
         self.assertEqual(ns["RES"], 42)
 
         # Legacy PYIR v1 payload with corrupted IR_A slot 0xFFE
@@ -441,7 +441,7 @@ class PycIRTrailerHardeningTests(unittest.TestCase):
             b"\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\n\x00\x00\x00\x08"
             b"\x00\xff\x0f\x00\x00\xf9/"
         )
-        co_bad = marshal.loads(data_bad_slot)
+        co_bad = marshal._loads_pyc(data_bad_slot)
         self.assertEqual(types.FunctionType(co_bad, {})(41), 42)
 
     def test_forged_bad_jump_target_and_fbinit_rejected(self):

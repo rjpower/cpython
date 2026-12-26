@@ -1741,48 +1741,53 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             PyErr_SetString(PyExc_ValueError, "stack to deep to analyze");
             return -1;
         }
-        if (self->f_lineno_generation == UINT64_MAX) {
-            PyErr_SetString(PyExc_OverflowError, "debugger redirect generation exhausted");
-            return -1;
-        }
-        int unbound = 0;
-        for (int i = 0; i < code->co_nlocalsplus; i++) {
-            unbound += PyValue_IsNull(frame_at_line->slots[i]);
-        }
-        if (unbound) {
-            _PyInstr *before_pc = frame_at_line->instr_ptr;
-            _PyInstr *before_return = frame_at_line->return_pc;
-            int before_event = self->f_source_event;
-            uint64_t before_generation = self->f_lineno_generation;
-            const char *e = "assigning None to %d unbound local%s";
-            const char *s = (unbound == 1) ? "" : "s";
-            if (PyErr_WarnFormat(PyExc_RuntimeWarning, 0, e, unbound, s)) {
+        /* Only stay at real_current when bytecode target selection does not
+         * select another copy of this line (e.g. a duplicated finally block). */
+        int id_preferred = frame_resolve_ir_landing(code, id_target, new_lineno);
+        if (!id_target.accepted || id_preferred == real_current) {
+            if (self->f_lineno_generation == UINT64_MAX) {
+                PyErr_SetString(PyExc_OverflowError, "debugger redirect generation exhausted");
                 return -1;
             }
-            if (self->f_frame != frame_at_line) {
-                return 0;
-            }
-            if (frame_at_line->instr_ptr != before_pc ||
-                frame_at_line->return_pc != before_return ||
-                self->f_source_event != before_event ||
-                self->f_lineno_generation != before_generation)
-            {
-                PyErr_SetString(PyExc_ValueError,
-                                "PyJIT DIV-JUMP-001: frame redirected during warning");
-                return -1;
-            }
+            int unbound = 0;
             for (int i = 0; i < code->co_nlocalsplus; i++) {
-                if (PyValue_IsNull(frame_at_line->slots[i])) {
-                    frame_at_line->slots[i] = PyValue_None;
+                unbound += PyValue_IsNull(frame_at_line->slots[i]);
+            }
+            if (unbound) {
+                _PyInstr *before_pc = frame_at_line->instr_ptr;
+                _PyInstr *before_return = frame_at_line->return_pc;
+                int before_event = self->f_source_event;
+                uint64_t before_generation = self->f_lineno_generation;
+                const char *e = "assigning None to %d unbound local%s";
+                const char *s = (unbound == 1) ? "" : "s";
+                if (PyErr_WarnFormat(PyExc_RuntimeWarning, 0, e, unbound, s)) {
+                    return -1;
+                }
+                if (self->f_frame != frame_at_line) {
+                    return 0;
+                }
+                if (frame_at_line->instr_ptr != before_pc ||
+                    frame_at_line->return_pc != before_return ||
+                    self->f_source_event != before_event ||
+                    self->f_lineno_generation != before_generation)
+                {
+                    PyErr_SetString(PyExc_ValueError,
+                                    "PyJIT DIV-JUMP-001: frame redirected during warning");
+                    return -1;
+                }
+                for (int i = 0; i < code->co_nlocalsplus; i++) {
+                    if (PyValue_IsNull(frame_at_line->slots[i])) {
+                        frame_at_line->slots[i] = PyValue_None;
+                    }
                 }
             }
+            frame_at_line->return_pc = frame_at_line->instr_ptr;
+            self->f_line_next = -1;
+            self->f_lineno = 0;
+            self->f_lineno_generation++;
+            _PyEval_InvalidateSourceErrors(PyThreadState_GET(), frame_at_line);
+            return 0;
         }
-        frame_at_line->return_pc = frame_at_line->instr_ptr;
-        self->f_line_next = -1;
-        self->f_lineno = 0;
-        self->f_lineno_generation++;
-        _PyEval_InvalidateSourceErrors(PyThreadState_GET(), frame_at_line);
-        return 0;
     }
 
     /* Suspended resumptions need explicit owner/exception recipes.

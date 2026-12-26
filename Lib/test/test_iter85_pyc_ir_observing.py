@@ -237,7 +237,7 @@ class PycIRPersistenceTests(unittest.TestCase):
         trailer = with_ir[len(plain):]
         self.assertTrue(trailer.startswith(PYIR_MAGIC))
 
-        loaded = marshal.loads(with_ir)
+        loaded = marshal._loads_pyc(with_ir)
         self.assertEqual(loaded, code)
         self.assertGreater(sys.getsizeof(loaded), 0)
 
@@ -309,7 +309,7 @@ class PycIRPersistenceTests(unittest.TestCase):
 
         for label, payload in cases:
             with self.subTest(label=label):
-                co = marshal.loads(payload)
+                co = marshal._loads_pyc(payload)
                 self.assertEqual(co, code)
                 ns = {}
                 exec(co, ns)

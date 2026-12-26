@@ -1157,6 +1157,12 @@ _PyJit_FreeUnits(_PyCodeExec *exec)
     interp->ceval.jit_dead = unit;
 }
 
+int
+_PyJit_IsLiveExec(PyInterpreterState *interp, const _PyCodeExec *exec)
+{
+    return _PyMethodJit_IsLiveExec(interp, exec);
+}
+
 void
 _PyJit_FiniInterpreter(PyInterpreterState *interp)
 {

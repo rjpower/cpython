@@ -14,6 +14,7 @@
 #include "pycore_code.h"            // _PyCode_GetExec()
 #include "pycore_dict.h"            // _PyDictIterObject
 #include "pycore_feedback.h"        // FB_MEGA, FB_POLY, _PyFbCall, _PyFb_PolyOf()
+#include "pycore_function.h"        // _PyFunction_IsVersionValid()
 #include "pycore_honesty.h"         // Py_HONESTY_SCOPES
 #include "pycore_interpframe.h"     // _PyFrame_NumSlotsForCodeObject()
 #include "pycore_jit.h"             // _PyJIT_OFF
@@ -1903,8 +1904,34 @@ is_pre_admission_inlinable_py_call(const _PyIRWord *words, _PyIRWord word,
                     }
                     if (fh != NULL && fh->kind == FB_CALL) {
                         const _PyFbCall *cfb = (const _PyFbCall *)fh;
-                        if (cfb->callee.exec != NULL &&
-                            cfb->callee.exec->nwords >
+                        uint32_t fver = cfb->func_version;
+                        const _PyCodeExec *callee_exec = NULL;
+                        if (_PyFunction_IsVersionValid(fver)) {
+                            PyInterpreterState *interp = _PyInterpreterState_GET();
+                            const struct _func_version_cache_item *vslot =
+                                &interp->func_state.func_version_cache[
+                                    fver % FUNC_VERSION_CACHE_SIZE];
+                            if (vslot->func != NULL &&
+                                vslot->func->func_version == fver)
+                            {
+                                PyObject *co = vslot->func->func_code;
+                                callee_exec = (co != NULL && PyCode_Check(co))
+                                    ? ((PyCodeObject *)co)->_co_exec : NULL;
+                            }
+                            else if (vslot->code != NULL &&
+                                     PyCode_Check(vslot->code) &&
+                                     ((PyCodeObject *)vslot->code)->co_version == fver)
+                            {
+                                callee_exec = ((PyCodeObject *)vslot->code)->_co_exec;
+                            }
+                            else if (cfb->callee.exec != NULL &&
+                                     _PyJit_IsLiveExec(interp, cfb->callee.exec))
+                            {
+                                callee_exec = cfb->callee.exec;
+                            }
+                        }
+                        if (callee_exec != NULL &&
+                            callee_exec->nwords >
                                 _PyTRACE_PRE_ADMIT_MAX_INLINE_WORDS)
                         {
                             return 0;

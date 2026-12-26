@@ -2371,15 +2371,6 @@ read_string(const char *str, Py_ssize_t len)
     Py_DECREF(rf.refs);
     if (rf.buf != NULL)
         PyMem_Free(rf.buf);
-    if (!PyValue_IsNull(result) && PyValue_IsObject(result) &&
-        rf.ptr < rf.end)
-    {
-        PyObject *obj = PyValue_AsKnownObjectBorrow(result);
-        if (PyCode_Check(obj)) {
-            _PyIR_AttachPycTrailer((PyCodeObject *)obj, rf.ptr,
-                                   (size_t)(rf.end - rf.ptr));
-        }
-    }
     return result;
 }
 
@@ -2606,6 +2597,40 @@ marshal_dumps_pyc(PyObject *Py_UNUSED(module), PyObject *value_obj)
     return bytes;
 }
 
+static PyObject *
+marshal_loads_pyc(PyObject *Py_UNUSED(module), PyObject *arg)
+{
+    Py_buffer view;
+    if (PyObject_GetBuffer(arg, &view, PyBUF_SIMPLE) < 0) {
+        return NULL;
+    }
+    RFILE rf;
+    rf.allow_code = 1;
+    rf.fp = NULL;
+    rf.readable = NULL;
+    rf.ptr = view.buf;
+    rf.end = (char *)view.buf + view.len;
+    rf.buf = NULL;
+    rf.depth = 0;
+    if ((rf.refs = PyList_New(0)) == NULL) {
+        PyBuffer_Release(&view);
+        return NULL;
+    }
+    PyValue result = read_value(&rf);
+    Py_DECREF(rf.refs);
+    if (!PyValue_IsNull(result) && PyValue_IsObject(result) &&
+        rf.ptr < rf.end)
+    {
+        PyObject *obj = PyValue_AsKnownObjectBorrow(result);
+        if (PyCode_Check(obj)) {
+            _PyIR_AttachPycTrailer((PyCodeObject *)obj, rf.ptr,
+                                   (size_t)(rf.end - rf.ptr));
+        }
+    }
+    PyBuffer_Release(&view);
+    return _PyValue_THUNK_EXIT(result, BOX_SITE_PARSER);
+}
+
 /*[clinic input]
 marshal.loads
 
@@ -2639,15 +2664,6 @@ marshal_loads_impl(PyObject *module, Py_buffer *bytes, int allow_code)
         return PyValue_NULL;
     result = read_value(&rf);
     Py_DECREF(rf.refs);
-    if (!PyValue_IsNull(result) && PyValue_IsObject(result) &&
-        rf.ptr < rf.end)
-    {
-        PyObject *obj = PyValue_AsKnownObjectBorrow(result);
-        if (PyCode_Check(obj)) {
-            _PyIR_AttachPycTrailer((PyCodeObject *)obj, rf.ptr,
-                                   (size_t)(rf.end - rf.ptr));
-        }
-    }
     return result;
 }
 
@@ -2657,6 +2673,7 @@ static PyMethodDef marshal_methods[] = {
     MARSHAL_DUMPS_METHODDEF
     MARSHAL_LOADS_METHODDEF
     {"_dumps_pyc", marshal_dumps_pyc, METH_O, NULL},
+    {"_loads_pyc", marshal_loads_pyc, METH_O, NULL},
     {NULL,              NULL}           /* sentinel */
 };
 

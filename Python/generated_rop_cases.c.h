@@ -3759,7 +3759,8 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_adapt_before_use_call_ex3_Sample) {
     ROP_ENTER(c);
     rop_CallEx_Generic_adapt_before_use_call_ex3_Sample:
     adapt_before_use_call_ex3_fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    ret14 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.ClassifyEx", _PyRop_ClassifyCallEx(this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))), adapt_before_use_call_ex3_fn_v, this_instr));
+    IR_PUBLISH_IP();
+    ret14 = _PyRop_Extern(_PyHonesty_PYTHON, "call.ClassifyEx", _PyRop_ClassifyCallEx(this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))), adapt_before_use_call_ex3_fn_v, this_instr));
     if (ret14 == 1) {
         goto rop_CallEx_Generic_adapt_before_use_call_ex3_Native;
     }

@@ -500,7 +500,7 @@ def _validate_hash_pyc(data, source_hash, name, exc_details):
 
 def _compile_bytecode(data, name=None, bytecode_path=None, source_path=None):
     """Compile bytecode as found in a pyc."""
-    code = marshal.loads(data)
+    code = marshal._loads_pyc(data)
     if isinstance(code, _code_type):
         _bootstrap._verbose_message('code object from {!r}', bytecode_path)
         if source_path is not None:

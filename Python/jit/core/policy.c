@@ -270,7 +270,7 @@ _PyJitPolicy_CompilesLeft(const _PyCodeExec *exec)
 #define _PyJIT_EFFORT_LF_STORM_BLKS      96u
 #define _PyJIT_EFFORT_LF_STORM_COMPACT   96u
 #define _PyJIT_EFFORT_LF_NORMAL_BLKS    256u
-#define _PyJIT_EFFORT_LF_COMPACT_BLKS   448u
+#define _PyJIT_EFFORT_LF_COMPACT_BLKS   640u
 #define _PyJIT_EFFORT_LOOP_STORM_BLKS   512u
 #define _PyJIT_EFFORT_LOOP_MED_BLKS     384u
 #define _PyJIT_EFFORT_LOOP_MED_COMPACT  896u

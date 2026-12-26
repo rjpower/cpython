@@ -414,7 +414,10 @@ _PyEval_JitDispatch(Py_IR_TAIL_PARAMS)
         }
     }
     IR_JIT_EXIT_COUNT(_PyJIT_EXIT_SWITCH);
-    if (ir_entries == NULL && frame->owner != FRAME_OWNED_BY_INTERPRETER) {
+    if (ir_entries == NULL && frame->owner != FRAME_OWNED_BY_INTERPRETER &&
+        (next_instr == frame->ir_words ||
+         frame->owner == FRAME_OWNED_BY_GENERATOR))
+    {
         _PyJitPolicy_NoteSwitchBoundary((_PyCodeExec *)frame->ir_words - 1);
     }
     int opcode;
@@ -445,7 +448,10 @@ _PyEval_JitDispatchInterp(Py_IR_TAIL_PARAMS)
         Py_MUSTTAIL return IR_OTHER_EVALUATOR(tstate, frame, next_instr, ir_word);
     }
     IR_JIT_EXIT_COUNT(_PyJIT_EXIT_SWITCH);
-    if (frame->owner != FRAME_OWNED_BY_INTERPRETER) {
+    if (frame->owner != FRAME_OWNED_BY_INTERPRETER &&
+        (next_instr == frame->ir_words ||
+         frame->owner == FRAME_OWNED_BY_GENERATOR))
+    {
         _PyJitPolicy_NoteSwitchBoundary((_PyCodeExec *)frame->ir_words - 1);
     }
     int opcode;

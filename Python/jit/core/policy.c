@@ -1323,25 +1323,7 @@ pressure_scaled_warmup(const PyInterpreterState *interp,
     uint8_t slow_tier = policy_exec_callee_slow_tier(interp, exec);
     uint8_t sw_hits = FT_ATOMIC_LOAD_UINT8_RELAXED(exec->jit_switch_boundary);
 
-    /* Boundary-aware call-graph closure: hot small/medium callees sitting
-     * across a compiled <-> interpreted EXIT_SWITCH boundary receive priority
-     * credit so wide call graphs close cleanly without starving helpers. */
-    if (sw_hits > 0u && slow_tier == 0u &&
-        exec->nwords <= _PyJIT_SWITCH_BOUNDARY_WORDS &&
-        exec->jit_est_blocks <= _PyJIT_SWITCH_BOUNDARY_BLKS)
-    {
-        if (exec->nwords <= _PyJIT_SMALL_METHOD_WORDS &&
-            exec->jit_est_blocks <= _PyJIT_SMALL_HELPER_MAX_BLOCKS)
-        {
-            uint64_t bmult = (live_hot >= _PyJIT_HOT_PRESSURE_HIGH ||
-                              (spend >= 2u && sw_hits < _PyJIT_SWITCH_BOUNDARY_HOT))
-                ? 2ULL : 1ULL;
-            return base_warmup * bmult;
-        }
-        uint64_t m_mult = (spend >= 2u || live_hot >= _PyJIT_HOT_PRESSURE_HIGH)
-            ? 4ULL : 2ULL;
-        return base_warmup * m_mult;
-    }
+    uint32_t mult = 1u;
 
     /* Small helpers (<= 48 words, bounded predicted blocks, not C-dominated)
      * compile cheaply (<0.5 ms) and eliminate JIT <-> interpreter EXIT_SWITCH
@@ -1350,16 +1332,16 @@ pressure_scaled_warmup(const PyInterpreterState *interp,
         exec->jit_est_blocks <= _PyJIT_SMALL_HELPER_MAX_BLOCKS &&
         slow_tier == 0u)
     {
-        uint64_t small_mult = 2ULL;
+        uint32_t small_mult = 2u;
         if (exec->jit_est_mult <= 1u) {
-            small_mult = 1ULL;
+            small_mult = 1u;
             if (has_loop) {
                 if (spend >= 2u || live_hot >= _PyJIT_HOT_PRESSURE_MED) {
-                    small_mult = 2ULL;
+                    small_mult = 2u;
                 }
             }
             else if (spend >= 1u || live_hot >= _PyJIT_HOT_PRESSURE_MED) {
-                small_mult = 2ULL;
+                small_mult = 2u;
             }
         }
         else if (live_hot >= _PyJIT_HOT_PRESSURE_HIGH ||
@@ -1367,70 +1349,95 @@ pressure_scaled_warmup(const PyInterpreterState *interp,
                   (exec->nwords > _PyJIT_TINY_HELPER_WORDS ||
                    exec->jit_est_blocks > _PyJIT_TINY_HELPER_MAX_BLOCKS)))
         {
-            small_mult = 4ULL;
+            small_mult = 4u;
         }
-        return base_warmup * small_mult;
+        mult = small_mult;
+    }
+    else {
+        uint32_t scale_unit = has_loop
+            ? _PyJIT_LARGE_LOOP_SCALE_WORDS : _PyJIT_LOOPFREE_SCALE_WORDS;
+        if (exec->nwords > scale_unit) {
+            mult = (exec->nwords + scale_unit - 1u) / scale_unit;
+            if (mult < 2u) {
+                mult = 2u;
+            }
+            else if (mult > 4u) {
+                mult = 4u;
+            }
+        }
+        if (exec->jit_est_mult > mult) {
+            mult = exec->jit_est_mult;
+        }
+
+        /* Bounded scaling under code-cache pressure or elevated spend: keep the
+         * hot working set inside the 2 MiB THP / L2 budget without inflating
+         * warmups to 16x-32x trickle-compile time bombs. Cold-start loop-free
+         * protection is enforced deterministically by policy_work_budget_allows(). */
+        if (live_hot >= _PyJIT_HOT_PRESSURE_HIGH) {
+            mult *= 4u;
+        }
+        else if (live_hot >= _PyJIT_HOT_PRESSURE_MED) {
+            mult *= 2u;
+        }
+        if (spend >= 2u) {
+            mult = has_loop
+                ? (exec->jit_est_mult >= 2u ? mult * 2u : mult + 1u)
+                : (mult * 3u);
+        }
+        else if (spend >= 1u && (!has_loop || exec->jit_est_mult >= 2u)) {
+            mult = has_loop ? (mult + 1u) : (mult * 2u);
+        }
+        if (spend >= 1u &&
+            (exec->nwords > _PyJIT_GIANT_METHOD_WORDS ||
+             exec->jit_est_blocks > _PyJIT_GIANT_EST_BLOCKS))
+        {
+            mult *= 2u;
+        }
+
+        if (slow_tier >= 2u) {
+            mult *= _PyJIT_CALLEE_SLOW_HIGH_MULT;
+        }
+        else if (slow_tier == 1u) {
+            mult *= _PyJIT_CALLEE_SLOW_MED_MULT;
+        }
+
+        uint32_t max_mult = has_loop
+            ? _PyJIT_WARMUP_MAX_MULT_LOOP
+            : (spend >= 2u ? _PyJIT_WARMUP_MAX_MULT_BAND2 : _PyJIT_WARMUP_MAX_MULT_BAND0);
+        if (slow_tier >= 2u) {
+            max_mult = _PyJIT_WARMUP_MAX_MULT_SLOW;
+        }
+        else if (slow_tier == 1u && max_mult < _PyJIT_WARMUP_MAX_MULT_BAND2) {
+            max_mult = _PyJIT_WARMUP_MAX_MULT_BAND2;
+        }
+        if (mult > max_mult) {
+            mult = max_mult;
+        }
     }
 
-    uint32_t mult = 1u;
-    uint32_t scale_unit = has_loop
-        ? _PyJIT_LARGE_LOOP_SCALE_WORDS : _PyJIT_LOOPFREE_SCALE_WORDS;
-    if (exec->nwords > scale_unit) {
-        mult = (exec->nwords + scale_unit - 1u) / scale_unit;
-        if (mult < 2u) {
-            mult = 2u;
-        }
-        else if (mult > 4u) {
-            mult = 4u;
-        }
-    }
-    if (exec->jit_est_mult > mult) {
-        mult = exec->jit_est_mult;
-    }
-
-    /* Bounded scaling under code-cache pressure or elevated spend: keep the
-     * hot working set inside the 2 MiB THP / L2 budget without inflating
-     * warmups to 16x-32x trickle-compile time bombs. Cold-start loop-free
-     * protection is enforced deterministically by policy_work_budget_allows(). */
-    if (live_hot >= _PyJIT_HOT_PRESSURE_HIGH) {
-        mult *= 4u;
-    }
-    else if (live_hot >= _PyJIT_HOT_PRESSURE_MED) {
-        mult *= 2u;
-    }
-    if (spend >= 2u) {
-        mult = has_loop
-            ? (exec->jit_est_mult >= 2u ? mult * 2u : mult + 1u)
-            : (mult * 3u);
-    }
-    else if (spend >= 1u && (!has_loop || exec->jit_est_mult >= 2u)) {
-        mult = has_loop ? (mult + 1u) : (mult * 2u);
-    }
-    if (spend >= 1u &&
-        (exec->nwords > _PyJIT_GIANT_METHOD_WORDS ||
-         exec->jit_est_blocks > _PyJIT_GIANT_EST_BLOCKS))
+    /* Boundary-aware call-graph closure: hot small/medium callees sitting
+     * across a compiled <-> interpreted EXIT_SWITCH boundary receive priority
+     * credit (strictly capping warmup, never penalizing methods that already
+     * qualify for lower warmup such as active-loop kernels). */
+    if (sw_hits > 0u && slow_tier == 0u &&
+        exec->nwords <= _PyJIT_SWITCH_BOUNDARY_WORDS &&
+        exec->jit_est_blocks <= _PyJIT_SWITCH_BOUNDARY_BLKS)
     {
-        mult *= 2u;
-    }
-
-    if (slow_tier >= 2u) {
-        mult *= _PyJIT_CALLEE_SLOW_HIGH_MULT;
-    }
-    else if (slow_tier == 1u) {
-        mult *= _PyJIT_CALLEE_SLOW_MED_MULT;
-    }
-
-    uint32_t max_mult = has_loop
-        ? _PyJIT_WARMUP_MAX_MULT_LOOP
-        : (spend >= 2u ? _PyJIT_WARMUP_MAX_MULT_BAND2 : _PyJIT_WARMUP_MAX_MULT_BAND0);
-    if (slow_tier >= 2u) {
-        max_mult = _PyJIT_WARMUP_MAX_MULT_SLOW;
-    }
-    else if (slow_tier == 1u && max_mult < _PyJIT_WARMUP_MAX_MULT_BAND2) {
-        max_mult = _PyJIT_WARMUP_MAX_MULT_BAND2;
-    }
-    if (mult > max_mult) {
-        mult = max_mult;
+        uint32_t bmult;
+        if (exec->nwords <= _PyJIT_SMALL_METHOD_WORDS &&
+            exec->jit_est_blocks <= _PyJIT_SMALL_HELPER_MAX_BLOCKS)
+        {
+            bmult = (live_hot >= _PyJIT_HOT_PRESSURE_HIGH ||
+                     (spend >= 2u && sw_hits < _PyJIT_SWITCH_BOUNDARY_HOT))
+                ? 2u : 1u;
+        }
+        else {
+            bmult = (spend >= 2u || live_hot >= _PyJIT_HOT_PRESSURE_HIGH)
+                ? 4u : 2u;
+        }
+        if (bmult < mult) {
+            mult = bmult;
+        }
     }
     return base_warmup * (uint64_t)mult;
 }

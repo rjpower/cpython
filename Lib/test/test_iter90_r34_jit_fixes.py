@@ -268,6 +268,77 @@ class TestIter90Round34JitFixes(unittest.TestCase):
             self.assertEqual(f_const_nan_distinct(200), (False, False))
             self.assertEqual(f_const_nan_alias(200), (True, True))
 
+    def test_r35_metatype_nondata_descr_mutated_to_data(self):
+        class D:
+            def __get__(self, obj, tp=None):
+                return "descr"
+
+        class Meta(type):
+            pass
+
+        class C1(metaclass=Meta):
+            x = 111
+        class C2(metaclass=Meta):
+            x = 222
+        class C3(metaclass=Meta):
+            x = 333
+        class C4(metaclass=Meta):
+            x = 444
+        class C5(metaclass=Meta):
+            x = 555
+
+        def f(objs):
+            s = None
+            for o in objs:
+                s = o.x
+            return s
+
+        for _ in range(5):
+            f([C1, C2, C3, C4, C5] * 20)
+        Meta.x = D()
+        big = [C1, C2, C3, C4, C5] * 50
+        for _ in range(500):
+            f(big)
+        D.__set__ = lambda self, obj, val: None
+        self.assertEqual([f([c]) for c in (C1, C2, C3, C4, C5)], ["descr"] * 5)
+
+    def test_r35_metatype_module_reclassed_to_data_descr(self):
+        class ModDescr(types.ModuleType):
+            def __get__(self, obj, tp=None):
+                return "mod_descr"
+            def __set__(self, obj, val):
+                pass
+
+        class Meta(type):
+            pass
+
+        class C1(metaclass=Meta):
+            x = 11
+        class C2(metaclass=Meta):
+            x = 22
+        class C3(metaclass=Meta):
+            x = 33
+        class C4(metaclass=Meta):
+            x = 44
+        class C5(metaclass=Meta):
+            x = 55
+
+        def f(objs):
+            s = None
+            for o in objs:
+                s = o.x
+            return s
+
+        m = types.ModuleType("m_descr")
+        for _ in range(5):
+            f([C1, C2, C3, C4, C5] * 20)
+        Meta.x = m
+        big = [C1, C2, C3, C4, C5] * 50
+        for _ in range(500):
+            f(big)
+        m.__class__ = ModDescr
+        self.assertEqual([f([c]) for c in (C1, C2, C3, C4, C5)], ["mod_descr"] * 5)
+
 
 if __name__ == "__main__":
     unittest.main()

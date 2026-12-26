@@ -119,7 +119,9 @@ l1_compute_inst_info(PyTypeObject *type, PyObject *name, PyValueBorrow val,
         else if (dt == &PyMethodDescr_Type) {
             dkind = _Py_TYPECACHE_DESCR_METHOD;
         }
-        else if (dt->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) {
+        else if ((dt->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) &&
+                 !PyType_IsSubtype(dt, &PyModule_Type))
+        {
             if (dt->tp_descr_get == NULL && dt->tp_descr_set == NULL) {
                 dkind = _Py_TYPECACHE_DESCR_NONE;
             }

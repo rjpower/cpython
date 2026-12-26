@@ -20,6 +20,7 @@
 #include "pycore_interpframe.h"
 #include "pycore_ir.h"
 #include "jit_ir.h"
+#include "jit_intrinsic_emit.h"
 #include "pycore_gc.h"
 #include "pycore_object.h"
 #include "pycore_rop_metadata.h"
@@ -285,7 +286,8 @@ _PyMethodSpecial_MetatypeNameHasNoDataDescr(PyTypeObject *mtp, PyObject *name)
         return 1;
     }
     PyTypeObject *atp = Py_TYPE(meta_attr);
-    int ok = (atp->tp_descr_get == NULL || atp->tp_descr_set == NULL);
+    int ok = _PyJit_TypeHasImmutableBehavior(atp) &&
+             (atp->tp_descr_get == NULL || atp->tp_descr_set == NULL);
     Py_DECREF(meta_attr);
     return ok;
 }

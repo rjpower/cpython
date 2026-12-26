@@ -134,6 +134,20 @@ mj_dom_sync_tpl_from_ref(MJDomBlockState *st, int tl, _PyJitFactSet fs,
 }
 
 static void
+mj_dom_drop_tentative_slot(MJDomFacts *cur, int slot, uint64_t bit)
+{
+    if (cur->slot_epoch_tentative & bit) {
+        for (uint8_t i = 0; i < cur->nobj; i++) {
+            if (cur->obj[i].slot == (int16_t)slot) {
+                cur->obj[i] = cur->obj[--cur->nobj];
+                break;
+            }
+        }
+        cur->slot_epoch_tentative &= ~bit;
+    }
+}
+
+static void
 mj_dom_sync_ref_to_homes(MJDomBlockState *st, _PyJitRef a,
                          _PyJitFactSet fs, uint8_t uncounted,
                          const void *exact_tp)
@@ -141,8 +155,8 @@ mj_dom_sync_ref_to_homes(MJDomBlockState *st, _PyJitRef a,
     int sl = mj_dom_ref_is_live_slot(st, a);
     if (sl >= 0) {
         uint64_t bit = 1ULL << sl;
+        mj_dom_drop_tentative_slot(&st->cur, sl, bit);
         mj_dom_sync_slot_from_ref(&st->cur, sl, fs, uncounted, exact_tp);
-        st->cur.slot_epoch_tentative &= ~bit;
         st->in_slot_active &= ~bit;
     }
     int tl = mj_dom_ref_is_live_tpl(st, a);
@@ -152,8 +166,8 @@ mj_dom_sync_ref_to_homes(MJDomBlockState *st, _PyJitRef a,
     for (int s = 0; s < MJ_DOM_MAX_SLOTS; s++) {
         if (st->slot_src[s] == a && s != sl) {
             uint64_t bit = 1ULL << s;
+            mj_dom_drop_tentative_slot(&st->cur, s, bit);
             mj_dom_sync_slot_from_ref(&st->cur, s, fs, uncounted, exact_tp);
-            st->cur.slot_epoch_tentative &= ~bit;
             st->in_slot_active &= ~bit;
         }
     }

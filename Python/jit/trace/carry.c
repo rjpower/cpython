@@ -111,13 +111,16 @@ _PyTraceCarry_Analyze(compiler *c)
             continue;
         }
         /* A loop's temporary that is NULL at the iteration's end is NULL at
-           the header.  A side trace carries nothing round a loop; a
-           temporary it writes before it reads is dead at its start, and a
-           dead temporary is NULL (a word writes a temporary without closing
-           it) */
-        root->cleared[slot] = c->lp.side
-            ? !root->read_first[slot] && slot >= _PyCode_IRFixed(c->act.code)
-            : is_const(c, h) && sp.ins[h].rep == _PyJIT_REP_WORD && const_value(c, h) == 0;
+           the header.  Fixed locals (< nfixed) may be bound on another path
+           into the loop header even if deleted on the recorded iteration, so
+           never mark locals as unconditionally cleared.  A side trace carries
+           nothing round a loop; a temporary it writes before it reads is dead
+           at its start, and a dead temporary is NULL. */
+        root->cleared[slot] = slot >= _PyCode_IRFixed(c->act.code) && (
+            c->lp.side
+                ? !root->read_first[slot]
+                : (is_const(c, h) && sp.ins[h].rep == _PyJIT_REP_WORD &&
+                   const_value(c, h) == 0));
         /* A loop home written before it is read has no logged tag: its entry
            is guarded with the kind of the value the iteration leaves there,
            so that the phi has one kind round the loop.  A side trace has no

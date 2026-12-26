@@ -50,6 +50,7 @@ typedef struct _PyTraceRecorder {
      * a C-level fiber/greenlet stack switch. */
     _PyInterpreterFrame *stack[_PyTrace_MAX_DEPTH + 1];
     _PyInterpreterFrame *root_caller;
+    uint8_t root_owner;
     uint8_t stack_code[_PyTrace_MAX_DEPTH + 1];
     int depth;
     /* A residual callee entered from stack[depth] runs unrecorded until
@@ -214,6 +215,7 @@ start(PyThreadState *tstate, _PyInterpreterFrame *const *frames, uint32_t nframe
     }
     rec->header = header;
     rec->root_caller = frames[0]->previous;
+    rec->root_owner = (uint8_t)frames[0]->owner;
     rec->depth = (int)(nframes - 1);
     rec->residual = 0;
     rec->logging = 0;
@@ -503,7 +505,7 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
     if (levels <= 0) {
         /* Below the root: it returned, yielded, or switched to an unrelated
          * fiber/greenlet stack via a C stack-switching call. */
-        if (rec->stack[0]->owner == FRAME_OWNED_BY_GENERATOR) {
+        if (rec->root_owner == FRAME_OWNED_BY_GENERATOR) {
             return _PyTrace_ABORT_GENERATOR;
         }
         if (frame != rec->root_caller && rec->log.nentries > 0) {

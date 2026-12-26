@@ -339,6 +339,102 @@ class TestIter90Round34JitFixes(unittest.TestCase):
         m.__class__ = ModDescr
         self.assertEqual([f([c]) for c in (C1, C2, C3, C4, C5)], ["mod_descr"] * 5)
 
+    def test_r36_trace_array_dict_no_reentrant_eq(self):
+        import array
+
+        called = [0]
+        armed = [False]
+        cls = array.array
+        ns = vars(array)
+
+        def inner_hot(n):
+            s = 0
+            for i in range(n):
+                s += i * 3
+            return s
+
+        def outer_hot(a, n):
+            s = 0.0
+            for i in range(n):
+                s += a[i & 7]
+            return s
+
+        class Evil:
+            def __hash__(self):
+                return hash("array")
+            def __eq__(self, other):
+                if not armed[0]:
+                    return False
+                called[0] += 1
+                if called[0] == 1:
+                    inner_hot(2000)
+                return False
+
+        evil = Evil()
+        del ns["array"]
+        try:
+            ns[evil] = 0
+            ns["array"] = cls
+            armed[0] = True
+            a = cls("d", [1.0] * 8)
+            r = 0.0
+            for _ in range(30):
+                r = outer_hot(a, 1000)
+            self.assertEqual(r, 1000.0)
+            self.assertEqual(called[0], 0)
+        finally:
+            armed[0] = False
+            ns.pop(evil, None)
+            ns["array"] = cls
+
+    def test_r36_trace_cleared_local_no_leak_or_clobber(self):
+        class Tracked:
+            pass
+
+        def noop(v):
+            return v
+
+        def f_leak(n, o, bind_at):
+            i = 0
+            while i < n:
+                if i == bind_at:
+                    x = o
+                    i += 1
+                    continue
+                x = i
+                noop(x)
+                del x
+                i += 1
+
+        def f_clobber(n, o, bind_at, exit_at):
+            i = 0
+            got = None
+            while i < n:
+                if i == bind_at:
+                    x = o
+                    i += 1
+                    continue
+                if i == exit_at:
+                    got = x
+                    break
+                x = i
+                noop(x)
+                del x
+                i += 1
+            return got
+
+        o = Tracked()
+        for _ in range(30):
+            f_leak(1000, o, -1)
+            f_clobber(1000, o, -1, -1)
+
+        before = sys.getrefcount(o)
+        for _ in range(50):
+            f_leak(200, o, 5)
+        after = sys.getrefcount(o)
+        self.assertEqual(after - before, 0)
+        self.assertIs(f_clobber(200, o, 5, 6), o)
+
 
 if __name__ == "__main__":
     unittest.main()

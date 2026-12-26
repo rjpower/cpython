@@ -1326,19 +1326,25 @@ trace_is_exact_array_type(PyTypeObject *tp)
         return 0;
     }
     PyObject *mod = PyType_GetModule(tp);
-    if (mod == NULL || !PyModule_Check(mod) || PyModule_GetDef(mod) == NULL) {
-        return 0;
-    }
-    const char *mname = PyModule_GetName(mod);
-    if (mname == NULL) {
+    if (mod == NULL) {
         PyErr_Clear();
         return 0;
     }
-    if (strcmp(mname, "array") != 0) {
+    if (!PyModule_Check(mod)) {
+        return 0;
+    }
+    PyModuleDef *def = PyModule_GetDef(mod);
+    if (def == NULL || def->m_name == NULL || strcmp(def->m_name, "array") != 0) {
         return 0;
     }
     PyObject *dict = PyModule_GetDict(mod);
-    if (dict == NULL) {
+    if (dict == NULL || !PyDict_CheckExact(dict)) {
+        return 0;
+    }
+    /* Never execute Python __eq__ inside the trace compiler: require a
+     * unicode-only module dict before probing for "array". */
+    PyDictKeysObject *dk = FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)dict)->ma_keys);
+    if (dk == NULL || !DK_IS_UNICODE(dk)) {
         return 0;
     }
     PyValue cls = PyValue_NULL;

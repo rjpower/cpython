@@ -152,7 +152,7 @@ classify_descriptor(PyValue value, bool has_getattr)
     PyObject *descriptor = PyValue_AsKnownObjectBorrow(value);
     PyTypeObject *desc_cls = Py_TYPE(descriptor);
     if (!(desc_cls->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) ||
-        desc_cls == &PyModule_Type)
+        PyType_IsSubtype(desc_cls, &PyModule_Type))
     {
         return MUTABLE;
     }

@@ -793,18 +793,22 @@ enumerate_iter_is_unescaped_temp(const _PyJitIR *in, _PyJitRef en_obj,
                 interp != NULL && interp->builtins != NULL &&
                 PyDict_CheckExact(interp->builtins))
             {
-                PyValue bval = PyValue_NULL;
-                int rc = PyDict_GetValue(interp->builtins, nv, &bval);
-                if (rc > 0 && PyValue_IsObject(PyValue_Borrow(bval)) &&
-                    PyValue_AsKnownObjectBorrow(PyValue_Borrow(bval)) ==
-                        (PyObject *)&PyEnum_Type)
-                {
-                    unescaped_kind = 2;
+                PyDictKeysObject *bk = FT_ATOMIC_LOAD_PTR_ACQUIRE(
+                    ((PyDictObject *)interp->builtins)->ma_keys);
+                if (bk != NULL && DK_IS_UNICODE(bk)) {
+                    PyValue bval = PyValue_NULL;
+                    int rc = PyDict_GetValue(interp->builtins, nv, &bval);
+                    if (rc > 0 && PyValue_IsObject(PyValue_Borrow(bval)) &&
+                        PyValue_AsKnownObjectBorrow(PyValue_Borrow(bval)) ==
+                            (PyObject *)&PyEnum_Type)
+                    {
+                        unescaped_kind = 2;
+                    }
+                    else if (rc < 0) {
+                        PyErr_Clear();
+                    }
+                    PyValue_XCLOSE(bval);
                 }
-                else if (rc < 0) {
-                    PyErr_Clear();
-                }
-                PyValue_XCLOSE(bval);
             }
         }
     }

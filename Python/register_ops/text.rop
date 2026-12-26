@@ -152,7 +152,6 @@ point py.Convert.Done(current, next_head, clear) keep() spent(value) defs(dst);
 extern obj.ConvertValue(%kind: Enum<ConvertKind>, %v: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
-  ensures(ok.obj.IsExact(z, str))
   c _PyRop_ConvertValue as value_or_null
   evidence(
     review: "ceval_normal.c _PyRop_ConvertValue: _PyValue_Str, _PyValue_Repr or _PyValue_ASCII by kind,"
@@ -209,7 +208,6 @@ point py.FormatSpec.Done(current, next_head, clear) keep() spent(value, spec) de
 extern obj.FormatPlain(%v: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
-  ensures(ok.obj.IsExact(z, str))
   c _PyRop_FormatPlain as value_or_null
   evidence(
     review: "ceval_normal.c _PyRop_FormatPlain: _PyValue_Str for a value that is not an object,"
@@ -220,7 +218,6 @@ extern obj.FormatPlain(%v: B)
 extern obj.FormatValue(%v: B, %s: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
-  ensures(ok.obj.IsExact(z, str))
   c _PyRop_FormatValue as value_or_null
   evidence(
     review: "ceval_normal.c _PyRop_FormatValue: _PyValue_Format(v, s), as FORMAT_WITH_SPEC did.",

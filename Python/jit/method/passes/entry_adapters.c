@@ -291,6 +291,7 @@ mj_dom_mark_no_ext_entries(MJMethod *m, const MJDomTree *dt,
     uint8_t *vis = _PyJitZone_Alloc(&m->zone, (size_t)nb);
     uint32_t *q = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
     if (vis == NULL || q == NULL) {
+        m->failed = 1;
         return 0;
     }
     memset(vis, 0, (size_t)nb);

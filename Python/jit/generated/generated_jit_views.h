@@ -3404,33 +3404,62 @@ _PyJitB_call_IsWeakBoundMethod(_PyJitRef f, _PyJitRef fn, _PyJitRef a)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_IsWeakBoundMethod, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 3}, .args = {f, fn, a}};
 }
 
-typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef fn; _PyJitRef a; int64_t ncase; } _PyJitV_call_CallWeakMethod;
-static inline _PyJitV_call_CallWeakMethod
-_PyJitV_call_CallWeakMethod_from(const _PyJitIns *ins, const _PyJitRef *x)
+typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef at; _PyJitRef fn; _PyJitRef a; int64_t ncase; } _PyJitV_call_PrepareWeakMethod;
+static inline _PyJitV_call_PrepareWeakMethod
+_PyJitV_call_PrepareWeakMethod_from(const _PyJitIns *ins, const _PyJitRef *x)
 {
-    _PyJitView_Check(ins, _PyJIT_OP_call_CallWeakMethod, 4, 4);
-    return (_PyJitV_call_CallWeakMethod){x[0], x[1], x[2], x[3], ins->imm};
+    _PyJitView_Check(ins, _PyJIT_OP_call_PrepareWeakMethod, 5, 5);
+    return (_PyJitV_call_PrepareWeakMethod){x[0], x[1], x[2], x[3], x[4], ins->imm};
 }
-static inline _PyJitV_call_CallWeakMethod
-_PyJitV_call_CallWeakMethod_sp(JitInsSpan sp, uint32_t k)
+static inline _PyJitV_call_PrepareWeakMethod
+_PyJitV_call_PrepareWeakMethod_sp(JitInsSpan sp, uint32_t k)
 {
     const _PyJitIns *ins = &sp.ins[k];
-    return _PyJitV_call_CallWeakMethod_from(ins, &sp.operands[ins->args]);
+    return _PyJitV_call_PrepareWeakMethod_from(ins, &sp.operands[ins->args]);
 }
-static inline _PyJitV_call_CallWeakMethod
-_PyJitV_call_CallWeakMethod_in(const _PyJitIR *ir, const _PyJitIns *ins)
+static inline _PyJitV_call_PrepareWeakMethod
+_PyJitV_call_PrepareWeakMethod_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_CallWeakMethod_from(ins, _PyJitIR_Operands(ir, ins));
+    return _PyJitV_call_PrepareWeakMethod_from(ins, _PyJitIR_Operands(ir, ins));
 }
-static inline _PyJitV_call_CallWeakMethod
-_PyJitV_call_CallWeakMethod_of(const _PyJitIR *ir, uint32_t k)
+static inline _PyJitV_call_PrepareWeakMethod
+_PyJitV_call_PrepareWeakMethod_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_CallWeakMethod_sp(_PyJitIR_Span(ir), k);
+    return _PyJitV_call_PrepareWeakMethod_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
-_PyJitB_call_CallWeakMethod(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
+_PyJitB_call_PrepareWeakMethod(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef fn, _PyJitRef a, int64_t ncase)
 {
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_CallWeakMethod, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, fn, a}};
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_PrepareWeakMethod, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 5}, .args = {t, f, at, fn, a}};
+}
+
+typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef at; _PyJitRef snap; int64_t ncase; } _PyJitV_call_NativeSnap;
+static inline _PyJitV_call_NativeSnap
+_PyJitV_call_NativeSnap_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_call_NativeSnap, 4, 4);
+    return (_PyJitV_call_NativeSnap){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyJitV_call_NativeSnap
+_PyJitV_call_NativeSnap_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_NativeSnap_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_NativeSnap
+_PyJitV_call_NativeSnap_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_call_NativeSnap_from(ins, _PyJitIR_Operands(ir, ins));
+}
+static inline _PyJitV_call_NativeSnap
+_PyJitV_call_NativeSnap_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_call_NativeSnap_sp(_PyJitIR_Span(ir), k);
+}
+static inline _PyJitNode
+_PyJitB_call_NativeSnap(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef snap, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_NativeSnap, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, at, snap}};
 }
 
 typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef at; _PyJitRef fn; _PyJitRef a; int64_t ncase; } _PyJitV_call_PrepareObserved;

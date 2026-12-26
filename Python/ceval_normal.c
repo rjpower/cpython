@@ -421,18 +421,34 @@ _PyRop_StageIterable(PyValueBorrow source, int before, int after,
                       PyValue_TYPE(PyValue_Borrow(seq))->tp_name);
         goto done;
     }
-    staged = PyTuple_New(count);
-    if (staged == NULL) {
-        goto done;
+    PyValue small_buf[16];
+    PyValue *items = small_buf;
+    if (count > (Py_ssize_t)Py_ARRAY_LENGTH(small_buf)) {
+        items = PyMem_Malloc((size_t)count * sizeof(PyValue));
+        if (items == NULL) {
+            _PyErr_NoMemory(tstate);
+            goto done;
+        }
     }
     PyObject *seq_o = PyValue_AsKnownObjectBorrow(PyValue_Borrow(seq));
-    PyValue *items = _PyTuple_ITEMS(staged);
     if (!_PyEval_UnpackIterableValue(tstate, seq_o, before, after, items)) {
-        // The items made are closed; the tuple holds none of them
-        for (Py_ssize_t i = 0; i < count; i++) {
-            items[i] = PyValue_NULL;
+        // _PyEval_UnpackIterableValue already closed every item it produced
+        goto free_buf;
+    }
+    staged = PyTuple_New(count);
+    if (staged == NULL) {
+        for (Py_ssize_t i = count; i-- > 0; ) {
+            PyValue_XCLOSE(items[i]);
         }
-        Py_CLEAR(staged);
+        goto free_buf;
+    }
+    PyValue *dst = _PyTuple_ITEMS(staged);
+    for (Py_ssize_t i = 0; i < count; i++) {
+        dst[i] = items[i];
+    }
+free_buf:
+    if (items != small_buf) {
+        PyMem_Free(items);
     }
 done:
     PyValue_CLOSE(seq);

@@ -706,12 +706,14 @@ call_bind_core(PyThreadState *tstate, _PyInterpreterFrame *frame,
         return _PyEval_call_publish_object(tstate, frame, head, word, gen,
                                    (int)IR_C(word) - (kwcount != 0));
     }
-    call_commit(tstate, frame, head, target);
-    if (lead && tuple == NULL) {
-        /* Temporary bound methods with weakrefs take the snapshot path before
-         * reaching call_bind_core; release the weakref-free method operand now
-         * that the child owns strong references to im_func and im_self. */
-        call_release_callable(frame, word);
+    if (tuple == NULL) {
+        call_commit(tstate, frame, head, target);
+        if (lead) {
+            /* Temporary bound methods with weakrefs take the snapshot path before
+             * reaching call_bind_core; release the weakref-free method operand now
+             * that the child owns strong references to im_func and im_self. */
+            call_release_callable(frame, word);
+        }
     }
     return (_PyCallResult){0, target};
 #endif

@@ -1046,8 +1046,10 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_EndPoll), int (*)(
               "extern frame.EndPoll: _PyRop_EndPoll has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IsWeakBoundMethod), bool (*)(_PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
               "extern call.IsWeakBoundMethod: _PyRop_IsWeakBoundMethod has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallWeakMethod), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *)),
-              "extern call.CallWeakMethod: _PyRop_CallWeakMethod has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PrepareWeakMethod), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValue *, const _PyIRWord *)),
+              "extern call.PrepareWeakMethod: _PyRop_PrepareWeakMethod has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallNativeSnap), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValue)),
+              "extern call.NativeSnap: _PyRop_CallNativeSnap has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PrepareObserved), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValue *, const _PyIRWord *)),
               "extern call.PrepareObserved: _PyRop_PrepareObserved has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PythonTargetSnap), bool (*)(PyThreadState *, PyValue)),

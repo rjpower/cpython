@@ -652,8 +652,11 @@ Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   PyValueBorrow fn, const _PyIRWord *head);
 Py_NO_INLINE PyAPI_FUNC(PyValue)
-_PyRop_CallWeakMethod(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                      PyValue *fn, const _PyIRWord *head);
+_PyRop_PrepareWeakMethod(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                         _PyInstr *site, PyValue *fn, const _PyIRWord *head);
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_CallNativeSnap(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                      _PyInstr *site, PyValue snap);
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_PrepareObserved(PyThreadState *tstate, _PyInterpreterFrame *frame,
                        _PyInstr *site, PyValue *fn, const _PyIRWord *head);

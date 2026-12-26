@@ -2019,7 +2019,6 @@ call_bind_tuple_simple(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (Py_UNLIKELY(bits & _Py_CALL_BIND_VIRTUAL_KWARGS)) {
         _PyFrame_SetPendingKwargs(target);
     }
-    call_commit(tstate, frame, head, target);
     return (_PyCallResult){0, target};
 #endif
 }
@@ -2165,7 +2164,6 @@ call_bind_tuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (kwcount != 0) {
         CALL_STAT_INC(keyword_plan_hits);
     }
-    call_commit(tstate, frame, head, target);
     return (_PyCallResult){0, target};
 #endif
 }
@@ -2823,15 +2821,17 @@ call_native_snap_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
 }
 
 Py_NO_INLINE PyValue
-_PyRop_CallWeakMethod(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                      PyValue *fn, const _PyIRWord *head)
+_PyRop_PrepareWeakMethod(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                         _PyInstr *site, PyValue *fn, const _PyIRWord *head)
 {
     assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
-    _PyInstr *site = (_PyInstr *)head;
-    PyValue snap = call_prepare_snapshot(tstate, frame, site, fn, head, 0);
-    if (PyValue_IsNull(snap)) {
-        return PyValue_NULL;
-    }
+    return call_prepare_snapshot(tstate, frame, site, fn, head, 0);
+}
+
+Py_NO_INLINE PyValue
+_PyRop_CallNativeSnap(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                      _PyInstr *site, PyValue snap)
+{
     return call_native_snap_impl(tstate, frame, site, snap, 0);
 }
 
@@ -2874,7 +2874,8 @@ _PyRop_StarTuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
 {
     // The binding helpers take the word array as mutable
     _PyInstr *head = (_PyInstr *)head_ro;
-    PyValue args = _PyFrame_Slots(frame)[_PyIR_CallOperand(head, 0)];
+    int slot0 = _PyIR_CallOperand(head, 0);
+    PyValue args = _PyFrame_Slots(frame)[slot0];
     if (PyValue_IsObject(args) &&
         PyTuple_CheckExact(PyValue_AsKnownObjectBorrow(args))) {
         return PyValue_DUP(args);
@@ -2882,6 +2883,17 @@ _PyRop_StarTuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyObject *tuple = call_args_tuple(tstate, frame, head, fn, args);
     if (tuple == NULL) {
         return PyValue_NULL;
+    }
+    if (!_PyIR_CallOperandIsLocal(head, 0)) {
+        /* Match upstream _MAKE_CALLARGS_A_TUPLE: consume and drain a temporary
+         * non-exact-tuple *args iterable in the caller frame before CALL
+         * monitoring or callee entry. */
+        PyValue old = _PyFrame_TakeHome(frame, &_PyFrame_Slots(frame)[slot0]);
+        _PyValue_XCloseDraining(old);
+        if (call_refresh(tstate, frame, head) < 0) {
+            Py_DECREF(tuple);
+            return PyValue_NULL;
+        }
     }
     return PyValue_FromObjectSteal(tuple);
 }
@@ -3026,10 +3038,11 @@ call_ex_match_fixed_unicode_kw(PyFunctionObject *callee, PyCodeObject *code,
 
 static CALL_NO_STACK_PROTECTOR _PyInterpreterFrame *
 rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                   PyValueBorrow callable, PyValue ko, PyValue tup, _PyInstr *head,
+                   PyValue fo, PyValue ko, PyValue tup, _PyInstr *head,
                    const _PyFbCall *fb)
 {
     _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*head);
+    PyValueBorrow callable = PyValue_Borrow(fo);
     PyObject *callargs = rop_ex_callargs(tup);
     PyObject *kwargs = rop_ex_kwargs(ko);
     int operands = _PyIR_CallSlotOperands(word);
@@ -3037,13 +3050,16 @@ rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyValueBorrow target = call_expand_method(callable, 0, &receiver);
     /* The items of the tuple and the dict (an empty one is nothing) bind in
      * place, after the receiver of a bound method: the child takes counts of
-     * them, and the operands and the tuple are released once it is current.
-     * What the plan does not cover binds below, on one code snapshot. */
+     * them, and caller operands/temporaries are released and drained in the
+     * caller frame BEFORE call_commit makes the child current.  What the plan
+     * does not cover binds below, on one code snapshot. */
     PyFunctionObject *callee =
         (PyFunctionObject *)PyValue_AsKnownObjectBorrow(target);
     PyCodeObject *callee_code = (PyCodeObject *)callee->func_code;
     int lead = !PyValue_IsNull(receiver);
     int count = lead + (int)Py_MIN(PyTuple_GET_SIZE(callargs), INT_MAX - 1);
+    _PyInterpreterFrame *child = NULL;
+    int relinquish_code = 0;
 #ifndef Py_GIL_DISABLED
     /* Direct fast path for fixed-signature functions called with an exact
      * dense Unicode-key dict (e.g. c.f(**kw)): skips _CallDict, _PyBindPlan,
@@ -3071,7 +3087,7 @@ rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
             PyDictObject *kwmp = (PyDictObject *)kwargs;
             Py_ssize_t used = kwmp->ma_used;
             const PyDictUnicodeEntry *ep = DK_UNICODE_ENTRIES(kwmp->ma_keys);
-            _PyInterpreterFrame *child = _PyFrame_PushUncheckedFrom(
+            child = _PyFrame_PushUncheckedFrom(
                 tstate, PyValue_DUP(target), frame, total);
             PyValue *base = child->slots;
             PyValue *arguments = base;
@@ -3091,11 +3107,7 @@ rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 }
             }
             CALL_STAT_INC(keyword_plan_hits);
-            call_commit(tstate, frame, head, child);
-            _PyEval_call_release_rest(_PyFrame_Slots(frame), head, word,
-                                      operands, UINT32_MAX);
-            PyValue_XCLOSE(tup);
-            return child;
+            goto commit;
         }
     }
 #endif
@@ -3138,15 +3150,11 @@ rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
             : call_bind_tuple(tstate, frame, head, target, receiver,
                               callargs, dict_items, kwargs, planned);
         if (pushed.status < 0) {
-            _PyEval_rop_call_retire_operands(frame, head);
-            PyValue_XCLOSE(tup);
-            return NULL;
+            goto fail;
         }
         if (pushed.status == 0) {
-            _PyEval_call_release_rest(_PyFrame_Slots(frame), head, word, operands,
-                              UINT32_MAX);
-            PyValue_XCLOSE(tup);
-            return pushed.child;
+            child = pushed.child;
+            goto commit;
         }
     }
     PyCodeObject *code = (PyCodeObject *)Py_NewRef(callee_code);
@@ -3162,9 +3170,7 @@ rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
             PyValue_XCLOSE(function);
             Py_XDECREF(locals);
             Py_DECREF(code);
-            _PyEval_rop_call_retire_operands(frame, head);
-            PyValue_XCLOSE(tup);
-            return NULL;
+            goto fail;
         }
         PyTuple_SET_VALUE(owned_args, 0, PyValue_DUP(receiver));
         for (Py_ssize_t i = 0; i < nargs; i++) {
@@ -3183,18 +3189,34 @@ rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
     Py_DECREF(code);
     /* A generator function takes the native path (python_target) */
     assert(bound.gen == NULL);
-    _PyInterpreterFrame *child = bound.frame;
+    child = bound.frame;
     if (child == NULL) {
         (void)call_refresh(tstate, frame, head);
-        _PyEval_rop_call_retire_operands(frame, head);
-        PyValue_XCLOSE(tup);
-        return NULL;
+        goto fail;
     }
-    call_commit(tstate, frame, head, child);
-    _PyFrame_RelinquishCodeIfUnchanged(child);
+    relinquish_code = 1;
+commit:
+    /* Release and drain all caller-side temporaries/held owners while the
+     * caller frame is still current so finalizers (__del__ on kwargs keys,
+     * etc.) observe the caller frame instead of the unentered child frame. */
     _PyEval_call_release_rest(_PyFrame_Slots(frame), head, word, operands, UINT32_MAX);
     PyValue_XCLOSE(tup);
+    PyValue_XCLOSE(ko);
+    PyValue_XCLOSE(fo);
+    if (Py_UNLIKELY(_PyFinalizerQueue_Pending(tstate))) {
+        _PyFinalizerQueue_Drain(tstate);
+    }
+    call_commit(tstate, frame, head, child);
+    if (relinquish_code) {
+        _PyFrame_RelinquishCodeIfUnchanged(child);
+    }
     return child;
+fail:
+    _PyEval_rop_call_retire_operands(frame, head);
+    PyValue_XCLOSE(tup);
+    PyValue_XCLOSE(ko);
+    PyValue_XCLOSE(fo);
+    return NULL;
 }
 
 _PyInterpreterFrame *
@@ -3204,11 +3226,7 @@ _PyRop_PushPythonEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
 {
     // The binding helpers take the word array as mutable
     _PyInstr *head = (_PyInstr *)head_ro;
-    _PyInterpreterFrame *child =
-        rop_push_python_ex(tstate, frame, PyValue_Borrow(fo), ko, tup, head, fb);
-    PyValue_XCLOSE(ko);
-    PyValue_XCLOSE(fo);
-    return child;
+    return rop_push_python_ex(tstate, frame, fo, ko, tup, head, fb);
 }
 
 /* The entry's binding of a call that does not bind each argument to its own
@@ -4021,9 +4039,7 @@ _PyRop_CallNativeExDirect(PyThreadState *tstate, _PyInterpreterFrame *frame,
         return PyValue_NULL;
     }
     PyValue result = _PyRop_CallNativeEx(tstate, frame, fo, ko, tup, head);
-    if (PyValue_IsNull(result)) {
-        _PyEval_rop_call_retire_operands(frame, head);
-    }
+    _PyEval_rop_call_retire_operands(frame, head);
     return result;
 }
 

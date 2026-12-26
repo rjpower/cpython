@@ -626,8 +626,10 @@ check_witness_identity(const pass_check *pc, uint32_t k, const _PyTraceDep *dep)
         case _PyJIT_OP_call_NativeExDirect:
         case _PyJIT_OP_call_NativeEx:
         case _PyJIT_OP_call_NativeObservedEx:
+        case _PyJIT_OP_call_NativeSnap:
         case _PyJIT_OP_call_NativeObservedSnap: {
             int fn_idx = (ins->op == _PyJIT_OP_call_NativeObservedEx ||
+                          ins->op == _PyJIT_OP_call_NativeSnap ||
                           ins->op == _PyJIT_OP_call_NativeObservedSnap) ? 3 : 2;
             if (ins->nargs <= fn_idx) {
                 return fail(pc->msg, pc->size,

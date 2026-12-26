@@ -257,7 +257,7 @@ class TestOpSchemaCallHomesAndMaybeArgs(unittest.TestCase):
         expected = {
             "call.Native": CH.BORROW,
             "call.NativeEx": CH.BORROW,
-            "call.NativeExDirect": CH.BORROW_RETIRE_ERROR,
+            "call.NativeExDirect": CH.TRANSFER,
             "call.ResidualPython": CH.TRANSFER,
             "call.ResidualPythonEx": CH.TRANSFER,
             "call.ResidualInit": CH.TRANSFER_INIT,

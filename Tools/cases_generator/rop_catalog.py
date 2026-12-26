@@ -823,7 +823,7 @@ RETIRING_EXTERNS = frozenset({
 HOME_PERMUTATIONS = frozenset({"frame.RotateHomes"})
 CALLEE_TAKERS = frozenset({
     "own.ReleaseCallable", "call.NewGenerator", "call.PushPython",
-    "call.CallWeakMethod", "call.PrepareObserved",
+    "call.PrepareWeakMethod", "call.PrepareObserved",
     "call.PushPythonEx", "call.PushPlan", "call.PlanGenerator",
 })
 HOME_HANDLES = frozenset({Handle.Src, Handle.Dst, Handle.Local, Handle.Cell, Handle.Free})

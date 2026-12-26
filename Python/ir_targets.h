@@ -576,31 +576,31 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(50, Call_PyGeneral) \
     X(51, Call_PlanGenerator) \
     X(52, Call_BoundGeneral) \
-    X(53, Call_Generic) \
-    X(54, Call_Generic) \
-    X(55, Call_Generic) \
-    X(56, Call_Generic) \
-    X(57, Call_Generic) \
-    X(58, Call_Generic) \
-    X(59, Call_Generic) \
-    X(60, Call_Generic) \
-    X(61, Call_Generic) \
-    X(62, Call_Generic) \
+    X(53, Call_Type1) \
+    X(54, Call_Type1) \
+    X(55, Call_Str1) \
+    X(56, Call_Tuple1) \
+    X(57, Call_BuiltinClass) \
+    X(58, Call_BuiltinO) \
+    X(59, Call_BuiltinFast) \
+    X(60, Call_BuiltinFast) \
+    X(61, Call_BuiltinFast) \
+    X(62, Call_BuiltinFastKeywords) \
     X(63, Call_Bound1) \
     X(64, Call_Bound2) \
     X(65, Call_Bound2) \
     X(66, Call_BoundMethod2) \
-    X(67, Call_Generic) \
-    X(68, Call_Generic) \
-    X(69, Call_Generic) \
-    X(70, Call_Generic) \
-    X(71, Call_Generic) \
-    X(72, Call_Generic) \
-    X(73, Call_Generic) \
-    X(74, Call_Generic) \
+    X(67, Call_DescriptorO) \
+    X(68, Call_DescriptorFast) \
+    X(69, Call_DescriptorFast) \
+    X(70, Call_DescriptorFast) \
+    X(71, Call_DescriptorFastKeywords) \
+    X(72, Call_DescriptorNoargs) \
+    X(73, Call_BuiltinVarargs) \
+    X(74, Call_DescriptorVarargs) \
     X(75, CallKw_Generator) \
     X(76, CallKw_BoundMethod) \
-    X(77, CallKw_Generic) \
+    X(77, CallKw_NonPy) \
     X(78, CallKw_Generic) \
     X(79, CallKw_Observed) \
     X(80, CallEx_Generic) \
@@ -1476,9 +1476,22 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(Call_PyGeneral) \
     X(Call_PlanGenerator) \
     X(Call_BoundGeneral) \
+    X(Call_Type1) \
+    X(Call_Str1) \
+    X(Call_Tuple1) \
+    X(Call_BuiltinClass) \
+    X(Call_BuiltinO) \
+    X(Call_BuiltinFast) \
+    X(Call_BuiltinFastKeywords) \
     X(Call_Bound1) \
     X(Call_Bound2) \
     X(Call_BoundMethod2) \
+    X(Call_DescriptorO) \
+    X(Call_DescriptorFast) \
+    X(Call_DescriptorFastKeywords) \
+    X(Call_DescriptorNoargs) \
+    X(Call_BuiltinVarargs) \
+    X(Call_DescriptorVarargs) \
     X(GetAttr_Instance) \
     X(GetAttr_GetSet) \
     X(GetAttr_Property) \
@@ -1647,6 +1660,7 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(CallKw_Plan) \
     X(CallKw_Generator) \
     X(CallKw_BoundMethod) \
+    X(CallKw_NonPy) \
     X(CallKw_Observed) \
     X(CallEx_Py) \
     X(CallEx_NonPy) \
@@ -1775,25 +1789,6 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(25, ROP_HANDLER_SuperAttrExplicit_Generic) \
     X(28, ROP_HANDLER_SuperMethod_Generic) \
     X(31, ROP_HANDLER_SuperMethodExplicit_Generic) \
-    X(53, ROP_HANDLER_Call_Generic) \
-    X(54, ROP_HANDLER_Call_Generic) \
-    X(55, ROP_HANDLER_Call_Generic) \
-    X(56, ROP_HANDLER_Call_Generic) \
-    X(57, ROP_HANDLER_Call_Generic) \
-    X(58, ROP_HANDLER_Call_Generic) \
-    X(59, ROP_HANDLER_Call_Generic) \
-    X(60, ROP_HANDLER_Call_Generic) \
-    X(61, ROP_HANDLER_Call_Generic) \
-    X(62, ROP_HANDLER_Call_Generic) \
-    X(67, ROP_HANDLER_Call_Generic) \
-    X(68, ROP_HANDLER_Call_Generic) \
-    X(69, ROP_HANDLER_Call_Generic) \
-    X(70, ROP_HANDLER_Call_Generic) \
-    X(71, ROP_HANDLER_Call_Generic) \
-    X(72, ROP_HANDLER_Call_Generic) \
-    X(73, ROP_HANDLER_Call_Generic) \
-    X(74, ROP_HANDLER_Call_Generic) \
-    X(77, ROP_HANDLER_CallKw_Generic) \
     X(106, ROP_HANDLER_Unpack_Generic) \
     X(107, ROP_HANDLER_Unpack_Generic) \
     X(168, ROP_HANDLER_GetItem_Generic) \

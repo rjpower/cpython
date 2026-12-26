@@ -541,22 +541,32 @@ extern call.IsWeakBoundMethod(%f: Frame, %fn: B, a: Args)
     contract: "Reads the call word, callable, Method.weakrefs, and self slot;"
               "no memory, no Python, no failure.");
 
-// Snapshot evaluated operands (moving temporaries, dupping locals), expand
-// and drain a temporary bound method with weakrefs, and invoke the expanded
-// callable (plain Python function, generator/coroutine/asyncgen, or native).
-extern call.CallWeakMethod(%t: Thread, %f: Frame, fn: Src, a: Args)
-  cases(ok(%z: O), err(%e: Err))
+// Snapshot evaluated operands (moving temporaries, dupping locals) and expand
+// and drain a temporary bound method with weakrefs before dispatching (no CALL
+// monitoring event).
+extern call.PrepareWeakMethod(%t: Thread, %f: Frame, %at: Site, fn: Src, a: Args)
+  cases(ok(%snap: O), err(%e: Err))
   effects(runs_python, reads, writes(Frame.*, Thread.*), allocates, releases, raises)
   spends(fn, a)
   call_homes(transfer)
-  c _PyRop_CallWeakMethod as value_or_null
+  c _PyRop_PrepareWeakMethod as value_or_null
   evidence(
-    review: "ceval_call.c: call_prepare_snapshot(..., fire_call_event=0) followed by"
-            "call_native_snap_impl(..., observed=0); snapshots evaluated operands before"
-            "draining the temporary bound method's weakrefs and dispatching.",
-    contract: "Takes temporary operands and callable, dups locals into a snapshot tuple, drains"
-              "the temporary bound method, invokes the expanded callable via vectorcall, and"
-              "closes the snapshot on both outcomes.");
+    review: "ceval_call.c: call_prepare_snapshot(..., fire_call_event=0), snapshots all evaluated"
+            "arguments and drains a temporary bound method's weakrefs before dispatching.",
+    contract: "Takes temporary operands and callable, dups locals into a snapshot tuple, and drains"
+              "the temporary bound method without firing CALL monitoring.");
+
+// Invoke a native/generator callable from a prepared weak-method snapshot
+// (unobserved: no C_RETURN / C_RAISE events) and consume the snapshot.
+extern call.NativeSnap(%t: Thread, %f: Frame, %at: Site, %snap: O)
+  cases(ok(%z: O), err(%e: Err))
+  effects(runs_python, raises, releases)
+  requires(call.NativeTarget(snap))
+  c _PyRop_CallNativeSnap as value_or_null
+  evidence(
+    review: "ceval_call.c: _PyRop_CallNativeSnap, invokes _PyValue_VectorcallTstate on the"
+            "prepared snapshot and closes it on both outcomes.",
+    contract: "Consumes the snapshot on both cases; the result is a new owner.");
 
 // Snapshot evaluated operands, expand and drain any temporary bound method,
 // and fire the CALL monitoring event before dispatching.
@@ -1573,10 +1583,25 @@ arm py.Call.Generic split inlines(call.ClassifyLogged: exact -> py.Call.Exact, b
 ^Python outline:
   call.PushPython %thread, %frame, fn, args -> entered ^Enter, cold err ^Failed
 ^WeakMethod:
-  call.CallWeakMethod %thread, %frame, fn, args -> ok ^WeakResult, cold err ^Failed
+  call.PrepareWeakMethod %thread, %frame, %site, fn, args ->
+      ok ^WeakRun,
+      cold err ^Failed
+^WeakRun(%wsnap: O):
+  call.PythonTargetSnap %thread, %wsnap ->
+      python ^WeakPython(%wsnap),
+      native ^WeakNative(%wsnap)
+^WeakPython(%wpsnap: O):
+  call.PushPythonSnap %thread, %frame, %site, %wpsnap ->
+      entered ^Enter,
+      cold err ^Failed
+^WeakNative(%wnsnap: O):
+  call.NativeSnap %thread, %frame, %site, %wnsnap ->
+      ok ^WeakResult,
+      cold err ^Failed
 ^WeakResult(%wz: O):
   frame.Publish {dst = %wz} retire [old dst] at py.Call.Done
-  cf.Goto ^Poll
+  %wpolls = arith.Polls %interrupt : Bool
+  cf.Branch %wpolls -> ^Poll, ^CheckSwitch
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.Call.Returned
 ^Failed(%e: Err):
@@ -1917,15 +1942,17 @@ extern own.RetireFailedHeldEx(%f: Frame, fn: Src, %fo: O, %ko: O, a: Args, %e: E
 // CallEx rows
 
 // The positional arguments as an exact tuple, owned by the call: a count of
-// the tuple the operand is, or a new tuple of the iterable
+// the tuple the operand is, or a new tuple of the iterable (consuming and
+// draining a temporary non-exact-tuple iterable immediately in the caller).
 extern call.StarTuple(%t: Thread, %f: Frame, %fn: B, a: Args)
   cases(ok(%z: O), err(%e: Err))
-  effects(runs_python, allocates, raises)
+  effects(runs_python, writes(Frame.slots), allocates, raises, releases)
   call_homes(borrow)
   c _PyRop_StarTuple as value_or_null
   evidence(
     review: "2A. ceval_call.c: call_args_tuple (_MAKE_CALLARGS_A_TUPLE), once per call.",
-    contract: "Borrows the operands; may run __iter__ and __getitem__.");
+    contract: "Materializes *args as an exact tuple; may run __iter__ and __getitem__, and"
+              "consumes/drains a temporary non-exact-tuple iterable in the caller frame.");
 
 // The child frame of a Python callee: the tuple and the kwargs dict bind in
 // place; the operands and the tuple are released once it is current
@@ -3305,7 +3332,21 @@ arm py.CallKw.Generic split
 ^Python outline:
   call.PushPython %thread, %frame, fn, args -> entered ^Enter, cold err ^Failed
 ^WeakMethod:
-  call.CallWeakMethod %thread, %frame, fn, args -> ok ^WeakResult, cold err ^Failed
+  call.PrepareWeakMethod %thread, %frame, %site, fn, args ->
+      ok ^WeakRun,
+      cold err ^Failed
+^WeakRun(%wsnap: O):
+  call.PythonTargetSnap %thread, %wsnap ->
+      python ^WeakPython(%wsnap),
+      native ^WeakNative(%wsnap)
+^WeakPython(%wpsnap: O):
+  call.PushPythonSnap %thread, %frame, %site, %wpsnap ->
+      entered ^Enter,
+      cold err ^Failed
+^WeakNative(%wnsnap: O):
+  call.NativeSnap %thread, %frame, %site, %wnsnap ->
+      ok ^WeakResult,
+      cold err ^Failed
 ^WeakResult(%wz: O):
   frame.Publish {dst = %wz} retire [old dst] at py.CallKw.Done
   cf.Goto ^Poll
@@ -3699,13 +3740,13 @@ extern call.NativeExDirect(%t: Thread, %f: Frame, %fn: B, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, writes, allocates, raises, releases)
   requires(call.NativeTarget(fn))
-  call_homes(borrow_retire_error)
+  call_homes(transfer)
   c _PyRop_CallNativeExDirect as value_or_null
   evidence(
     review: "P8A. ceval_call.c: _PyRop_CallNativeExDirect, runs StarTuple and CallNativeEx for a"
-            "residual CallEx in a compiled trace, retiring temporary operands on failure.",
-    contract: "Borrows fn and args; returns a new owner on success, or NULL with temporaries"
-              "retired and exception set on failure.");
+            "residual CallEx in a compiled trace, retiring temporary operands on both outcomes.",
+    contract: "Transfers/retires temporary fn and args (consuming a temporary *args iterable"
+              "during StarTuple); returns a new owner on success or NULL with exception set.");
 
 extern call.ResidualGetAttr(%f: Frame, %o: B, %n: Name, a: Args)
   cases(ok(%z: O), err(%e: Err))

@@ -2042,6 +2042,16 @@ _PyRop_PythonTarget(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (_PyRop_IsWeakBoundMethod_inline(frame, fn, head)) {
         return false;
     }
+    if (IR_IS_EX_WORD(head[0]) && _PyRop_IsObject(fn)) {
+        /* Match upstream CALL_FUNCTION_EX: keep a bound method with weakrefs
+         * alive across callee execution via the native CallEx path so its
+         * weakref callbacks run in the caller frame after the callee returns. */
+        PyObject *obj = _PyValue_AsKnownObjectBorrowPointer(fn);
+        if (Py_IS_TYPE(obj, &PyMethod_Type) &&
+            ((PyMethodObject *)obj)->im_weakreflist != NULL) {
+            return false;
+        }
+    }
     PyValue receiver;
     PyValueBorrow callable = call_expand_method(fn, rop_call_self_state(frame, head),
                                                 &receiver);

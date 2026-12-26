@@ -2152,13 +2152,13 @@ IR_OUTLINED_FN(Cold_SuperMethodExplicit_Generic_Failed) {
 
 IR_OUTLINED_FN(Out_Call_Generic_Python);
 
-IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call5_Sample);
+IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call6_Sample);
 
 IR_OUTLINED_FN(Cold_Call_Generic_NativeFailed);
 
-IR_OUTLINED_FN(Cold_Call_Generic_switch_pending2_Pending);
-
 IR_OUTLINED_FN(Cold_Call_Generic_WeakMethod);
+
+IR_OUTLINED_FN(Cold_Call_Generic_switch_pending2_Pending);
 
 IR_OUTLINED_FN(Cold_Call_Generic_events_pending1_Pending);
 
@@ -2177,55 +2177,55 @@ IR_OUTLINED_FN(Out_Call_Generic_Python) {
     bool python_target;
     void * ret1;
     uint16_t enter_slot;
-    PyValueBorrow adapt_before_use_call5_fn_v;
+    PyValueBorrow adapt_before_use_call6_fn_v;
     int ret2;
-    int adapt_before_use_call5_ce;
+    int adapt_before_use_call6_ce;
     int ret3;
-    int adapt_before_use_call5_cdescriptor_varargs;
+    int adapt_before_use_call6_cdescriptor_varargs;
     int ret4;
-    int adapt_before_use_call5_cbuiltin_varargs;
+    int adapt_before_use_call6_cbuiltin_varargs;
     int ret5;
-    int adapt_before_use_call5_cdescriptor_noargs;
+    int adapt_before_use_call6_cdescriptor_noargs;
     int ret6;
-    int adapt_before_use_call5_cdescriptor_fast_keywords;
+    int adapt_before_use_call6_cdescriptor_fast_keywords;
     int ret7;
-    int adapt_before_use_call5_cdescriptor_fast;
+    int adapt_before_use_call6_cdescriptor_fast;
     int ret8;
-    int adapt_before_use_call5_cdescriptor_o;
+    int adapt_before_use_call6_cdescriptor_o;
     int ret9;
-    int adapt_before_use_call5_cbound_method_2;
+    int adapt_before_use_call6_cbound_method_2;
     int ret10;
-    int adapt_before_use_call5_cbound2;
+    int adapt_before_use_call6_cbound2;
     int ret11;
-    int adapt_before_use_call5_cbound1;
+    int adapt_before_use_call6_cbound1;
     int ret12;
-    int adapt_before_use_call5_cbuiltin_fast_keywords;
+    int adapt_before_use_call6_cbuiltin_fast_keywords;
     int ret13;
-    int adapt_before_use_call5_cbuiltin_fast;
+    int adapt_before_use_call6_cbuiltin_fast;
     int ret14;
-    int adapt_before_use_call5_cbuiltin_o;
+    int adapt_before_use_call6_cbuiltin_o;
     int ret15;
-    int adapt_before_use_call5_cbuiltin_class;
+    int adapt_before_use_call6_cbuiltin_class;
     int ret16;
-    int adapt_before_use_call5_ctuple_1;
+    int adapt_before_use_call6_ctuple_1;
     int ret17;
-    int adapt_before_use_call5_cstr_1;
+    int adapt_before_use_call6_cstr_1;
     int ret18;
-    int adapt_before_use_call5_ctype_1;
+    int adapt_before_use_call6_ctype_1;
     int ret19;
-    int adapt_before_use_call5_cbg;
+    int adapt_before_use_call6_cbg;
     int ret20;
-    int adapt_before_use_call5_cpg;
+    int adapt_before_use_call6_cpg;
     int ret21;
-    int adapt_before_use_call5_cp;
+    int adapt_before_use_call6_cp;
     int ret22;
-    int adapt_before_use_call5_cg;
+    int adapt_before_use_call6_cg;
     int ret23;
-    int adapt_before_use_call5_ci;
+    int adapt_before_use_call6_ci;
     int ret24;
-    int adapt_before_use_call5_cpe;
+    int adapt_before_use_call6_cpe;
     int ret25;
-    int adapt_before_use_call5_cb;
+    int adapt_before_use_call6_cb;
     int ret26;
     PyValueBorrow fn_weak_method;
     bool is_weak_method;
@@ -2238,16 +2238,23 @@ IR_OUTLINED_FN(Out_Call_Generic_Python) {
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
+    PyValue ret28;
+    void * ret29;
+    PyValue ret30;
+    bool polls5_polls;
     uint64_t switch_pending2_breaker;
     uint64_t switch_pending2_sw;
     bool switch_pending2_any;
-    int ret28;
-    PyValue ret29;
+    int ret31;
+    PyValue wsnap;
+    PyValue wpsnap;
+    PyValue wnsnap;
     PyValue wz;
     _PyInterpreterFrame * c;
     PyValue z;
     bool polls;
     uint16_t _;
+    bool wpolls;
     goto rop_Call_Generic_Python;
     rop_Call_Generic_Python:
     ret1 = _PyRop_Extern(0, "call.PushPython", _PyRop_PushPython(tstate, frame, home_fn, this_instr));
@@ -2268,8 +2275,8 @@ IR_OUTLINED_FN(Out_Call_Generic_Python) {
 #undef IR_SHARED_REGION
 #define IR_SHARED_REGION 0
 
-IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call5_Sample) {
-    // Call.Generic: the cold region from rop_Call_Generic_adapt_before_use_call5_Sample
+IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call6_Sample) {
+    // Call.Generic: the cold region from rop_Call_Generic_adapt_before_use_call6_Sample
     int opcode = ROP_HANDLER_Call_Generic;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -2281,55 +2288,55 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call5_Sample) {
     bool python_target;
     void * ret1;
     uint16_t enter_slot;
-    PyValueBorrow adapt_before_use_call5_fn_v;
+    PyValueBorrow adapt_before_use_call6_fn_v;
     int ret2;
-    int adapt_before_use_call5_ce;
+    int adapt_before_use_call6_ce;
     int ret3;
-    int adapt_before_use_call5_cdescriptor_varargs;
+    int adapt_before_use_call6_cdescriptor_varargs;
     int ret4;
-    int adapt_before_use_call5_cbuiltin_varargs;
+    int adapt_before_use_call6_cbuiltin_varargs;
     int ret5;
-    int adapt_before_use_call5_cdescriptor_noargs;
+    int adapt_before_use_call6_cdescriptor_noargs;
     int ret6;
-    int adapt_before_use_call5_cdescriptor_fast_keywords;
+    int adapt_before_use_call6_cdescriptor_fast_keywords;
     int ret7;
-    int adapt_before_use_call5_cdescriptor_fast;
+    int adapt_before_use_call6_cdescriptor_fast;
     int ret8;
-    int adapt_before_use_call5_cdescriptor_o;
+    int adapt_before_use_call6_cdescriptor_o;
     int ret9;
-    int adapt_before_use_call5_cbound_method_2;
+    int adapt_before_use_call6_cbound_method_2;
     int ret10;
-    int adapt_before_use_call5_cbound2;
+    int adapt_before_use_call6_cbound2;
     int ret11;
-    int adapt_before_use_call5_cbound1;
+    int adapt_before_use_call6_cbound1;
     int ret12;
-    int adapt_before_use_call5_cbuiltin_fast_keywords;
+    int adapt_before_use_call6_cbuiltin_fast_keywords;
     int ret13;
-    int adapt_before_use_call5_cbuiltin_fast;
+    int adapt_before_use_call6_cbuiltin_fast;
     int ret14;
-    int adapt_before_use_call5_cbuiltin_o;
+    int adapt_before_use_call6_cbuiltin_o;
     int ret15;
-    int adapt_before_use_call5_cbuiltin_class;
+    int adapt_before_use_call6_cbuiltin_class;
     int ret16;
-    int adapt_before_use_call5_ctuple_1;
+    int adapt_before_use_call6_ctuple_1;
     int ret17;
-    int adapt_before_use_call5_cstr_1;
+    int adapt_before_use_call6_cstr_1;
     int ret18;
-    int adapt_before_use_call5_ctype_1;
+    int adapt_before_use_call6_ctype_1;
     int ret19;
-    int adapt_before_use_call5_cbg;
+    int adapt_before_use_call6_cbg;
     int ret20;
-    int adapt_before_use_call5_cpg;
+    int adapt_before_use_call6_cpg;
     int ret21;
-    int adapt_before_use_call5_cp;
+    int adapt_before_use_call6_cp;
     int ret22;
-    int adapt_before_use_call5_cg;
+    int adapt_before_use_call6_cg;
     int ret23;
-    int adapt_before_use_call5_ci;
+    int adapt_before_use_call6_ci;
     int ret24;
-    int adapt_before_use_call5_cpe;
+    int adapt_before_use_call6_cpe;
     int ret25;
-    int adapt_before_use_call5_cb;
+    int adapt_before_use_call6_cb;
     int ret26;
     PyValueBorrow fn_weak_method;
     bool is_weak_method;
@@ -2342,18 +2349,25 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call5_Sample) {
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
+    PyValue ret28;
+    void * ret29;
+    PyValue ret30;
+    bool polls5_polls;
     uint64_t switch_pending2_breaker;
     uint64_t switch_pending2_sw;
     bool switch_pending2_any;
-    int ret28;
-    PyValue ret29;
+    int ret31;
+    PyValue wsnap;
+    PyValue wpsnap;
+    PyValue wnsnap;
     PyValue wz;
     _PyInterpreterFrame * c;
     PyValue z;
     bool polls;
     uint16_t _;
-    goto rop_Call_Generic_adapt_before_use_call5_Sample;
-    rop_Call_Generic_adapt_before_use_call5_Run:
+    bool wpolls;
+    goto rop_Call_Generic_adapt_before_use_call6_Sample;
+    rop_Call_Generic_adapt_before_use_call6_Run:
     rop_Call_Generic_Run:
     fn_python_target = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
     IR_PUBLISH_IP();
@@ -2364,326 +2378,326 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call5_Sample) {
     goto rop_Call_Generic_NotPython;
     rop_Call_Generic_Python:
     IR_OUTLINE_HOT_GOTO(Out_Call_Generic_Python);
-    rop_Call_Generic_adapt_before_use_call5_Sample:
-    adapt_before_use_call5_fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    rop_Call_Generic_adapt_before_use_call6_Sample:
+    adapt_before_use_call6_fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
     IR_PUBLISH_IP();
-    ret2 = _PyRop_Extern(_PyHonesty_PYTHON, "call.Classify", _PyRop_ClassifyCall(this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))), adapt_before_use_call5_fn_v, this_instr));
+    ret2 = _PyRop_Extern(_PyHonesty_PYTHON, "call.Classify", _PyRop_ClassifyCall(this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))), adapt_before_use_call6_fn_v, this_instr));
     if (ret2 == 1) {
-        goto rop_Call_Generic_adapt_before_use_call5_Bound;
+        goto rop_Call_Generic_adapt_before_use_call6_Bound;
     }
     if (ret2 == 2) {
-        goto rop_Call_Generic_adapt_before_use_call5_PolyExact;
+        goto rop_Call_Generic_adapt_before_use_call6_PolyExact;
     }
     if (ret2 == 3) {
-        goto rop_Call_Generic_adapt_before_use_call5_Init;
+        goto rop_Call_Generic_adapt_before_use_call6_Init;
     }
     if (ret2 == 4) {
-        goto rop_Call_Generic_adapt_before_use_call5_Generator;
+        goto rop_Call_Generic_adapt_before_use_call6_Generator;
     }
     if (ret2 == 5) {
-        goto rop_Call_Generic_adapt_before_use_call5_Planned;
+        goto rop_Call_Generic_adapt_before_use_call6_Planned;
     }
     if (ret2 == 6) {
-        goto rop_Call_Generic_adapt_before_use_call5_PlannedGenerator;
+        goto rop_Call_Generic_adapt_before_use_call6_PlannedGenerator;
     }
     if (ret2 == 7) {
-        goto rop_Call_Generic_adapt_before_use_call5_BoundGeneral;
+        goto rop_Call_Generic_adapt_before_use_call6_BoundGeneral;
     }
     if (ret2 == 8) {
-        goto rop_Call_Generic_adapt_before_use_call5_NType1;
+        goto rop_Call_Generic_adapt_before_use_call6_NType1;
     }
     if (ret2 == 9) {
-        goto rop_Call_Generic_adapt_before_use_call5_NStr1;
+        goto rop_Call_Generic_adapt_before_use_call6_NStr1;
     }
     if (ret2 == 10) {
-        goto rop_Call_Generic_adapt_before_use_call5_NTuple1;
+        goto rop_Call_Generic_adapt_before_use_call6_NTuple1;
     }
     if (ret2 == 11) {
-        goto rop_Call_Generic_adapt_before_use_call5_NBuiltinClass;
+        goto rop_Call_Generic_adapt_before_use_call6_NBuiltinClass;
     }
     if (ret2 == 12) {
-        goto rop_Call_Generic_adapt_before_use_call5_NBuiltinO;
+        goto rop_Call_Generic_adapt_before_use_call6_NBuiltinO;
     }
     if (ret2 == 13) {
-        goto rop_Call_Generic_adapt_before_use_call5_NBuiltinFast;
+        goto rop_Call_Generic_adapt_before_use_call6_NBuiltinFast;
     }
     if (ret2 == 14) {
-        goto rop_Call_Generic_adapt_before_use_call5_NBuiltinFastKeywords;
+        goto rop_Call_Generic_adapt_before_use_call6_NBuiltinFastKeywords;
     }
     if (ret2 == 15) {
-        goto rop_Call_Generic_adapt_before_use_call5_NBound1;
+        goto rop_Call_Generic_adapt_before_use_call6_NBound1;
     }
     if (ret2 == 16) {
-        goto rop_Call_Generic_adapt_before_use_call5_NBound2;
+        goto rop_Call_Generic_adapt_before_use_call6_NBound2;
     }
     if (ret2 == 17) {
-        goto rop_Call_Generic_adapt_before_use_call5_NBoundMethod2;
+        goto rop_Call_Generic_adapt_before_use_call6_NBoundMethod2;
     }
     if (ret2 == 18) {
-        goto rop_Call_Generic_adapt_before_use_call5_NDescriptorO;
+        goto rop_Call_Generic_adapt_before_use_call6_NDescriptorO;
     }
     if (ret2 == 19) {
-        goto rop_Call_Generic_adapt_before_use_call5_NDescriptorFast;
+        goto rop_Call_Generic_adapt_before_use_call6_NDescriptorFast;
     }
     if (ret2 == 20) {
-        goto rop_Call_Generic_adapt_before_use_call5_NDescriptorFastKeywords;
+        goto rop_Call_Generic_adapt_before_use_call6_NDescriptorFastKeywords;
     }
     if (ret2 == 21) {
-        goto rop_Call_Generic_adapt_before_use_call5_NDescriptorNoargs;
+        goto rop_Call_Generic_adapt_before_use_call6_NDescriptorNoargs;
     }
     if (ret2 == 22) {
-        goto rop_Call_Generic_adapt_before_use_call5_NBuiltinVarargs;
+        goto rop_Call_Generic_adapt_before_use_call6_NBuiltinVarargs;
     }
     if (ret2 == 23) {
-        goto rop_Call_Generic_adapt_before_use_call5_NDescriptorVarargs;
+        goto rop_Call_Generic_adapt_before_use_call6_NDescriptorVarargs;
     }
     if (ret2 == 24) {
-        goto rop_Call_Generic_adapt_before_use_call5_Other;
+        goto rop_Call_Generic_adapt_before_use_call6_Other;
     }
-    adapt_before_use_call5_ce = ROP_HANDLER_Call_Exact;
-    ret3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_ce));
+    adapt_before_use_call6_ce = ROP_HANDLER_Call_Exact;
+    ret3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_ce));
     if (ret3 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
     if (ret3 < 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    rop_Call_Generic_adapt_before_use_call5_Changed:
+    rop_Call_Generic_adapt_before_use_call6_Changed:
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
-    rop_Call_Generic_adapt_before_use_call5_Other:
+    rop_Call_Generic_adapt_before_use_call6_Other:
     _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Backoff", _PyRop_Backoff(&((_PyFbCall *)IR_FB(IR_D(ir_word)))->h));
     goto rop_Call_Generic_Run;
-    rop_Call_Generic_adapt_before_use_call5_NDescriptorVarargs:
-    adapt_before_use_call5_cdescriptor_varargs = ROP_HANDLER_Call_DescriptorVarargs;
-    ret4 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cdescriptor_varargs));
+    rop_Call_Generic_adapt_before_use_call6_NDescriptorVarargs:
+    adapt_before_use_call6_cdescriptor_varargs = ROP_HANDLER_Call_DescriptorVarargs;
+    ret4 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cdescriptor_varargs));
     if (Py_UNLIKELY(ret4 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret4 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_NBuiltinVarargs:
-    adapt_before_use_call5_cbuiltin_varargs = ROP_HANDLER_Call_BuiltinVarargs;
-    ret5 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cbuiltin_varargs));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_NBuiltinVarargs:
+    adapt_before_use_call6_cbuiltin_varargs = ROP_HANDLER_Call_BuiltinVarargs;
+    ret5 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cbuiltin_varargs));
     if (Py_UNLIKELY(ret5 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret5 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_NDescriptorNoargs:
-    adapt_before_use_call5_cdescriptor_noargs = ROP_HANDLER_Call_DescriptorNoargs;
-    ret6 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cdescriptor_noargs));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_NDescriptorNoargs:
+    adapt_before_use_call6_cdescriptor_noargs = ROP_HANDLER_Call_DescriptorNoargs;
+    ret6 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cdescriptor_noargs));
     if (Py_UNLIKELY(ret6 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret6 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_NDescriptorFastKeywords:
-    adapt_before_use_call5_cdescriptor_fast_keywords = ROP_HANDLER_Call_DescriptorFastKeywords;
-    ret7 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cdescriptor_fast_keywords));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_NDescriptorFastKeywords:
+    adapt_before_use_call6_cdescriptor_fast_keywords = ROP_HANDLER_Call_DescriptorFastKeywords;
+    ret7 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cdescriptor_fast_keywords));
     if (Py_UNLIKELY(ret7 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret7 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_NDescriptorFast:
-    adapt_before_use_call5_cdescriptor_fast = ROP_HANDLER_Call_DescriptorFast;
-    ret8 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cdescriptor_fast));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_NDescriptorFast:
+    adapt_before_use_call6_cdescriptor_fast = ROP_HANDLER_Call_DescriptorFast;
+    ret8 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cdescriptor_fast));
     if (Py_UNLIKELY(ret8 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret8 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_NDescriptorO:
-    adapt_before_use_call5_cdescriptor_o = ROP_HANDLER_Call_DescriptorO;
-    ret9 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cdescriptor_o));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_NDescriptorO:
+    adapt_before_use_call6_cdescriptor_o = ROP_HANDLER_Call_DescriptorO;
+    ret9 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cdescriptor_o));
     if (Py_UNLIKELY(ret9 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret9 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_NBoundMethod2:
-    adapt_before_use_call5_cbound_method_2 = ROP_HANDLER_Call_BoundMethod2;
-    ret10 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cbound_method_2));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_NBoundMethod2:
+    adapt_before_use_call6_cbound_method_2 = ROP_HANDLER_Call_BoundMethod2;
+    ret10 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cbound_method_2));
     if (Py_UNLIKELY(ret10 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret10 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_NBound2:
-    adapt_before_use_call5_cbound2 = ROP_HANDLER_Call_Bound2;
-    ret11 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cbound2));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_NBound2:
+    adapt_before_use_call6_cbound2 = ROP_HANDLER_Call_Bound2;
+    ret11 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cbound2));
     if (Py_UNLIKELY(ret11 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret11 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_NBound1:
-    adapt_before_use_call5_cbound1 = ROP_HANDLER_Call_Bound1;
-    ret12 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cbound1));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_NBound1:
+    adapt_before_use_call6_cbound1 = ROP_HANDLER_Call_Bound1;
+    ret12 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cbound1));
     if (Py_UNLIKELY(ret12 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret12 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_NBuiltinFastKeywords:
-    adapt_before_use_call5_cbuiltin_fast_keywords = ROP_HANDLER_Call_BuiltinFastKeywords;
-    ret13 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cbuiltin_fast_keywords));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_NBuiltinFastKeywords:
+    adapt_before_use_call6_cbuiltin_fast_keywords = ROP_HANDLER_Call_BuiltinFastKeywords;
+    ret13 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cbuiltin_fast_keywords));
     if (Py_UNLIKELY(ret13 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret13 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_NBuiltinFast:
-    adapt_before_use_call5_cbuiltin_fast = ROP_HANDLER_Call_BuiltinFast;
-    ret14 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cbuiltin_fast));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_NBuiltinFast:
+    adapt_before_use_call6_cbuiltin_fast = ROP_HANDLER_Call_BuiltinFast;
+    ret14 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cbuiltin_fast));
     if (Py_UNLIKELY(ret14 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret14 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_NBuiltinO:
-    adapt_before_use_call5_cbuiltin_o = ROP_HANDLER_Call_BuiltinO;
-    ret15 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cbuiltin_o));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_NBuiltinO:
+    adapt_before_use_call6_cbuiltin_o = ROP_HANDLER_Call_BuiltinO;
+    ret15 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cbuiltin_o));
     if (Py_UNLIKELY(ret15 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret15 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_NBuiltinClass:
-    adapt_before_use_call5_cbuiltin_class = ROP_HANDLER_Call_BuiltinClass;
-    ret16 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cbuiltin_class));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_NBuiltinClass:
+    adapt_before_use_call6_cbuiltin_class = ROP_HANDLER_Call_BuiltinClass;
+    ret16 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cbuiltin_class));
     if (Py_UNLIKELY(ret16 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret16 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_NTuple1:
-    adapt_before_use_call5_ctuple_1 = ROP_HANDLER_Call_Tuple1;
-    ret17 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_ctuple_1));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_NTuple1:
+    adapt_before_use_call6_ctuple_1 = ROP_HANDLER_Call_Tuple1;
+    ret17 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_ctuple_1));
     if (Py_UNLIKELY(ret17 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret17 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_NStr1:
-    adapt_before_use_call5_cstr_1 = ROP_HANDLER_Call_Str1;
-    ret18 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cstr_1));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_NStr1:
+    adapt_before_use_call6_cstr_1 = ROP_HANDLER_Call_Str1;
+    ret18 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cstr_1));
     if (Py_UNLIKELY(ret18 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret18 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_NType1:
-    adapt_before_use_call5_ctype_1 = ROP_HANDLER_Call_Type1;
-    ret19 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_ctype_1));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_NType1:
+    adapt_before_use_call6_ctype_1 = ROP_HANDLER_Call_Type1;
+    ret19 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_ctype_1));
     if (Py_UNLIKELY(ret19 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret19 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_BoundGeneral:
-    adapt_before_use_call5_cbg = ROP_HANDLER_Call_BoundGeneral;
-    ret20 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cbg));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_BoundGeneral:
+    adapt_before_use_call6_cbg = ROP_HANDLER_Call_BoundGeneral;
+    ret20 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cbg));
     if (Py_UNLIKELY(ret20 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret20 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_PlannedGenerator:
-    adapt_before_use_call5_cpg = ROP_HANDLER_Call_PlanGenerator;
-    ret21 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cpg));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_PlannedGenerator:
+    adapt_before_use_call6_cpg = ROP_HANDLER_Call_PlanGenerator;
+    ret21 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cpg));
     if (Py_UNLIKELY(ret21 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret21 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_Planned:
-    adapt_before_use_call5_cp = ROP_HANDLER_Call_PyGeneral;
-    ret22 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cp));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_Planned:
+    adapt_before_use_call6_cp = ROP_HANDLER_Call_PyGeneral;
+    ret22 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cp));
     if (Py_UNLIKELY(ret22 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret22 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_Generator:
-    adapt_before_use_call5_cg = ROP_HANDLER_Call_Generator;
-    ret23 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cg));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_Generator:
+    adapt_before_use_call6_cg = ROP_HANDLER_Call_Generator;
+    ret23 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cg));
     if (Py_UNLIKELY(ret23 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret23 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_Init:
-    adapt_before_use_call5_ci = ROP_HANDLER_Call_Init;
-    ret24 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_ci));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_Init:
+    adapt_before_use_call6_ci = ROP_HANDLER_Call_Init;
+    ret24 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_ci));
     if (Py_UNLIKELY(ret24 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret24 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_PolyExact:
-    adapt_before_use_call5_cpe = ROP_HANDLER_Call_PolyExact;
-    ret25 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cpe));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_PolyExact:
+    adapt_before_use_call6_cpe = ROP_HANDLER_Call_PolyExact;
+    ret25 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cpe));
     if (Py_UNLIKELY(ret25 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret25 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
-    rop_Call_Generic_adapt_before_use_call5_Bound:
-    adapt_before_use_call5_cb = ROP_HANDLER_Call_BoundExact;
-    ret26 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call5_cb));
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
+    rop_Call_Generic_adapt_before_use_call6_Bound:
+    adapt_before_use_call6_cb = ROP_HANDLER_Call_BoundExact;
+    ret26 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call6_cb));
     if (Py_UNLIKELY(ret26 > 0)) {
-        goto rop_Call_Generic_adapt_before_use_call5_Changed;
+        goto rop_Call_Generic_adapt_before_use_call6_Changed;
     }
     if (ret26 == 0) {
-        goto rop_Call_Generic_adapt_before_use_call5_Run;
+        goto rop_Call_Generic_adapt_before_use_call6_Run;
     }
-    goto rop_Call_Generic_adapt_before_use_call5_Run;
+    goto rop_Call_Generic_adapt_before_use_call6_Run;
     rop_Call_Generic_NotPython:
     fn_weak_method = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
     is_weak_method = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.IsWeakBoundMethod", _PyRop_IsWeakBoundMethod(frame, fn_weak_method, this_instr));
@@ -2751,6 +2765,8 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call5_Sample) {
     IR_OUTLINE_DISPATCH();
     rop_Call_Generic_NativeFailed:
     IR_OUTLINE_GOTO(Cold_Call_Generic_NativeFailed);
+    rop_Call_Generic_WeakMethod:
+    IR_OUTLINE_GOTO(Cold_Call_Generic_WeakMethod);
     rop_Call_Generic_CheckSwitch:
     switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
@@ -2761,8 +2777,6 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call5_Sample) {
     goto rop_Call_Generic_Next;
     rop_Call_Generic_switch_pending2_Pending:
     IR_OUTLINE_GOTO(Cold_Call_Generic_switch_pending2_Pending);
-    rop_Call_Generic_WeakMethod:
-    IR_OUTLINE_GOTO(Cold_Call_Generic_WeakMethod);
     rop_Call_Generic_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_Generic_events_pending1_Pending);
 }
@@ -2780,55 +2794,55 @@ IR_OUTLINED_FN(Cold_Call_Generic_NativeFailed) {
     bool python_target;
     void * ret1;
     uint16_t enter_slot;
-    PyValueBorrow adapt_before_use_call5_fn_v;
+    PyValueBorrow adapt_before_use_call6_fn_v;
     int ret2;
-    int adapt_before_use_call5_ce;
+    int adapt_before_use_call6_ce;
     int ret3;
-    int adapt_before_use_call5_cdescriptor_varargs;
+    int adapt_before_use_call6_cdescriptor_varargs;
     int ret4;
-    int adapt_before_use_call5_cbuiltin_varargs;
+    int adapt_before_use_call6_cbuiltin_varargs;
     int ret5;
-    int adapt_before_use_call5_cdescriptor_noargs;
+    int adapt_before_use_call6_cdescriptor_noargs;
     int ret6;
-    int adapt_before_use_call5_cdescriptor_fast_keywords;
+    int adapt_before_use_call6_cdescriptor_fast_keywords;
     int ret7;
-    int adapt_before_use_call5_cdescriptor_fast;
+    int adapt_before_use_call6_cdescriptor_fast;
     int ret8;
-    int adapt_before_use_call5_cdescriptor_o;
+    int adapt_before_use_call6_cdescriptor_o;
     int ret9;
-    int adapt_before_use_call5_cbound_method_2;
+    int adapt_before_use_call6_cbound_method_2;
     int ret10;
-    int adapt_before_use_call5_cbound2;
+    int adapt_before_use_call6_cbound2;
     int ret11;
-    int adapt_before_use_call5_cbound1;
+    int adapt_before_use_call6_cbound1;
     int ret12;
-    int adapt_before_use_call5_cbuiltin_fast_keywords;
+    int adapt_before_use_call6_cbuiltin_fast_keywords;
     int ret13;
-    int adapt_before_use_call5_cbuiltin_fast;
+    int adapt_before_use_call6_cbuiltin_fast;
     int ret14;
-    int adapt_before_use_call5_cbuiltin_o;
+    int adapt_before_use_call6_cbuiltin_o;
     int ret15;
-    int adapt_before_use_call5_cbuiltin_class;
+    int adapt_before_use_call6_cbuiltin_class;
     int ret16;
-    int adapt_before_use_call5_ctuple_1;
+    int adapt_before_use_call6_ctuple_1;
     int ret17;
-    int adapt_before_use_call5_cstr_1;
+    int adapt_before_use_call6_cstr_1;
     int ret18;
-    int adapt_before_use_call5_ctype_1;
+    int adapt_before_use_call6_ctype_1;
     int ret19;
-    int adapt_before_use_call5_cbg;
+    int adapt_before_use_call6_cbg;
     int ret20;
-    int adapt_before_use_call5_cpg;
+    int adapt_before_use_call6_cpg;
     int ret21;
-    int adapt_before_use_call5_cp;
+    int adapt_before_use_call6_cp;
     int ret22;
-    int adapt_before_use_call5_cg;
+    int adapt_before_use_call6_cg;
     int ret23;
-    int adapt_before_use_call5_ci;
+    int adapt_before_use_call6_ci;
     int ret24;
-    int adapt_before_use_call5_cpe;
+    int adapt_before_use_call6_cpe;
     int ret25;
-    int adapt_before_use_call5_cb;
+    int adapt_before_use_call6_cb;
     int ret26;
     PyValueBorrow fn_weak_method;
     bool is_weak_method;
@@ -2841,121 +2855,27 @@ IR_OUTLINED_FN(Cold_Call_Generic_NativeFailed) {
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
+    PyValue ret28;
+    void * ret29;
+    PyValue ret30;
+    bool polls5_polls;
     uint64_t switch_pending2_breaker;
     uint64_t switch_pending2_sw;
     bool switch_pending2_any;
-    int ret28;
-    PyValue ret29;
+    int ret31;
+    PyValue wsnap;
+    PyValue wpsnap;
+    PyValue wnsnap;
     PyValue wz;
     _PyInterpreterFrame * c;
     PyValue z;
     bool polls;
     uint16_t _;
+    bool wpolls;
     goto rop_Call_Generic_NativeFailed;
     rop_Call_Generic_NativeFailed:
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
     PROCESS_ERROR_AT(RAISE, 46, this_instr);
-}
-
-IR_OUTLINED_FN(Cold_Call_Generic_switch_pending2_Pending) {
-    // Call.Generic: the cold region from rop_Call_Generic_switch_pending2_Pending
-    int opcode = ROP_HANDLER_Call_Generic;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
-    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow fn_v;
-    PyValueBorrow fn_python_target;
-    bool python_target;
-    void * ret1;
-    uint16_t enter_slot;
-    PyValueBorrow adapt_before_use_call5_fn_v;
-    int ret2;
-    int adapt_before_use_call5_ce;
-    int ret3;
-    int adapt_before_use_call5_cdescriptor_varargs;
-    int ret4;
-    int adapt_before_use_call5_cbuiltin_varargs;
-    int ret5;
-    int adapt_before_use_call5_cdescriptor_noargs;
-    int ret6;
-    int adapt_before_use_call5_cdescriptor_fast_keywords;
-    int ret7;
-    int adapt_before_use_call5_cdescriptor_fast;
-    int ret8;
-    int adapt_before_use_call5_cdescriptor_o;
-    int ret9;
-    int adapt_before_use_call5_cbound_method_2;
-    int ret10;
-    int adapt_before_use_call5_cbound2;
-    int ret11;
-    int adapt_before_use_call5_cbound1;
-    int ret12;
-    int adapt_before_use_call5_cbuiltin_fast_keywords;
-    int ret13;
-    int adapt_before_use_call5_cbuiltin_fast;
-    int ret14;
-    int adapt_before_use_call5_cbuiltin_o;
-    int ret15;
-    int adapt_before_use_call5_cbuiltin_class;
-    int ret16;
-    int adapt_before_use_call5_ctuple_1;
-    int ret17;
-    int adapt_before_use_call5_cstr_1;
-    int ret18;
-    int adapt_before_use_call5_ctype_1;
-    int ret19;
-    int adapt_before_use_call5_cbg;
-    int ret20;
-    int adapt_before_use_call5_cpg;
-    int ret21;
-    int adapt_before_use_call5_cp;
-    int ret22;
-    int adapt_before_use_call5_cg;
-    int ret23;
-    int adapt_before_use_call5_ci;
-    int ret24;
-    int adapt_before_use_call5_cpe;
-    int ret25;
-    int adapt_before_use_call5_cb;
-    int ret26;
-    PyValueBorrow fn_weak_method;
-    bool is_weak_method;
-    PyValueBorrow fn_call_native;
-    PyValue ret27;
-    PyValue own_fn = PyValue_NULL;
-    PyValue old_dst;
-    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    bool polls3_polls;
-    uint64_t events_pending1_breaker;
-    uint64_t events_pending1_events;
-    bool events_pending1_any;
-    uint64_t switch_pending2_breaker;
-    uint64_t switch_pending2_sw;
-    bool switch_pending2_any;
-    int ret28;
-    PyValue ret29;
-    PyValue wz;
-    _PyInterpreterFrame * c;
-    PyValue z;
-    bool polls;
-    uint16_t _;
-    goto rop_Call_Generic_switch_pending2_Pending;
-    rop_Call_Generic_Next:
-    IR_OUTLINE_DISPATCH();
-    rop_Call_Generic_switch_pending2_Pending:
-    ret28 = _PyRop_Extern(0, "frame.EndPoll", _PyRop_EndPoll(tstate, frame, next_instr));
-    ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(ret28 < 0)) {
-        goto rop_Call_Generic_PollFailed;
-    }
-    if (ret28 == 0) {
-        goto rop_Call_Generic_Next;
-    }
-    IR_REDIRECT();
-    rop_Call_Generic_PollFailed:
-    PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
 
 IR_OUTLINED_FN(Cold_Call_Generic_WeakMethod) {
@@ -2971,55 +2891,55 @@ IR_OUTLINED_FN(Cold_Call_Generic_WeakMethod) {
     bool python_target;
     void * ret1;
     uint16_t enter_slot;
-    PyValueBorrow adapt_before_use_call5_fn_v;
+    PyValueBorrow adapt_before_use_call6_fn_v;
     int ret2;
-    int adapt_before_use_call5_ce;
+    int adapt_before_use_call6_ce;
     int ret3;
-    int adapt_before_use_call5_cdescriptor_varargs;
+    int adapt_before_use_call6_cdescriptor_varargs;
     int ret4;
-    int adapt_before_use_call5_cbuiltin_varargs;
+    int adapt_before_use_call6_cbuiltin_varargs;
     int ret5;
-    int adapt_before_use_call5_cdescriptor_noargs;
+    int adapt_before_use_call6_cdescriptor_noargs;
     int ret6;
-    int adapt_before_use_call5_cdescriptor_fast_keywords;
+    int adapt_before_use_call6_cdescriptor_fast_keywords;
     int ret7;
-    int adapt_before_use_call5_cdescriptor_fast;
+    int adapt_before_use_call6_cdescriptor_fast;
     int ret8;
-    int adapt_before_use_call5_cdescriptor_o;
+    int adapt_before_use_call6_cdescriptor_o;
     int ret9;
-    int adapt_before_use_call5_cbound_method_2;
+    int adapt_before_use_call6_cbound_method_2;
     int ret10;
-    int adapt_before_use_call5_cbound2;
+    int adapt_before_use_call6_cbound2;
     int ret11;
-    int adapt_before_use_call5_cbound1;
+    int adapt_before_use_call6_cbound1;
     int ret12;
-    int adapt_before_use_call5_cbuiltin_fast_keywords;
+    int adapt_before_use_call6_cbuiltin_fast_keywords;
     int ret13;
-    int adapt_before_use_call5_cbuiltin_fast;
+    int adapt_before_use_call6_cbuiltin_fast;
     int ret14;
-    int adapt_before_use_call5_cbuiltin_o;
+    int adapt_before_use_call6_cbuiltin_o;
     int ret15;
-    int adapt_before_use_call5_cbuiltin_class;
+    int adapt_before_use_call6_cbuiltin_class;
     int ret16;
-    int adapt_before_use_call5_ctuple_1;
+    int adapt_before_use_call6_ctuple_1;
     int ret17;
-    int adapt_before_use_call5_cstr_1;
+    int adapt_before_use_call6_cstr_1;
     int ret18;
-    int adapt_before_use_call5_ctype_1;
+    int adapt_before_use_call6_ctype_1;
     int ret19;
-    int adapt_before_use_call5_cbg;
+    int adapt_before_use_call6_cbg;
     int ret20;
-    int adapt_before_use_call5_cpg;
+    int adapt_before_use_call6_cpg;
     int ret21;
-    int adapt_before_use_call5_cp;
+    int adapt_before_use_call6_cp;
     int ret22;
-    int adapt_before_use_call5_cg;
+    int adapt_before_use_call6_cg;
     int ret23;
-    int adapt_before_use_call5_ci;
+    int adapt_before_use_call6_ci;
     int ret24;
-    int adapt_before_use_call5_cpe;
+    int adapt_before_use_call6_cpe;
     int ret25;
-    int adapt_before_use_call5_cb;
+    int adapt_before_use_call6_cb;
     int ret26;
     PyValueBorrow fn_weak_method;
     bool is_weak_method;
@@ -3032,17 +2952,31 @@ IR_OUTLINED_FN(Cold_Call_Generic_WeakMethod) {
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
+    PyValue ret28;
+    void * ret29;
+    PyValue ret30;
+    bool polls5_polls;
     uint64_t switch_pending2_breaker;
     uint64_t switch_pending2_sw;
     bool switch_pending2_any;
-    int ret28;
-    PyValue ret29;
+    int ret31;
+    PyValue wsnap;
+    PyValue wpsnap;
+    PyValue wnsnap;
     PyValue wz;
     _PyInterpreterFrame * c;
     PyValue z;
     bool polls;
     uint16_t _;
+    bool wpolls;
     goto rop_Call_Generic_WeakMethod;
+    rop_Call_Generic_Enter:
+    enter_slot = (uint16_t)IR_A(ir_word);
+    ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
+    ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
+    ((PyThreadState *)(tstate))->current_frame = c;
+    _ = enter_slot;
+    ROP_ENTER(c);
     rop_Call_Generic_Poll:
     events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
@@ -3050,23 +2984,165 @@ IR_OUTLINED_FN(Cold_Call_Generic_WeakMethod) {
     if (Py_UNLIKELY(events_pending1_any)) {
         goto rop_Call_Generic_events_pending1_Pending;
     }
+    rop_Call_Generic_Next:
     IR_OUTLINE_DISPATCH();
     rop_Call_Generic_WeakMethod:
-    ret29 = _PyRop_Extern(0, "call.CallWeakMethod", _PyRop_CallWeakMethod(tstate, frame, home_fn, this_instr));
+    ret28 = _PyRop_Extern(0, "call.PrepareWeakMethod", _PyRop_PrepareWeakMethod(tstate, frame, this_instr, home_fn, this_instr));
     ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(PyValue_IsNull(ret29))) {
+    if (Py_UNLIKELY(PyValue_IsNull(ret28))) {
         goto rop_Call_Generic_Failed;
     }
-    wz = ret29;
+    wsnap = ret28;
+    if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTargetSnap", _PyRop_PythonTargetSnap(tstate, wsnap))) {
+        IR_LOG_CASE(1);
+        wnsnap = wsnap;
+        goto rop_Call_Generic_WeakNative;
+    }
+    IR_LOG_CASE(0);
+    wpsnap = wsnap;
+    ret29 = _PyRop_Extern(0, "call.PushPythonSnap", _PyRop_PushPythonSnap(tstate, frame, this_instr, wpsnap));
+    ROP_LEAF_DRAIN();
+    if (ret29 != NULL) {
+        c = ret29;
+        goto rop_Call_Generic_Enter;
+    }
+    rop_Call_Generic_Failed:
+    PROCESS_ERROR_AT(RAISE, 46, this_instr);
+    rop_Call_Generic_WeakNative:
+    ret30 = _PyRop_Extern(0, "call.NativeSnap", _PyRop_CallNativeSnap(tstate, frame, this_instr, wnsnap));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret30))) {
+        goto rop_Call_Generic_Failed;
+    }
+    wz = ret30;
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, wz);
     _PyValue_CheckHome(*home_dst);
     _PyValue_XCloseDraining(old_dst);
-    goto rop_Call_Generic_Poll;
+    polls5_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
+    wpolls = polls5_polls;
+    if (wpolls) {
+        goto rop_Call_Generic_Poll;
+    }
+    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
+    switch_pending2_any = (switch_pending2_sw != 0);
+    if (Py_UNLIKELY(switch_pending2_any)) {
+        goto rop_Call_Generic_switch_pending2_Pending;
+    }
+    goto rop_Call_Generic_Next;
+    rop_Call_Generic_switch_pending2_Pending:
+    IR_OUTLINE_GOTO(Cold_Call_Generic_switch_pending2_Pending);
     rop_Call_Generic_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_Generic_events_pending1_Pending);
-    rop_Call_Generic_Failed:
-    PROCESS_ERROR_AT(RAISE, 46, this_instr);
+}
+
+IR_OUTLINED_FN(Cold_Call_Generic_switch_pending2_Pending) {
+    // Call.Generic: the cold region from rop_Call_Generic_switch_pending2_Pending
+    int opcode = ROP_HANDLER_Call_Generic;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    PyValueBorrow fn_python_target;
+    bool python_target;
+    void * ret1;
+    uint16_t enter_slot;
+    PyValueBorrow adapt_before_use_call6_fn_v;
+    int ret2;
+    int adapt_before_use_call6_ce;
+    int ret3;
+    int adapt_before_use_call6_cdescriptor_varargs;
+    int ret4;
+    int adapt_before_use_call6_cbuiltin_varargs;
+    int ret5;
+    int adapt_before_use_call6_cdescriptor_noargs;
+    int ret6;
+    int adapt_before_use_call6_cdescriptor_fast_keywords;
+    int ret7;
+    int adapt_before_use_call6_cdescriptor_fast;
+    int ret8;
+    int adapt_before_use_call6_cdescriptor_o;
+    int ret9;
+    int adapt_before_use_call6_cbound_method_2;
+    int ret10;
+    int adapt_before_use_call6_cbound2;
+    int ret11;
+    int adapt_before_use_call6_cbound1;
+    int ret12;
+    int adapt_before_use_call6_cbuiltin_fast_keywords;
+    int ret13;
+    int adapt_before_use_call6_cbuiltin_fast;
+    int ret14;
+    int adapt_before_use_call6_cbuiltin_o;
+    int ret15;
+    int adapt_before_use_call6_cbuiltin_class;
+    int ret16;
+    int adapt_before_use_call6_ctuple_1;
+    int ret17;
+    int adapt_before_use_call6_cstr_1;
+    int ret18;
+    int adapt_before_use_call6_ctype_1;
+    int ret19;
+    int adapt_before_use_call6_cbg;
+    int ret20;
+    int adapt_before_use_call6_cpg;
+    int ret21;
+    int adapt_before_use_call6_cp;
+    int ret22;
+    int adapt_before_use_call6_cg;
+    int ret23;
+    int adapt_before_use_call6_ci;
+    int ret24;
+    int adapt_before_use_call6_cpe;
+    int ret25;
+    int adapt_before_use_call6_cb;
+    int ret26;
+    PyValueBorrow fn_weak_method;
+    bool is_weak_method;
+    PyValueBorrow fn_call_native;
+    PyValue ret27;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls3_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    PyValue ret28;
+    void * ret29;
+    PyValue ret30;
+    bool polls5_polls;
+    uint64_t switch_pending2_breaker;
+    uint64_t switch_pending2_sw;
+    bool switch_pending2_any;
+    int ret31;
+    PyValue wsnap;
+    PyValue wpsnap;
+    PyValue wnsnap;
+    PyValue wz;
+    _PyInterpreterFrame * c;
+    PyValue z;
+    bool polls;
+    uint16_t _;
+    bool wpolls;
+    goto rop_Call_Generic_switch_pending2_Pending;
+    rop_Call_Generic_Next:
+    IR_OUTLINE_DISPATCH();
+    rop_Call_Generic_switch_pending2_Pending:
+    ret31 = _PyRop_Extern(0, "frame.EndPoll", _PyRop_EndPoll(tstate, frame, next_instr));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(ret31 < 0)) {
+        goto rop_Call_Generic_PollFailed;
+    }
+    if (ret31 == 0) {
+        goto rop_Call_Generic_Next;
+    }
+    IR_REDIRECT();
+    rop_Call_Generic_PollFailed:
+    PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
 
 IR_OUTLINED_FN(Cold_Call_Generic_events_pending1_Pending) {
@@ -3082,55 +3158,55 @@ IR_OUTLINED_FN(Cold_Call_Generic_events_pending1_Pending) {
     bool python_target;
     void * ret1;
     uint16_t enter_slot;
-    PyValueBorrow adapt_before_use_call5_fn_v;
+    PyValueBorrow adapt_before_use_call6_fn_v;
     int ret2;
-    int adapt_before_use_call5_ce;
+    int adapt_before_use_call6_ce;
     int ret3;
-    int adapt_before_use_call5_cdescriptor_varargs;
+    int adapt_before_use_call6_cdescriptor_varargs;
     int ret4;
-    int adapt_before_use_call5_cbuiltin_varargs;
+    int adapt_before_use_call6_cbuiltin_varargs;
     int ret5;
-    int adapt_before_use_call5_cdescriptor_noargs;
+    int adapt_before_use_call6_cdescriptor_noargs;
     int ret6;
-    int adapt_before_use_call5_cdescriptor_fast_keywords;
+    int adapt_before_use_call6_cdescriptor_fast_keywords;
     int ret7;
-    int adapt_before_use_call5_cdescriptor_fast;
+    int adapt_before_use_call6_cdescriptor_fast;
     int ret8;
-    int adapt_before_use_call5_cdescriptor_o;
+    int adapt_before_use_call6_cdescriptor_o;
     int ret9;
-    int adapt_before_use_call5_cbound_method_2;
+    int adapt_before_use_call6_cbound_method_2;
     int ret10;
-    int adapt_before_use_call5_cbound2;
+    int adapt_before_use_call6_cbound2;
     int ret11;
-    int adapt_before_use_call5_cbound1;
+    int adapt_before_use_call6_cbound1;
     int ret12;
-    int adapt_before_use_call5_cbuiltin_fast_keywords;
+    int adapt_before_use_call6_cbuiltin_fast_keywords;
     int ret13;
-    int adapt_before_use_call5_cbuiltin_fast;
+    int adapt_before_use_call6_cbuiltin_fast;
     int ret14;
-    int adapt_before_use_call5_cbuiltin_o;
+    int adapt_before_use_call6_cbuiltin_o;
     int ret15;
-    int adapt_before_use_call5_cbuiltin_class;
+    int adapt_before_use_call6_cbuiltin_class;
     int ret16;
-    int adapt_before_use_call5_ctuple_1;
+    int adapt_before_use_call6_ctuple_1;
     int ret17;
-    int adapt_before_use_call5_cstr_1;
+    int adapt_before_use_call6_cstr_1;
     int ret18;
-    int adapt_before_use_call5_ctype_1;
+    int adapt_before_use_call6_ctype_1;
     int ret19;
-    int adapt_before_use_call5_cbg;
+    int adapt_before_use_call6_cbg;
     int ret20;
-    int adapt_before_use_call5_cpg;
+    int adapt_before_use_call6_cpg;
     int ret21;
-    int adapt_before_use_call5_cp;
+    int adapt_before_use_call6_cp;
     int ret22;
-    int adapt_before_use_call5_cg;
+    int adapt_before_use_call6_cg;
     int ret23;
-    int adapt_before_use_call5_ci;
+    int adapt_before_use_call6_ci;
     int ret24;
-    int adapt_before_use_call5_cpe;
+    int adapt_before_use_call6_cpe;
     int ret25;
-    int adapt_before_use_call5_cb;
+    int adapt_before_use_call6_cb;
     int ret26;
     PyValueBorrow fn_weak_method;
     bool is_weak_method;
@@ -3143,26 +3219,33 @@ IR_OUTLINED_FN(Cold_Call_Generic_events_pending1_Pending) {
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
+    PyValue ret28;
+    void * ret29;
+    PyValue ret30;
+    bool polls5_polls;
     uint64_t switch_pending2_breaker;
     uint64_t switch_pending2_sw;
     bool switch_pending2_any;
-    int ret28;
-    PyValue ret29;
+    int ret31;
+    PyValue wsnap;
+    PyValue wpsnap;
+    PyValue wnsnap;
     PyValue wz;
     _PyInterpreterFrame * c;
     PyValue z;
     bool polls;
     uint16_t _;
+    bool wpolls;
     goto rop_Call_Generic_events_pending1_Pending;
     rop_Call_Generic_Next:
     IR_OUTLINE_DISPATCH();
     rop_Call_Generic_EndPoll:
-    ret28 = _PyRop_Extern(0, "frame.EndPoll", _PyRop_EndPoll(tstate, frame, next_instr));
+    ret31 = _PyRop_Extern(0, "frame.EndPoll", _PyRop_EndPoll(tstate, frame, next_instr));
     ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(ret28 < 0)) {
+    if (Py_UNLIKELY(ret31 < 0)) {
         goto rop_Call_Generic_PollFailed;
     }
-    if (ret28 == 0) {
+    if (ret31 == 0) {
         goto rop_Call_Generic_Next;
     }
     IR_REDIRECT();
@@ -3187,55 +3270,55 @@ IR_OUTLINED_FN(Cold_Call_Generic_events_pending1_Pending) {
             bool python_target;
             void * ret1;
             uint16_t enter_slot;
-            PyValueBorrow adapt_before_use_call5_fn_v;
+            PyValueBorrow adapt_before_use_call6_fn_v;
             int ret2;
-            int adapt_before_use_call5_ce;
+            int adapt_before_use_call6_ce;
             int ret3;
-            int adapt_before_use_call5_cdescriptor_varargs;
+            int adapt_before_use_call6_cdescriptor_varargs;
             int ret4;
-            int adapt_before_use_call5_cbuiltin_varargs;
+            int adapt_before_use_call6_cbuiltin_varargs;
             int ret5;
-            int adapt_before_use_call5_cdescriptor_noargs;
+            int adapt_before_use_call6_cdescriptor_noargs;
             int ret6;
-            int adapt_before_use_call5_cdescriptor_fast_keywords;
+            int adapt_before_use_call6_cdescriptor_fast_keywords;
             int ret7;
-            int adapt_before_use_call5_cdescriptor_fast;
+            int adapt_before_use_call6_cdescriptor_fast;
             int ret8;
-            int adapt_before_use_call5_cdescriptor_o;
+            int adapt_before_use_call6_cdescriptor_o;
             int ret9;
-            int adapt_before_use_call5_cbound_method_2;
+            int adapt_before_use_call6_cbound_method_2;
             int ret10;
-            int adapt_before_use_call5_cbound2;
+            int adapt_before_use_call6_cbound2;
             int ret11;
-            int adapt_before_use_call5_cbound1;
+            int adapt_before_use_call6_cbound1;
             int ret12;
-            int adapt_before_use_call5_cbuiltin_fast_keywords;
+            int adapt_before_use_call6_cbuiltin_fast_keywords;
             int ret13;
-            int adapt_before_use_call5_cbuiltin_fast;
+            int adapt_before_use_call6_cbuiltin_fast;
             int ret14;
-            int adapt_before_use_call5_cbuiltin_o;
+            int adapt_before_use_call6_cbuiltin_o;
             int ret15;
-            int adapt_before_use_call5_cbuiltin_class;
+            int adapt_before_use_call6_cbuiltin_class;
             int ret16;
-            int adapt_before_use_call5_ctuple_1;
+            int adapt_before_use_call6_ctuple_1;
             int ret17;
-            int adapt_before_use_call5_cstr_1;
+            int adapt_before_use_call6_cstr_1;
             int ret18;
-            int adapt_before_use_call5_ctype_1;
+            int adapt_before_use_call6_ctype_1;
             int ret19;
-            int adapt_before_use_call5_cbg;
+            int adapt_before_use_call6_cbg;
             int ret20;
-            int adapt_before_use_call5_cpg;
+            int adapt_before_use_call6_cpg;
             int ret21;
-            int adapt_before_use_call5_cp;
+            int adapt_before_use_call6_cp;
             int ret22;
-            int adapt_before_use_call5_cg;
+            int adapt_before_use_call6_cg;
             int ret23;
-            int adapt_before_use_call5_ci;
+            int adapt_before_use_call6_ci;
             int ret24;
-            int adapt_before_use_call5_cpe;
+            int adapt_before_use_call6_cpe;
             int ret25;
-            int adapt_before_use_call5_cb;
+            int adapt_before_use_call6_cb;
             int ret26;
             PyValueBorrow fn_weak_method;
             bool is_weak_method;
@@ -3248,20 +3331,27 @@ IR_OUTLINED_FN(Cold_Call_Generic_events_pending1_Pending) {
             uint64_t events_pending1_breaker;
             uint64_t events_pending1_events;
             bool events_pending1_any;
+            PyValue ret28;
+            void * ret29;
+            PyValue ret30;
+            bool polls5_polls;
             uint64_t switch_pending2_breaker;
             uint64_t switch_pending2_sw;
             bool switch_pending2_any;
-            int ret28;
-            PyValue ret29;
+            int ret31;
+            PyValue wsnap;
+            PyValue wpsnap;
+            PyValue wnsnap;
             PyValue wz;
             _PyInterpreterFrame * c;
             PyValue z;
             bool polls;
             uint16_t _;
+            bool wpolls;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.RecordCallTarget", _PyRop_RecordCallTarget(fn_v, ((_PyFbCall *)IR_FB(IR_D(ir_word)))));
             if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Tick", _PyFb_TickQuiet(&((_PyFbCall *)IR_FB(IR_D(ir_word)))->h)))) {
-                goto rop_Call_Generic_adapt_before_use_call5_Sample;
+                goto rop_Call_Generic_adapt_before_use_call6_Sample;
             }
             fn_python_target = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
@@ -3272,8 +3362,8 @@ IR_OUTLINED_FN(Cold_Call_Generic_events_pending1_Pending) {
             goto rop_Call_Generic_NotPython;
             rop_Call_Generic_Python:
             IR_OUTLINE_HOT_GOTO(Out_Call_Generic_Python);
-            rop_Call_Generic_adapt_before_use_call5_Sample:
-            IR_OUTLINE_GOTO(Cold_Call_Generic_adapt_before_use_call5_Sample);
+            rop_Call_Generic_adapt_before_use_call6_Sample:
+            IR_OUTLINE_GOTO(Cold_Call_Generic_adapt_before_use_call6_Sample);
             rop_Call_Generic_NotPython:
             fn_weak_method = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             is_weak_method = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.IsWeakBoundMethod", _PyRop_IsWeakBoundMethod(frame, fn_weak_method, this_instr));
@@ -3341,6 +3431,8 @@ IR_OUTLINED_FN(Cold_Call_Generic_events_pending1_Pending) {
             DISPATCH();
             rop_Call_Generic_NativeFailed:
             IR_OUTLINE_GOTO(Cold_Call_Generic_NativeFailed);
+            rop_Call_Generic_WeakMethod:
+            IR_OUTLINE_GOTO(Cold_Call_Generic_WeakMethod);
             rop_Call_Generic_CheckSwitch:
             switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
@@ -3351,8 +3443,6 @@ IR_OUTLINED_FN(Cold_Call_Generic_events_pending1_Pending) {
             goto rop_Call_Generic_Next;
             rop_Call_Generic_switch_pending2_Pending:
             IR_OUTLINE_GOTO(Cold_Call_Generic_switch_pending2_Pending);
-            rop_Call_Generic_WeakMethod:
-            IR_OUTLINE_GOTO(Cold_Call_Generic_WeakMethod);
             rop_Call_Generic_events_pending1_Pending:
             IR_OUTLINE_GOTO(Cold_Call_Generic_events_pending1_Pending);
         }
@@ -3403,7 +3493,12 @@ IR_OUTLINED_FN(Out_CallKw_Generic_Python) {
     uint64_t events_pending1_events;
     bool events_pending1_any;
     PyValue ret8;
-    int ret9;
+    void * ret9;
+    PyValue ret10;
+    int ret11;
+    PyValue wsnap;
+    PyValue wpsnap;
+    PyValue wnsnap;
     PyValue wz;
     _PyInterpreterFrame * c;
     PyValue z;
@@ -3462,7 +3557,12 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_adapt_before_use_call_kw3_Sample) {
     uint64_t events_pending1_events;
     bool events_pending1_any;
     PyValue ret8;
-    int ret9;
+    void * ret9;
+    PyValue ret10;
+    int ret11;
+    PyValue wsnap;
+    PyValue wpsnap;
+    PyValue wnsnap;
     PyValue wz;
     _PyInterpreterFrame * c;
     PyValue z;
@@ -3638,7 +3738,12 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_NativeFailed) {
     uint64_t events_pending1_events;
     bool events_pending1_any;
     PyValue ret8;
-    int ret9;
+    void * ret9;
+    PyValue ret10;
+    int ret11;
+    PyValue wsnap;
+    PyValue wpsnap;
+    PyValue wnsnap;
     PyValue wz;
     _PyInterpreterFrame * c;
     PyValue z;
@@ -3683,12 +3788,24 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_WeakMethod) {
     uint64_t events_pending1_events;
     bool events_pending1_any;
     PyValue ret8;
-    int ret9;
+    void * ret9;
+    PyValue ret10;
+    int ret11;
+    PyValue wsnap;
+    PyValue wpsnap;
+    PyValue wnsnap;
     PyValue wz;
     _PyInterpreterFrame * c;
     PyValue z;
     uint16_t _;
     goto rop_CallKw_Generic_WeakMethod;
+    rop_CallKw_Generic_Enter:
+    enter_slot = (uint16_t)IR_A(ir_word);
+    ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
+    ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
+    ((PyThreadState *)(tstate))->current_frame = c;
+    _ = enter_slot;
+    ROP_ENTER(c);
     _PyValue_XCloseDraining(old_dst);
     rop_CallKw_Generic_Poll:
     events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
@@ -3699,12 +3816,34 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_WeakMethod) {
     }
     IR_OUTLINE_DISPATCH();
     rop_CallKw_Generic_WeakMethod:
-    ret8 = _PyRop_Extern(0, "call.CallWeakMethod", _PyRop_CallWeakMethod(tstate, frame, home_fn, this_instr));
+    ret8 = _PyRop_Extern(0, "call.PrepareWeakMethod", _PyRop_PrepareWeakMethod(tstate, frame, this_instr, home_fn, this_instr));
     ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret8))) {
         goto rop_CallKw_Generic_Failed;
     }
-    wz = ret8;
+    wsnap = ret8;
+    if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTargetSnap", _PyRop_PythonTargetSnap(tstate, wsnap))) {
+        IR_LOG_CASE(1);
+        wnsnap = wsnap;
+        goto rop_CallKw_Generic_WeakNative;
+    }
+    IR_LOG_CASE(0);
+    wpsnap = wsnap;
+    ret9 = _PyRop_Extern(0, "call.PushPythonSnap", _PyRop_PushPythonSnap(tstate, frame, this_instr, wpsnap));
+    ROP_LEAF_DRAIN();
+    if (ret9 != NULL) {
+        c = ret9;
+        goto rop_CallKw_Generic_Enter;
+    }
+    rop_CallKw_Generic_Failed:
+    PROCESS_ERROR_AT(RAISE, 56, this_instr);
+    rop_CallKw_Generic_WeakNative:
+    ret10 = _PyRop_Extern(0, "call.NativeSnap", _PyRop_CallNativeSnap(tstate, frame, this_instr, wnsnap));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret10))) {
+        goto rop_CallKw_Generic_Failed;
+    }
+    wz = ret10;
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, wz);
     _PyValue_CheckHome(*home_dst);
@@ -3712,8 +3851,6 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_WeakMethod) {
     goto rop_CallKw_Generic_Poll;
     rop_CallKw_Generic_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_CallKw_Generic_events_pending1_Pending);
-    rop_CallKw_Generic_Failed:
-    PROCESS_ERROR_AT(RAISE, 56, this_instr);
 }
 
 IR_OUTLINED_FN(Cold_CallKw_Generic_events_pending1_Pending) {
@@ -3750,7 +3887,12 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_events_pending1_Pending) {
     uint64_t events_pending1_events;
     bool events_pending1_any;
     PyValue ret8;
-    int ret9;
+    void * ret9;
+    PyValue ret10;
+    int ret11;
+    PyValue wsnap;
+    PyValue wpsnap;
+    PyValue wnsnap;
     PyValue wz;
     _PyInterpreterFrame * c;
     PyValue z;
@@ -3759,12 +3901,12 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_events_pending1_Pending) {
     rop_CallKw_Generic_Next:
     IR_OUTLINE_DISPATCH();
     rop_CallKw_Generic_events_pending1_Pending:
-    ret9 = _PyRop_Extern(0, "frame.EndPoll", _PyRop_EndPoll(tstate, frame, next_instr));
+    ret11 = _PyRop_Extern(0, "frame.EndPoll", _PyRop_EndPoll(tstate, frame, next_instr));
     ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(ret9 < 0)) {
+    if (Py_UNLIKELY(ret11 < 0)) {
         goto rop_CallKw_Generic_PollFailed;
     }
-    if (ret9 == 0) {
+    if (ret11 == 0) {
         goto rop_CallKw_Generic_Next;
     }
     IR_REDIRECT();
@@ -3808,7 +3950,12 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_events_pending1_Pending) {
             uint64_t events_pending1_events;
             bool events_pending1_any;
             PyValue ret8;
-            int ret9;
+            void * ret9;
+            PyValue ret10;
+            int ret11;
+            PyValue wsnap;
+            PyValue wpsnap;
+            PyValue wnsnap;
             PyValue wz;
             _PyInterpreterFrame * c;
             PyValue z;
@@ -23999,11 +24146,8 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
                 JUMP_TO_PREDICTED(Call_Generic);
         }
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_Type1_LT_switch_pending3_Pending);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_Type1_LT_switch_pending3_Pending) {
     // Call.Type1_LT: the cold region from rop_Call_Type1_LT_switch_pending3_Pending
     int opcode = ROP_HANDLER_Call_Type1_LT;
@@ -24038,7 +24182,6 @@ IR_OUTLINED_FN(Cold_Call_Type1_LT_switch_pending3_Pending) {
     ROP_MARK_DRAINED();
     IR_OUTLINE_DISPATCH();
 }
-#endif
 
 #if !IR_OBSERVING
         TARGET(Call_Type1_LT) {
@@ -24150,7 +24293,6 @@ IR_OUTLINED_FN(Cold_Call_Type1_LT_switch_pending3_Pending) {
         }
 #endif
 
-#if !IR_OBSERVING
         TARGET(Call_Type1) {
             // Call.Type1 (split)
             int opcode = ROP_HANDLER_Call_Type1;
@@ -24259,21 +24401,13 @@ IR_OUTLINED_FN(Cold_Call_Type1_LT_switch_pending3_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_Str1_Failed);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_Str1_switch_pending2_Pending);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_Str1_Failed) {
     // Call.Str1: the cold region from rop_Call_Str1_Failed
     int opcode = ROP_HANDLER_Call_Str1;
@@ -24314,9 +24448,7 @@ IR_OUTLINED_FN(Cold_Call_Str1_Failed) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
     PROCESS_ERROR_AT(RAISE, 46, this_instr);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_Str1_switch_pending2_Pending) {
     // Call.Str1: the cold region from rop_Call_Str1_switch_pending2_Pending
     int opcode = ROP_HANDLER_Call_Str1;
@@ -24368,9 +24500,7 @@ IR_OUTLINED_FN(Cold_Call_Str1_switch_pending2_Pending) {
     rop_Call_Str1_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
     // Call.Str1: the cold region from rop_Call_Str1_events_pending1_Pending
     int opcode = ROP_HANDLER_Call_Str1;
@@ -24424,9 +24554,7 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
     rop_Call_Str1_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
-#endif
 
-#if !IR_OBSERVING
         TARGET(Call_Str1) {
             // Call.Str1 (split)
             int opcode = ROP_HANDLER_Call_Str1;
@@ -24566,9 +24694,7 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
-#endif
 
-#if !IR_OBSERVING
         TARGET(Call_Tuple1) {
             // Call.Tuple1 (split)
             int opcode = ROP_HANDLER_Call_Tuple1;
@@ -24708,9 +24834,7 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
-#endif
 
-#if !IR_OBSERVING
         TARGET(Call_BuiltinClass) {
             // Call.BuiltinClass (split)
             int opcode = ROP_HANDLER_Call_BuiltinClass;
@@ -24861,9 +24985,7 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
-#endif
 
-#if !IR_OBSERVING
         TARGET(Call_BuiltinO) {
             // Call.BuiltinO (split)
             int opcode = ROP_HANDLER_Call_BuiltinO;
@@ -25072,7 +25194,6 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
-#endif
 
 #if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
@@ -25083,9 +25204,7 @@ static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_LT_Static1) <= IR_OUTLINE_IN_S
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static1);
 #endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value4_Err);
-#endif
 
 #if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value4_Fallback);
@@ -25104,21 +25223,15 @@ static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_LT_Static0) <= IR_OUTLINE_IN_S
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static0);
 #endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value6_Err);
-#endif
 
 #if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value6_Fallback);
 #endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_switch_pending2_Pending);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
-#endif
 
 #if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static1) {
@@ -25411,7 +25524,6 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static1) {
 }
 #endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value4_Err) {
     // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_invoke_c_value4_Err
     int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
@@ -25553,7 +25665,6 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value4_Err) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
     PROCESS_ERROR_AT(RAISE, 46, this_instr);
 }
-#endif
 
 #if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value4_Fallback) {
@@ -26207,7 +26318,6 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static0) {
 }
 #endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value6_Err) {
     // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_invoke_c_value6_Err
     int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
@@ -26351,7 +26461,6 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value6_Err) {
     rop_Call_BuiltinFast_LT_invoke_c_value6_Err:
     goto rop_Call_BuiltinFast_LT_Failed;
 }
-#endif
 
 #if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value6_Fallback) {
@@ -26498,7 +26607,6 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value6_Fallback) {
 }
 #endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_switch_pending2_Pending) {
     // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_switch_pending2_Pending
     int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
@@ -26651,9 +26759,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_switch_pending2_Pending) {
     rop_Call_BuiltinFast_LT_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending) {
     // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_events_pending1_Pending
     int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
@@ -26808,7 +26914,6 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending) {
     rop_Call_BuiltinFast_LT_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
-#endif
 
 #if !IR_OBSERVING
         TARGET(Call_BuiltinFast_LT) {
@@ -29000,37 +29105,26 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value6_Fallback) {
         }
 #endif
 
-#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
     size_t n1;
 } rop_in_Cold_Call_BuiltinFast_Static1;
 static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_Static1) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static1);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value4_Fallback);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_Fallback);
-#endif
 
-#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
     size_t total;
 } rop_in_Cold_Call_BuiltinFast_Static0;
 static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_Static0) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static0);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value6_Fallback);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static1) {
     // Call.BuiltinFast: the cold region from rop_Call_BuiltinFast_Static1
     int opcode = ROP_HANDLER_Call_BuiltinFast;
@@ -29321,9 +29415,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static1) {
     rop_Call_BuiltinFast_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value4_Fallback) {
     // Call.BuiltinFast: the cold region from rop_Call_BuiltinFast_invoke_c_value4_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinFast;
@@ -29464,9 +29556,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value4_Fallback) {
     rop_Call_BuiltinFast_invoke_c_value4_Fallback:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_Fallback);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_Fallback) {
     // Call.BuiltinFast: the cold region from rop_Call_BuiltinFast_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinFast;
@@ -29682,9 +29772,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_Fallback) {
     rop_Call_BuiltinFast_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static0) {
     // Call.BuiltinFast: the cold region from rop_Call_BuiltinFast_Static0
     int opcode = ROP_HANDLER_Call_BuiltinFast;
@@ -29977,9 +30065,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static0) {
     rop_Call_BuiltinFast_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value6_Fallback) {
     // Call.BuiltinFast: the cold region from rop_Call_BuiltinFast_invoke_c_value6_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinFast;
@@ -30122,9 +30208,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value6_Fallback) {
     rop_Call_BuiltinFast_invoke_c_value6_Fallback:
     goto rop_Call_BuiltinFast_Fallback;
 }
-#endif
 
-#if !IR_OBSERVING
         TARGET(Call_BuiltinFast) {
             // Call.BuiltinFast (split)
             int opcode = ROP_HANDLER_Call_BuiltinFast;
@@ -30659,33 +30743,21 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value6_Fallback) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
-#endif
 
-#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
 } rop_in_Cold_Call_BuiltinFastKeywords_StaticSelf;
 static_assert(sizeof(rop_in_Cold_Call_BuiltinFastKeywords_StaticSelf) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_StaticSelf);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Fallback);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_Fallback);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Err);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Fallback);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_StaticSelf) {
     // Call.BuiltinFastKeywords: the cold region from rop_Call_BuiltinFastKeywords_StaticSelf
     int opcode = ROP_HANDLER_Call_BuiltinFastKeywords;
@@ -31035,9 +31107,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_StaticSelf) {
     rop_Call_BuiltinFastKeywords_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Fallback) {
     // Call.BuiltinFastKeywords: the cold region from rop_Call_BuiltinFastKeywords_invoke_c_value4_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinFastKeywords;
@@ -31139,9 +31209,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Fallback) {
     rop_Call_BuiltinFastKeywords_invoke_c_value4_Fallback:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFastKeywords_Fallback);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_Fallback) {
     // Call.BuiltinFastKeywords: the cold region from rop_Call_BuiltinFastKeywords_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinFastKeywords;
@@ -31318,9 +31386,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_Fallback) {
     rop_Call_BuiltinFastKeywords_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Err) {
     // Call.BuiltinFastKeywords: the cold region from rop_Call_BuiltinFastKeywords_invoke_c_value5_Err
     int opcode = ROP_HANDLER_Call_BuiltinFastKeywords;
@@ -31425,9 +31491,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Err) {
     rop_Call_BuiltinFastKeywords_invoke_c_value5_Err:
     goto rop_Call_BuiltinFastKeywords_Failed;
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Fallback) {
     // Call.BuiltinFastKeywords: the cold region from rop_Call_BuiltinFastKeywords_invoke_c_value5_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinFastKeywords;
@@ -31531,9 +31595,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Fallback) {
     rop_Call_BuiltinFastKeywords_invoke_c_value5_Fallback:
     goto rop_Call_BuiltinFastKeywords_Fallback;
 }
-#endif
 
-#if !IR_OBSERVING
         TARGET(Call_BuiltinFastKeywords) {
             // Call.BuiltinFastKeywords (split)
             int opcode = ROP_HANDLER_Call_BuiltinFastKeywords;
@@ -31938,7 +32000,6 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Fallback) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
-#endif
 
 IR_OUTLINED_FN(Cold_Call_Bound1_switch_pending1_Pending);
 
@@ -32376,7 +32437,6 @@ IR_OUTLINED_FN(Cold_Call_Bound1_switch_pending1_Pending) {
                 JUMP_TO_PREDICTED(Call_Generic);
         }
 
-#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
     PyTypeObject * d_type;
@@ -32385,17 +32445,11 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_Call_DescriptorO_receiver_is_type4_Inline;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorO_receiver_is_type4_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorO_receiver_is_type4_Inline);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorO_switch_pending2_Pending);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorO_events_pending1_Pending);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorO_receiver_is_type4_Inline) {
     // Call.DescriptorO: the cold region from rop_Call_DescriptorO_receiver_is_type4_Inline
     int opcode = ROP_HANDLER_Call_DescriptorO;
@@ -32585,9 +32639,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_receiver_is_type4_Inline) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorO_switch_pending2_Pending) {
     // Call.DescriptorO: the cold region from rop_Call_DescriptorO_switch_pending2_Pending
     int opcode = ROP_HANDLER_Call_DescriptorO;
@@ -32679,9 +32731,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_switch_pending2_Pending) {
     rop_Call_DescriptorO_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorO_events_pending1_Pending) {
     // Call.DescriptorO: the cold region from rop_Call_DescriptorO_events_pending1_Pending
     int opcode = ROP_HANDLER_Call_DescriptorO;
@@ -32775,9 +32825,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_events_pending1_Pending) {
     rop_Call_DescriptorO_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
-#endif
 
-#if !IR_OBSERVING
         TARGET(Call_DescriptorO) {
             // Call.DescriptorO (split)
             int opcode = ROP_HANDLER_Call_DescriptorO;
@@ -33043,7 +33091,6 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_events_pending1_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
-#endif
 
 #if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
@@ -33075,13 +33122,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_receiver_is_type8_Inline);
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_invoke_c_value6_Fallback);
 #endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_switch_pending2_Pending);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
-#endif
 
 #if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_SelfAbsent) {
@@ -33990,7 +34033,6 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_invoke_c_value6_Fallback) {
 }
 #endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_switch_pending2_Pending) {
     // Call.DescriptorFast_TT: the cold region from rop_Call_DescriptorFast_TT_switch_pending2_Pending
     int opcode = ROP_HANDLER_Call_DescriptorFast_TT;
@@ -34139,9 +34181,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_switch_pending2_Pending) {
     rop_Call_DescriptorFast_TT_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
     // Call.DescriptorFast_TT: the cold region from rop_Call_DescriptorFast_TT_events_pending1_Pending
     int opcode = ROP_HANDLER_Call_DescriptorFast_TT;
@@ -34292,7 +34332,6 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
     rop_Call_DescriptorFast_TT_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
-#endif
 
 #if !IR_OBSERVING
         TARGET(Call_DescriptorFast_TT) {
@@ -36055,7 +36094,6 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_invoke_c_value6_Fallback) {
         }
 #endif
 
-#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     int64_t flags;
     PyTypeObject * d_type;
@@ -36063,13 +36101,9 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_Call_DescriptorFast_SelfAbsent;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_SelfAbsent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_SelfAbsent);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_Fallback);
-#endif
 
-#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
     int64_t flags;
@@ -36079,13 +36113,9 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_Call_DescriptorFast_receiver_is_type8_Inline;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_receiver_is_type8_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type8_Inline);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_invoke_c_value6_Fallback);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_SelfAbsent) {
     // Call.DescriptorFast: the cold region from rop_Call_DescriptorFast_SelfAbsent
     int opcode = ROP_HANDLER_Call_DescriptorFast;
@@ -36312,9 +36342,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_SelfAbsent) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_Fallback) {
     // Call.DescriptorFast: the cold region from rop_Call_DescriptorFast_Fallback
     int opcode = ROP_HANDLER_Call_DescriptorFast;
@@ -36524,9 +36552,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_Fallback) {
     rop_Call_DescriptorFast_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type8_Inline) {
     // Call.DescriptorFast: the cold region from rop_Call_DescriptorFast_receiver_is_type8_Inline
     int opcode = ROP_HANDLER_Call_DescriptorFast;
@@ -36853,9 +36879,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type8_Inline) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_invoke_c_value6_Fallback) {
     // Call.DescriptorFast: the cold region from rop_Call_DescriptorFast_invoke_c_value6_Fallback
     int opcode = ROP_HANDLER_Call_DescriptorFast;
@@ -36994,9 +37018,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_invoke_c_value6_Fallback) {
     rop_Call_DescriptorFast_invoke_c_value6_Fallback:
     goto rop_Call_DescriptorFast_Fallback;
 }
-#endif
 
-#if !IR_OBSERVING
         TARGET(Call_DescriptorFast) {
             // Call.DescriptorFast (split)
             int opcode = ROP_HANDLER_Call_DescriptorFast;
@@ -37407,22 +37429,16 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_invoke_c_value6_Fallback) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
-#endif
 
-#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyTypeObject * d_type;
     size_t total;
 } rop_in_Cold_Call_DescriptorFastKeywords_SelfAbsent;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorFastKeywords_SelfAbsent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_SelfAbsent);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_Fallback);
-#endif
 
-#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
     int64_t flags;
@@ -37432,13 +37448,9 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_Call_DescriptorFastKeywords_receiver_is_type6_Inline;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorFastKeywords_receiver_is_type6_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type6_Inline);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_invoke_c_value5_Fallback);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_SelfAbsent) {
     // Call.DescriptorFastKeywords: the cold region from rop_Call_DescriptorFastKeywords_SelfAbsent
     int opcode = ROP_HANDLER_Call_DescriptorFastKeywords;
@@ -37595,9 +37607,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_SelfAbsent) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_Fallback) {
     // Call.DescriptorFastKeywords: the cold region from rop_Call_DescriptorFastKeywords_Fallback
     int opcode = ROP_HANDLER_Call_DescriptorFastKeywords;
@@ -37777,9 +37787,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_Fallback) {
     rop_Call_DescriptorFastKeywords_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type6_Inline) {
     // Call.DescriptorFastKeywords: the cold region from rop_Call_DescriptorFastKeywords_receiver_is_type6_Inline
     int opcode = ROP_HANDLER_Call_DescriptorFastKeywords;
@@ -38077,9 +38085,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type6_Inline) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_invoke_c_value5_Fallback) {
     // Call.DescriptorFastKeywords: the cold region from rop_Call_DescriptorFastKeywords_invoke_c_value5_Fallback
     int opcode = ROP_HANDLER_Call_DescriptorFastKeywords;
@@ -38188,9 +38194,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_invoke_c_value5_Fallback) {
     rop_Call_DescriptorFastKeywords_invoke_c_value5_Fallback:
     goto rop_Call_DescriptorFastKeywords_Fallback;
 }
-#endif
 
-#if !IR_OBSERVING
         TARGET(Call_DescriptorFastKeywords) {
             // Call.DescriptorFastKeywords (split)
             int opcode = ROP_HANDLER_Call_DescriptorFastKeywords;
@@ -38542,9 +38546,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_invoke_c_value5_Fallback) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
-#endif
 
-#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
     PyTypeObject * d_type;
@@ -38552,9 +38554,7 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_Call_DescriptorNoargs_receiver_is_type4_Inline;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
     // Call.DescriptorNoargs: the cold region from rop_Call_DescriptorNoargs_receiver_is_type4_Inline
     int opcode = ROP_HANDLER_Call_DescriptorNoargs;
@@ -38733,9 +38733,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
-#endif
 
-#if !IR_OBSERVING
         TARGET(Call_DescriptorNoargs) {
             // Call.DescriptorNoargs (split)
             int opcode = ROP_HANDLER_Call_DescriptorNoargs;
@@ -38978,42 +38976,26 @@ IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
-#endif
 
-#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     int64_t flags;
     void * meth;
 } rop_in_Cold_Call_BuiltinVarargs_StaticSelf;
 static_assert(sizeof(rop_in_Cold_Call_BuiltinVarargs_StaticSelf) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_StaticSelf);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs4_Err);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs4_Fallback);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs5_Err);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs5_Fallback);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_switch_pending2_Pending);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_events_pending1_Pending);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_StaticSelf) {
     // Call.BuiltinVarargs: the cold region from rop_Call_BuiltinVarargs_StaticSelf
     int opcode = ROP_HANDLER_Call_BuiltinVarargs;
@@ -39301,9 +39283,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_StaticSelf) {
     rop_Call_BuiltinVarargs_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinVarargs_events_pending1_Pending);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs4_Err) {
     // Call.BuiltinVarargs: the cold region from rop_Call_BuiltinVarargs_invoke_c_varargs4_Err
     int opcode = ROP_HANDLER_Call_BuiltinVarargs;
@@ -39385,9 +39365,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs4_Err) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
     PROCESS_ERROR_AT(RAISE, 46, this_instr);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs4_Fallback) {
     // Call.BuiltinVarargs: the cold region from rop_Call_BuiltinVarargs_invoke_c_varargs4_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinVarargs;
@@ -39543,9 +39521,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs4_Fallback) {
     rop_Call_BuiltinVarargs_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinVarargs_events_pending1_Pending);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs5_Err) {
     // Call.BuiltinVarargs: the cold region from rop_Call_BuiltinVarargs_invoke_c_varargs5_Err
     int opcode = ROP_HANDLER_Call_BuiltinVarargs;
@@ -39629,9 +39605,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs5_Err) {
     rop_Call_BuiltinVarargs_invoke_c_varargs5_Err:
     goto rop_Call_BuiltinVarargs_Failed;
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs5_Fallback) {
     // Call.BuiltinVarargs: the cold region from rop_Call_BuiltinVarargs_invoke_c_varargs5_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinVarargs;
@@ -39789,9 +39763,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs5_Fallback) {
     rop_Call_BuiltinVarargs_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinVarargs_events_pending1_Pending);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_switch_pending2_Pending) {
     // Call.BuiltinVarargs: the cold region from rop_Call_BuiltinVarargs_switch_pending2_Pending
     int opcode = ROP_HANDLER_Call_BuiltinVarargs;
@@ -39884,9 +39856,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_switch_pending2_Pending) {
     rop_Call_BuiltinVarargs_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_events_pending1_Pending) {
     // Call.BuiltinVarargs: the cold region from rop_Call_BuiltinVarargs_events_pending1_Pending
     int opcode = ROP_HANDLER_Call_BuiltinVarargs;
@@ -39981,9 +39951,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_events_pending1_Pending) {
     rop_Call_BuiltinVarargs_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
-#endif
 
-#if !IR_OBSERVING
         TARGET(Call_BuiltinVarargs) {
             // Call.BuiltinVarargs (split)
             int opcode = ROP_HANDLER_Call_BuiltinVarargs;
@@ -40330,9 +40298,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_events_pending1_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
-#endif
 
-#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     int64_t flags;
     void * meth;
@@ -40341,9 +40307,7 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_Call_DescriptorVarargs_SelfAbsent;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorVarargs_SelfAbsent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_SelfAbsent);
-#endif
 
-#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     int64_t flags;
     void * meth;
@@ -40353,17 +40317,11 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_Call_DescriptorVarargs_receiver_is_type6_Inline;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorVarargs_receiver_is_type6_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_receiver_is_type6_Inline);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Err);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_SelfAbsent) {
     // Call.DescriptorVarargs: the cold region from rop_Call_DescriptorVarargs_SelfAbsent
     int opcode = ROP_HANDLER_Call_DescriptorVarargs;
@@ -40656,9 +40614,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_SelfAbsent) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_receiver_is_type6_Inline) {
     // Call.DescriptorVarargs: the cold region from rop_Call_DescriptorVarargs_receiver_is_type6_Inline
     int opcode = ROP_HANDLER_Call_DescriptorVarargs;
@@ -40927,9 +40883,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_receiver_is_type6_Inline) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Err) {
     // Call.DescriptorVarargs: the cold region from rop_Call_DescriptorVarargs_invoke_c_varargs7_Err
     int opcode = ROP_HANDLER_Call_DescriptorVarargs;
@@ -41039,9 +40993,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Err) {
     rop_Call_DescriptorVarargs_invoke_c_varargs7_Err:
     goto rop_Call_DescriptorVarargs_Failed;
 }
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
     // Call.DescriptorVarargs: the cold region from rop_Call_DescriptorVarargs_invoke_c_varargs7_Fallback
     int opcode = ROP_HANDLER_Call_DescriptorVarargs;
@@ -41225,9 +41177,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
     rop_Call_DescriptorVarargs_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinVarargs_events_pending1_Pending);
 }
-#endif
 
-#if !IR_OBSERVING
         TARGET(Call_DescriptorVarargs) {
             // Call.DescriptorVarargs (split)
             int opcode = ROP_HANDLER_Call_DescriptorVarargs;
@@ -41564,7 +41514,6 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
-#endif
 
         TARGET(CallKw_Generator) {
             // CallKw.Generator (split)
@@ -41894,11 +41843,8 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
         }
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_CallKw_NonPy_events_pending1_Pending);
-#endif
 
-#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_CallKw_NonPy_events_pending1_Pending) {
     // CallKw.NonPy: the cold region from rop_CallKw_NonPy_events_pending1_Pending
     int opcode = ROP_HANDLER_CallKw_NonPy;
@@ -41935,9 +41881,7 @@ IR_OUTLINED_FN(Cold_CallKw_NonPy_events_pending1_Pending) {
     rop_CallKw_NonPy_PollFailed:
     PROCESS_ERROR_AT(RAISE, 57, this_instr);
 }
-#endif
 
-#if !IR_OBSERVING
         TARGET(CallKw_NonPy) {
             // CallKw.NonPy (split)
             int opcode = ROP_HANDLER_CallKw_NonPy;
@@ -42024,7 +41968,6 @@ IR_OUTLINED_FN(Cold_CallKw_NonPy_events_pending1_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(CallKw_Generic);
         }
-#endif
 
 IR_OUTLINED_FN(Cold_CallKw_Observed_events_pending1_Pending);
 

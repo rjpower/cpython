@@ -1432,15 +1432,35 @@ _PyRop_YieldEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
 {
     uint64_t before_gen = frame->frame_obj ? frame->frame_obj->f_lineno_generation : 0;
     PyValue val = PyValue_DUP(value);
+    PyValueBorrow event_arg = PyValue_Borrow(val);
+    PyObject *wrapped = NULL;
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    /* Preserve exact upstream PY_YIELD observability for async generators:
+     * wrap direct `yield` values on demand while PY_YIELD monitoring is
+     * active, leaving delegated `await` (`YieldFrom`) values raw. */
+    if (Py_UNLIKELY((code->co_flags & CO_ASYNC_GENERATOR) != 0) &&
+        _PyIR_HandlerFamily[IR_HANDLER(*site)] == IR_FAMILY_Yield &&
+        !(PyValue_IsObject(event_arg) &&
+          Py_IS_TYPE(PyValue_AsKnownObjectBorrow(event_arg),
+                     &_PyAsyncGenWrappedValue_Type)))
+    {
+        wrapped = _PyAsyncGenValueWrapperNewValue(tstate, event_arg);
+        if (wrapped == NULL) {
+            PyValue_CLOSE(val);
+            return (_PyStatusValue){-1, PyValue_NULL};
+        }
+        event_arg = PyValue_FromObjectBorrow(wrapped);
+    }
     int err = _Py_call_instrumentation_arg(
-        tstate, PY_MONITORING_EVENT_PY_YIELD, frame, site,
-        PyValue_Borrow(val));
+        tstate, PY_MONITORING_EVENT_PY_YIELD, frame, site, event_arg);
     if (err) {
         PyObject *exc = PyErr_GetRaisedException();
+        Py_XDECREF(wrapped);
         PyValue_CLOSE(val);
         PyErr_SetRaisedException(exc);
         return (_PyStatusValue){-1, PyValue_NULL};
     }
+    Py_XDECREF(wrapped);
     uint64_t after_gen = frame->frame_obj ? frame->frame_obj->f_lineno_generation : 0;
     if (frame->instr_ptr != site || after_gen != before_gen) {
         PyValue_CLOSE(val);
@@ -1506,103 +1526,6 @@ _PyRop_SendStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
                                        : PyValue_TagIndex(PyValue_UntagIndex(cursor));
         return (_PyStatusValue){1, result.value};
     }
-}
-
-extern int _PyEval_FastAsyncGenExhaust(PyThreadState *tstate,
-                                       _PyInterpreterFrame *frame,
-                                       uint32_t expected_handler_w);
-
-/* Method-JIT fast-path step for Send.AsyncGen inside an async-for loop
- * (invoked via _PyJIT_OP_call_CValue2).
- *
- * Returns an uncounted PyValue_TagIndex status (zero allocation), or
- * PyValue_NULL with an exception set (exit_raise):
- *   0: completed (published to slot_dst, send window retired, no fence)
- *   1: yielded   (published to send.value, no fence)
- *   2: exhausted (EndAsyncFor cleanup done, jump directly to handler_w + 1)
- *   3: exhausted + observer fence (interpret at handler_w + 1)
- *   4: completed + observer fence (interpret at done_w)
- *   5: yielded   + observer fence (interpret at w + 1)
- *   6: completed + observer redirected (exit_redirect via frame->return_pc)
- *   7: completed + observer raised (exit_raise Send.ExitEvent using frame_ip) */
-Py_NO_INLINE PyValue
-_PyMethodJit_SendAsyncGenStep(PyValueBorrow recv, const PyValue *args,
-                              Py_ssize_t nargs, PyObject *kwnames)
-{
-    (void)nargs;
-    (void)kwnames;
-    assert(nargs == 2);
-    PyThreadState *tstate = _PyThreadState_GET();
-    _PyInterpreterFrame *frame = tstate->current_frame;
-    PyValueBorrow sent = PyValue_Borrow(args[0]);
-    int64_t packed = PyValue_InlineInt64(PyValue_Borrow(args[1]));
-    uint16_t slot_rcv = (uint16_t)(packed & 0xFFFu);
-    uint16_t slot_dst = (uint16_t)((packed >> 12) & 0xFFFu);
-    uint32_t expected_handler_w = (uint32_t)((uint64_t)packed >> 24);
-
-    PyObject *rcv = PyValue_AsKnownObjectBorrow(recv);
-    assert(PyAsyncGenASend_CheckExact(rcv));
-    int exhausted = 0;
-    _PyStatusValue result = _PyAsyncGenASend_SendDirect(rcv, sent, &exhausted);
-    if (exhausted) {
-        int fast = _PyEval_FastAsyncGenExhaust(tstate, frame, expected_handler_w);
-        if (fast == 1) {
-            return PyValue_TagIndex(2);
-        }
-        if (fast == 2) {
-            return PyValue_TagIndex(3);
-        }
-        if (!_PyErr_Occurred(tstate)) {
-            PyErr_SetNone(PyExc_StopAsyncIteration);
-        }
-        return PyValue_NULL;
-    }
-    if (result.status == PYGEN_ERROR) {
-        _PyFinalizerQueue_DrainPending(tstate);
-        return PyValue_NULL;
-    }
-    PyValue *slots = _PyFrame_Slots(frame);
-    if (result.status == PYGEN_RETURN) {
-        PyValue own_rcv = _PyFrame_TakeHome(frame, &slots[slot_rcv]);
-        PyValue own_cur = _PyFrame_TakeHome(frame, &slots[slot_rcv + 1]);
-        PyValue own_val = _PyFrame_TakeHome(frame, &slots[slot_rcv + 2]);
-        PyValue old_dst = slots[slot_dst];
-        slots[slot_dst] = result.value;
-        PyValue_XCLOSE(own_rcv);
-        PyValue_XCLOSE(own_cur);
-        PyValue_XCLOSE(own_val);
-        PyValue_XCLOSE(old_dst);
-        _PyFinalizerQueue_DrainPending(tstate);
-        if (Py_UNLIKELY(_PyObserver_FenceRequired(tstate, frame))) {
-            _PyInstr *site = frame->instr_ptr;
-            const _PyCodeExec *exec = _PyFrame_Exec(frame);
-            if (site >= frame->ir_words && site < frame->ir_words + exec->nwords) {
-                const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(*site));
-                _PyInstr *dest = site + 1 + _PyIR_FormatDistance(fmt, *site);
-                _PyIRObserverResult br = _PyIR_ObserveSwitchBranch(
-                    tstate, frame, site, dest, 1);
-                if (br.status < 0) {
-                    frame->instr_ptr = br.next;
-                    return PyValue_TagIndex(7);
-                }
-                if (br.status > 0) {
-                    frame->instr_ptr = br.next;
-                    frame->return_pc = br.next;
-                    return PyValue_TagIndex(6);
-                }
-            }
-            return PyValue_TagIndex(4);
-        }
-        return PyValue_TagIndex(0);
-    }
-    PyValue old_val = slots[slot_rcv + 2];
-    slots[slot_rcv + 2] = result.value;
-    PyValue_XCLOSE(old_val);
-    _PyFinalizerQueue_DrainPending(tstate);
-    if (Py_UNLIKELY(_PyObserver_FenceRequired(tstate, frame))) {
-        return PyValue_TagIndex(5);
-    }
-    return PyValue_TagIndex(1);
 }
 
 /* The STOP_ITERATION event of Send.Observed's completions, before the window
@@ -1952,6 +1875,13 @@ _PyRop_EnterGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return child;
 }
 
+PYJIT_EXTERN(_PyInterpreterFrame *)
+_PyRop_EnterAsyncGen(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                     PyValueBorrow receiver, PyValue sent)
+{
+    return rop_enter_async_gen_impl(tstate, frame, receiver, sent, true);
+}
+
 PYJIT_EXTERN(void)
 _PyRop_CloseCompletedReceiver(PyValue receiver)
 {
@@ -1972,6 +1902,58 @@ _PyRop_GeneratorReceiver(PyValueBorrow receiver)
     }
     PyTypeObject *type = Py_TYPE(PyValue_AsKnownObjectBorrow(receiver));
     return type == &PyGen_Type || type == &PyCoro_Type;
+}
+
+PYJIT_EXTERN(bool)
+_PyRop_AsyncGenReceiver(PyValueBorrow receiver)
+{
+    if (!_PyRop_IsObject(receiver) ||
+        _PyInterpreterState_CallsHooked(_PyInterpreterState_GET()))
+    {
+        return false;
+    }
+    return PyAsyncGenASend_CheckExact(PyValue_AsKnownObjectBorrow(receiver));
+}
+
+PYJIT_EXTERN(bool)
+_PyRop_ClaimableAsyncGen(PyValueBorrow receiver, PyValueBorrow sent)
+{
+    if (!_PyRop_IsObject(receiver)) {
+        return false;
+    }
+    PyObject *object = PyValue_AsKnownObjectBorrow(receiver);
+    if (!PyAsyncGenASend_CheckExact(object)) {
+        return false;
+    }
+    PyAsyncGenASend *o = _PyAsyncGenASend_CAST(object);
+    int8_t astate = FT_ATOMIC_LOAD_INT8_RELAXED(o->ags_state);
+    if (astate == AWAITABLE_STATE_CLOSED) {
+        return false;
+    }
+    PyAsyncGenObject *gen = o->ags_gen;
+    assert(PyAsyncGen_CheckExact((PyObject *)gen));
+    if (astate == AWAITABLE_STATE_INIT &&
+        FT_ATOMIC_LOAD_INT8_RELAXED(gen->ag_running_async) != 0)
+    {
+        return false;
+    }
+    int8_t fstate = FT_ATOMIC_LOAD_INT8_RELAXED(gen->ag_frame_state);
+    if (fstate >= _PyGen_CLAIM_BOUND) {
+        return false;
+    }
+    if (fstate == FRAME_CREATED) {
+        if (astate == AWAITABLE_STATE_INIT &&
+            (PyValue_IsNull(sent) || PyValue_IsNone(sent)))
+        {
+            if (o->ags_sendval != NULL && !Py_IsNone(o->ags_sendval)) {
+                return false;
+            }
+        }
+        else if (!PyValue_IsNull(sent) && !PyValue_IsNone(sent)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 PYJIT_EXTERN(void)

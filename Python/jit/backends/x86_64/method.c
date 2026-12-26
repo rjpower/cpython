@@ -3383,7 +3383,10 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             _PyTraceCallLayout layout;
             (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_SuspendGenerator,
                                        &_PyMethodTarget_GenSuspendSig, args, NULL, &layout);
-            /* RAX = resumed consumer frame; jump directly to consumer->return_pc. */
+            /* RAX = resumed consumer frame (NULL on raised observer error). */
+            x64_test_rr(&c->a, RAX, RAX);
+            JitLabel err_lbl = _PyJitAsm_NewLabel(&c->a);
+            x64_jcc(&c->a, CC_E, err_lbl);
             x64_mov_rr(&c->a, TAIL_ARG(1), RAX);
             x64_load(&c->a, TAIL_ARG(2), TAIL_ARG(1), NO_INDEX, 1,
                      (int32_t)offsetof(_PyInterpreterFrame, return_pc), 8, 0);
@@ -3394,6 +3397,15 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                 tramps->used |= MJ_TRAMP_DISPATCH;
                 x64_jmp(&c->a, jit_label_from_raw(tramps->tramp_dispatch));
             }
+            _PyJitAsm_BindLabel(&c->a, err_lbl);
+            x64_mov_rr(&c->a, TAIL_ARG(0), MJ_PIN_TSTATE);
+            x64_load(&c->a, TAIL_ARG(1), TAIL_ARG(0), NO_INDEX, 1,
+                     (int32_t)offsetof(PyThreadState, current_frame), 8, 0);
+            mov_word_idx(&c->a, TAIL_ARG(2), 0);
+            mov_word_idx(&c->a, TAIL_ARG(3), 0);
+            emit_mj_epilogue(c, m);
+            x64_jmp_abs(&c->a, (const void *)_PyEval_JitProcessError);
+            emit_mj_epilogue_cfi_restore(c);
             break;
         }
         case MJ_TERM_GEN_RETURN: {

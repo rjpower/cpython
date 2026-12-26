@@ -387,6 +387,34 @@ extern obj.GeneratorReceiver(%g: B)
     review: "ceval_leaves.h _PyRop_GeneratorReceiver: _Py_Specialize_Send's generator case.",
     contract: "Reads the receiver's type and whether specialization is enabled.");
 
+extern obj.AsyncGenReceiver(%g: B)
+  -> Bool
+  effects(reads)
+  c _PyRop_AsyncGenReceiver as bool
+  evidence(
+    review: "rop_externs_frame.c _PyRop_AsyncGenReceiver: Send.AsyncGen specialization guard.",
+    contract: "Reads the receiver's type and whether PEP 523 calls are hooked.");
+
+extern obj.ClaimableAsyncGen(%g: B, %v: B)
+  -> Bool
+  effects(reads)
+  c _PyRop_ClaimableAsyncGen as bool
+  evidence(
+    review: "rop_externs_frame.c _PyRop_ClaimableAsyncGen: read-only guard for in-place Send.AsyncGen.",
+    contract: "True iff receiver is exact PyAsyncGenASend not CLOSED, gen is claimable, "
+              "INIT has !ag_running_async, and FRAME_CREATED receives None.");
+
+extern frame.EnterAsyncGen(%t: Thread, %f: Frame, %g: B, %v: O)
+  cases(entered(%c: NewFrame), err(%e: Err))
+  effects(reads, writes(Gen.*, Frame.*, Thread.*), raises)
+  ensures(entered.generator_frame(c))
+  c _PyRop_EnterAsyncGen as pointer_or_raised
+  evidence(
+    review: "rop_externs_frame.c _PyRop_EnterAsyncGen: in-evaluator async generator entry.",
+    contract: "Transitions asend INIT->ITER, claims ag_running_async and gi_frame_state, "
+              "records borrowed ag_async_step, checks recursion limit, links gen->ag_iframe "
+              "under f, and descends any yield-from chain. Closes v and cleans up on err.");
+
 
 // The step of an index-protocol receiver with a tagged cursor: the old
 // _SEND_VIRTUAL
@@ -455,7 +483,7 @@ macro fb.AdaptBeforeUseSend(%f: Fb<Iter>, %g: B, %v: B, %c: B)
   %has_iteritem = obj.HasIterItem %g : Bool
   cf.Branch %has_iteritem -> ^PickVirtual, ^TryAsync
 ^TryAsync:
-  %is_asend = obj.ExactAsyncGenASend %g : Bool
+  %is_asend = obj.AsyncGenReceiver %g : Bool
   cf.Branch %is_asend -> ^PickAsync, ^Backoff
 ^PickGen:
   %c_gen = fb.Candidate py.Send.Gen : Candidate<Iter>
@@ -568,32 +596,28 @@ arm py.Send.Virtual split
   cf.Raise py.Send.Failed, %e
 }
 
-// SEND_ASYNC_GEN: the awaitable of an asynchronous generator's asend
-arm py.Send.AsyncGen split
-  effects(reads, writes, allocates, runs_python, raises, releases on (completed))
+// SEND_ASYNC_GEN: the awaitable of an asynchronous generator's asend,
+// entered in place like Send.Gen.
+arm py.Send.AsyncGen split in_place
+  effects(runs_python, reads, writes, raises, switches_frame)
   feedback()
-  exits(next, branch, raise, miss)
+  exits(enter, raise, miss)
 {
-^entry:
+^entry outline:
+  %send_cursor_v = frame.Use send.cursor : Maybe<B>
+  %cursor_is_vacant = val.CursorIsVacant %send_cursor_v : Bool
+  cf.Check %cursor_is_vacant
   %send_receiver_v = frame.Use send.receiver : B
-  %is_asend = obj.ExactAsyncGenASend %send_receiver_v : Bool
-  cf.Check %is_asend
-  %a0 = frame.Use send.receiver : B
-  %a1 = frame.Use send.cursor : B
-  %a2 = frame.Use send.value : B
-  frame.SendStep %thread, %frame, %a0, %a1, %a2 ->
-      yielded ^Yielded,
-      done ^Done,
-      cold err ^Failed
-^Yielded(%y: O, %nc: O):
-  frame.Publish {send.cursor = %nc, send.value = %y} retire [old send.cursor,
-      old send.value] at py.Send.Stepped
-  cf.Exit next
-^Done(%rv: O):
-  frame.Publish {completed = %rv} retire [spent send, old completed] at py.Send.Completed
-  cf.Exit branch(%done)
-^Failed(%e: Err):
-  cf.Raise py.Send.Failed, %e
+  %send_value_v = frame.Use send.value : B
+  %claimable = obj.ClaimableAsyncGen %send_receiver_v, %send_value_v : Bool
+  cf.Check %claimable
+  %g = frame.Use send.receiver : B
+  %sent = own.Take send.value : O
+  frame.EnterAsyncGen %thread, %frame, %g, %sent -> entered ^Enter, cold err ^EnterFailed
+^Enter(%c: NewFrame):
+  frame.Enter %c resume py.Send.Yielded complete py.Send.Complete
+^EnterFailed(%ee: Err):
+  cf.Raise py.Send.Closed, %ee
 }
 
 // The completion of the generator that Send.Generic entered: its value is

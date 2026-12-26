@@ -1380,7 +1380,9 @@ _PyEval_FastAsyncGenExhaust(PyThreadState *tstate, _PyInterpreterFrame *frame,
     _PyExceptionHandler found = get_exception_handler(
         code, (int)_PyFrame_InstrOffset(frame, origin));
     if (!found.handled || found.lasti ||
-        found.handler < 0 || (uint32_t)found.handler != expected_handler_w ||
+        found.handler < 0 ||
+        (expected_handler_w != UINT32_MAX &&
+         (uint32_t)found.handler != expected_handler_w) ||
         (uint32_t)found.handler + 1 >= exec->nwords)
     {
         return 0;
@@ -1648,12 +1650,32 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
         }
         _PyInterpreterFrame *dying = frame;
         int dying_is_gen = (dying->owner == FRAME_OWNED_BY_GENERATOR);
+        PyAsyncGenASend *dying_async_step = NULL;
+        PyAsyncGenObject *dying_agen = NULL;
+        if (dying_is_gen) {
+            PyGenObject *dying_gen = _PyGen_GetGeneratorFromFrame(dying);
+            if (Py_UNLIKELY(dying_gen->gi_async_step != NULL)) {
+                dying_async_step = dying_gen->gi_async_step;
+                dying_agen = (PyAsyncGenObject *)dying_gen;
+                dying_gen->gi_async_step = NULL;
+            }
+        }
         frame = tstate->current_frame = dying->previous;
         /* The frame does not go on at its resume point */
         _PyEval_SwitchDrop(tstate, frame);
         saved_exc = _PyErr_GetRaisedException(tstate);
         _PyEval_clear_error_frame(tstate, dying);
         _PyErr_SetRaisedException(tstate, saved_exc);
+        if (Py_UNLIKELY(dying_async_step != NULL)) {
+            if (PyErr_GivenExceptionMatches(saved_exc, PyExc_StopAsyncIteration) ||
+                PyErr_GivenExceptionMatches(saved_exc, PyExc_GeneratorExit))
+            {
+                FT_ATOMIC_STORE_INT8_RELAXED(dying_agen->ag_closed, 1);
+            }
+            FT_ATOMIC_STORE_INT8_RELAXED(dying_async_step->ags_state,
+                                         AWAITABLE_STATE_CLOSED);
+            FT_ATOMIC_STORE_INT8_RELEASE(dying_agen->ag_running_async, 0);
+        }
         if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
             tstate->current_frame = frame->previous;
             /* The finalizers of the cleared frame's values */

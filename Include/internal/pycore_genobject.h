@@ -53,6 +53,27 @@ extern int _PyGen_ClearFrame(PyGenObject *self);
  * suspends directly back to the C drain loop while keeping this delegating
  * parent linked on the frame stack. */
 #define _PyGen_DRAIN_PINNED_OFFSET offsetof(PyGenObject, gi_drain_pinned)
+#define _PyGen_ASYNC_STEP_OFFSET offsetof(PyGenObject, gi_async_step)
+
+typedef enum {
+    AWAITABLE_STATE_INIT,   /* new awaitable, has not yet been iterated */
+    AWAITABLE_STATE_ITER,   /* being iterated */
+    AWAITABLE_STATE_CLOSED, /* closed */
+} AwaitableState;
+
+typedef struct PyAsyncGenASend {
+    PyObject_HEAD
+    PyAsyncGenObject *ags_gen;
+
+    /* Can be NULL, when in the __anext__() mode
+       (equivalent of "asend(None)") */
+    PyObject *ags_sendval;
+
+    int8_t ags_state;
+} PyAsyncGenASend;
+
+#define _PyAsyncGenASend_CAST(op) \
+    _Py_CAST(PyAsyncGenASend*, (op))
 
 /* Consume a last owner only when cleared-container destruction cannot reenter.
  * False leaves the owner intact. */
@@ -140,6 +161,13 @@ extern _PyStatusValue _PyAsyncGenASend_SendDirect(
  * StopAsyncIteration normally. */
 extern int _PyEval_MarkAsyncGenExhausted(
     PyThreadState *tstate, _PyInterpreterFrame *frame);
+
+/* Direct exception-free async-generator exhaustion for in-evaluator
+ * Send.AsyncGen. Passing UINT32_MAX for expected_handler_w accepts any valid
+ * enclosing EndAsyncFor.Generic handler. */
+extern int _PyEval_FastAsyncGenExhaust(
+    PyThreadState *tstate, _PyInterpreterFrame *frame,
+    uint32_t expected_handler_w);
 
 #ifdef __cplusplus
 }

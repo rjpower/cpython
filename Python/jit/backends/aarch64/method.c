@@ -2788,6 +2788,9 @@ emit_term_gen(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         _PyTraceCallLayout layout;
         (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_SuspendGenerator,
                                  &_PyMethodTarget_GenSuspendSig, args, NULL, &layout);
+        JitLabel err_lbl = _PyJitAsm_NewLabel(&c->a);
+        a64_cmp_imm(&c->a, A64_X0, 0);
+        a64_b_cond(&c->a, A64_CC_EQ, err_lbl);
         a64_mov_rr(&c->a, TAIL_ARG(1), A64_X0);
         a64_load(&c->a, TAIL_ARG(2), TAIL_ARG(1),
                  (int32_t)offsetof(_PyInterpreterFrame, return_pc), 8, 0);
@@ -2798,6 +2801,15 @@ emit_term_gen(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             tramps->used |= MJ_TRAMP_DISPATCH;
             a64_b(&c->a, jit_label_from_raw(tramps->tramp_dispatch));
         }
+        _PyJitAsm_BindLabel(&c->a, err_lbl);
+        a64_mov_rr(&c->a, TAIL_ARG(0), MJ_PIN_TSTATE);
+        a64_load(&c->a, TAIL_ARG(1), TAIL_ARG(0),
+                 (int32_t)offsetof(PyThreadState, current_frame), 8, 0);
+        a64_mov_imm(&c->a, TAIL_ARG(2), 0);
+        a64_mov_imm(&c->a, TAIL_ARG(3), 0);
+        emit_mj_epilogue(c, m);
+        a64_b_abs(&c->a, (const void *)_PyEval_JitProcessError);
+        emit_mj_epilogue_cfi_restore(c);
         return;
     }
     _PyTraceCallArg args[4] = {

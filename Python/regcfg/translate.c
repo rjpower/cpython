@@ -11,6 +11,7 @@
 
 #include "Python.h"
 
+#include "pycore_intrinsics.h"        // INTRINSIC_ASYNC_GEN_WRAP
 #include "pycore_ir.h"                // _PyIR_CALL_SHAPED()
 #include "pycore_ir_outcomes.h"       // _PyIR_WordHomes(), _PyIR_MoveCounts()
 #include "pycore_lock.h"              // _PyOnceFlag, _PyOnceFlag_CallOnce()
@@ -1799,6 +1800,22 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
         for (int i = start; err == SUCCESS && i < end; i++) {
             const _PyRegOp *src = &src_ops[i];
             int op = src->opcode;
+            if (cfg->generator && i + 1 < end &&
+                op == CALL_INTRINSIC_1 &&
+                src->oparg == INTRINSIC_ASYNC_GEN_WRAP &&
+                src[1].opcode == YIELD_VALUE && src[1].oparg == 0 &&
+                src[1].except == src->except &&
+                _PyRegCfg_OpCold(cfg, src + 1)->loc.lineno ==
+                    _PyRegCfg_OpCold(cfg, src)->loc.lineno)
+            {
+                /* Elide INTRINSIC_ASYNC_GEN_WRAP before YIELD_VALUE 0: async
+                 * generators discriminate direct `yield` vs delegated `await`
+                 * via FRAME_SUSPENDED vs FRAME_SUSPENDED_YIELD_FROM, while
+                 * _PyRop_YieldEvent wraps on demand when PY_YIELD is active. */
+                err = translate_instr(&t, src + 1);
+                i++;
+                continue;
+            }
             if (i + 1 < end &&
                 (op == COMPARE_OP || op == IS_OP || op == CONTAINS_OP) &&
                 feeds_branch(cfg, src, src + 1))

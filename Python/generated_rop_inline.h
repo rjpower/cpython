@@ -1614,6 +1614,12 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_EnterClaimed), _Py
               "extern frame.EnterClaimed: _PyRop_EnterClaimed has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_GeneratorReceiver), bool (*)(PyValueBorrow)),
               "extern obj.GeneratorReceiver: _PyRop_GeneratorReceiver has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_AsyncGenReceiver), bool (*)(PyValueBorrow)),
+              "extern obj.AsyncGenReceiver: _PyRop_AsyncGenReceiver has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ClaimableAsyncGen), bool (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.ClaimableAsyncGen: _PyRop_ClaimableAsyncGen has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_EnterAsyncGen), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, PyValue)),
+              "extern frame.EnterAsyncGen: _PyRop_EnterAsyncGen has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SendVirtual), _PyStatusValue (*)(PyValueBorrow, PyValueBorrow, PyValue *)),
               "extern obj.SendVirtual: _PyRop_SendVirtual has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SendStep), _PyStatusValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, PyValueBorrow, PyValueBorrow, PyValue *)),

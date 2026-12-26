@@ -70,6 +70,11 @@ MJ_LOWER_HANDLER(MJ_SPECIAL_SEND_GEN,
                  MJ_SPCHK_SINGLE_WORD_NEXT, 0, 0,
                  _PyMethodLower_ExpandSendGen, NULL)
 
+MJ_LOWER_HANDLER(MJ_SPECIAL_SEND_ASYNC_GEN,
+                 ROP_HANDLER_Send_AsyncGen, 0,
+                 MJ_SPCHK_SINGLE_WORD_NEXT, 0, 0,
+                 _PyMethodLower_ExpandSendAsyncGen, NULL)
+
 MJ_LOWER_HANDLER(MJ_SPECIAL_YIELD,
                  ROP_HANDLER_Yield_Ordinary, ROP_HANDLER_YieldFrom_Delegated,
                  MJ_SPCHK_SINGLE_WORD_NEXT, 0, 0,

@@ -720,6 +720,116 @@ _PyRop_EnterChain(PyThreadState *tstate, _PyInterpreterFrame *child,
 PYJIT_EXTERN(_PyInterpreterFrame *)
 _PyRop_EnterGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
                       PyValueBorrow receiver, PyValue sent);
+PYJIT_EXTERN(_PyInterpreterFrame *)
+_PyRop_EnterAsyncGen(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                     PyValueBorrow receiver, PyValue sent);
+
+static inline bool
+rop_async_gen_try_claim_running(PyAsyncGenObject *agen)
+{
+#ifdef Py_GIL_DISABLED
+    int8_t expected = 0;
+    return _Py_atomic_compare_exchange_int8(&agen->ag_running_async,
+                                            &expected, 1);
+#else
+    if (agen->ag_running_async) {
+        return false;
+    }
+    agen->ag_running_async = 1;
+    return true;
+#endif
+}
+
+static inline _PyInterpreterFrame *
+rop_enter_async_gen_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                         PyValueBorrow receiver, PyValue sent, bool use_chain)
+{
+    PyAsyncGenASend *o = _PyAsyncGenASend_CAST(PyValue_AsKnownObjectBorrow(receiver));
+    PyAsyncGenObject *gen = o->ags_gen;
+    assert(PyAsyncGen_CheckExact((PyObject *)gen));
+
+    bool was_init = false;
+    int8_t state = FT_ATOMIC_LOAD_INT8_RELAXED(o->ags_state);
+#ifdef Py_GIL_DISABLED
+    do {
+        if (Py_UNLIKELY(state == AWAITABLE_STATE_CLOSED)) {
+            PyValue_XCLOSE(sent);
+            _PyErr_SetString(tstate, PyExc_RuntimeError,
+                             "cannot reuse already awaited __anext__()/asend()");
+            return NULL;
+        }
+        if (state == AWAITABLE_STATE_ITER) {
+            goto state_ready;
+        }
+        assert(state == AWAITABLE_STATE_INIT);
+    } while (!_Py_atomic_compare_exchange_int8(&o->ags_state, &state,
+                                               AWAITABLE_STATE_ITER));
+    was_init = true;
+state_ready:
+#else
+    if (Py_UNLIKELY(state == AWAITABLE_STATE_CLOSED)) {
+        PyValue_XCLOSE(sent);
+        _PyErr_SetString(tstate, PyExc_RuntimeError,
+                         "cannot reuse already awaited __anext__()/asend()");
+        return NULL;
+    }
+    if (state == AWAITABLE_STATE_INIT) {
+        o->ags_state = AWAITABLE_STATE_ITER;
+        was_init = true;
+    }
+#endif
+
+    if (was_init) {
+        if (Py_UNLIKELY(!rop_async_gen_try_claim_running(gen))) {
+            FT_ATOMIC_STORE_INT8_RELAXED(o->ags_state, AWAITABLE_STATE_CLOSED);
+            PyValue_XCLOSE(sent);
+            _PyErr_SetString(tstate, PyExc_RuntimeError,
+                             "anext(): asynchronous generator is already running");
+            return NULL;
+        }
+        if (PyValue_IsNull(sent) || PyValue_IsNone(sent)) {
+            if (o->ags_sendval != NULL) {
+                sent = PyValue_DUP(PyValue_FromObjectBorrow(o->ags_sendval));
+            }
+            else {
+                sent = PyValue_None;
+            }
+        }
+    }
+
+    if (!gen_claim(tstate, (PyGenObject *)gen)) {
+        PyObject *error = PyErr_GetRaisedException();
+        PyValue_XCLOSE(sent);
+        FT_ATOMIC_STORE_INT8_RELAXED(o->ags_state, AWAITABLE_STATE_CLOSED);
+        FT_ATOMIC_STORE_INT8_RELEASE(gen->ag_running_async, 0);
+        PyErr_SetRaisedException(error);
+        return NULL;
+    }
+
+    if (Py_UNLIKELY(frame->depth >= tstate->py_recursion_limit) &&
+        _Py_CheckRecursiveCallPy(tstate, frame->depth + 1))
+    {
+        PyObject *error = PyErr_GetRaisedException();
+        PyValue_XCLOSE(sent);
+        gen->ag_exc_state.previous_item = tstate->exc_info;
+        tstate->exc_info = &gen->ag_exc_state;
+        _PyEval_FrameClearGeneratorNoDrain(tstate, &gen->ag_iframe);
+        FT_ATOMIC_STORE_INT8_RELAXED(o->ags_state, AWAITABLE_STATE_CLOSED);
+        FT_ATOMIC_STORE_INT8_RELEASE(gen->ag_running_async, 0);
+        PyErr_SetRaisedException(error);
+        return NULL;
+    }
+
+    assert(gen->ag_async_step == NULL);
+    gen->ag_async_step = o;
+    _PyInterpreterFrame *linked = _PyRop_LinkFrame(tstate, frame, (PyGenObject *)gen);
+    _PyInterpreterFrame *child = use_chain
+        ? _PyRop_EnterChain(tstate, linked, PyValue_Borrow(sent))
+        : linked;
+    _PyFrame_SetReturnValue(child, sent);
+    return child;
+}
+
 #if IR_OBSERVING
 static inline _PyInterpreterFrame *
 _PyRop_EnterGenerator_observing(PyThreadState *tstate, _PyInterpreterFrame *frame,
@@ -749,6 +859,15 @@ _PyRop_EnterGenerator_observing(PyThreadState *tstate, _PyInterpreterFrame *fram
 }
 #  define _PyRop_EnterGenerator(tstate, frame, receiver, sent) \
     _PyRop_EnterGenerator_observing((tstate), (frame), (receiver), (sent))
+
+static inline _PyInterpreterFrame *
+_PyRop_EnterAsyncGen_observing(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                               PyValueBorrow receiver, PyValue sent)
+{
+    return rop_enter_async_gen_impl(tstate, frame, receiver, sent, false);
+}
+#  define _PyRop_EnterAsyncGen(tstate, frame, receiver, sent) \
+    _PyRop_EnterAsyncGen_observing((tstate), (frame), (receiver), (sent))
 #endif
 
 Py_NO_INLINE PyAPI_FUNC(bool)
@@ -773,6 +892,10 @@ PyAPI_FUNC(PyValue) _PyRop_GetANext(PyValueBorrow aiter);
 
 PYJIT_EXTERN(bool)
 _PyRop_GeneratorReceiver(PyValueBorrow receiver);
+PYJIT_EXTERN(bool)
+_PyRop_AsyncGenReceiver(PyValueBorrow receiver);
+PYJIT_EXTERN(bool)
+_PyRop_ClaimableAsyncGen(PyValueBorrow receiver, PyValueBorrow sent);
 
 Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
 _PyRop_SendVirtual(PyValueBorrow receiver, PyValueBorrow cursor, PyValue *next);

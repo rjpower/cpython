@@ -44,6 +44,8 @@ IR_ROUTINE(gen_return)
     uint64_t generation = generator_control_generation(frame);
     _PyThreadState_UpdateLastProfiledFrame(tstate, dying, frame);
     PyGenObject *gen = _PyGen_GetGeneratorFromFrame(dying);
+    PyAsyncGenASend *asend = gen->gi_async_step;
+    gen->gi_async_step = NULL;
     FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_CLEARED);
     assert(tstate->exc_info == &gen->gi_exc_state);
     tstate->exc_info = gen->gi_exc_state.previous_item;
@@ -57,6 +59,24 @@ IR_ROUTINE(gen_return)
     _PyFinalizerQueue_DrainPending(tstate);
     ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_RETURN;
     assert(frame == tstate->current_frame);
+    if (Py_UNLIKELY(asend != NULL)) {
+        PyAsyncGenObject *agen = (PyAsyncGenObject *)gen;
+        FT_ATOMIC_STORE_INT8_RELAXED(agen->ag_closed, 1);
+        FT_ATOMIC_STORE_INT8_RELAXED(asend->ags_state, AWAITABLE_STATE_CLOSED);
+        FT_ATOMIC_STORE_INT8_RELEASE(agen->ag_running_async, 0);
+        PyValue_XCLOSE(value);
+        if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
+            PyErr_SetNone(PyExc_StopAsyncIteration);
+            _PyFrame_SetReturnValue(frame, PyValue_NULL);
+            next_instr = frame->return_pc;
+            LLTRACE_RESUME_FRAME();
+            GEN_DISPATCH();
+        }
+        if (!_PyEval_MarkAsyncGenExhausted(tstate, frame)) {
+            PyErr_SetNone(PyExc_StopAsyncIteration);
+        }
+        PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+    }
     if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
         _PyFrame_SetReturnValue(frame, value);
         next_instr = frame->return_pc;
@@ -67,6 +87,49 @@ IR_ROUTINE(gen_return)
         generator_control_generation(frame) != generation) {
         GEN_STEP_JUMP(GEN_REDIRECT_EFFECT, frame, frame->instr_ptr, value);
     }
+    bool was_observed = IR_COMPLETIONS_OBSERVED(site);
+    int status = _PyEval_ir_complete(tstate, frame, site, value, was_observed);
+    if (!(status & _PyIR_RAISED)) {
+        _PyFinalizerQueue_DrainPending(tstate);
+    }
+    if ((status & _PyIR_RAISED) || (status & _PyIR_REDIRECT) || was_observed) {
+        IR_COMPLETED(site, status, GEN_DISPATCH);
+    }
+    else {
+        _PyIRWord ir_consumer = FT_ATOMIC_LOAD_UINT64_RELAXED(*site);
+        _PyInstr *ir_after = (status & _PyIR_BRANCH)
+            ? site + 1 + _PyIR_FormatDistance(
+                  _PyIR_FormatOf(IR_HANDLER(ir_consumer)), ir_consumer)
+            : site + _PyIR_WordLength(ir_consumer);
+        if (frame->return_pc == &_PyEval_SwitchWord) {
+            _PyEval_SwitchDrop(tstate, frame);
+        }
+        frame->return_pc = ir_after;
+        next_instr = frame->return_pc;
+        LLTRACE_RESUME_FRAME();
+        IR_SWITCH_TO_OBSERVING_AT(site, (status & _PyIR_BRANCH) != 0);
+        GEN_DISPATCH();
+    }
+}
+
+/* Direct `yield` from an async generator entered in-evaluator via
+ * Send.AsyncGen: suspend the generator in FRAME_SUSPENDED, close its
+ * PyAsyncGenASend awaitable and clear ag_running_async, then complete the
+ * consumer's Send word directly with the yielded value. */
+IR_ROUTINE(gen_async_yield)
+{
+    PyValue value = IR_ROUTINE_OPERAND(gen_value);
+    _PyInterpreterFrame *yielding = frame;
+    PyAsyncGenObject *agen = (PyAsyncGenObject *)_PyGen_GetGeneratorFromFrame(yielding);
+    PyAsyncGenASend *asend = agen->ag_async_step;
+    assert(asend != NULL);
+    agen->ag_async_step = NULL;
+    frame = _PyRop_SuspendFrame(tstate, yielding, yielding->instr_ptr, FRAME_SUSPENDED);
+    FT_ATOMIC_STORE_INT8_RELAXED(asend->ags_state, AWAITABLE_STATE_CLOSED);
+    FT_ATOMIC_STORE_INT8_RELEASE(agen->ag_running_async, 0);
+    assert(frame == tstate->current_frame);
+    assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+    _PyInstr *site = frame->instr_ptr;
     bool was_observed = IR_COMPLETIONS_OBSERVED(site);
     int status = _PyEval_ir_complete(tstate, frame, site, value, was_observed);
     if (!(status & _PyIR_RAISED)) {

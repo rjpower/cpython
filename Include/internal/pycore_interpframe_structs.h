@@ -98,6 +98,8 @@ static_assert(offsetof(_PyInterpreterFrame, slots) == 64,
 #endif
 
 
+struct PyAsyncGenASend;
+
 /* _PyGenObject_HEAD defines the initial segment of generator
    and coroutine objects. */
 #define _PyGenObject_HEAD(prefix)                                           \
@@ -110,6 +112,10 @@ static_assert(offsetof(_PyInterpreterFrame, slots) == 64,
     PyObject *prefix##_qualname;                                            \
     _PyErr_StackItem prefix##_exc_state;                                    \
     PyObject *prefix##_origin_or_finalizer;                                 \
+    /* Borrowed PyAsyncGenASend currently driving this async generator via  \
+     * in-evaluator Send.AsyncGen; non-NULL only while executing and        \
+     * cleared on suspend, return, or error unwind before frame release. */ \
+    struct PyAsyncGenASend *prefix##_async_step;                            \
     int8_t prefix##_hooks_inited;                                           \
     int8_t prefix##_closed;                                                 \
     int8_t prefix##_running_async;                                          \

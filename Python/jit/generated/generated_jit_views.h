@@ -11857,6 +11857,93 @@ _PyJitB_obj_GeneratorReceiver(_PyJitRef g)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_GeneratorReceiver, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {g}};
 }
 
+typedef struct { _PyJitRef g; } _PyJitV_obj_AsyncGenReceiver;
+static inline _PyJitV_obj_AsyncGenReceiver
+_PyJitV_obj_AsyncGenReceiver_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_obj_AsyncGenReceiver, 1, 1);
+    return (_PyJitV_obj_AsyncGenReceiver){x[0]};
+}
+static inline _PyJitV_obj_AsyncGenReceiver
+_PyJitV_obj_AsyncGenReceiver_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_AsyncGenReceiver_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_AsyncGenReceiver
+_PyJitV_obj_AsyncGenReceiver_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_obj_AsyncGenReceiver_from(ins, _PyJitIR_Operands(ir, ins));
+}
+static inline _PyJitV_obj_AsyncGenReceiver
+_PyJitV_obj_AsyncGenReceiver_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_obj_AsyncGenReceiver_sp(_PyJitIR_Span(ir), k);
+}
+static inline _PyJitNode
+_PyJitB_obj_AsyncGenReceiver(_PyJitRef g)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_AsyncGenReceiver, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {g}};
+}
+
+typedef struct { _PyJitRef g; _PyJitRef v; } _PyJitV_obj_ClaimableAsyncGen;
+static inline _PyJitV_obj_ClaimableAsyncGen
+_PyJitV_obj_ClaimableAsyncGen_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_obj_ClaimableAsyncGen, 2, 2);
+    return (_PyJitV_obj_ClaimableAsyncGen){x[0], x[1]};
+}
+static inline _PyJitV_obj_ClaimableAsyncGen
+_PyJitV_obj_ClaimableAsyncGen_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_ClaimableAsyncGen_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_ClaimableAsyncGen
+_PyJitV_obj_ClaimableAsyncGen_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_obj_ClaimableAsyncGen_from(ins, _PyJitIR_Operands(ir, ins));
+}
+static inline _PyJitV_obj_ClaimableAsyncGen
+_PyJitV_obj_ClaimableAsyncGen_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_obj_ClaimableAsyncGen_sp(_PyJitIR_Span(ir), k);
+}
+static inline _PyJitNode
+_PyJitB_obj_ClaimableAsyncGen(_PyJitRef g, _PyJitRef v)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_ClaimableAsyncGen, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 2}, .args = {g, v}};
+}
+
+typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef g; _PyJitRef v; int64_t ncase; } _PyJitV_frame_EnterAsyncGen;
+static inline _PyJitV_frame_EnterAsyncGen
+_PyJitV_frame_EnterAsyncGen_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_frame_EnterAsyncGen, 4, 4);
+    return (_PyJitV_frame_EnterAsyncGen){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyJitV_frame_EnterAsyncGen
+_PyJitV_frame_EnterAsyncGen_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_EnterAsyncGen_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_EnterAsyncGen
+_PyJitV_frame_EnterAsyncGen_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_frame_EnterAsyncGen_from(ins, _PyJitIR_Operands(ir, ins));
+}
+static inline _PyJitV_frame_EnterAsyncGen
+_PyJitV_frame_EnterAsyncGen_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_frame_EnterAsyncGen_sp(_PyJitIR_Span(ir), k);
+}
+static inline _PyJitNode
+_PyJitB_frame_EnterAsyncGen(_PyJitRef t, _PyJitRef f, _PyJitRef g, _PyJitRef v, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_EnterAsyncGen, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, g, v}};
+}
+
 typedef struct { _PyJitRef recv; _PyJitRef cur; _PyJitRef out_slot; int64_t ncase; } _PyJitV_obj_SendVirtual;
 static inline _PyJitV_obj_SendVirtual
 _PyJitV_obj_SendVirtual_from(const _PyJitIns *ins, const _PyJitRef *x)

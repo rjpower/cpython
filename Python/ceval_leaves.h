@@ -171,6 +171,7 @@ _PyRop_SuspendFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
 {
     assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
     PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+    gen->gi_async_step = NULL;
     frame->instr_ptr = resume;
     tstate->exc_info = gen->gi_exc_state.previous_item;
     gen->gi_exc_state.previous_item = NULL;

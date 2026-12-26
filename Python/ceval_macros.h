@@ -317,7 +317,18 @@
         IR_JIT_SWITCH(); \
         IR_DISPATCH_SWITCHED(); \
     } while (0)
-#define ROP_YIELD(V, SLOT) ROP_SUSPEND((V), (SLOT), FRAME_SUSPENDED)
+#define ROP_YIELD(V, SLOT) \
+    do { \
+        if (Py_UNLIKELY(_PyGen_GetGeneratorFromFrame(frame)->gi_async_step != NULL)) { \
+            _PyEvalActivation *ir_ag = IR_ACTIVATION(); \
+            ir_ag->gen_value = (V); \
+            DTRACE_FUNCTION_RETURN(); \
+            frame->return_slot = (uint16_t)(SLOT); \
+            frame->instr_ptr = this_instr + 1; \
+            JUMP_TO_LABEL(gen_async_yield); \
+        } \
+        ROP_SUSPEND((V), (SLOT), FRAME_SUSPENDED); \
+    } while (0)
 #define ROP_YIELD_FROM(V, SLOT) ROP_SUSPEND((V), (SLOT), FRAME_SUSPENDED_YIELD_FROM)
 
 /* Py_MUSTTAIL is defined in Python/ceval_tail.h. */
@@ -1263,6 +1274,7 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
 #  define IR_OUTLINE_HOT_Out_Yield_Ordinary_entry         ~, IR_TAIL_SECTION
 #  define IR_OUTLINE_HOT_Out_YieldFrom_Delegated_entry    ~, IR_TAIL_SECTION
 #  define IR_OUTLINE_HOT_Out_Send_Gen_entry               ~, IR_TAIL_SECTION
+#  define IR_OUTLINE_HOT_Out_Send_AsyncGen_entry          ~, IR_TAIL_SECTION
 #  define IR_OUTLINE_PICK_2_(A, B, ...) B
 #  define IR_OUTLINE_PICK_(...) IR_OUTLINE_PICK_2_(__VA_ARGS__)
 #  define IR_OUTLINE_SECTION(NAME) \

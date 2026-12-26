@@ -3088,6 +3088,7 @@ mj_special_expansion_cost(MJSpecialHandler special)
             return (MJExpansionCost){3u, 22u, 128u, 160u};
         case MJ_SPECIAL_FOR_ITER_GEN:
         case MJ_SPECIAL_SEND_GEN:
+        case MJ_SPECIAL_SEND_ASYNC_GEN:
             return (MJExpansionCost){4u, 36u, 220u, 240u};
         case MJ_SPECIAL_YIELD:
             return (MJExpansionCost){4u, 64u, 400u, 240u};

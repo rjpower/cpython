@@ -122,64 +122,12 @@ _PyEval_ir_complete(PyThreadState *tstate, _PyInterpreterFrame *frame,
 #ifdef _PY_JIT_SUPPORTED
 #include "pycore_jit_method.h"
 
-_PyInterpreterFrame *
-_PyMethodJit_SuspendGenerator(PyThreadState *tstate,
-                              _PyInterpreterFrame *frame,
-                              _PyInstr *next_pc,
-                              uint64_t val_word,
-                              uint64_t packed_slot_state)
+static _PyInterpreterFrame *
+method_jit_complete_consumer(PyThreadState *tstate,
+                             _PyInterpreterFrame *frame,
+                             _PyInstr *site,
+                             PyValue value)
 {
-    PyValue yielded = _PyValue_FromTransferWord(val_word);
-    uint16_t slot = (uint16_t)(packed_slot_state & 0xFFFFu);
-    int state = (int)(packed_slot_state >> 16);
-    ((_PyThreadStateImpl *)tstate)->jit_departing = 1;
-    frame->return_slot = slot;
-    frame = _PyRop_SuspendFrame(tstate, frame, next_pc, state);
-    frame = _PyRop_SuspendChain(tstate, frame);
-    _PyFrame_SetReturnValue(frame, yielded);
-    _PyFinalizerQueue_DrainPending(tstate);
-    ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
-    return frame;
-}
-
-_PyInterpreterFrame *
-_PyMethodJit_GenReturn(PyThreadState *tstate,
-                       _PyInterpreterFrame *dying,
-                       uint64_t val_word,
-                       int64_t empty)
-{
-    PyValue value = _PyValue_FromTransferWord(val_word);
-    _PyInterpreterFrame *frame = dying->previous;
-    tstate->current_frame = frame;
-    ((_PyThreadStateImpl *)tstate)->jit_departing = 1;
-    _PyInstr *site = frame->instr_ptr;
-    uint64_t generation = generator_control_generation(frame);
-    _PyThreadState_UpdateLastProfiledFrame(tstate, dying, frame);
-    PyGenObject *gen = _PyGen_GetGeneratorFromFrame(dying);
-    FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_CLEARED);
-    assert(tstate->exc_info == &gen->gi_exc_state);
-    tstate->exc_info = gen->gi_exc_state.previous_item;
-    gen->gi_exc_state.previous_item = NULL;
-    dying->previous = NULL;
-    _PyFrame_ClearGenerator(gen, empty ? (int)_PyFrame_Exec(dying)->nfixed
-                                       : _PyFrame_NumSlots(dying));
-    _PyFinalizerQueue_DrainPending(tstate);
-    ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_RETURN;
-    assert(frame == tstate->current_frame);
-    if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
-        _PyFrame_SetReturnValue(frame, value);
-        return frame;
-    }
-    if (frame->instr_ptr != site ||
-        generator_control_generation(frame) != generation) {
-        _PyIRTransfer t = _PyEval_ir_GEN_REDIRECT_EFFECT(
-            tstate, frame, frame->instr_ptr, _PyValue_ToTransferWord(value));
-        if (t.next == NULL) {
-            return NULL;
-        }
-        t.frame->return_pc = t.next;
-        return t.frame;
-    }
     int observed = _PyCode_IsObserved(_PyFrame_GetCode(frame)) &&
                    ((_PyFrame_Observed(frame, site) & _PyIR_OBSERVE_EVENTS) != 0);
     int status = _PyEval_ir_complete(tstate, frame, site, value, observed);
@@ -212,5 +160,107 @@ _PyMethodJit_GenReturn(PyThreadState *tstate,
         frame->return_pc = after;
     }
     return frame;
+}
+
+_PyInterpreterFrame *
+_PyMethodJit_SuspendGenerator(PyThreadState *tstate,
+                              _PyInterpreterFrame *frame,
+                              _PyInstr *next_pc,
+                              uint64_t val_word,
+                              uint64_t packed_slot_state)
+{
+    PyValue yielded = _PyValue_FromTransferWord(val_word);
+    uint16_t slot = (uint16_t)(packed_slot_state & 0xFFFFu);
+    int state = (int)(packed_slot_state >> 16);
+    ((_PyThreadStateImpl *)tstate)->jit_departing = 1;
+    PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+    PyAsyncGenASend *asend = gen->gi_async_step;
+    gen->gi_async_step = NULL;
+    frame->return_slot = slot;
+    frame = _PyRop_SuspendFrame(tstate, frame, next_pc, state);
+    if (Py_UNLIKELY(asend != NULL && state == FRAME_SUSPENDED)) {
+        PyAsyncGenObject *agen = (PyAsyncGenObject *)gen;
+        FT_ATOMIC_STORE_INT8_RELAXED(asend->ags_state, AWAITABLE_STATE_CLOSED);
+        FT_ATOMIC_STORE_INT8_RELEASE(agen->ag_running_async, 0);
+        assert(frame == tstate->current_frame &&
+               frame->owner != FRAME_OWNED_BY_INTERPRETER);
+        return method_jit_complete_consumer(tstate, frame, frame->instr_ptr,
+                                            yielded);
+    }
+    frame = _PyRop_SuspendChain(tstate, frame);
+    _PyFrame_SetReturnValue(frame, yielded);
+    _PyFinalizerQueue_DrainPending(tstate);
+    ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+    return frame;
+}
+
+_PyInterpreterFrame *
+_PyMethodJit_GenReturn(PyThreadState *tstate,
+                       _PyInterpreterFrame *dying,
+                       uint64_t val_word,
+                       int64_t empty)
+{
+    PyValue value = _PyValue_FromTransferWord(val_word);
+    _PyInterpreterFrame *frame = dying->previous;
+    tstate->current_frame = frame;
+    ((_PyThreadStateImpl *)tstate)->jit_departing = 1;
+    _PyInstr *site = frame->instr_ptr;
+    uint64_t generation = generator_control_generation(frame);
+    _PyThreadState_UpdateLastProfiledFrame(tstate, dying, frame);
+    PyGenObject *gen = _PyGen_GetGeneratorFromFrame(dying);
+    PyAsyncGenASend *asend = gen->gi_async_step;
+    gen->gi_async_step = NULL;
+    FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_CLEARED);
+    assert(tstate->exc_info == &gen->gi_exc_state);
+    tstate->exc_info = gen->gi_exc_state.previous_item;
+    gen->gi_exc_state.previous_item = NULL;
+    dying->previous = NULL;
+    _PyFrame_ClearGenerator(gen, empty ? (int)_PyFrame_Exec(dying)->nfixed
+                                       : _PyFrame_NumSlots(dying));
+    _PyFinalizerQueue_DrainPending(tstate);
+    ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_RETURN;
+    assert(frame == tstate->current_frame);
+    if (Py_UNLIKELY(asend != NULL)) {
+        PyAsyncGenObject *agen = (PyAsyncGenObject *)gen;
+        FT_ATOMIC_STORE_INT8_RELAXED(agen->ag_closed, 1);
+        FT_ATOMIC_STORE_INT8_RELAXED(asend->ags_state, AWAITABLE_STATE_CLOSED);
+        FT_ATOMIC_STORE_INT8_RELEASE(agen->ag_running_async, 0);
+        PyValue_XCLOSE(value);
+        if (frame->owner != FRAME_OWNED_BY_INTERPRETER) {
+            int fast = _PyEval_FastAsyncGenExhaust(tstate, frame, UINT32_MAX);
+            if (fast != 0) {
+                if (frame->return_pc == &_PyEval_SwitchWord) {
+                    _PyEval_SwitchDrop(tstate, frame);
+                }
+                if (fast == 1) {
+                    frame->return_pc = frame->instr_ptr;
+                }
+                return frame;
+            }
+        }
+        if (!_PyErr_Occurred(tstate)) {
+            PyErr_SetNone(PyExc_StopAsyncIteration);
+        }
+        _PyEvalActivation *ir_exit = IR_ACTIVATION();
+        ir_exit->exit_kind = _PyIR_EXIT_RAISE;
+        ir_exit->exit_next = frame->instr_ptr;
+        ir_exit->exit_entry = _PyIR_ERROR_ENTRY(_PyIR_ERROR_INGRESS_RAISE, 0);
+        return NULL;
+    }
+    if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
+        _PyFrame_SetReturnValue(frame, value);
+        return frame;
+    }
+    if (frame->instr_ptr != site ||
+        generator_control_generation(frame) != generation) {
+        _PyIRTransfer t = _PyEval_ir_GEN_REDIRECT_EFFECT(
+            tstate, frame, frame->instr_ptr, _PyValue_ToTransferWord(value));
+        if (t.next == NULL) {
+            return NULL;
+        }
+        t.frame->return_pc = t.next;
+        return t.frame;
+    }
+    return method_jit_complete_consumer(tstate, frame, site, value);
 }
 #endif  /* _PY_JIT_SUPPORTED */

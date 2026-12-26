@@ -802,7 +802,7 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(276, Send_Generic) \
     X(277, Send_Gen) \
     X(278, Send_Generic) \
-    X(279, Send_Generic) \
+    X(279, Send_AsyncGen) \
     X(280, Send_Observed) \
     X(281, Compare_Int_LT) \
     X(282, Compare_Int_LE) \
@@ -1204,6 +1204,7 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(Out_Send_Gen_entry) \
     X(Send_Virtual) \
     X(Send_AsyncGen) \
+    X(Out_Send_AsyncGen_entry) \
     X(Send_Observed) \
     X(TestBranch_Identity_TT) \
     X(TestBranch_Identity) \
@@ -1546,6 +1547,8 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(Yield_Observed) \
     X(Send_Gen) \
     X(Out_Send_Gen_entry) \
+    X(Send_AsyncGen) \
+    X(Out_Send_AsyncGen_entry) \
     X(Send_Observed) \
     X(TestBranch_Identity) \
     X(TestBranch_Int_TEST_LT) \
@@ -1805,5 +1808,4 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(197, ROP_HANDLER_ForIter_Generic) \
     X(258, ROP_HANDLER_AppendText_Generic) \
     X(278, ROP_HANDLER_Send_Generic) \
-    X(279, ROP_HANDLER_Send_Generic) \
 

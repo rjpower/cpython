@@ -497,6 +497,7 @@ typedef enum {
     MJ_SPECIAL_ADD_GENERIC,
     MJ_SPECIAL_FOR_ITER_GEN,
     MJ_SPECIAL_SEND_GEN,
+    MJ_SPECIAL_SEND_ASYNC_GEN,
     MJ_SPECIAL_YIELD,
     MJ_SPECIAL_RETURN_GENERATOR,
     MJ_SPECIAL_COUNT
@@ -2504,10 +2505,6 @@ extern int _PyMethodSpecial_FinalizeVirtualIters(MJMethod *m);
 extern int _PyEval_FastAsyncGenExhaust(PyThreadState *tstate,
                                        _PyInterpreterFrame *frame,
                                        uint32_t expected_handler_w);
-extern PyValue _PyMethodJit_SendAsyncGenStep(PyValueBorrow recv,
-                                             const PyValue *args,
-                                             Py_ssize_t nargs,
-                                             PyObject *kwnames);
 
 /* ---- Close-mode accessors and mutators for own.Close instructions ---- */
 

@@ -61,6 +61,7 @@ IR_TAIL_FN(start_frame);
 IR_TAIL_FN(throw_error);
 IR_TAIL_FN(process_error);
 IR_TAIL_FN(gen_return);
+IR_TAIL_FN(gen_async_yield);
 IR_TAIL_FN(close_dispatch);
 IR_TAIL_FN(close_dispatch_branch);
 #if IR_OBSERVING

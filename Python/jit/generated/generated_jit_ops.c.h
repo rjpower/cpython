@@ -2561,6 +2561,27 @@ _PyTraceEval_355(const uint64_t *args, uint64_t *parts)
 static void
 _PyTraceEval_356(const uint64_t *args, uint64_t *parts)
 {
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.AsyncGenReceiver", _PyRop_AsyncGenReceiver((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
+}
+
+static void
+_PyTraceEval_357(const uint64_t *args, uint64_t *parts)
+{
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ClaimableAsyncGen", _PyRop_ClaimableAsyncGen((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
+}
+
+static void
+_PyTraceEval_358(const uint64_t *args, uint64_t *parts)
+{
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON, "frame.EnterAsyncGen", _PyRop_EnterAsyncGen((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (PyValue){args[3]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(uintptr_t)(r);
+}
+
+static void
+_PyTraceEval_359(const uint64_t *args, uint64_t *parts)
+{
     parts[_PyTRACE_PART_SLOT] = args[2];
     _PyStatusValue r = _PyRop_Extern(0, "obj.SendVirtual", _PyRop_SendVirtual((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValue *)(uintptr_t)args[2]));
     parts[0] = (uint64_t)(r.status);
@@ -2568,7 +2589,7 @@ _PyTraceEval_356(const uint64_t *args, uint64_t *parts)
 }
 
 static void
-_PyTraceEval_357(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_360(const uint64_t *args, uint64_t *parts)
 {
     parts[_PyTRACE_PART_SLOT] = args[5];
     _PyStatusValue r = _PyRop_Extern(0, "frame.SendStep", _PyRop_SendStep((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (PyValue *)(uintptr_t)args[5]));
@@ -2577,7 +2598,7 @@ _PyTraceEval_357(const uint64_t *args, uint64_t *parts)
 }
 
 static void
-_PyTraceEval_358(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_361(const uint64_t *args, uint64_t *parts)
 {
     _PyStatusValue r = _PyRop_Extern(0, "frame.SendStopEvent", _PyRop_SendStopEvent((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValue){args[4]}));
     parts[0] = (uint64_t)(r.status);
@@ -2585,299 +2606,299 @@ _PyTraceEval_358(const uint64_t *args, uint64_t *parts)
 }
 
 static void
-_PyTraceEval_359(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_362(const uint64_t *args, uint64_t *parts)
 {
     int r = _PyRop_Extern(0, "frame.SendExitEvent", _PyRop_SendExitEvent((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2]));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_360(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_363(const uint64_t *args, uint64_t *parts)
 {
     bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Same", PyValue_Is((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_361(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_364(const uint64_t *args, uint64_t *parts)
 {
     bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.EqualStrings", _PyRop_EqualStrings((uint32_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_362(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_365(const uint64_t *args, uint64_t *parts)
 {
     PyValue r = _PyRop_Extern(0, "arith.ValueCompare", _PyRop_RichCompare((uint32_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
 static void
-_PyTraceEval_363(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_366(const uint64_t *args, uint64_t *parts)
 {
     int r = _PyRop_Extern(0, "arith.ValueCompareTruth", _PyRop_CompareTruth((uint32_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_364(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_367(const uint64_t *args, uint64_t *parts)
 {
     bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExactAnySet", _PyRop_ExactAnySet((PyValueBorrow){args[0]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_365(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_368(const uint64_t *args, uint64_t *parts)
 {
     bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExactAnyDict", _PyRop_ExactAnyDict((PyValueBorrow){args[0]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_366(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_369(const uint64_t *args, uint64_t *parts)
 {
     bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExactSequence", _PyRop_ExactSequence((PyValueBorrow){args[0]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_367(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_370(const uint64_t *args, uint64_t *parts)
 {
     int r = _PyRop_Extern(0, "obj.SetContains", _PyRop_SetContains((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_368(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_371(const uint64_t *args, uint64_t *parts)
 {
     int r = _PyRop_Extern(0, "obj.DictContains", _PyRop_DictContains((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_369(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_372(const uint64_t *args, uint64_t *parts)
 {
     int r = _PyRop_Extern(0, "obj.SequenceContains", _PyRop_SequenceContains((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_370(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_373(const uint64_t *args, uint64_t *parts)
 {
     int r = _PyRop_Extern(0, "obj.ValueContains", _PyRop_ValueContains((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_371(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_374(const uint64_t *args, uint64_t *parts)
 {
     PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.JoinText", _PyRop_JoinText((PyValue *)(uintptr_t)args[0], (Py_ssize_t)args[1]));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
 static void
-_PyTraceEval_372(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_375(const uint64_t *args, uint64_t *parts)
 {
     PyValue r = _PyRop_Extern(0, "obj.BuildInterpolation", _PyRop_BuildInterpolation((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (uint8_t)args[2]));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
 static void
-_PyTraceEval_373(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_376(const uint64_t *args, uint64_t *parts)
 {
     PyValue r = _PyRop_Extern(0, "obj.BuildInterpolationFormat", _PyRop_BuildInterpolationFormat((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}, (uint8_t)args[3]));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
 static void
-_PyTraceEval_374(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_377(const uint64_t *args, uint64_t *parts)
 {
     PyValue r = _PyRop_Extern(0, "obj.BuildTemplate", _PyRop_BuildTemplate((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
 static void
-_PyTraceEval_375(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_378(const uint64_t *args, uint64_t *parts)
 {
     PyValue r = _PyRop_Extern(0, "obj.ConvertValue", _PyRop_ConvertValue((uint32_t)args[0], (PyValueBorrow){args[1]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
 static void
-_PyTraceEval_376(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_379(const uint64_t *args, uint64_t *parts)
 {
     PyValue r = _PyRop_Extern(0, "obj.FormatPlain", _PyRop_FormatPlain((PyValueBorrow){args[0]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
 static void
-_PyTraceEval_377(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_380(const uint64_t *args, uint64_t *parts)
 {
     PyValue r = _PyRop_Extern(0, "obj.FormatValue", _PyRop_FormatValue((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
 static void
-_PyTraceEval_378(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_381(const uint64_t *args, uint64_t *parts)
 {
     bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.ExactBool", PyValue_BoolCheck((PyValueBorrow){args[0]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_379(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_382(const uint64_t *args, uint64_t *parts)
 {
     bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BoolIsTrue", PyValue_IsTrue((PyValueBorrow){args[0]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_380(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_383(const uint64_t *args, uint64_t *parts)
 {
     bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.ExactNone", PyValue_IsNone((PyValueBorrow){args[0]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_381(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_384(const uint64_t *args, uint64_t *parts)
 {
     bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.NotNone", _PyRop_NotNone((PyValueBorrow){args[0]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_382(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_385(const uint64_t *args, uint64_t *parts)
 {
     bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.ExactInt", _PyRop_ExactInt((PyValueBorrow){args[0]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_383(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_386(const uint64_t *args, uint64_t *parts)
 {
     bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntNonzero", _PyRop_IntNonzero((PyValueBorrow){args[0]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_384(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_387(const uint64_t *args, uint64_t *parts)
 {
     bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.StrNonempty", _PyRop_StrNonempty((PyValueBorrow){args[0]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_385(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_388(const uint64_t *args, uint64_t *parts)
 {
     int r = _PyRop_Extern(0, "val.ValueTruth", _PyRop_ValueTruth((PyValueBorrow){args[0]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_386(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_389(const uint64_t *args, uint64_t *parts)
 {
     int r = _PyRop_Extern(0, "val.SlotTruth", _PyRop_SlotTruth((PyValueBorrow){args[0]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_387(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_390(const uint64_t *args, uint64_t *parts)
 {
     bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BranchKeeps", _PyRop_BranchKeeps((uint32_t)args[0]));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_388(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_391(const uint64_t *args, uint64_t *parts)
 {
     _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.BeginTruth", _PyRop_BeginTruth((_PyFbUnary *)(uintptr_t)args[0], (PyValueBorrow){args[1]}));
 }
 
 static void
-_PyTraceEval_389(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_392(const uint64_t *args, uint64_t *parts)
 {
     bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ValidatePlain", _PyRop_ValidatePlain((_PyFbUnary *)(uintptr_t)args[0], (PyValueBorrow){args[1]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_390(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_393(const uint64_t *args, uint64_t *parts)
 {
     bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ValidateSlot", _PyRop_ValidateSlot((_PyFbUnary *)(uintptr_t)args[0], (PyValueBorrow){args[1]}));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_391(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_394(const uint64_t *args, uint64_t *parts)
 {
     int r = _PyRop_Extern(0, "frame.JumpEvent", _PyRop_JumpEvent((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2]));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_392(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_395(const uint64_t *args, uint64_t *parts)
 {
     bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.GoesBack", _PyRop_GoesBack((_PyInstr *)(uintptr_t)args[0], (_PyInstr *)(uintptr_t)args[1]));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_393(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_396(const uint64_t *args, uint64_t *parts)
 {
     _PyRop_Extern(_PyHonesty_PYTHON, "frame.UnboundLocal", _PyRop_UnboundLocal((_PyInterpreterFrame *)(uintptr_t)args[0], (uint16_t)args[1]));
 }
 
 static void
-_PyTraceEval_394(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_397(const uint64_t *args, uint64_t *parts)
 {
     PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.AllocTuple", _PyRop_TupleAlloc((Py_ssize_t)args[0]));
     parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
 static void
-_PyTraceEval_395(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_398(const uint64_t *args, uint64_t *parts)
 {
     int64_t r = _PyTraceTest_Args7((int64_t)args[0], (int64_t)args[1], (int64_t)args[2], (int64_t)args[3], (int64_t)args[4], (int64_t)args[5], (int64_t)args[6]);
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_396(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_399(const uint64_t *args, uint64_t *parts)
 {
     int64_t r = _PyTraceTest_Args8((int64_t)args[0], (int64_t)args[1], (int64_t)args[2], (int64_t)args[3], (int64_t)args[4], (int64_t)args[5], (int64_t)args[6], (int64_t)args[7]);
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_397(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_400(const uint64_t *args, uint64_t *parts)
 {
     double r = _PyTraceTest_Mixed((int64_t)args[0], _PyTrace_BitsDouble(args[1]), (int64_t)args[2], (int64_t)args[3], (int64_t)args[4], (int64_t)args[5], (int64_t)args[6], (int64_t)args[7]);
     parts[_PyTRACE_PART_R0] = _PyTrace_DoubleBits(r);
 }
 
 static void
-_PyTraceEval_398(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_401(const uint64_t *args, uint64_t *parts)
 {
     int64_t r = _PyTraceTest_Structs(*(const _PyTraceTestPair *)(uintptr_t)args[0], *(const _PyTraceTestQuad *)(uintptr_t)args[1], (int64_t)args[2], (int64_t)args[3], (int64_t)args[4], (int64_t)args[5], (int64_t)args[6], (int64_t)args[7]);
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_399(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_402(const uint64_t *args, uint64_t *parts)
 {
     bool r = _PyTraceTest_BoolDirty((int64_t)args[0]);
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_400(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_403(const uint64_t *args, uint64_t *parts)
 {
     bool r = _PyTraceTest_BoolDirty((int64_t)args[0]);
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
 static void
-_PyTraceEval_401(const uint64_t *args, uint64_t *parts)
+_PyTraceEval_404(const uint64_t *args, uint64_t *parts)
 {
     int64_t r = _PyTraceTest_Dishonest((int64_t)args[0]);
     parts[_PyTRACE_PART_R0] = (uint64_t)(r);
@@ -3239,52 +3260,55 @@ static const _PyTraceCOutcome _PyTraceOutcomes_352[] = {{1, {{_PyTRACE_CT_NONNUL
 static const _PyTraceCOutcome _PyTraceOutcomes_353[] = {{0, {{0}}, 0, 1, 0}};
 static const _PyTraceCOutcome _PyTraceOutcomes_354[] = {{0, {{0}}, 0, 8, 0}};
 static const _PyTraceCOutcome _PyTraceOutcomes_355[] = {{0, {{0}}, 0, 1, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_356[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_357[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_358[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_359[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_360[] = {{0, {{0}}, 0, 1, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_361[] = {{0, {{0}}, 0, 1, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_362[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_363[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_356[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_357[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_358[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_359[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_360[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_361[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_362[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_363[] = {{0, {{0}}, 0, 1, 0}};
 static const _PyTraceCOutcome _PyTraceOutcomes_364[] = {{0, {{0}}, 0, 1, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_365[] = {{0, {{0}}, 0, 1, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_366[] = {{0, {{0}}, 0, 1, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_367[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_368[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_369[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_365[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_366[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_367[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_368[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_369[] = {{0, {{0}}, 0, 1, 0}};
 static const _PyTraceCOutcome _PyTraceOutcomes_370[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_371[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_372[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_373[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_371[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_372[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_373[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
 static const _PyTraceCOutcome _PyTraceOutcomes_374[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
 static const _PyTraceCOutcome _PyTraceOutcomes_375[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
 static const _PyTraceCOutcome _PyTraceOutcomes_376[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
 static const _PyTraceCOutcome _PyTraceOutcomes_377[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_378[] = {{0, {{0}}, 0, 1, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_379[] = {{0, {{0}}, 0, 1, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_380[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_378[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_379[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_380[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
 static const _PyTraceCOutcome _PyTraceOutcomes_381[] = {{0, {{0}}, 0, 1, 0}};
 static const _PyTraceCOutcome _PyTraceOutcomes_382[] = {{0, {{0}}, 0, 1, 0}};
 static const _PyTraceCOutcome _PyTraceOutcomes_383[] = {{0, {{0}}, 0, 1, 0}};
 static const _PyTraceCOutcome _PyTraceOutcomes_384[] = {{0, {{0}}, 0, 1, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_385[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_386[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_385[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_386[] = {{0, {{0}}, 0, 1, 0}};
 static const _PyTraceCOutcome _PyTraceOutcomes_387[] = {{0, {{0}}, 0, 1, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_388[] = {{0, {{0}}, 255, 0, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_389[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 255, 0, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_390[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 255, 0, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_391[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_392[] = {{0, {{0}}, 0, 1, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_393[] = {{0, {{0}}, 255, 0, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_394[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_395[] = {{0, {{0}}, 0, 8, 1}};
-static const _PyTraceCOutcome _PyTraceOutcomes_396[] = {{0, {{0}}, 0, 8, 1}};
-static const _PyTraceCOutcome _PyTraceOutcomes_397[] = {{0, {{0}}, 0, 8, 1}};
+static const _PyTraceCOutcome _PyTraceOutcomes_388[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_389[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_390[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_391[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_392[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 255, 0, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_393[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 255, 0, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_394[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_395[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_396[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_397[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
 static const _PyTraceCOutcome _PyTraceOutcomes_398[] = {{0, {{0}}, 0, 8, 1}};
-static const _PyTraceCOutcome _PyTraceOutcomes_399[] = {{0, {{0}}, 0, 1, 0}};
-static const _PyTraceCOutcome _PyTraceOutcomes_400[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 255, 0, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_399[] = {{0, {{0}}, 0, 8, 1}};
+static const _PyTraceCOutcome _PyTraceOutcomes_400[] = {{0, {{0}}, 0, 8, 1}};
 static const _PyTraceCOutcome _PyTraceOutcomes_401[] = {{0, {{0}}, 0, 8, 1}};
+static const _PyTraceCOutcome _PyTraceOutcomes_402[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_403[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 255, 0, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_404[] = {{0, {{0}}, 0, 8, 1}};
 
 const _PyJitOpInfo _PyJit_Ops[_PyJIT_OP_COUNT] = {
     [_PyJIT_OP_obj_LoadField] = {"obj.LoadField", _PyJIT_LOWER_MACHINE, 0, 1, 1, {_PyJIT_REP_PTR}, {_PyJIT_REP_ANY}, 0x0, _PyJIT_EFFECT_reads, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_LOAD, _PyJIT_MEMKIND_FIELD, _PyJIT_DOMAIN_OBJ, 0, _PyJIT_ASPECT_HAS_IMM, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_FIELD_AT, _PyJIT_NS_OBJ},
@@ -3707,53 +3731,56 @@ const _PyJitOpInfo _PyJit_Ops[_PyJIT_OP_COUNT] = {
     [_PyJIT_OP_frame_ClaimGenerator] = {"frame.ClaimGenerator", _PyJIT_LOWER_CALL, 0, 3, 1, {_PyJIT_REP_PTR, _PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads | _PyJIT_EFFECT_writes, (const void *)_PyRop_ClaimGenerator, _PyTraceEval_353, {3, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_353, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x8000000000, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_FRAME},
     [_PyJIT_OP_frame_EnterClaimed] = {"frame.EnterClaimed", _PyJIT_LOWER_CALL, 0, 4, 1, {_PyJIT_REP_PTR, _PyJIT_REP_PTR, _PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_PTR}, 0x0, _PyJIT_EFFECT_reads | _PyJIT_EFFECT_writes, (const void *)_PyRop_EnterClaimed, _PyTraceEval_354, {4, 1, {_PyTRACE_CS_PTR}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_354, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0xffffc08000000000, 0x3, 0x0}, 0x8, 0, 0, 0, 1, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_FRAME},
     [_PyJIT_OP_obj_GeneratorReceiver] = {"obj.GeneratorReceiver", _PyJIT_LOWER_CALL, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, (const void *)_PyRop_GeneratorReceiver, _PyTraceEval_355, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_355, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_OBJ},
-    [_PyJIT_OP_obj_SendVirtual] = {"obj.SendVirtual", _PyJIT_LOWER_CALL, 0, 3, 3, {_PyJIT_REP_WORD, _PyJIT_REP_WORD, _PyJIT_REP_PTR}, {_PyJIT_REP_WORD, _PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x3, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_SendVirtual, _PyTraceEval_356, {3, 2, {_PyTRACE_CS_INT(4, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_356, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x3, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
-    [_PyJIT_OP_frame_SendStep] = {"frame.SendStep", _PyJIT_LOWER_CALL, 0, 6, 3, {_PyJIT_REP_PTR, _PyJIT_REP_PTR, _PyJIT_REP_WORD, _PyJIT_REP_WORD, _PyJIT_REP_WORD, _PyJIT_REP_PTR}, {_PyJIT_REP_WORD, _PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x3, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_SendStep, _PyTraceEval_357, {6, 2, {_PyTRACE_CS_INT(4, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_357, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x3, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_FRAME},
-    [_PyJIT_OP_frame_SendStopEvent] = {"frame.SendStopEvent", _PyJIT_LOWER_CALL, 0, 5, 3, {_PyJIT_REP_PTR, _PyJIT_REP_PTR, _PyJIT_REP_PTR, _PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_releases | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_SendStopEvent, _PyTraceEval_358, {5, 2, {_PyTRACE_CS_INT(4, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_358, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x10, 0, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_FRAME},
-    [_PyJIT_OP_frame_SendExitEvent] = {"frame.SendExitEvent", _PyJIT_LOWER_CALL, 0, 3, 3, {_PyJIT_REP_PTR, _PyJIT_REP_PTR, _PyJIT_REP_PTR}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_SendExitEvent, _PyTraceEval_359, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_359, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_FRAME},
-    [_PyJIT_OP_val_Same] = {"val.Same", _PyJIT_LOWER_MACHINE, 0, 2, 1, {_PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_360, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_360, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_VAL},
-    [_PyJIT_OP_obj_EqualStrings] = {"obj.EqualStrings", _PyJIT_LOWER_CALL, 0, 3, 1, {_PyJIT_REP_I64, _PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, (const void *)_PyRop_EqualStrings, _PyTraceEval_361, {3, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_361, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 2, {{_PyJIT_FACT_EXACT, 1, (const void *)&PyUnicode_Type, 0}, {_PyJIT_FACT_EXACT, 2, (const void *)&PyUnicode_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_OBJ},
-    [_PyJIT_OP_arith_ValueCompare] = {"arith.ValueCompare", _PyJIT_LOWER_CALL, 0, 3, 2, {_PyJIT_REP_I64, _PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_RichCompare, _PyTraceEval_362, {3, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_362, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_ARITH},
-    [_PyJIT_OP_arith_ValueCompareTruth] = {"arith.ValueCompareTruth", _PyJIT_LOWER_CALL, 0, 3, 3, {_PyJIT_REP_I64, _PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_CompareTruth, _PyTraceEval_363, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_363, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_ARITH},
-    [_PyJIT_OP_obj_ExactAnySet] = {"obj.ExactAnySet", _PyJIT_LOWER_CALL, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, (const void *)_PyRop_ExactAnySet, _PyTraceEval_364, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_364, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyJIT_FACT_EXACT_ANY_SET, 0, NULL}}, 1, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_OBJ},
-    [_PyJIT_OP_obj_ExactAnyDict] = {"obj.ExactAnyDict", _PyJIT_LOWER_CALL, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, (const void *)_PyRop_ExactAnyDict, _PyTraceEval_365, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_365, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyJIT_FACT_EXACT_ANY_DICT, 0, NULL}}, 1, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_OBJ},
-    [_PyJIT_OP_obj_ExactSequence] = {"obj.ExactSequence", _PyJIT_LOWER_CALL, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, (const void *)_PyRop_ExactSequence, _PyTraceEval_366, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_366, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_OBJ},
-    [_PyJIT_OP_obj_SetContains] = {"obj.SetContains", _PyJIT_LOWER_CALL, 0, 2, 3, {_PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_SetContains, _PyTraceEval_367, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_367, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
-    [_PyJIT_OP_obj_DictContains] = {"obj.DictContains", _PyJIT_LOWER_CALL, 0, 2, 3, {_PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_DictContains, _PyTraceEval_368, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_368, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
-    [_PyJIT_OP_obj_SequenceContains] = {"obj.SequenceContains", _PyJIT_LOWER_CALL, 0, 2, 3, {_PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_SequenceContains, _PyTraceEval_369, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_369, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
-    [_PyJIT_OP_obj_ValueContains] = {"obj.ValueContains", _PyJIT_LOWER_CALL, 0, 2, 3, {_PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_ValueContains, _PyTraceEval_370, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_370, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
-    [_PyJIT_OP_obj_JoinText] = {"obj.JoinText", _PyJIT_LOWER_CALL, 0, 2, 2, {_PyJIT_REP_PTR, _PyJIT_REP_SIZE}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_releases, (const void *)_PyRop_JoinText, _PyTraceEval_371, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_371, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0x2000000000000000, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 1, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyJIT_FACT_EXACT, 0xff, (const void *)&PyUnicode_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
-    [_PyJIT_OP_obj_BuildInterpolation] = {"obj.BuildInterpolation", _PyJIT_LOWER_CALL, 0, 3, 2, {_PyJIT_REP_WORD, _PyJIT_REP_WORD, _PyJIT_REP_I64}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_BuildInterpolation, _PyTraceEval_372, {3, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(1, 0)}}, _PyTraceOutcomes_372, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
-    [_PyJIT_OP_obj_BuildInterpolationFormat] = {"obj.BuildInterpolationFormat", _PyJIT_LOWER_CALL, 0, 4, 2, {_PyJIT_REP_WORD, _PyJIT_REP_WORD, _PyJIT_REP_WORD, _PyJIT_REP_I64}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_BuildInterpolationFormat, _PyTraceEval_373, {4, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(1, 0)}}, _PyTraceOutcomes_373, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
-    [_PyJIT_OP_obj_BuildTemplate] = {"obj.BuildTemplate", _PyJIT_LOWER_CALL, 0, 2, 2, {_PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_BuildTemplate, _PyTraceEval_374, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_374, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
-    [_PyJIT_OP_obj_ConvertValue] = {"obj.ConvertValue", _PyJIT_LOWER_CALL, 0, 2, 2, {_PyJIT_REP_I64, _PyJIT_REP_WORD}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_ConvertValue, _PyTraceEval_375, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_375, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyJIT_FACT_EXACT, 0xff, (const void *)&PyUnicode_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
-    [_PyJIT_OP_obj_FormatPlain] = {"obj.FormatPlain", _PyJIT_LOWER_CALL, 0, 1, 2, {_PyJIT_REP_WORD}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_FormatPlain, _PyTraceEval_376, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_376, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyJIT_FACT_EXACT, 0xff, (const void *)&PyUnicode_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
-    [_PyJIT_OP_obj_FormatValue] = {"obj.FormatValue", _PyJIT_LOWER_CALL, 0, 2, 2, {_PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_FormatValue, _PyTraceEval_377, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_377, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyJIT_FACT_EXACT, 0xff, (const void *)&PyUnicode_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
-    [_PyJIT_OP_val_ExactBool] = {"val.ExactBool", _PyJIT_LOWER_MACHINE, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, NULL, _PyTraceEval_378, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_378, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyJIT_FACT_EXACT, 0, (const void *)&PyBool_Type}}, 1, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_VAL},
-    [_PyJIT_OP_val_BoolIsTrue] = {"val.BoolIsTrue", _PyJIT_LOWER_MACHINE, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_379, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_379, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 1, {{_PyJIT_FACT_EXACT, 0, (const void *)&PyBool_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_VAL},
-    [_PyJIT_OP_val_ExactNone] = {"val.ExactNone", _PyJIT_LOWER_MACHINE, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_380, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_380, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyJIT_FACT_EXACT, 0, (const void *)&_PyNone_Type}}, 1, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_VAL},
-    [_PyJIT_OP_val_NotNone] = {"val.NotNone", _PyJIT_LOWER_MACHINE, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_381, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_381, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_VAL},
-    [_PyJIT_OP_val_ExactInt] = {"val.ExactInt", _PyJIT_LOWER_CALL, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, (const void *)_PyRop_ExactInt, _PyTraceEval_382, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_382, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyJIT_FACT_EXACT, 0, (const void *)&PyLong_Type}}, 1, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_VAL},
-    [_PyJIT_OP_val_IntNonzero] = {"val.IntNonzero", _PyJIT_LOWER_CALL, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, (const void *)_PyRop_IntNonzero, _PyTraceEval_383, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_383, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 1, {{_PyJIT_FACT_EXACT, 0, (const void *)&PyLong_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_VAL},
-    [_PyJIT_OP_val_StrNonempty] = {"val.StrNonempty", _PyJIT_LOWER_CALL, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, (const void *)_PyRop_StrNonempty, _PyTraceEval_384, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_384, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 1, {{_PyJIT_FACT_EXACT, 0, (const void *)&PyUnicode_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_VAL},
-    [_PyJIT_OP_val_ValueTruth] = {"val.ValueTruth", _PyJIT_LOWER_CALL, 0, 1, 3, {_PyJIT_REP_WORD}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_ValueTruth, _PyTraceEval_385, {1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_385, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_VAL},
-    [_PyJIT_OP_val_SlotTruth] = {"val.SlotTruth", _PyJIT_LOWER_CALL, 0, 1, 3, {_PyJIT_REP_WORD}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_SlotTruth, _PyTraceEval_386, {1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_386, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_VAL},
-    [_PyJIT_OP_val_BranchKeeps] = {"val.BranchKeeps", _PyJIT_LOWER_CALL, 0, 1, 1, {_PyJIT_REP_I64}, {_PyJIT_REP_BOOL}, 0x0, 0, (const void *)_PyRop_BranchKeeps, _PyTraceEval_387, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(4, 0)}}, _PyTraceOutcomes_387, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_VAL},
-    [_PyJIT_OP_fb_BeginTruth] = {"fb.BeginTruth", _PyJIT_LOWER_CALL, 0, 2, 1, {_PyJIT_REP_PTR, _PyJIT_REP_WORD}, {_PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_writes, (const void *)_PyRop_BeginTruth, _PyTraceEval_388, {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_388, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x1000000}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_FB},
-    [_PyJIT_OP_fb_ValidatePlain] = {"fb.ValidatePlain", _PyJIT_LOWER_CALL, 0, 2, 2, {_PyJIT_REP_PTR, _PyJIT_REP_WORD}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_reads | _PyJIT_EFFECT_writes, (const void *)_PyRop_ValidatePlain, _PyTraceEval_389, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_389, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x10, 0x0, 0x0, 0x1000000}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 1, {{_PyJIT_FACT_OBJECT, 1, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_FB},
-    [_PyJIT_OP_fb_ValidateSlot] = {"fb.ValidateSlot", _PyJIT_LOWER_CALL, 0, 2, 2, {_PyJIT_REP_PTR, _PyJIT_REP_WORD}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_reads | _PyJIT_EFFECT_writes, (const void *)_PyRop_ValidateSlot, _PyTraceEval_390, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_390, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x10, 0x0, 0x0, 0x1000000}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 1, {{_PyJIT_FACT_OBJECT, 1, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_FB},
-    [_PyJIT_OP_frame_JumpEvent] = {"frame.JumpEvent", _PyJIT_LOWER_CALL, 0, 3, 3, {_PyJIT_REP_PTR, _PyJIT_REP_PTR, _PyJIT_REP_PTR}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_JumpEvent, _PyTraceEval_391, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_391, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_FRAME},
-    [_PyJIT_OP_frame_GoesBack] = {"frame.GoesBack", _PyJIT_LOWER_CALL, 0, 2, 1, {_PyJIT_REP_PTR, _PyJIT_REP_PTR}, {_PyJIT_REP_BOOL}, 0x0, 0, (const void *)_PyRop_GoesBack, _PyTraceEval_392, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_392, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_FRAME},
-    [_PyJIT_OP_frame_UnboundLocal] = {"frame.UnboundLocal", _PyJIT_LOWER_CALL, 0, 2, 1, {_PyJIT_REP_PTR, _PyJIT_REP_I64}, {_PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_raises, (const void *)_PyRop_UnboundLocal, _PyTraceEval_393, {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0)}}, _PyTraceOutcomes_393, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_FRAME},
+    [_PyJIT_OP_obj_AsyncGenReceiver] = {"obj.AsyncGenReceiver", _PyJIT_LOWER_CALL, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, (const void *)_PyRop_AsyncGenReceiver, _PyTraceEval_356, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_356, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_obj_ClaimableAsyncGen] = {"obj.ClaimableAsyncGen", _PyJIT_LOWER_CALL, 0, 2, 1, {_PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, (const void *)_PyRop_ClaimableAsyncGen, _PyTraceEval_357, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_357, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_frame_EnterAsyncGen] = {"frame.EnterAsyncGen", _PyJIT_LOWER_CALL, 0, 4, 2, {_PyJIT_REP_PTR, _PyJIT_REP_PTR, _PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_PTR, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_reads | _PyJIT_EFFECT_writes | _PyJIT_EFFECT_raises, (const void *)_PyRop_EnterAsyncGen, _PyTraceEval_358, {4, 1, {_PyTRACE_CS_PTR}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_358, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0xffffc08000000000, 0x3, 0x0}, 0x8, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_FRAME},
+    [_PyJIT_OP_obj_SendVirtual] = {"obj.SendVirtual", _PyJIT_LOWER_CALL, 0, 3, 3, {_PyJIT_REP_WORD, _PyJIT_REP_WORD, _PyJIT_REP_PTR}, {_PyJIT_REP_WORD, _PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x3, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_SendVirtual, _PyTraceEval_359, {3, 2, {_PyTRACE_CS_INT(4, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_359, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x3, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_frame_SendStep] = {"frame.SendStep", _PyJIT_LOWER_CALL, 0, 6, 3, {_PyJIT_REP_PTR, _PyJIT_REP_PTR, _PyJIT_REP_WORD, _PyJIT_REP_WORD, _PyJIT_REP_WORD, _PyJIT_REP_PTR}, {_PyJIT_REP_WORD, _PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x3, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_SendStep, _PyTraceEval_360, {6, 2, {_PyTRACE_CS_INT(4, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_360, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x3, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_FRAME},
+    [_PyJIT_OP_frame_SendStopEvent] = {"frame.SendStopEvent", _PyJIT_LOWER_CALL, 0, 5, 3, {_PyJIT_REP_PTR, _PyJIT_REP_PTR, _PyJIT_REP_PTR, _PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_releases | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_SendStopEvent, _PyTraceEval_361, {5, 2, {_PyTRACE_CS_INT(4, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_361, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x10, 0, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_FRAME},
+    [_PyJIT_OP_frame_SendExitEvent] = {"frame.SendExitEvent", _PyJIT_LOWER_CALL, 0, 3, 3, {_PyJIT_REP_PTR, _PyJIT_REP_PTR, _PyJIT_REP_PTR}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_SendExitEvent, _PyTraceEval_362, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_362, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_FRAME},
+    [_PyJIT_OP_val_Same] = {"val.Same", _PyJIT_LOWER_MACHINE, 0, 2, 1, {_PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_363, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_363, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_VAL},
+    [_PyJIT_OP_obj_EqualStrings] = {"obj.EqualStrings", _PyJIT_LOWER_CALL, 0, 3, 1, {_PyJIT_REP_I64, _PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, (const void *)_PyRop_EqualStrings, _PyTraceEval_364, {3, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_364, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 2, {{_PyJIT_FACT_EXACT, 1, (const void *)&PyUnicode_Type, 0}, {_PyJIT_FACT_EXACT, 2, (const void *)&PyUnicode_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_arith_ValueCompare] = {"arith.ValueCompare", _PyJIT_LOWER_CALL, 0, 3, 2, {_PyJIT_REP_I64, _PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_RichCompare, _PyTraceEval_365, {3, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_365, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_ARITH},
+    [_PyJIT_OP_arith_ValueCompareTruth] = {"arith.ValueCompareTruth", _PyJIT_LOWER_CALL, 0, 3, 3, {_PyJIT_REP_I64, _PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_CompareTruth, _PyTraceEval_366, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_366, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_ARITH},
+    [_PyJIT_OP_obj_ExactAnySet] = {"obj.ExactAnySet", _PyJIT_LOWER_CALL, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, (const void *)_PyRop_ExactAnySet, _PyTraceEval_367, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_367, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyJIT_FACT_EXACT_ANY_SET, 0, NULL}}, 1, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_obj_ExactAnyDict] = {"obj.ExactAnyDict", _PyJIT_LOWER_CALL, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, (const void *)_PyRop_ExactAnyDict, _PyTraceEval_368, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_368, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyJIT_FACT_EXACT_ANY_DICT, 0, NULL}}, 1, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_obj_ExactSequence] = {"obj.ExactSequence", _PyJIT_LOWER_CALL, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, (const void *)_PyRop_ExactSequence, _PyTraceEval_369, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_369, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_obj_SetContains] = {"obj.SetContains", _PyJIT_LOWER_CALL, 0, 2, 3, {_PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_SetContains, _PyTraceEval_370, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_370, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_obj_DictContains] = {"obj.DictContains", _PyJIT_LOWER_CALL, 0, 2, 3, {_PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_DictContains, _PyTraceEval_371, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_371, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_obj_SequenceContains] = {"obj.SequenceContains", _PyJIT_LOWER_CALL, 0, 2, 3, {_PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_SequenceContains, _PyTraceEval_372, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_372, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_obj_ValueContains] = {"obj.ValueContains", _PyJIT_LOWER_CALL, 0, 2, 3, {_PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_ValueContains, _PyTraceEval_373, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_373, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_obj_JoinText] = {"obj.JoinText", _PyJIT_LOWER_CALL, 0, 2, 2, {_PyJIT_REP_PTR, _PyJIT_REP_SIZE}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_releases, (const void *)_PyRop_JoinText, _PyTraceEval_374, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_374, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0x2000000000000000, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 1, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyJIT_FACT_EXACT, 0xff, (const void *)&PyUnicode_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_obj_BuildInterpolation] = {"obj.BuildInterpolation", _PyJIT_LOWER_CALL, 0, 3, 2, {_PyJIT_REP_WORD, _PyJIT_REP_WORD, _PyJIT_REP_I64}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_BuildInterpolation, _PyTraceEval_375, {3, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(1, 0)}}, _PyTraceOutcomes_375, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_obj_BuildInterpolationFormat] = {"obj.BuildInterpolationFormat", _PyJIT_LOWER_CALL, 0, 4, 2, {_PyJIT_REP_WORD, _PyJIT_REP_WORD, _PyJIT_REP_WORD, _PyJIT_REP_I64}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_BuildInterpolationFormat, _PyTraceEval_376, {4, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(1, 0)}}, _PyTraceOutcomes_376, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_obj_BuildTemplate] = {"obj.BuildTemplate", _PyJIT_LOWER_CALL, 0, 2, 2, {_PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_BuildTemplate, _PyTraceEval_377, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_377, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_obj_ConvertValue] = {"obj.ConvertValue", _PyJIT_LOWER_CALL, 0, 2, 2, {_PyJIT_REP_I64, _PyJIT_REP_WORD}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_ConvertValue, _PyTraceEval_378, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_378, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyJIT_FACT_EXACT, 0xff, (const void *)&PyUnicode_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_obj_FormatPlain] = {"obj.FormatPlain", _PyJIT_LOWER_CALL, 0, 1, 2, {_PyJIT_REP_WORD}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_FormatPlain, _PyTraceEval_379, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_379, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyJIT_FACT_EXACT, 0xff, (const void *)&PyUnicode_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_obj_FormatValue] = {"obj.FormatValue", _PyJIT_LOWER_CALL, 0, 2, 2, {_PyJIT_REP_WORD, _PyJIT_REP_WORD}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_FormatValue, _PyTraceEval_380, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_380, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyJIT_FACT_EXACT, 0xff, (const void *)&PyUnicode_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_val_ExactBool] = {"val.ExactBool", _PyJIT_LOWER_MACHINE, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, NULL, _PyTraceEval_381, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_381, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyJIT_FACT_EXACT, 0, (const void *)&PyBool_Type}}, 1, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_VAL},
+    [_PyJIT_OP_val_BoolIsTrue] = {"val.BoolIsTrue", _PyJIT_LOWER_MACHINE, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_382, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_382, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 1, {{_PyJIT_FACT_EXACT, 0, (const void *)&PyBool_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_VAL},
+    [_PyJIT_OP_val_ExactNone] = {"val.ExactNone", _PyJIT_LOWER_MACHINE, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_383, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_383, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyJIT_FACT_EXACT, 0, (const void *)&_PyNone_Type}}, 1, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_VAL},
+    [_PyJIT_OP_val_NotNone] = {"val.NotNone", _PyJIT_LOWER_MACHINE, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_384, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_384, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_VAL},
+    [_PyJIT_OP_val_ExactInt] = {"val.ExactInt", _PyJIT_LOWER_CALL, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, (const void *)_PyRop_ExactInt, _PyTraceEval_385, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_385, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyJIT_FACT_EXACT, 0, (const void *)&PyLong_Type}}, 1, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_VAL},
+    [_PyJIT_OP_val_IntNonzero] = {"val.IntNonzero", _PyJIT_LOWER_CALL, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, (const void *)_PyRop_IntNonzero, _PyTraceEval_386, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_386, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 1, {{_PyJIT_FACT_EXACT, 0, (const void *)&PyLong_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_VAL},
+    [_PyJIT_OP_val_StrNonempty] = {"val.StrNonempty", _PyJIT_LOWER_CALL, 0, 1, 1, {_PyJIT_REP_WORD}, {_PyJIT_REP_BOOL}, 0x0, _PyJIT_EFFECT_reads, (const void *)_PyRop_StrNonempty, _PyTraceEval_387, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_387, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 1, {{_PyJIT_FACT_EXACT, 0, (const void *)&PyUnicode_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_VAL},
+    [_PyJIT_OP_val_ValueTruth] = {"val.ValueTruth", _PyJIT_LOWER_CALL, 0, 1, 3, {_PyJIT_REP_WORD}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_ValueTruth, _PyTraceEval_388, {1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_388, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_VAL},
+    [_PyJIT_OP_val_SlotTruth] = {"val.SlotTruth", _PyJIT_LOWER_CALL, 0, 1, 3, {_PyJIT_REP_WORD}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_SlotTruth, _PyTraceEval_389, {1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_389, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_VAL},
+    [_PyJIT_OP_val_BranchKeeps] = {"val.BranchKeeps", _PyJIT_LOWER_CALL, 0, 1, 1, {_PyJIT_REP_I64}, {_PyJIT_REP_BOOL}, 0x0, 0, (const void *)_PyRop_BranchKeeps, _PyTraceEval_390, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(4, 0)}}, _PyTraceOutcomes_390, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_VAL},
+    [_PyJIT_OP_fb_BeginTruth] = {"fb.BeginTruth", _PyJIT_LOWER_CALL, 0, 2, 1, {_PyJIT_REP_PTR, _PyJIT_REP_WORD}, {_PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_writes, (const void *)_PyRop_BeginTruth, _PyTraceEval_391, {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_391, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x1000000}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_FB},
+    [_PyJIT_OP_fb_ValidatePlain] = {"fb.ValidatePlain", _PyJIT_LOWER_CALL, 0, 2, 2, {_PyJIT_REP_PTR, _PyJIT_REP_WORD}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_reads | _PyJIT_EFFECT_writes, (const void *)_PyRop_ValidatePlain, _PyTraceEval_392, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_392, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x10, 0x0, 0x0, 0x1000000}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 1, {{_PyJIT_FACT_OBJECT, 1, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_FB},
+    [_PyJIT_OP_fb_ValidateSlot] = {"fb.ValidateSlot", _PyJIT_LOWER_CALL, 0, 2, 2, {_PyJIT_REP_PTR, _PyJIT_REP_WORD}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_reads | _PyJIT_EFFECT_writes, (const void *)_PyRop_ValidateSlot, _PyTraceEval_393, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_393, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x10, 0x0, 0x0, 0x1000000}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 1, {{_PyJIT_FACT_OBJECT, 1, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_FB},
+    [_PyJIT_OP_frame_JumpEvent] = {"frame.JumpEvent", _PyJIT_LOWER_CALL, 0, 3, 3, {_PyJIT_REP_PTR, _PyJIT_REP_PTR, _PyJIT_REP_PTR}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_raises | _PyJIT_EFFECT_runs_python, (const void *)_PyRop_JumpEvent, _PyTraceEval_394, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_394, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_PYTHON, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_CONTAINERS | _PyJIT_HEAP_SHAPES | _PyJIT_HEAP_PYTHON, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_FRAME},
+    [_PyJIT_OP_frame_GoesBack] = {"frame.GoesBack", _PyJIT_LOWER_CALL, 0, 2, 1, {_PyJIT_REP_PTR, _PyJIT_REP_PTR}, {_PyJIT_REP_BOOL}, 0x0, 0, (const void *)_PyRop_GoesBack, _PyTraceEval_395, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_395, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, 0, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_FRAME},
+    [_PyJIT_OP_frame_UnboundLocal] = {"frame.UnboundLocal", _PyJIT_LOWER_CALL, 0, 2, 1, {_PyJIT_REP_PTR, _PyJIT_REP_I64}, {_PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_raises, (const void *)_PyRop_UnboundLocal, _PyTraceEval_396, {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0)}}, _PyTraceOutcomes_396, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_FRAME},
     [_PyJIT_OP_frame_RotateHomes] = {"frame.RotateHomes", _PyJIT_LOWER_NONE, 0, 0, 1, {0}, {_PyJIT_REP_NONE}, 0x0, _PyJIT_EFFECT_reads | _PyJIT_EFFECT_writes, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x4000000000000, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_FRAME},
-    [_PyJIT_OP_obj_AllocTuple] = {"obj.AllocTuple", _PyJIT_LOWER_CALL, 0, 1, 2, {_PyJIT_REP_SIZE}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_allocates, (const void *)_PyRop_TupleAlloc, _PyTraceEval_394, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_394, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 1, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_Tuple_size, 0, {{0}}, 0, 1, {{0, _PyJIT_FACT_EXACT, 0xff, (const void *)&PyTuple_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
-    [_PyJIT_OP_test_Args7] = {"test.Args7", _PyJIT_LOWER_CALL, 1, 7, 1, {_PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64}, {_PyJIT_REP_I64}, 0x0, 0, (const void *)_PyTraceTest_Args7, _PyTraceEval_395, {7, 1, {_PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_395, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_TEST},
-    [_PyJIT_OP_test_Args8] = {"test.Args8", _PyJIT_LOWER_CALL, 1, 8, 1, {_PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64}, {_PyJIT_REP_I64}, 0x0, 0, (const void *)_PyTraceTest_Args8, _PyTraceEval_396, {8, 1, {_PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_396, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_TEST},
-    [_PyJIT_OP_test_Mixed] = {"test.Mixed", _PyJIT_LOWER_CALL, 1, 8, 1, {_PyJIT_REP_I64, _PyJIT_REP_F64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64}, {_PyJIT_REP_F64}, 0x0, 0, (const void *)_PyTraceTest_Mixed, _PyTraceEval_397, {8, 1, {_PyTRACE_CS_F64}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_F64, _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_397, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_TEST},
-    [_PyJIT_OP_test_Structs] = {"test.Structs", _PyJIT_LOWER_CALL, 1, 8, 1, {_PyJIT_REP_PTR, _PyJIT_REP_PTR, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64}, {_PyJIT_REP_I64}, 0x0, 0, (const void *)_PyTraceTest_Structs, _PyTraceEval_398, {8, 1, {_PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_AGG(sizeof(_PyTraceTestPair), 0x2), _PyTRACE_CS_AGG(sizeof(_PyTraceTestQuad), 0x0), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_398, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_TEST},
-    [_PyJIT_OP_test_BoolDirty] = {"test.BoolDirty", _PyJIT_LOWER_CALL, 1, 1, 1, {_PyJIT_REP_I64}, {_PyJIT_REP_BOOL}, 0x0, 0, (const void *)_PyTraceTest_BoolDirty, _PyTraceEval_399, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_399, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_TEST},
-    [_PyJIT_OP_test_BoolCases] = {"test.BoolCases", _PyJIT_LOWER_CALL, 1, 1, 2, {_PyJIT_REP_I64}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, 0, (const void *)_PyTraceTest_BoolDirty, _PyTraceEval_400, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_400, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_TEST},
-    [_PyJIT_OP_test_Dishonest] = {"test.Dishonest", _PyJIT_LOWER_CALL, 1, 1, 1, {_PyJIT_REP_I64}, {_PyJIT_REP_I64}, 0x0, 0, (const void *)_PyTraceTest_Dishonest, _PyTraceEval_401, {1, 1, {_PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_401, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_ALLOC, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_TEST},
+    [_PyJIT_OP_obj_AllocTuple] = {"obj.AllocTuple", _PyJIT_LOWER_CALL, 0, 1, 2, {_PyJIT_REP_SIZE}, {_PyJIT_REP_WORD, _PyJIT_REP_NONE}, 0x1, _PyJIT_EFFECT_allocates, (const void *)_PyRop_TupleAlloc, _PyTraceEval_397, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_397, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 1, 0, 0, 0, 0, 0x0, 0x1, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_Tuple_size, 0, {{0}}, 0, 1, {{0, _PyJIT_FACT_EXACT, 0xff, (const void *)&PyTuple_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_OBJ},
+    [_PyJIT_OP_test_Args7] = {"test.Args7", _PyJIT_LOWER_CALL, 1, 7, 1, {_PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64}, {_PyJIT_REP_I64}, 0x0, 0, (const void *)_PyTraceTest_Args7, _PyTraceEval_398, {7, 1, {_PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_398, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_TEST},
+    [_PyJIT_OP_test_Args8] = {"test.Args8", _PyJIT_LOWER_CALL, 1, 8, 1, {_PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64}, {_PyJIT_REP_I64}, 0x0, 0, (const void *)_PyTraceTest_Args8, _PyTraceEval_399, {8, 1, {_PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_399, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_TEST},
+    [_PyJIT_OP_test_Mixed] = {"test.Mixed", _PyJIT_LOWER_CALL, 1, 8, 1, {_PyJIT_REP_I64, _PyJIT_REP_F64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64}, {_PyJIT_REP_F64}, 0x0, 0, (const void *)_PyTraceTest_Mixed, _PyTraceEval_400, {8, 1, {_PyTRACE_CS_F64}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_F64, _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_400, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_TEST},
+    [_PyJIT_OP_test_Structs] = {"test.Structs", _PyJIT_LOWER_CALL, 1, 8, 1, {_PyJIT_REP_PTR, _PyJIT_REP_PTR, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64, _PyJIT_REP_I64}, {_PyJIT_REP_I64}, 0x0, 0, (const void *)_PyTraceTest_Structs, _PyTraceEval_401, {8, 1, {_PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_AGG(sizeof(_PyTraceTestPair), 0x2), _PyTRACE_CS_AGG(sizeof(_PyTraceTestQuad), 0x0), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_401, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_TEST},
+    [_PyJIT_OP_test_BoolDirty] = {"test.BoolDirty", _PyJIT_LOWER_CALL, 1, 1, 1, {_PyJIT_REP_I64}, {_PyJIT_REP_BOOL}, 0x0, 0, (const void *)_PyTraceTest_BoolDirty, _PyTraceEval_402, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_402, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_TEST},
+    [_PyJIT_OP_test_BoolCases] = {"test.BoolCases", _PyJIT_LOWER_CALL, 1, 1, 2, {_PyJIT_REP_I64}, {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, 0x0, 0, (const void *)_PyTraceTest_BoolDirty, _PyTraceEval_403, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_403, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_GUARD | _PyJIT_ASPECT_NEEDS_SNAP | _PyJIT_ASPECT_HAS_IMM | _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_CASE_INDEX, _PyJIT_NS_TEST},
+    [_PyJIT_OP_test_Dishonest] = {"test.Dishonest", _PyJIT_LOWER_CALL, 1, 1, 1, {_PyJIT_REP_I64}, {_PyJIT_REP_I64}, 0x0, 0, (const void *)_PyTraceTest_Dishonest, _PyTraceEval_404, {1, 1, {_PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_404, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_ALLOC, 0, {{0}}, 0, {0x0, 0x0, 0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0x0, 0x0, JIT_HOMES_NONE, 0, 0, 0, _PyJIT_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, _PyJIT_REENTRY_NONE, 0, _PyJIT_MEM_NONE, _PyJIT_MEMKIND_NONE, _PyJIT_DOMAIN_NONE, 0, _PyJIT_ASPECT_DCE_ROOT, _PyJIT_HEAP_NONE, _PyJIT_OP_IMM_NONE, _PyJIT_NS_TEST},
 };
 
 const uint8_t _PyJit_OpEffectAspects[_PyJIT_OP_COUNT] = {
@@ -4177,6 +4204,9 @@ const uint8_t _PyJit_OpEffectAspects[_PyJIT_OP_COUNT] = {
     [_PyJIT_OP_frame_ClaimGenerator] = _PyJIT_EFF_READS_FRAME_SLOTS,
     [_PyJIT_OP_frame_EnterClaimed] = _PyJIT_EFF_READS_FRAME_SLOTS | _PyJIT_EFF_WRITES_FRAME_SLOTS,
     [_PyJIT_OP_obj_GeneratorReceiver] = 0,
+    [_PyJIT_OP_obj_AsyncGenReceiver] = 0,
+    [_PyJIT_OP_obj_ClaimableAsyncGen] = 0,
+    [_PyJIT_OP_frame_EnterAsyncGen] = _PyJIT_EFF_READS_FRAME_SLOTS | _PyJIT_EFF_WRITES_FRAME_SLOTS,
     [_PyJIT_OP_obj_SendVirtual] = _PyJIT_EFF_READS_FRAME_SLOTS | _PyJIT_EFF_WRITES_FRAME_SLOTS | _PyJIT_EFF_WRITES_NON_FRAME_MEM | _PyJIT_EFF_NEEDS_DRAIN_AFTER,
     [_PyJIT_OP_frame_SendStep] = _PyJIT_EFF_READS_FRAME_SLOTS | _PyJIT_EFF_WRITES_FRAME_SLOTS | _PyJIT_EFF_WRITES_NON_FRAME_MEM | _PyJIT_EFF_NEEDS_DRAIN_AFTER,
     [_PyJIT_OP_frame_SendStopEvent] = _PyJIT_EFF_READS_FRAME_SLOTS | _PyJIT_EFF_WRITES_FRAME_SLOTS | _PyJIT_EFF_WRITES_NON_FRAME_MEM | _PyJIT_EFF_NEEDS_DRAIN_AFTER,
@@ -4685,6 +4715,9 @@ const _PyJitOpLegality _PyJit_OpLegality[_PyJIT_OP_COUNT] = {
     [_PyJIT_OP_frame_ClaimGenerator] = {_PyJIT_MODE_METHOD | _PyJIT_MODE_TRACE | _PyJIT_MODE_KERNEL, _PyJIT_STAGE_EXPANDED | _PyJIT_STAGE_OPTIMIZED | _PyJIT_STAGE_CODEGEN, _PyJIT_VFLAG_NONE},
     [_PyJIT_OP_frame_EnterClaimed] = {_PyJIT_MODE_METHOD | _PyJIT_MODE_TRACE | _PyJIT_MODE_KERNEL, _PyJIT_STAGE_EXPANDED | _PyJIT_STAGE_OPTIMIZED | _PyJIT_STAGE_CODEGEN, _PyJIT_VFLAG_NONE},
     [_PyJIT_OP_obj_GeneratorReceiver] = {_PyJIT_MODE_METHOD | _PyJIT_MODE_TRACE | _PyJIT_MODE_KERNEL, _PyJIT_STAGE_EXPANDED | _PyJIT_STAGE_OPTIMIZED | _PyJIT_STAGE_CODEGEN, _PyJIT_VFLAG_NONE},
+    [_PyJIT_OP_obj_AsyncGenReceiver] = {_PyJIT_MODE_METHOD | _PyJIT_MODE_TRACE | _PyJIT_MODE_KERNEL, _PyJIT_STAGE_EXPANDED | _PyJIT_STAGE_OPTIMIZED | _PyJIT_STAGE_CODEGEN, _PyJIT_VFLAG_NONE},
+    [_PyJIT_OP_obj_ClaimableAsyncGen] = {_PyJIT_MODE_METHOD | _PyJIT_MODE_TRACE | _PyJIT_MODE_KERNEL, _PyJIT_STAGE_EXPANDED | _PyJIT_STAGE_OPTIMIZED | _PyJIT_STAGE_CODEGEN, _PyJIT_VFLAG_NONE},
+    [_PyJIT_OP_frame_EnterAsyncGen] = {_PyJIT_MODE_METHOD | _PyJIT_MODE_TRACE | _PyJIT_MODE_KERNEL, _PyJIT_STAGE_EXPANDED | _PyJIT_STAGE_OPTIMIZED | _PyJIT_STAGE_CODEGEN, _PyJIT_VFLAG_REQUIRES_SNAP},
     [_PyJIT_OP_obj_SendVirtual] = {_PyJIT_MODE_METHOD | _PyJIT_MODE_TRACE | _PyJIT_MODE_KERNEL, _PyJIT_STAGE_EXPANDED | _PyJIT_STAGE_OPTIMIZED | _PyJIT_STAGE_CODEGEN, _PyJIT_VFLAG_REQUIRES_SNAP},
     [_PyJIT_OP_frame_SendStep] = {_PyJIT_MODE_METHOD | _PyJIT_MODE_TRACE | _PyJIT_MODE_KERNEL, _PyJIT_STAGE_EXPANDED | _PyJIT_STAGE_OPTIMIZED | _PyJIT_STAGE_CODEGEN, _PyJIT_VFLAG_REQUIRES_SNAP},
     [_PyJIT_OP_frame_SendStopEvent] = {_PyJIT_MODE_METHOD | _PyJIT_MODE_TRACE | _PyJIT_MODE_KERNEL, _PyJIT_STAGE_EXPANDED | _PyJIT_STAGE_OPTIMIZED | _PyJIT_STAGE_CODEGEN, _PyJIT_VFLAG_REQUIRES_SNAP},
@@ -4735,10 +4768,10 @@ const _PyJitOpLegality _PyJit_OpLegality[_PyJIT_OP_COUNT] = {
 };
 
 static_assert(_PyJIT_OP_WORDS * 64 >= _PyJIT_OP_COUNT, "_PyJIT_OP_WORDS must cover every op");
-const uint64_t _PyJit_LegalOps_Method[_PyJIT_OP_WORDS] = {UINT64_C(0xf807dfffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xfffffffffffe9fff), UINT64_C(0xffffffffffffffff), UINT64_C(0xbfffffffffffffff), UINT64_C(0xffffffffffffffef), UINT64_C(0xfffffffffffdffff), UINT64_C(0xbff)};
-const uint64_t _PyJit_LegalOps_Trace[_PyJIT_OP_WORDS] = {UINT64_C(0xf8f9ffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xfff)};
-const uint64_t _PyJit_LegalOps_Kernel[_PyJIT_OP_WORDS] = {UINT64_C(0xffe9f3fffdffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0x7ffff)};
-const uint64_t _PyJit_LegalOps_Lowerable[_PyJIT_OP_WORDS] = {UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xfffffffffffe9fff), UINT64_C(0xffffffffffffffff), UINT64_C(0xbfffffffffffffff), UINT64_C(0xffffffffffffffef), UINT64_C(0xfffffffffffdffff), UINT64_C(0x7fbff)};
+const uint64_t _PyJit_LegalOps_Method[_PyJIT_OP_WORDS] = {UINT64_C(0xf807dfffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xfffffffffffe9fff), UINT64_C(0xffffffffffffffff), UINT64_C(0xbfffffffffffffff), UINT64_C(0xffffffffffffffef), UINT64_C(0xfffffffffffdffff), UINT64_C(0x5fff)};
+const uint64_t _PyJit_LegalOps_Trace[_PyJIT_OP_WORDS] = {UINT64_C(0xf8f9ffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0x7fff)};
+const uint64_t _PyJit_LegalOps_Kernel[_PyJIT_OP_WORDS] = {UINT64_C(0xffe9f3fffdffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0x3fffff)};
+const uint64_t _PyJit_LegalOps_Lowerable[_PyJIT_OP_WORDS] = {UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xfffffffffffe9fff), UINT64_C(0xffffffffffffffff), UINT64_C(0xbfffffffffffffff), UINT64_C(0xffffffffffffffef), UINT64_C(0xfffffffffffdffff), UINT64_C(0x3fdfff)};
 
 /* What each fact of a value implies (lib/facts.rop), itself included,
  * and the exact type it implies (rop_jit_ops.fact_implies) */

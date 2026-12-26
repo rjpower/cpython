@@ -906,8 +906,11 @@ wc_baked_exact_call(const WordCtx *wc)
     }
     const _PyFbCall *cfb = (const _PyFbCall *)fh;
     if (!_PyFunction_IsVersionValid(cfb->func_version) ||
-        !mj_callee_exec_is_stable(cfb->callee.exec) ||
-        _PyMethodPlan_ResolveCallExec(wc->m->words, wc->w) != cfb->callee.exec) {
+        cfb->callee.exec == NULL) {
+        return NULL;
+    }
+    const _PyCodeExec *resolved = _PyMethodPlan_ResolveCallExec(wc->m->words, wc->w);
+    if (resolved == NULL || resolved != cfb->callee.exec) {
         return NULL;
     }
     return cfb;

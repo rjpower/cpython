@@ -227,14 +227,10 @@ poly_set_fast_call_dispatch(MJMethod *m, uint32_t w, uint32_t wlen,
 }
 
 static const _PyCodeExec *
-validate_poly_callee_exec(PyInterpreterState *interp, uint32_t ver,
-                          const _PyFbCallee *ce)
+resolve_live_callee_exec(PyInterpreterState *interp, uint32_t ver,
+                         const _PyCodeExec *want_exec)
 {
-    if (ver == 0 || !_PyFunction_IsVersionValid(ver) ||
-        ce->exec == NULL ||
-        ce->nslots < ce->operands || ce->nslots > 64 ||
-        ce->operands > 8)
-    {
+    if (ver == 0 || !_PyFunction_IsVersionValid(ver) || want_exec == NULL) {
         return NULL;
     }
     const struct _func_version_cache_item *vslot =
@@ -252,16 +248,28 @@ validate_poly_callee_exec(PyInterpreterState *interp, uint32_t ver,
     {
         exec = ((PyCodeObject *)vslot->code)->_co_exec;
     }
-    else if (_PyMethodJit_IsLiveExec(interp, ce->exec)) {
-        exec = ce->exec;
+    else if (_PyMethodJit_IsLiveExec(interp, want_exec)) {
+        exec = want_exec;
     }
-    if (exec == NULL || exec != ce->exec ||
+    if (exec == NULL || exec != want_exec ||
         !mj_callee_exec_is_stable(exec) ||
         !PyCode_Check(exec->code))
     {
         return NULL;
     }
     return exec;
+}
+
+static const _PyCodeExec *
+validate_poly_callee_exec(PyInterpreterState *interp, uint32_t ver,
+                          const _PyFbCallee *ce)
+{
+    if (ce->nslots < ce->operands || ce->nslots > 64 ||
+        ce->operands > 8)
+    {
+        return NULL;
+    }
+    return resolve_live_callee_exec(interp, ver, ce->exec);
 }
 
 static void
@@ -1122,9 +1130,9 @@ push_init_classify_leaf(const MJInlineSite *site, const MJBlockEmit *be,
     if (nargs < 0 || nargs > 8) {
         return 0;
     }
-    const _PyCodeExec *init_exec = cfb->callee.exec;
-    if (!mj_callee_exec_is_stable(init_exec) ||
-        !_PyFunction_IsVersionValid(cfb->func_version)) {
+    const _PyCodeExec *init_exec = resolve_live_callee_exec(
+        _PyInterpreterState_GET(), cfb->func_version, cfb->callee.exec);
+    if (init_exec == NULL) {
         return 0;
     }
     int nslots = (int)cfb->callee.nslots;

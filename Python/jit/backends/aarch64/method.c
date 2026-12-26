@@ -1441,7 +1441,7 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                 _PyMethodTarget_FlushPinnedLocals(c, m, cold_wb_flush[i]);
             }
             const void *reg_fn = NULL;
-            if (cc->reg >= 0 && cc->reg < _PyJIT_TARGET_NGPR) {
+            if (cc->reg < _PyJIT_TARGET_NGPR) {
                 reg_fn = is_unicode
                     ? mj_shared_unicode_dealloc_reg_fn[cc->reg]
                     : mj_shared_dealloc_reg_fn[is_nodrain][pw >= 0][cc->reg];

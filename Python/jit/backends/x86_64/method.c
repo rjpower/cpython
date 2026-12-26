@@ -1682,6 +1682,93 @@ emit_call1_trampoline_body(_PyJitAsm *a, uint32_t cfa_on_call,
     x64_cfi(a, _PyJIT_CFI_RESTORE, 0, 0);
 }
 
+static void
+mj_emit_shared_dealloc_reg_thunks(_PyJitAsm *a,
+                                  const uint32_t offs[2][2][2],
+                                  const JitLabel body_lbl[2][2][2],
+                                  uint32_t reg_offs[2][2][2][16]
+#ifdef MJ_HAVE_SHARED_UNICODE_DEALLOC
+                                  , const uint32_t u_offs[2],
+                                  const JitLabel u_body_lbl[2],
+                                  uint32_t u_reg_offs[2][16]
+#endif
+                                  )
+{
+    /* Per-register cold-close entry thunks: `mov r10, reg; jmp body_lbl`
+     * saves 3 bytes at every cold-close call site. */
+    uint32_t alloc_gprs = _PyJitTarget_Regs[_PyJIT_GPR].allocatable;
+    for (int r = 0; r < _PyJIT_TARGET_NGPR && !a->failed; r++) {
+        if ((alloc_gprs & BIT(r)) == 0) {
+            continue;
+        }
+        for (int nd = 0; nd < 2 && !a->failed; nd++) {
+            for (int r8 = 0; r8 < 2 && !a->failed; r8++) {
+                for (int wip = 0; wip < 2 && !a->failed; wip++) {
+                    if (r == R10) {
+                        reg_offs[nd][r8][wip][r] = offs[nd][r8][wip];
+                    }
+                    else {
+                        reg_offs[nd][r8][wip][r] = a->len;
+                        x64_mov_rr(a, R10, r);
+                        x64_jmp(a, body_lbl[nd][r8][wip]);
+                    }
+                }
+            }
+        }
+#ifdef MJ_HAVE_SHARED_UNICODE_DEALLOC
+        for (int r8 = 0; r8 < 2 && !a->failed; r8++) {
+            if (r == R10) {
+                u_reg_offs[r8][r] = u_offs[r8];
+            }
+            else {
+                u_reg_offs[r8][r] = a->len;
+                x64_mov_rr(a, R10, r);
+                x64_jmp(a, u_body_lbl[r8]);
+            }
+        }
+#endif
+    }
+}
+
+static void
+mj_install_shared_dealloc_ptrs(const uint32_t offs[2][2][2],
+                               const uint32_t reg_offs[2][2][2][16],
+#ifdef MJ_HAVE_SHARED_UNICODE_DEALLOC
+                               const uint32_t u_offs[2],
+                               const uint32_t u_reg_offs[2][16],
+#endif
+                               const uint32_t c1_offs[2])
+{
+    const uint8_t *base = mj_shared_dealloc_code.start;
+    for (int nd = 0; nd < 2; nd++) {
+        for (int r8 = 0; r8 < 2; r8++) {
+            for (int wip = 0; wip < 2; wip++) {
+                mj_shared_dealloc_fn[nd][r8][wip] = base + offs[nd][r8][wip];
+                for (int r = 0; r < _PyJIT_TARGET_NGPR; r++) {
+                    if (reg_offs[nd][r8][wip][r] != UINT32_MAX) {
+                        mj_shared_dealloc_reg_fn[nd][r8][wip][r] =
+                            base + reg_offs[nd][r8][wip][r];
+                    }
+                }
+            }
+        }
+    }
+#ifdef MJ_HAVE_SHARED_UNICODE_DEALLOC
+    for (int r8 = 0; r8 < 2; r8++) {
+        mj_shared_unicode_dealloc_fn[r8] = base + u_offs[r8];
+        for (int r = 0; r < _PyJIT_TARGET_NGPR; r++) {
+            if (u_reg_offs[r8][r] != UINT32_MAX) {
+                mj_shared_unicode_dealloc_reg_fn[r8][r] =
+                    base + u_reg_offs[r8][r];
+            }
+        }
+    }
+#endif
+    for (int r8 = 0; r8 < 2; r8++) {
+        mj_shared_call1_fn[r8] = base + c1_offs[r8];
+    }
+}
+
 static const void *
 mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
 {
@@ -1758,40 +1845,11 @@ mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
             c1_offs[r8] = a.len;
             emit_call1_trampoline_body(&a, 8u, 0, cold_frame, save_off);
         }
-        /* Per-register cold-close entry thunks: `mov r10, reg; jmp body_lbl`
-         * saves 3 bytes at every cold-close call site. */
-        uint32_t alloc_gprs = _PyJitTarget_Regs[_PyJIT_GPR].allocatable;
-        for (int r = 0; r < _PyJIT_TARGET_NGPR && !a.failed; r++) {
-            if ((alloc_gprs & BIT(r)) == 0) {
-                continue;
-            }
-            for (int nd = 0; nd < 2 && !a.failed; nd++) {
-                for (int r8 = 0; r8 < 2 && !a.failed; r8++) {
-                    for (int wip = 0; wip < 2 && !a.failed; wip++) {
-                        if (r == R10) {
-                            reg_offs[nd][r8][wip][r] = offs[nd][r8][wip];
-                        }
-                        else {
-                            reg_offs[nd][r8][wip][r] = a.len;
-                            x64_mov_rr(&a, R10, r);
-                            x64_jmp(&a, body_lbl[nd][r8][wip]);
-                        }
-                    }
-                }
-            }
+        mj_emit_shared_dealloc_reg_thunks(&a, offs, body_lbl, reg_offs
 #ifdef MJ_HAVE_SHARED_UNICODE_DEALLOC
-            for (int r8 = 0; r8 < 2 && !a.failed; r8++) {
-                if (r == R10) {
-                    u_reg_offs[r8][r] = u_offs[r8];
-                }
-                else {
-                    u_reg_offs[r8][r] = a.len;
-                    x64_mov_rr(&a, R10, r);
-                    x64_jmp(&a, u_body_lbl[r8]);
-                }
-            }
+                                          , u_offs, u_body_lbl, u_reg_offs
 #endif
-        }
+                                          );
 
         _PyJitPlaceOpts opts = {
             .pool = _PyJIT_MEM_HOT,
@@ -1803,37 +1861,11 @@ mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
             _PyJitUnwind_Register(&mj_shared_dealloc_unwind,
                                   &mj_shared_dealloc_code, NULL,
                                   "py::jit:__mj_dealloc_trampoline");
-            for (int nd = 0; nd < 2; nd++) {
-                for (int r8 = 0; r8 < 2; r8++) {
-                    for (int wip = 0; wip < 2; wip++) {
-                        mj_shared_dealloc_fn[nd][r8][wip] =
-                            mj_shared_dealloc_code.start + offs[nd][r8][wip];
-                        for (int r = 0; r < _PyJIT_TARGET_NGPR; r++) {
-                            if (reg_offs[nd][r8][wip][r] != UINT32_MAX) {
-                                mj_shared_dealloc_reg_fn[nd][r8][wip][r] =
-                                    mj_shared_dealloc_code.start +
-                                    reg_offs[nd][r8][wip][r];
-                            }
-                        }
-                    }
-                }
-            }
+            mj_install_shared_dealloc_ptrs(offs, reg_offs,
 #ifdef MJ_HAVE_SHARED_UNICODE_DEALLOC
-            for (int r8 = 0; r8 < 2; r8++) {
-                mj_shared_unicode_dealloc_fn[r8] =
-                    mj_shared_dealloc_code.start + u_offs[r8];
-                for (int r = 0; r < _PyJIT_TARGET_NGPR; r++) {
-                    if (u_reg_offs[r8][r] != UINT32_MAX) {
-                        mj_shared_unicode_dealloc_reg_fn[r8][r] =
-                            mj_shared_dealloc_code.start + u_reg_offs[r8][r];
-                    }
-                }
-            }
+                                           u_offs, u_reg_offs,
 #endif
-            for (int r8 = 0; r8 < 2; r8++) {
-                mj_shared_call1_fn[r8] =
-                    mj_shared_dealloc_code.start + c1_offs[r8];
-            }
+                                           c1_offs);
             state = 1;
         }
         else {
@@ -1916,7 +1948,7 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                 _PyMethodTarget_FlushPinnedLocals(c, m, cold_wb_flush[i]);
             }
             const void *reg_fn = NULL;
-            if (cc->reg >= 0 && cc->reg < _PyJIT_TARGET_NGPR) {
+            if (cc->reg < _PyJIT_TARGET_NGPR) {
                 reg_fn = is_unicode
                     ? mj_shared_unicode_dealloc_reg_fn[rem8][cc->reg]
                     : mj_shared_dealloc_reg_fn[is_nodrain][rem8][pw >= 0][cc->reg];

@@ -9957,15 +9957,14 @@ mj_emit_cold_blocks(MJEmitCtx *ec, MJTrampolines *tramps,
 }
 
 static int
-mj_emit_code_streams(MJEmitCtx *ec)
+mj_init_code_stream_state(MJEmitCtx *ec, ExitAliases *exit_aliases, MJWbEmit *wb)
 {
     MJMethod *m = ec->m;
     _PyJitCodegen *c = &ec->c;
 
-    ExitAliases exit_aliases = {
-        .items = _PyJitZone_Alloc(&m->zone, (size_t)c->max_exits * sizeof(int)),
-        .cap = c->max_exits,
-    };
+    exit_aliases->items =
+        _PyJitZone_Alloc(&m->zone, (size_t)c->max_exits * sizeof(int));
+    exit_aliases->cap = c->max_exits;
     ec->body_gate_off = PyMem_RawMalloc((size_t)m->nwords * sizeof(uint32_t));
     ec->divert_stub_off = PyMem_RawMalloc((size_t)m->nwords * sizeof(uint32_t));
     ec->gate_word = PyMem_RawMalloc((size_t)m->nwords * sizeof(uint32_t));
@@ -9973,30 +9972,26 @@ mj_emit_code_streams(MJEmitCtx *ec)
     ec->site_emits = m->plan.nsites
         ? _PyJitZone_Alloc(&m->zone, (size_t)m->plan.nsites * sizeof(MJSiteEmit))
         : NULL;
-    MJWbEmit wb = {
-        .divert_wb_flush = _PyJitZone_Alloc(&m->zone, (size_t)m->nwords),
-        .divert_gate_bid = _PyJitZone_Alloc(&m->zone, (size_t)m->nwords * sizeof(int32_t)),
-    };
-    MJSnapStubList snap_stubs = {0};
-    if (exit_aliases.items == NULL || ec->body_gate_off == NULL ||
+    wb->divert_wb_flush = _PyJitZone_Alloc(&m->zone, (size_t)m->nwords);
+    wb->divert_gate_bid =
+        _PyJitZone_Alloc(&m->zone, (size_t)m->nwords * sizeof(int32_t));
+    if (exit_aliases->items == NULL || ec->body_gate_off == NULL ||
         ec->divert_stub_off == NULL || ec->gate_word == NULL ||
         ec->entry_off == NULL ||
-        wb.divert_wb_flush == NULL || wb.divert_gate_bid == NULL ||
+        wb->divert_wb_flush == NULL || wb->divert_gate_bid == NULL ||
         (m->plan.nsites && ec->site_emits == NULL)) {
         return -1;
     }
-    memset(wb.divert_wb_flush, 0, (size_t)m->nwords);
+    memset(wb->divert_wb_flush, 0, (size_t)m->nwords);
     for (uint32_t w = 0; w < m->nwords; w++) {
-        wb.divert_gate_bid[w] = -1;
-    }
-    for (int i = 0; i < exit_aliases.cap; i++) {
-        exit_aliases.items[i] = -1;
-    }
-    for (uint32_t w = 0; w < m->nwords; w++) {
+        wb->divert_gate_bid[w] = -1;
         ec->body_gate_off[w] = UINT32_MAX;
         ec->divert_stub_off[w] = UINT32_MAX;
         ec->gate_word[w] = UINT32_MAX;
         ec->entry_off[w] = UINT32_MAX;
+    }
+    for (int i = 0; i < exit_aliases->cap; i++) {
+        exit_aliases->items[i] = -1;
     }
     for (uint32_t k = 0; k < m->plan.nsites; k++) {
         ec->site_emits[k] = (MJSiteEmit){
@@ -10019,6 +10014,48 @@ mj_emit_code_streams(MJEmitCtx *ec)
     }
     for (uint32_t ei = 0; ei < ec->nexits; ei++) {
         ec->exit_labels[ei] = -1;
+    }
+    return 0;
+}
+
+static void
+mj_emit_outlined_exits(MJEmitCtx *ec, MJTrampolines *tramps)
+{
+    MJMethod *m = ec->m;
+    _PyJitCodegen *c = &ec->c;
+    if (c->a.failed || ec->nexits == 0) {
+        return;
+    }
+    _PyJitMethodOutlinedExit *oexits = _PyJitZone_AllocRaw(
+        &m->zone, (size_t)ec->nexits * sizeof(_PyJitMethodOutlinedExit));
+    if (oexits == NULL) {
+        _PyJitAsm_Error(&c->a, "out of memory");
+        return;
+    }
+    for (uint32_t ei = 0; ei < ec->nexits; ei++) {
+        const MJExitAction *act = _PyMethodCfg_ExitAction(m, (MJExitId){ei});
+        oexits[ei] = (_PyJitMethodOutlinedExit){
+            .word = act->word,
+            .entry = act->entry,
+            .kind = act->kind,
+            .use_frame_ip = act->use_frame_ip,
+        };
+    }
+    _PyMethodTarget_EmitOutlinedExits(c, &ec->me, tramps, oexits,
+                                      ec->exit_labels, ec->nexits);
+}
+
+static int
+mj_emit_code_streams(MJEmitCtx *ec)
+{
+    MJMethod *m = ec->m;
+    _PyJitCodegen *c = &ec->c;
+
+    ExitAliases exit_aliases = {0};
+    MJWbEmit wb = {0};
+    MJSnapStubList snap_stubs = {0};
+    if (mj_init_code_stream_state(ec, &exit_aliases, &wb) < 0) {
+        return -1;
     }
 
     if (mj_prepare_code_stream_targets(ec) < 0) {
@@ -10174,26 +10211,7 @@ mj_emit_code_streams(MJEmitCtx *ec)
     }
 
     /* 6b. Deduplicated outlined empty terminal exit stubs */
-    if (!c->a.failed && ec->nexits > 0) {
-        _PyJitMethodOutlinedExit *oexits = _PyJitZone_AllocRaw(
-            &m->zone, (size_t)ec->nexits * sizeof(_PyJitMethodOutlinedExit));
-        if (oexits == NULL) {
-            _PyJitAsm_Error(&c->a, "out of memory");
-        }
-        else {
-            for (uint32_t ei = 0; ei < ec->nexits; ei++) {
-                const MJExitAction *act = _PyMethodCfg_ExitAction(m, (MJExitId){ei});
-                oexits[ei] = (_PyJitMethodOutlinedExit){
-                    .word = act->word,
-                    .entry = act->entry,
-                    .kind = act->kind,
-                    .use_frame_ip = act->use_frame_ip,
-                };
-            }
-            _PyMethodTarget_EmitOutlinedExits(c, me, &tramps, oexits,
-                                              ec->exit_labels, ec->nexits);
-        }
-    }
+    mj_emit_outlined_exits(ec, &tramps);
 
     /* 7. Shared exit trampolines */
     if (!c->a.failed) {

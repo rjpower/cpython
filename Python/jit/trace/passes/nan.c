@@ -46,11 +46,39 @@ _PyTracePass_Nan(_PyTracePass *p)
     JitInsSpan sp = _PyTracePass_Span(p);
     JitRewriter *rw = _PyTracePass_Rw(p);
     _PyTraceOptStats *stats = _PyTracePass_Stats(p);
-    /* word[v]: the double v needs val.NotNaN; used[v]: something uses v */
+    /* word[v]: the double v needs val.NotNaN; used[v]: something uses v;
+     * snap_seen[v]: epoch tag of last snapshot referencing v as DOUBLE. */
     uint8_t *word = _PyJitZone_Alloc(_PyJitIR_Zone(ir), sp.n + 1);
     uint8_t *used = _PyJitZone_Alloc(_PyJitIR_Zone(ir), sp.n + 1);
-    if (word == NULL || used == NULL) {
+    uint32_t *snap_seen = _PyJitZone_Alloc(_PyJitIR_Zone(ir),
+                                           (size_t)(sp.n + 1) * sizeof(uint32_t));
+    if (word == NULL || used == NULL || snap_seen == NULL) {
         return -1;
+    }
+    /* Keep val.FloatWord whenever an unboxed double is referenced by two or
+     * more _PyJIT_RESTORE_DOUBLE homes in the same snapshot: CSE can merge two
+     * distinct float operations (e.g. `x = v - v; y = v - v`) into one SSA ref,
+     * which is sound only for non-NaN inline floats (distinct NaNs must not
+     * alias on exit). */
+    uint32_t nsnaps = _PyJitIR_NSnaps(ir);
+    for (uint32_t si = 0; si < nsnaps; si++) {
+        const _PyJitSnap *s = _PyJitIR_Snap(ir, (uint16_t)si);
+        const _PyJitHome *homes = _PyJitIR_SnapHomes(ir, (uint16_t)si);
+        uint32_t tag = si + 1;
+        for (uint32_t hi = 0; hi < s->nhomes; hi++) {
+            if (homes[hi].restore != _PyJIT_RESTORE_DOUBLE) {
+                continue;
+            }
+            _PyJitRef v = _PyJitRw_Resolve(rw, homes[hi].value);
+            if (v < sp.n) {
+                if (snap_seen[v] == tag) {
+                    word[v] = 1;
+                }
+                else {
+                    snap_seen[v] = tag;
+                }
+            }
+        }
     }
     _PyTracePass_ForIns(p, k) {
         const _PyJitIns *ins = &sp.ins[k];

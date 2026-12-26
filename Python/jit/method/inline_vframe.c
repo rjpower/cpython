@@ -92,6 +92,7 @@ _PyMethodInline_WriteVSlot(MJInlineCtx *ic, MJBlockEmit *be, int slot, _PyJitRef
     }
     assert(!ic->borrowing_locked || slot >= 32 ||
            !(ic->borrowed_param_mask & (1u << slot)));
+    assert(!ic->plan->use_owned || ic->plan->vslot_touched[slot]);
     ic->plan->vslot_touched[slot] = 1;
     int needs_rc = inl_close_needs_refdec(be, val);
     int may_fin = inl_close_may_finalize(be, val);

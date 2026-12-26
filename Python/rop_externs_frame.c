@@ -555,6 +555,7 @@ gen_drain_resume(RopGenEvalScope *scope, PyGenObject *gen,
         assert(tstate->current_frame == root_frame);
         assert(gen->gi_frame_state == FRAME_EXECUTING);
         PyGenObject *leaf_gen = _PyGen_GetGeneratorFromFrame(*pinned_leaf);
+        assert(!PyAsyncGen_CheckExact((PyObject *)leaf_gen));
         assert(leaf_gen->gi_frame_state < _PyGen_CLAIM_BOUND);
         leaf_gen->gi_frame_state = FRAME_EXECUTING;
         (*pinned_leaf)->previous = root_frame;
@@ -610,6 +611,8 @@ gen_drain_record_yield(RopGenEvalScope *scope, PyGenObject *gen,
         memcpy(pinned_leaf, &entry->frame.slots[0], sizeof(*pinned_leaf));
         entry->frame.slots[0] = PyValue_NULL;
         assert(*pinned_leaf != NULL);
+        assert(!PyAsyncGen_CheckExact(
+            (PyObject *)_PyGen_GetGeneratorFromFrame(*pinned_leaf)));
         assert(gen->gi_frame_state == FRAME_EXECUTING);
     }
     else {

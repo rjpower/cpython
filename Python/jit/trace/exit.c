@@ -280,12 +280,42 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     /* Each dirty home over its slot, whose old content is not closed: the
      * trace closed a dirty home's old owner, and a pushed or materialized
      * frame's slot holds NULL, its image's constant, or an owner the trace
-     * moved out */
+     * moved out.  When multiple _PyJIT_RESTORE_DOUBLE homes alias the same
+     * machine location and hold NaN, reuse the first boxed PyFloatObject so
+     * `x is y` and `[x] == [y]` identity semantics are preserved. */
     for (uint32_t h = 0; h < info->nhomes; h++) {
         const _PyTraceExitHome *home = &info->homes[h];
         if (home->slot != _PyTRACE_SLOT_FUNC) {
-            frames[home->frame]->slots[home->slot] =
-                home_word(home, read_loc(trace, state, home->loc));
+            PyValue val;
+            if (home->restore == _PyJIT_RESTORE_DOUBLE) {
+                uint64_t bits = read_loc(trace, state, home->loc);
+                double d;
+                memcpy(&d, &bits, sizeof(d));
+                if (isnan(d)) {
+                    PyValue reused = PyValue_NULL;
+                    for (uint32_t p = 0; p < h; p++) {
+                        const _PyTraceExitHome *prev = &info->homes[p];
+                        if (prev->slot != _PyTRACE_SLOT_FUNC &&
+                            prev->restore == _PyJIT_RESTORE_DOUBLE &&
+                            _PyJitLoc_Equal(prev->loc, home->loc))
+                        {
+                            reused = PyValue_DUP(
+                                frames[prev->frame]->slots[prev->slot]);
+                            break;
+                        }
+                    }
+                    val = !PyValue_IsNull(reused)
+                        ? reused
+                        : PyValue_FromDouble(d);
+                }
+                else {
+                    val = PyValue_FromDouble(d);
+                }
+            }
+            else {
+                val = home_word(home, read_loc(trace, state, home->loc));
+            }
+            frames[home->frame]->slots[home->slot] = val;
         }
     }
     /* The callers' instr_ptr, return_slot and return_pc are their call

@@ -460,7 +460,7 @@ _PyMethodSpecial_DictClassifyKey(const MJBlockEmit *be, _PyJitRef key_ref,
         *out_hash = PyUnstable_Unicode_GET_CACHED_HASH(ko);
         return MJ_DKEY_CONST_STR;
     }
-    if (Py_TYPE(ko)->tp_hash == PyObject_GenericHash) {
+    if (_PyJit_ConstHasImmutableIdentityHash(ko)) {
         *out_ko = ko;
         *out_hash = _Py_HashPointerInline(ko);
         return MJ_DKEY_CONST_PTR;

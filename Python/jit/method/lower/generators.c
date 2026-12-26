@@ -742,6 +742,7 @@ gen_emit_yield_nonthread(MJMethod *m, uint32_t w, uint16_t resume_slot,
 
     /* Hot single-block pinned-chain C drain (depth-1 yield from under
      * _PyGen_DrainToList); INTERPRETER and non-pinned paths branch to .cold. */
+    assert((m->code->co_flags & CO_ASYNC_GENERATOR) == 0);
     MJBlockEmit nbe;
     _PyMethodJit_BeInit(&nbe, m, not_thread_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
     _PyJitRef ts = _PyMethodJit_BeThread(&nbe);
@@ -1073,6 +1074,7 @@ gen_emit_shared_yield_nonthread_blocks(MJMethod *m, const MJSharedYieldCtx *ctx)
     uint32_t w0 = ctx->w0;
 
     /* Shared non-thread path (pinned C drain; INTERPRETER and non-pinned branch out). */
+    assert((m->code->co_flags & CO_ASYNC_GENERATOR) == 0);
     MJBlockEmit nbe;
     _PyMethodJit_BeInit(&nbe, m, ctx->not_thread_bid, w0, MJ_FRAME_IP_PUBLISHED, NULL);
     _PyJitRef n_ts = _PyMethodJit_BeThread(&nbe);
@@ -1244,6 +1246,7 @@ _PyMethodSpecial_ExpandSharedYieldGroup(MJMethod *m, const uint32_t *ywords,
     static_assert(_PyCode_OBSERVED_MARK == ((uintptr_t)1 << 63),
                   "shared yield assumes OBSERVED_MARK is bit 63");
     assert(count >= 2 && count <= MJ_SHARED_YIELD_GROUP_MAX);
+    assert((m->code->co_flags & CO_ASYNC_GENERATOR) == 0);
     MJSharedYieldCtx ctx;
     ctx.is_coro = (m->code->co_flags & CO_COROUTINE) != 0;
     ctx.w0 = ywords[0];
@@ -1488,6 +1491,13 @@ gen_emit_async_yield_fast(MJMethod *m, uint32_t w, MJBlockEmit *be,
         return -1;
     }
     _PyJitRef gen = gen_from_frame(be, frame);
+    /* Bail to _PyMethodJit_SuspendGenerator when an unelided
+     * INTRINSIC_ASYNC_GEN_WRAP wrapped the yielded value so it gets unwrapped. */
+    _PyJitRef ywrap = _PyMethodJit_BeLoadU8At(
+        be, gen, (int64_t)offsetof(PyAsyncGenObject, ag_yield_wrapped));
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, ywrap, zero_i, cold_bid) < 0) {
+        return -1;
+    }
     _PyJitRef asend = _PyMethodJit_BeLoadAtOff(
         be, gen, (int64_t)_PyGen_ASYNC_STEP_OFFSET, _PyJIT_REP_PTR);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, asend, zero_p, interp_bid) < 0) {
@@ -1616,27 +1626,40 @@ _PyMethodLower_ExpandYield(MJMethod *m, uint32_t w)
 
 #if !defined(Py_GIL_DISABLED) && !defined(Py_TRACE_REFS) && !defined(WITH_DTRACE)
     if (!_PyMethodCfg_IsCold(m, jit_block_id(entry_bid))) {
-        if ((m->code->co_flags & CO_ASYNC_GENERATOR) != 0 &&
-            state == FRAME_SUSPENDED)
-        {
-            int32_t cold_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
-            if (cold_bid < 0) {
-                return -1;
+        if ((m->code->co_flags & CO_ASYNC_GENERATOR) != 0) {
+            if (state == FRAME_SUSPENDED) {
+                int32_t cold_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
+                if (cold_bid < 0) {
+                    return -1;
+                }
+                if (gen_emit_async_yield_fast(m, w, &be, v, resume_slot,
+                                              cold_bid) < 0) {
+                    return -1;
+                }
+                MJBlockEmit cold_be;
+                _PyMethodJit_BeInit(&cold_be, m, cold_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
+                _PyJitRef cv = mj_load_tpl(&cold_be, JIT_TPL_SLOT(0), _PyJIT_REP_WORD);
+                MJTermGenSuspend spec = {
+                    .word = w,
+                    .value = cv,
+                    .resume_slot = resume_slot,
+                    .state = state,
+                };
+                _PyMethodCfg_SetGenSuspend(m, jit_block_id(cold_be.bid), &spec);
+                return m->failed ? -1 : 0;
             }
-            if (gen_emit_async_yield_fast(m, w, &be, v, resume_slot,
-                                          cold_bid) < 0) {
-                return -1;
-            }
-            MJBlockEmit cold_be;
-            _PyMethodJit_BeInit(&cold_be, m, cold_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
-            _PyJitRef cv = mj_load_tpl(&cold_be, JIT_TPL_SLOT(0), _PyJIT_REP_WORD);
+            /* Delegated await (FRAME_SUSPENDED_YIELD_FROM) inside an async
+             * generator must not use the sync-generator/coroutine fast path
+             * (which takes the gi_drain_pinned shortcut and skips async
+             * wrapped-value unwrapping); route directly to
+             * _PyMethodJit_SuspendGenerator. */
             MJTermGenSuspend spec = {
                 .word = w,
-                .value = cv,
+                .value = v,
                 .resume_slot = resume_slot,
                 .state = state,
             };
-            _PyMethodCfg_SetGenSuspend(m, jit_block_id(cold_be.bid), &spec);
+            _PyMethodCfg_SetGenSuspend(m, jit_block_id(be.bid), &spec);
             return m->failed ? -1 : 0;
         }
         if (m->plan.max_tpl_slots < 1) {

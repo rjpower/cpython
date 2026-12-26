@@ -2242,71 +2242,76 @@ inl_prune_cold_error_words(MJInlinePlan *plan, const uint8_t *raw_live)
     return 1;
 }
 
-static void
-inl_mark_tpl_span_written(const _PyJitTpl *t, const uint64_t *opd,
-                          const _PyIRWord *wp, int span_opd, int n,
-                          int total_params, uint32_t *written)
+static inline void
+inl_record_slot_write(MJInlinePlan *plan, int sl, int tp, uint32_t *written)
 {
-    for (int k = 0; k < n; k++) {
-        int sl = tpl_span_slot(t, opd, wp, span_opd, k);
-        if (sl >= 0 && sl < total_params) {
-            *written |= (1u << sl);
-        }
+    if (sl >= 0 && sl < (int)plan->nslots) {
+        plan->vslot_touched[sl] = 1;
+    }
+    if (sl >= 0 && sl < tp && tp <= 32) {
+        *written |= (1u << sl);
     }
 }
 
 static void
-inl_mark_tpl_written_op(const _PyJitTpl *t, const uint64_t *opd,
-                        const uint8_t *opd_local, const _PyIRWord *wp,
-                        const _PyJitTplOp *op, int total_params,
-                        uint32_t *written)
+inl_mark_tpl_span_written(MJInlinePlan *plan, const _PyJitTpl *t,
+                          const uint64_t *opd, const _PyIRWord *wp,
+                          int span_opd, int n, int total_params,
+                          uint32_t *written)
+{
+    for (int k = 0; k < n; k++) {
+        int sl = tpl_span_slot(t, opd, wp, span_opd, k);
+        inl_record_slot_write(plan, sl, total_params, written);
+    }
+}
+
+static void
+inl_mark_tpl_written_op(MJInlinePlan *plan, const _PyJitTpl *t,
+                        const uint64_t *opd, const uint8_t *opd_local,
+                        const _PyIRWord *wp, const _PyJitTplOp *op,
+                        int total_params, uint32_t *written)
 {
     switch (op->code) {
         case _PyJIT_TPL_HOME_WRITE:
-        case _PyJIT_TPL_EVICT: {
-            uint64_t sl = opd[op->aux];
-            if (sl < (uint64_t)total_params) {
-                *written |= (1u << sl);
-            }
+        case _PyJIT_TPL_EVICT:
+            inl_record_slot_write(plan, (int)opd[op->aux], total_params,
+                                  written);
             break;
-        }
         case _PyJIT_TPL_TAKE:
         case _PyJIT_TPL_HOME_TAKE:
-        case _PyJIT_TPL_HOME_CLEAR: {
-            if (!opd_local[op->aux] && opd[op->aux] < (uint64_t)total_params) {
-                *written |= (1u << opd[op->aux]);
+        case _PyJIT_TPL_HOME_CLEAR:
+            if (!opd_local[op->aux]) {
+                inl_record_slot_write(plan, (int)opd[op->aux], total_params,
+                                      written);
             }
             break;
-        }
-        case _PyJIT_TPL_RETIRE: {
+        case _PyJIT_TPL_RETIRE:
             for (int j = 0; j < op->nargs; j++) {
                 int idx = TPL_ARG(t, op, j)->index;
-                if (!opd_local[idx] && opd[idx] < (uint64_t)total_params) {
-                    *written |= (1u << opd[idx]);
+                if (!opd_local[idx]) {
+                    inl_record_slot_write(plan, (int)opd[idx], total_params,
+                                          written);
                 }
             }
             break;
-        }
         case _PyJIT_TPL_MOVE_HOMES:
-            inl_mark_tpl_span_written(t, opd, wp, op->flags, (int)opd[op->aux],
-                                      total_params, written);
-            inl_mark_tpl_span_written(t, opd, wp, op->aux, (int)opd[op->aux],
-                                      total_params, written);
+            inl_mark_tpl_span_written(plan, t, opd, wp, op->flags,
+                                      (int)opd[op->aux], total_params, written);
+            inl_mark_tpl_span_written(plan, t, opd, wp, op->aux,
+                                      (int)opd[op->aux], total_params, written);
             break;
         case _PyJIT_TPL_COPY_HOMES:
         case _PyJIT_TPL_PUBLISH_ITEMS:
         case _PyJIT_TPL_TAKE_HOMES:
-            inl_mark_tpl_span_written(t, opd, wp, op->aux, (int)opd[op->aux],
-                                      total_params, written);
+            inl_mark_tpl_span_written(plan, t, opd, wp, op->aux,
+                                      (int)opd[op->aux], total_params, written);
             break;
         case _PyJIT_TPL_ARGS_SPEND: {
             int nops = _PyIR_CallSlotOperands(wp[0]);
             for (int ci = 0; ci < nops; ci++) {
                 if (!_PyIR_CallOperandIsLocal(wp, ci)) {
                     int sl = _PyIR_CallOperand(wp, ci);
-                    if (sl >= 0 && sl < total_params) {
-                        *written |= (1u << sl);
-                    }
+                    inl_record_slot_write(plan, sl, total_params, written);
                 }
             }
             break;
@@ -2317,11 +2322,13 @@ inl_mark_tpl_written_op(const _PyJitTpl *t, const uint64_t *opd,
 }
 
 static void
-inl_mark_tpl_written_params(const _PyCodeExec *exec, uint32_t cw, int eff_h,
-                            int total_params, uint32_t *written)
+inl_mark_tpl_written_slots(MJInlinePlan *plan, uint32_t cw, int eff_h,
+                           int total_params, uint32_t *written)
 {
+    const _PyCodeExec *exec = plan->exec;
     const _PyJitTpl *t = template_of(eff_h);
     if (t == NULL) {
+        memset(plan->vslot_touched, 1, plan->nslots);
         *written = ~0u;
         return;
     }
@@ -2354,7 +2361,7 @@ inl_mark_tpl_written_params(const _PyCodeExec *exec, uint32_t cw, int eff_h,
     for (int bi = 0; bi < t->nblocks; bi++) {
         const _PyJitTplBlock *b = TPL_BLOCK(t, bi);
         for (int oi = 0; oi < b->nops; oi++) {
-            inl_mark_tpl_written_op(t, opd, opd_local, wp,
+            inl_mark_tpl_written_op(plan, t, opd, opd_local, wp,
                                     TPL_OP(t, b->ops + oi), total_params,
                                     written);
         }
@@ -2452,21 +2459,23 @@ is_pure_len_builtin_word(const _PyCodeExec *exec, uint32_t cw, int h)
            match.desc->id == _PyJIT_INTRIN_LEN;
 }
 
+/* Pre-compute both plan->ro_param_mask and plan->vslot_touched[] across ALL
+ * reachable non-mat_only words before any block emission so return-block
+ * retirement never misses loop-assigned or out-of-order locals. */
 static void
-inl_compute_ro_params(MJInlinePlan *plan)
+inl_compute_slot_writes(MJInlinePlan *plan)
 {
     int tp = (int)plan->total_params;
-    if (tp <= 0 || tp > 32) {
-        plan->ro_param_mask = 0;
-        return;
-    }
     const _PyCodeExec *exec = plan->exec;
     PyCodeObject *code = plan->code;
     uint32_t written = 0;
-    for (int s = 0; s < tp; s++) {
+    for (int s = 0; s < code->co_nlocalsplus; s++) {
         if ((_PyLocals_GetKind(code->co_localspluskinds, s) & CO_FAST_CELL) != 0) {
-            written |= (1u << s);
+            inl_record_slot_write(plan, s, tp, &written);
         }
+    }
+    if (plan->trailing_get_w >= 0) {
+        inl_record_slot_write(plan, (int)plan->trailing_dst, tp, &written);
     }
     for (uint32_t cw = plan->start_w; cw < exec->nwords; cw++) {
         if (!plan->reach[cw] || plan->mat_only[cw]) {
@@ -2482,25 +2491,35 @@ inl_compute_ro_params(MJInlinePlan *plan)
             continue;
         }
         if (inl_is_return_handler(plan, h)) {
-            if ((w0 & IR_F_LOCAL_A) == 0 && (int)IR_A(w0) < tp) {
-                written |= (1u << IR_A(w0));
+            if ((w0 & IR_F_LOCAL_A) == 0) {
+                inl_record_slot_write(plan, (int)IR_A(w0), tp, &written);
             }
             continue;
         }
         if (plan->is_nested_call[cw]) {
-            if ((int)IR_A(w0) < tp) {
-                written |= (1u << IR_A(w0));
+            inl_record_slot_write(plan, (int)IR_A(w0), tp, &written);
+            inl_record_slot_write(plan, (int)plan->nested_dst_slot[cw], tp,
+                                  &written);
+            if ((w0 & IR_F_LOCAL_B) == 0 || h == ROP_HANDLER_Call_Init) {
+                inl_record_slot_write(plan, (int)IR_B(w0), tp, &written);
             }
-            if ((int)plan->nested_dst_slot[cw] < tp) {
-                written |= (1u << plan->nested_dst_slot[cw]);
-            }
-            if ((w0 & IR_F_LOCAL_B) == 0 && (int)IR_B(w0) < tp) {
-                written |= (1u << IR_B(w0));
+            if (plan->nested_next_w[cw] > cw + plan->wlen[cw]) {
+                uint32_t send_w = cw + plan->wlen[cw];
+                if (send_w < exec->nwords) {
+                    _PyIRWord sw = exec->words[send_w];
+                    int rcv = (int)IR_B(sw);
+                    int sslots[4] = {(int)IR_A(sw), rcv, rcv + 1, rcv + 2};
+                    for (int si = 0; si < 4; si++) {
+                        if (sslots[si] >= 0 && sslots[si] < (int)plan->nslots) {
+                            plan->vslot_touched[sslots[si]] = 1;
+                        }
+                    }
+                }
             }
             if (inl_is_noncall_handler(h)) {
                 if (h != ROP_HANDLER_GetAttr_Property &&
-                    (w0 & IR_F_LOCAL_C) == 0 && (int)IR_C(w0) < tp) {
-                    written |= (1u << IR_C(w0));
+                    (w0 & IR_F_LOCAL_C) == 0) {
+                    inl_record_slot_write(plan, (int)IR_C(w0), tp, &written);
                 }
             }
             else {
@@ -2508,20 +2527,16 @@ inl_compute_ro_params(MJInlinePlan *plan)
                 for (int oi = 0; oi < nops; oi++) {
                     if (!_PyIR_CallOperandIsLocal(&exec->words[cw], oi)) {
                         int sl = _PyIR_CallOperand(&exec->words[cw], oi);
-                        if (sl >= 0 && sl < tp) {
-                            written |= (1u << sl);
-                        }
+                        inl_record_slot_write(plan, sl, tp, &written);
                     }
                 }
             }
             continue;
         }
         if (plan->is_builtin_call[cw]) {
-            if ((int)IR_A(w0) < tp) {
-                written |= (1u << IR_A(w0));
-            }
-            if ((w0 & IR_F_LOCAL_B) == 0 && (int)IR_B(w0) < tp) {
-                written |= (1u << IR_B(w0));
+            inl_record_slot_write(plan, (int)IR_A(w0), tp, &written);
+            if ((w0 & IR_F_LOCAL_B) == 0) {
+                inl_record_slot_write(plan, (int)IR_B(w0), tp, &written);
             }
             int nops = _PyIR_CallSlotOperands(w0);
             int mutates_self = (plan->is_builtin_call[cw] == 2);
@@ -2529,9 +2544,7 @@ inl_compute_ro_params(MJInlinePlan *plan)
                 if ((mutates_self && oi == 0) ||
                     !_PyIR_CallOperandIsLocal(&exec->words[cw], oi)) {
                     int sl = _PyIR_CallOperand(&exec->words[cw], oi);
-                    if (sl >= 0 && sl < tp) {
-                        written |= (1u << sl);
-                    }
+                    inl_record_slot_write(plan, sl, tp, &written);
                 }
             }
             continue;
@@ -2541,50 +2554,51 @@ inl_compute_ro_params(MJInlinePlan *plan)
                           ((w0 & IR_F_LOCAL_A) != 0);
             int local_b = (h == ROP_HANDLER_TestBranch_Set_CONTAINS) &&
                           ((w0 & IR_F_LOCAL_B) != 0);
-            if (!local_a && (int)IR_A(w0) < tp) {
-                written |= (1u << IR_A(w0));
+            if (!local_a) {
+                inl_record_slot_write(plan, (int)IR_A(w0), tp, &written);
             }
-            if (!local_b && (int)IR_B(w0) < tp) {
-                written |= (1u << IR_B(w0));
+            if (!local_b) {
+                inl_record_slot_write(plan, (int)IR_B(w0), tp, &written);
             }
             continue;
         }
         if (h == ROP_HANDLER_GetAttr_PointerSlot) {
-            if ((int)IR_A(w0) < tp) {
-                written |= (1u << IR_A(w0));
-            }
-            if ((w0 & IR_F_LOCAL_B) == 0 && (int)IR_B(w0) < tp) {
-                written |= (1u << IR_B(w0));
+            inl_record_slot_write(plan, (int)IR_A(w0), tp, &written);
+            if ((w0 & IR_F_LOCAL_B) == 0) {
+                inl_record_slot_write(plan, (int)IR_B(w0), tp, &written);
             }
             continue;
         }
         if (is_attrwrite_slot_handler(h)) {
-            if ((w0 & IR_F_LOCAL_A) == 0 && (int)IR_A(w0) < tp) {
-                written |= (1u << IR_A(w0));
+            if ((w0 & IR_F_LOCAL_A) == 0) {
+                inl_record_slot_write(plan, (int)IR_A(w0), tp, &written);
             }
-            if ((w0 & IR_F_LOCAL_C) == 0 && (int)IR_C(w0) < tp) {
-                written |= (1u << IR_C(w0));
+            if ((w0 & IR_F_LOCAL_C) == 0) {
+                inl_record_slot_write(plan, (int)IR_C(w0), tp, &written);
             }
             continue;
         }
         if (is_truth_plain_handler(h) || is_truth_slot_deque_handler(h)) {
             if (h == ROP_HANDLER_Truth_Plain || h == ROP_HANDLER_Truth_Slot) {
-                if ((int)IR_A(w0) < tp) {
-                    written |= (1u << IR_A(w0));
-                }
-                if ((w0 & IR_F_LOCAL_B) == 0 && (int)IR_B(w0) < tp) {
-                    written |= (1u << IR_B(w0));
+                inl_record_slot_write(plan, (int)IR_A(w0), tp, &written);
+                if ((w0 & IR_F_LOCAL_B) == 0) {
+                    inl_record_slot_write(plan, (int)IR_B(w0), tp, &written);
                 }
             }
-            else if ((w0 & IR_F_LOCAL_A) == 0 && (int)IR_A(w0) < tp) {
-                written |= (1u << IR_A(w0));
+            else if ((w0 & IR_F_LOCAL_A) == 0) {
+                inl_record_slot_write(plan, (int)IR_A(w0), tp, &written);
             }
             continue;
         }
-        inl_mark_tpl_written_params(exec, cw, h, tp, &written);
+        inl_mark_tpl_written_slots(plan, cw, h, tp, &written);
     }
-    uint32_t all_p = (tp == 32) ? ~0u : ((1u << tp) - 1u);
-    plan->ro_param_mask = all_p & ~written;
+    if (tp <= 0 || tp > 32) {
+        plan->ro_param_mask = 0;
+    }
+    else {
+        uint32_t all_p = (tp == 32) ? ~0u : ((1u << tp) - 1u);
+        plan->ro_param_mask = all_p & ~written;
+    }
 }
 
 static int
@@ -3083,7 +3097,7 @@ inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode, int depth)
     if (!inl_check_byte_budget(plan, owned_mode, depth, has_non_err_mat)) {
         return 0;
     }
-    inl_compute_ro_params(plan);
+    inl_compute_slot_writes(plan);
     if (inl_code_has_reachable_exc_handler(plan)) {
         plan->has_user_exc_handler = 1;
     }

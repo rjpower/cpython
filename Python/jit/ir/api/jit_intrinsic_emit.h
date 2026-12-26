@@ -68,6 +68,20 @@ enum {
     _PyJIT_DICT_KEY_CONST_PTR = 4,
 };
 
+/* True iff compile-time constant `ko` permanently uses PyObject_GenericHash
+ * without runtime guards: its type must be a non-heap immutable type that is
+ * not a PyModule_Type subtype (object_set_class forbids __class__ reassignment
+ * and type_setattro forbids tp_hash mutation on such types). */
+static inline int
+_PyJit_ConstHasImmutableIdentityHash(PyObject *ko)
+{
+    PyTypeObject *tp = Py_TYPE(ko);
+    return tp->tp_hash == PyObject_GenericHash &&
+           (tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) != 0 &&
+           (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) == 0 &&
+           !PyType_IsSubtype(tp, &PyModule_Type);
+}
+
 enum {
     _PyJIT_ISINSTANCE_X_OBJ       = 0,  /* guard val.IsObject(x), then heap-object path */
     _PyJIT_ISINSTANCE_X_NONOBJ    = 1,  /* guard inline int/float, then non-object path */

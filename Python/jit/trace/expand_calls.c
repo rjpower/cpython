@@ -1336,7 +1336,7 @@ trace_classify_dict_key(compiler *c, _PyJitRef dict_val, _PyJitRef key_val,
                 *out_hash = PyUnstable_Unicode_GET_CACHED_HASH(ko);
                 return _PyJIT_DICT_KEY_CONST_STR;
             }
-            if (Py_TYPE(ko)->tp_hash == PyObject_GenericHash) {
+            if (_PyJit_ConstHasImmutableIdentityHash(ko)) {
                 *out_ko = ko;
                 *out_hash = _Py_HashPointerInline(ko);
                 return _PyJIT_DICT_KEY_CONST_PTR;

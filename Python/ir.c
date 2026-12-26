@@ -806,6 +806,8 @@ _PyCode_TryUpgradeToOpt(PyInterpreterState *interp, PyCodeObject *co)
         return old_exec;
     }
     new_exec->jit_heat = old_exec->jit_heat;
+    new_exec->jit_switch_boundary =
+        FT_ATOMIC_LOAD_UINT8_RELAXED(old_exec->jit_switch_boundary);
     co->co_framesize = (int)new_ir->nslots + FRAME_SPECIALS_SIZE;
     _PyIR_SetStartWord(new_exec, interp);
     register_exec(interp, new_exec);

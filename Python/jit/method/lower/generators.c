@@ -1305,6 +1305,149 @@ _PyMethodSpecial_ExpandSharedYieldGroup(MJMethod *m, const uint32_t *ywords,
  * closes the completed PyAsyncGenASend via own.CloseCompletedReceiver (plus
  * V67 finalizer check), and dispatches straight to the consumer's `done_w`.
  * When ag_async_step == NULL (C consumer), returns directly to C. */
+/* Emit the commit, receiver-close, finalizer-drain, dispatch, and C-consumer
+ * blocks for async-generator Yield.Value (split out of gen_emit_async_yield_fast). */
+static int
+gen_emit_async_yield_commit(MJMethod *m, uint32_t w, uint16_t resume_slot,
+                            int32_t commit_bid, int32_t close_asend_bid,
+                            int32_t drain_bid, int32_t dispatch_bid,
+                            int32_t interp_bid, int32_t cold_bid)
+{
+    /* Commit: clear send.receiver, publish yielded value, suspend gen, close
+     * asend state & ag_running_async, then close asend and dispatch done_w. */
+    MJBlockEmit cmbe;
+    _PyMethodJit_BeInit(&cmbe, m, commit_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
+    _PyJitRef cm_ts = _PyMethodJit_BeThread(&cmbe);
+    _PyJitRef cm_fr = _PyMethodJit_BeFrame(&cmbe);
+    _PyJitRef cm_gen = gen_from_frame(&cmbe, cm_fr);
+    _PyJitRef cm_cons = _PyMethodJit_BeLoadFieldCached(
+        &cmbe, cm_fr, JIT_FIELD(Frame_previous), _PyJIT_REP_PTR, -1);
+    _PyJitRef cm_val = mj_load_tpl(&cmbe, JIT_TPL_SLOT(0), _PyJIT_REP_WORD);
+    _PyJitRef cm_asend = mj_load_tpl(&cmbe, JIT_TPL_SLOT(1), _PyJIT_REP_PTR);
+    _PyJitRef cm_sw = mj_load_tpl(&cmbe, JIT_TPL_SLOT(2), _PyJIT_REP_I64);
+    _PyJitRef cm_rcv = gen_extract_ir_field(&cmbe, cm_sw, 28);
+    _PyJitRef cm_dst = gen_extract_ir_field(&cmbe, cm_sw, 16);
+    _PyMethodJit_BeInitFieldIndexed(
+        &cmbe, cm_cons, cm_rcv, JIT_FIELD(Frame_slots),
+        _PyMethodJit_BeConst(&cmbe, _PyJIT_REP_WORD, 0));
+    _PyMethodJit_BeInitFieldIndexed(
+        &cmbe, cm_cons, cm_dst, JIT_FIELD(Frame_slots), cm_val);
+    gen_emit_suspend_header(&cmbe, cm_ts, cm_fr, &m->words[w + 1],
+                            resume_slot, (uint16_t)FRAME_SUSPENDED, cm_cons);
+    gen_store_u8_at(&cmbe, cm_asend,
+                    (int64_t)offsetof(PyAsyncGenASend, ags_state),
+                    (int64_t)AWAITABLE_STATE_CLOSED);
+    gen_store_u8_at(&cmbe, cm_gen,
+                    (int64_t)offsetof(PyAsyncGenObject, ag_running_async), 0);
+    _PyJitRef cm_site = _PyMethodJit_BeLoadFieldCached(
+        &cmbe, cm_cons, JIT_FIELD(Frame_instr_ptr), _PyJIT_REP_PTR, -1);
+    _PyJitRef disp_w = be_arith_i64(
+        &cmbe, _PyJIT_OP_arith_Shr, cm_sw,
+        _PyMethodJit_BeConst(&cmbe, _PyJIT_REP_I64, 52));
+    _PyJitRef disp_b = be_arith_i64(
+        &cmbe, _PyJIT_OP_arith_Add,
+        be_arith_i64(&cmbe, _PyJIT_OP_arith_Shl, disp_w,
+                     _PyMethodJit_BeConst(&cmbe, _PyJIT_REP_I64, 3)),
+        _PyMethodJit_BeConst(&cmbe, _PyJIT_REP_I64, 8));
+    _PyJitRef after = mj_emit_node(
+        &cmbe, _PyJitB_arith_Add(cm_site, disp_b), _PyJIT_REP_PTR);
+    _PyMethodJit_BeInitField(&cmbe, cm_cons, JIT_FIELD(Frame_return_pc), -1,
+                             after);
+
+    /* Close asend: refcnt > 1 decrements inline; refcnt == 1 (common async-for
+     * case) recycles through own.CloseCompletedReceiver in close_asend_bid. */
+    int64_t rc_off = (int64_t)offsetof(PyObject, ob_refcnt);
+    _PyJitRef a_rc = _PyMethodJit_BeLoadU32At(&cmbe, cm_asend, rc_off);
+    _PyJitRef a_rc_m2 = be_arith_i64(
+        &cmbe, _PyJIT_OP_arith_Sub, a_rc,
+        _PyMethodJit_BeConst(&cmbe, _PyJIT_REP_I64, 2));
+    if (be_guard_cmp(&cmbe, _PyJIT_OP_arith_LtU, a_rc_m2,
+                     _PyMethodJit_BeConst(&cmbe, _PyJIT_REP_I64,
+                                          (int64_t)0x7FFFFFFEu),
+                     close_asend_bid) < 0) {
+        return -1;
+    }
+    _PyMethodJit_BeStoreU32At(
+        &cmbe, cm_asend, rc_off,
+        be_arith_i64(&cmbe, _PyJIT_OP_arith_Sub, a_rc,
+                     _PyMethodJit_BeConst(&cmbe, _PyJIT_REP_I64, 1)));
+    gen_emit_dec_reftotal(&cmbe, cm_ts);
+    _PyMethodJit_BeInitField(&cmbe, cm_cons, JIT_FIELD(Frame_instr_ptr), -1,
+                             after);
+    _PyMethodCfg_SetExitDispatch(m, jit_block_id(cmbe.bid), cm_cons, after, 0);
+
+    /* Hot refcnt == 1 close path: own.CloseCompletedReceiver hits the
+     * no-reentry freelist fast path in _PyGen_TryCloseClearedNoReentry. */
+    MJBlockEmit cabe;
+    _PyMethodJit_BeInit(&cabe, m, close_asend_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
+    _PyJitRef ca_ts = _PyMethodJit_BeThread(&cabe);
+    _PyJitRef ca_asend = mj_load_tpl(&cabe, JIT_TPL_SLOT(1), _PyJIT_REP_PTR);
+    (void)mj_emit_node(&cabe, _PyJitB_frame_MarkDeparture(), _PyJIT_REP_NONE);
+    _PyJitRef ca_asend_w = mj_emit_node(
+        &cabe, _PyJitB_val_FromObject(ca_asend), _PyJIT_REP_WORD);
+    (void)mj_emit_node(
+        &cabe, _PyJitB_own_CloseCompletedReceiver(ca_asend_w), _PyJIT_REP_NONE);
+    _PyJitRef brk = _PyMethodJit_BeLoadFieldCached(
+        &cabe, ca_ts, JIT_FIELD(Thread_eval_breaker), _PyJIT_REP_I64, -1);
+    _PyJitRef pend = be_arith_i64(
+        &cabe, _PyJIT_OP_arith_And, brk,
+        _PyMethodJit_BeConst(&cabe, _PyJIT_REP_I64,
+                             (int64_t)_PY_FINALIZERS_PENDING_BIT));
+    if (be_guard_cmp(&cabe, _PyJIT_OP_arith_Eq, pend,
+                     _PyMethodJit_BeConst(&cabe, _PyJIT_REP_I64, 0),
+                     drain_bid) < 0) {
+        return -1;
+    }
+    _PyMethodCfg_SetJump(cabe.m, jit_block_id(cabe.bid),
+                         jit_block_id(dispatch_bid));
+
+    MJBlockEmit drbe;
+    _PyMethodJit_BeInit(&drbe, m, drain_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
+    (void)mj_emit_node(
+        &drbe, _PyJitB_frame_DrainFinalizers(_PyMethodJit_BeThread(&drbe)),
+        _PyJIT_REP_NONE);
+    _PyMethodCfg_SetJump(drbe.m, jit_block_id(drbe.bid),
+                         jit_block_id(dispatch_bid));
+
+    MJBlockEmit dpbe;
+    _PyMethodJit_BeInit(&dpbe, m, dispatch_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
+    _PyJitRef dp_cons = _PyMethodJit_BeLoadFieldCached(
+        &dpbe, _PyMethodJit_BeThread(&dpbe), JIT_FIELD(Thread_current_frame),
+        _PyJIT_REP_PTR, -1);
+    _PyJitRef dp_pc = _PyMethodJit_BeLoadFieldCached(
+        &dpbe, dp_cons, JIT_FIELD(Frame_return_pc), _PyJIT_REP_PTR, -1);
+    _PyMethodJit_BeInitField(&dpbe, dp_cons, JIT_FIELD(Frame_instr_ptr), -1,
+                             dp_pc);
+    _PyMethodCfg_SetExitDispatch(m, jit_block_id(dpbe.bid), dp_cons, dp_pc, 0);
+
+    /* Cold C-consumer path when ag_async_step == NULL (e.g. athrow/aclose or
+     * direct asend.send() from C). */
+    MJBlockEmit ibe;
+    _PyMethodJit_BeInit(&ibe, m, interp_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
+    _PyJitRef i_ts = _PyMethodJit_BeThread(&ibe);
+    _PyJitRef i_fr = _PyMethodJit_BeFrame(&ibe);
+    _PyJitRef i_cons = _PyMethodJit_BeLoadFieldCached(
+        &ibe, i_fr, JIT_FIELD(Frame_previous), _PyJIT_REP_PTR, -1);
+    _PyJitRef i_own = _PyMethodJit_BeLoadFieldCached(
+        &ibe, i_cons, JIT_FIELD(Frame_owner), _PyJIT_REP_I64, -1);
+    if (be_guard_cmp(&ibe, _PyJIT_OP_arith_Eq, i_own,
+                     _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64,
+                                          (int64_t)FRAME_OWNED_BY_INTERPRETER),
+                     cold_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef i_prev = _PyMethodJit_BeLoadFieldCached(
+        &ibe, i_cons, JIT_FIELD(Frame_previous), _PyJIT_REP_PTR, -1);
+    gen_emit_suspend_header(&ibe, i_ts, i_fr, &m->words[w + 1],
+                            resume_slot, (uint16_t)FRAME_SUSPENDED, i_prev);
+    _PyMethodJit_BeStoreU32At(
+        &ibe, i_ts, (int64_t)offsetof(_PyThreadStateImpl, generator_return_kind),
+        _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, (int64_t)GENERATOR_YIELD));
+    _PyJitRef i_val = mj_load_tpl(&ibe, JIT_TPL_SLOT(0), _PyJIT_REP_WORD);
+    gen_terminate_direct_creturn(&ibe, w, i_val);
+    return 0;
+}
+
 static int
 gen_emit_async_yield_fast(MJMethod *m, uint32_t w, MJBlockEmit *be,
                           _PyJitRef v, uint16_t resume_slot, int32_t cold_bid)
@@ -1442,139 +1585,9 @@ gen_emit_async_yield_fast(MJMethod *m, uint32_t w, MJBlockEmit *be,
     }
     _PyMethodCfg_SetJump(ddbe.m, jit_block_id(ddbe.bid), jit_block_id(commit_bid));
 
-    /* Commit: clear send.receiver, publish yielded value, suspend gen, close
-     * asend state & ag_running_async, then close asend and dispatch done_w. */
-    MJBlockEmit cmbe;
-    _PyMethodJit_BeInit(&cmbe, m, commit_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
-    _PyJitRef cm_ts = _PyMethodJit_BeThread(&cmbe);
-    _PyJitRef cm_fr = _PyMethodJit_BeFrame(&cmbe);
-    _PyJitRef cm_gen = gen_from_frame(&cmbe, cm_fr);
-    _PyJitRef cm_cons = _PyMethodJit_BeLoadFieldCached(
-        &cmbe, cm_fr, JIT_FIELD(Frame_previous), _PyJIT_REP_PTR, -1);
-    _PyJitRef cm_val = mj_load_tpl(&cmbe, JIT_TPL_SLOT(0), _PyJIT_REP_WORD);
-    _PyJitRef cm_asend = mj_load_tpl(&cmbe, JIT_TPL_SLOT(1), _PyJIT_REP_PTR);
-    _PyJitRef cm_sw = mj_load_tpl(&cmbe, JIT_TPL_SLOT(2), _PyJIT_REP_I64);
-    _PyJitRef cm_rcv = gen_extract_ir_field(&cmbe, cm_sw, 28);
-    _PyJitRef cm_dst = gen_extract_ir_field(&cmbe, cm_sw, 16);
-    _PyMethodJit_BeInitFieldIndexed(
-        &cmbe, cm_cons, cm_rcv, JIT_FIELD(Frame_slots),
-        _PyMethodJit_BeConst(&cmbe, _PyJIT_REP_WORD, 0));
-    _PyMethodJit_BeInitFieldIndexed(
-        &cmbe, cm_cons, cm_dst, JIT_FIELD(Frame_slots), cm_val);
-    gen_emit_suspend_header(&cmbe, cm_ts, cm_fr, &m->words[w + 1],
-                            resume_slot, (uint16_t)FRAME_SUSPENDED, cm_cons);
-    gen_store_u8_at(&cmbe, cm_asend,
-                    (int64_t)offsetof(PyAsyncGenASend, ags_state),
-                    (int64_t)AWAITABLE_STATE_CLOSED);
-    gen_store_u8_at(&cmbe, cm_gen,
-                    (int64_t)offsetof(PyAsyncGenObject, ag_running_async), 0);
-    _PyJitRef cm_site = _PyMethodJit_BeLoadFieldCached(
-        &cmbe, cm_cons, JIT_FIELD(Frame_instr_ptr), _PyJIT_REP_PTR, -1);
-    _PyJitRef disp_w = be_arith_i64(
-        &cmbe, _PyJIT_OP_arith_Shr, cm_sw,
-        _PyMethodJit_BeConst(&cmbe, _PyJIT_REP_I64, 52));
-    _PyJitRef disp_b = be_arith_i64(
-        &cmbe, _PyJIT_OP_arith_Add,
-        be_arith_i64(&cmbe, _PyJIT_OP_arith_Shl, disp_w,
-                     _PyMethodJit_BeConst(&cmbe, _PyJIT_REP_I64, 3)),
-        _PyMethodJit_BeConst(&cmbe, _PyJIT_REP_I64, 8));
-    _PyJitRef after = mj_emit_node(
-        &cmbe, _PyJitB_arith_Add(cm_site, disp_b), _PyJIT_REP_PTR);
-    _PyMethodJit_BeInitField(&cmbe, cm_cons, JIT_FIELD(Frame_return_pc), -1,
-                             after);
-
-    /* Close asend: refcnt > 1 decrements inline; refcnt == 1 (common async-for
-     * case) recycles through own.CloseCompletedReceiver in close_asend_bid. */
-    int64_t rc_off = (int64_t)offsetof(PyObject, ob_refcnt);
-    _PyJitRef a_rc = _PyMethodJit_BeLoadU32At(&cmbe, cm_asend, rc_off);
-    _PyJitRef a_rc_m2 = be_arith_i64(
-        &cmbe, _PyJIT_OP_arith_Sub, a_rc,
-        _PyMethodJit_BeConst(&cmbe, _PyJIT_REP_I64, 2));
-    if (be_guard_cmp(&cmbe, _PyJIT_OP_arith_LtU, a_rc_m2,
-                     _PyMethodJit_BeConst(&cmbe, _PyJIT_REP_I64,
-                                          (int64_t)0x7FFFFFFEu),
-                     close_asend_bid) < 0) {
-        return -1;
-    }
-    _PyMethodJit_BeStoreU32At(
-        &cmbe, cm_asend, rc_off,
-        be_arith_i64(&cmbe, _PyJIT_OP_arith_Sub, a_rc,
-                     _PyMethodJit_BeConst(&cmbe, _PyJIT_REP_I64, 1)));
-    gen_emit_dec_reftotal(&cmbe, cm_ts);
-    _PyMethodJit_BeInitField(&cmbe, cm_cons, JIT_FIELD(Frame_instr_ptr), -1,
-                             after);
-    _PyMethodCfg_SetExitDispatch(m, jit_block_id(cmbe.bid), cm_cons, after, 0);
-
-    /* Hot refcnt == 1 close path: own.CloseCompletedReceiver hits the
-     * no-reentry freelist fast path in _PyGen_TryCloseClearedNoReentry. */
-    MJBlockEmit cabe;
-    _PyMethodJit_BeInit(&cabe, m, close_asend_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
-    _PyJitRef ca_ts = _PyMethodJit_BeThread(&cabe);
-    _PyJitRef ca_asend = mj_load_tpl(&cabe, JIT_TPL_SLOT(1), _PyJIT_REP_PTR);
-    (void)mj_emit_node(&cabe, _PyJitB_frame_MarkDeparture(), _PyJIT_REP_NONE);
-    _PyJitRef ca_asend_w = mj_emit_node(
-        &cabe, _PyJitB_val_FromObject(ca_asend), _PyJIT_REP_WORD);
-    (void)mj_emit_node(
-        &cabe, _PyJitB_own_CloseCompletedReceiver(ca_asend_w), _PyJIT_REP_NONE);
-    _PyJitRef brk = _PyMethodJit_BeLoadFieldCached(
-        &cabe, ca_ts, JIT_FIELD(Thread_eval_breaker), _PyJIT_REP_I64, -1);
-    _PyJitRef pend = be_arith_i64(
-        &cabe, _PyJIT_OP_arith_And, brk,
-        _PyMethodJit_BeConst(&cabe, _PyJIT_REP_I64,
-                             (int64_t)_PY_FINALIZERS_PENDING_BIT));
-    if (be_guard_cmp(&cabe, _PyJIT_OP_arith_Eq, pend,
-                     _PyMethodJit_BeConst(&cabe, _PyJIT_REP_I64, 0),
-                     drain_bid) < 0) {
-        return -1;
-    }
-    _PyMethodCfg_SetJump(cabe.m, jit_block_id(cabe.bid),
-                         jit_block_id(dispatch_bid));
-
-    MJBlockEmit drbe;
-    _PyMethodJit_BeInit(&drbe, m, drain_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
-    (void)mj_emit_node(
-        &drbe, _PyJitB_frame_DrainFinalizers(_PyMethodJit_BeThread(&drbe)),
-        _PyJIT_REP_NONE);
-    _PyMethodCfg_SetJump(drbe.m, jit_block_id(drbe.bid),
-                         jit_block_id(dispatch_bid));
-
-    MJBlockEmit dpbe;
-    _PyMethodJit_BeInit(&dpbe, m, dispatch_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
-    _PyJitRef dp_cons = _PyMethodJit_BeLoadFieldCached(
-        &dpbe, _PyMethodJit_BeThread(&dpbe), JIT_FIELD(Thread_current_frame),
-        _PyJIT_REP_PTR, -1);
-    _PyJitRef dp_pc = _PyMethodJit_BeLoadFieldCached(
-        &dpbe, dp_cons, JIT_FIELD(Frame_return_pc), _PyJIT_REP_PTR, -1);
-    _PyMethodJit_BeInitField(&dpbe, dp_cons, JIT_FIELD(Frame_instr_ptr), -1,
-                             dp_pc);
-    _PyMethodCfg_SetExitDispatch(m, jit_block_id(dpbe.bid), dp_cons, dp_pc, 0);
-
-    /* Cold C-consumer path when ag_async_step == NULL (e.g. athrow/aclose or
-     * direct asend.send() from C). */
-    MJBlockEmit ibe;
-    _PyMethodJit_BeInit(&ibe, m, interp_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
-    _PyJitRef i_ts = _PyMethodJit_BeThread(&ibe);
-    _PyJitRef i_fr = _PyMethodJit_BeFrame(&ibe);
-    _PyJitRef i_cons = _PyMethodJit_BeLoadFieldCached(
-        &ibe, i_fr, JIT_FIELD(Frame_previous), _PyJIT_REP_PTR, -1);
-    _PyJitRef i_own = _PyMethodJit_BeLoadFieldCached(
-        &ibe, i_cons, JIT_FIELD(Frame_owner), _PyJIT_REP_I64, -1);
-    if (be_guard_cmp(&ibe, _PyJIT_OP_arith_Eq, i_own,
-                     _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64,
-                                          (int64_t)FRAME_OWNED_BY_INTERPRETER),
-                     cold_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef i_prev = _PyMethodJit_BeLoadFieldCached(
-        &ibe, i_cons, JIT_FIELD(Frame_previous), _PyJIT_REP_PTR, -1);
-    gen_emit_suspend_header(&ibe, i_ts, i_fr, &m->words[w + 1],
-                            resume_slot, (uint16_t)FRAME_SUSPENDED, i_prev);
-    _PyMethodJit_BeStoreU32At(
-        &ibe, i_ts, (int64_t)offsetof(_PyThreadStateImpl, generator_return_kind),
-        _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, (int64_t)GENERATOR_YIELD));
-    _PyJitRef i_val = mj_load_tpl(&ibe, JIT_TPL_SLOT(0), _PyJIT_REP_WORD);
-    gen_terminate_direct_creturn(&ibe, w, i_val);
-    return 0;
+    return gen_emit_async_yield_commit(m, w, resume_slot, commit_bid,
+                                       close_asend_bid, drain_bid,
+                                       dispatch_bid, interp_bid, cold_bid);
 }
 #endif
 

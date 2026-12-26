@@ -1069,7 +1069,15 @@ def create_eager_task_factory(custom_task_constructor):
     """
 
     if _c_eager_task_factory is not None and custom_task_constructor is _CTask:
-        return _c_eager_task_factory
+        _c_factory = _c_eager_task_factory
+
+        def factory(loop, coro, *, eager_start=True, **kwargs):
+            if not kwargs:
+                return _c_factory(loop, coro, eager_start=eager_start)
+            return _c_factory(
+                loop, coro, eager_start=eager_start, **kwargs)
+
+        return factory
 
     def factory(loop, coro, *, eager_start=True, **kwargs):
         return custom_task_constructor(
@@ -1079,6 +1087,12 @@ def create_eager_task_factory(custom_task_constructor):
 
 
 eager_task_factory = create_eager_task_factory(Task)
+if _c_eager_task_factory is not None and Task is _CTask:
+    _register_eager_task_factory = getattr(
+        _asyncio, '_register_eager_task_factory', None)
+    if _register_eager_task_factory is not None:
+        _register_eager_task_factory(eager_task_factory)
+    del _register_eager_task_factory
 
 
 # Collectively these two sets hold references to the complete set of active

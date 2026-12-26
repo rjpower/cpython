@@ -169,17 +169,19 @@ class TestIter87AsyncioFixes(unittest.TestCase):
             asyncio.eager_task_factory.__get__(None, type(None)),
             asyncio.eager_task_factory,
         )
-        self.assertIs(
+        self.assertIsInstance(asyncio.eager_task_factory, types.FunctionType)
+        self.assertIsInstance(
             asyncio.create_eager_task_factory(asyncio.Task),
-            asyncio.eager_task_factory,
+            types.FunctionType,
         )
         self.assertTrue(callable(asyncio.eager_task_factory))
+        self.assertTrue(inspect.isfunction(asyncio.eager_task_factory))
         self.assertTrue(inspect.isroutine(asyncio.eager_task_factory))
 
         sig = inspect.signature(asyncio.eager_task_factory)
         self.assertEqual(
             list(sig.parameters.keys()),
-            ["loop", "coro", "name", "context", "eager_start"],
+            ["loop", "coro", "eager_start", "kwargs"],
         )
         self.assertIs(sig.parameters["eager_start"].default, True)
 
@@ -191,7 +193,7 @@ class TestIter87AsyncioFixes(unittest.TestCase):
             bsig = inspect.signature(loop.create_task)
             self.assertEqual(
                 list(bsig.parameters.keys()),
-                ["coro", "name", "context", "eager_start"],
+                ["coro", "eager_start", "kwargs"],
             )
         finally:
             loop.close()

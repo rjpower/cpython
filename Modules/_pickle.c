@@ -14,6 +14,7 @@
 #include "pycore_ceval.h"         // _Py_EnterRecursiveCall()
 #include "pycore_critical_section.h" // Py_BEGIN_CRITICAL_SECTION()
 #include "pycore_dict.h"          // _PyDict_SetItem_Take2()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending()
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_long.h"          // _PyLong_AsByteArray()
 #include "pycore_long_value.h"    // _PyValue_AsLong()
@@ -898,10 +899,32 @@ PyMemoTable_Clear(PyMemoTable *self)
     while (--i >= 0) {
         PyValue_XCLOSE(self->mt_table[i].me_key);
     }
+    /* Re-read current allocated capacity (stripping MT_HAS_INLINE_FLAG) so
+       self->mt_allocated can never go stale relative to mt_mask even if a
+       build closes keys synchronously and a finalizer resizes the table. */
+    size_t allocated_now = PyMemoTable_Allocated(self);
     self->mt_used = 0;
-    self->mt_allocated = allocated;
-    memset(self->mt_table, 0, allocated * sizeof(PyMemoEntry));
+    self->mt_allocated = allocated_now;
+    memset(self->mt_table, 0, allocated_now * sizeof(PyMemoEntry));
     return 0;
+}
+
+/* Clear a Pickler's memo table, draining any queued finalizers synchronously
+   before returning (matching upstream CPython).  Re-checks self->memo after
+   draining so finalizers that re-populate or replace self->memo never leave
+   stale entries or dangling pointers. */
+static void
+pickler_clear_memo(PicklerObject *self)
+{
+    if (self->memo != NULL) {
+        PyMemoTable_Clear(self->memo);
+    }
+    self->weak_only_count = 0;
+    _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
+    if (self->memo != NULL && self->memo->mt_used != 0) {
+        PyMemoTable_Clear(self->memo);
+        self->weak_only_count = 0;
+    }
 }
 
 static void
@@ -5642,10 +5665,7 @@ static PyValue
 _pickle_Pickler_clear_memo_impl(PicklerObject *self)
 /*[clinic end generated code: output=796816cc04c00367 input=01bdad52f3d93e56]*/
 {
-    if (self->memo)
-        PyMemoTable_Clear(self->memo);
-    self->weak_only_count = 0;
-
+    pickler_clear_memo(self);
     return PyValue_None;
 }
 
@@ -5906,8 +5926,7 @@ static PyValue
 _pickle_PicklerMemoProxy_clear_impl(PicklerMemoProxyObject *self)
 /*[clinic end generated code: output=a3b05ea23fe8120b input=ccc186dacd0f1405]*/
 {
-    if (self->pickler->memo)
-        PyMemoTable_Clear(self->pickler->memo);
+    pickler_clear_memo(self->pickler);
     return PyValue_None;
 }
 
@@ -6134,8 +6153,9 @@ Pickler_set_memo(PyObject *op, PyObject *obj, void *Py_UNUSED(closure))
         return -1;
     }
 
-    PyMemoTable_Del(self->memo);
+    PyMemoTable *old_memo = self->memo;
     self->memo = new_memo;
+    PyMemoTable_Del(old_memo);
 
     return 0;
 

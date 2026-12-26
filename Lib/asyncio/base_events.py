@@ -52,6 +52,17 @@ from . import transports
 from . import trsock
 from .log import logger
 
+try:
+    import _asyncio as _c_asyncio
+except ImportError:
+    _c_call_eager_task_factory = None
+else:
+    _c_call_eager_task_factory = getattr(
+        _c_asyncio, '_call_eager_task_factory', None)
+    del _c_asyncio
+
+_std_eager_task_factory = tasks.eager_task_factory
+
 
 __all__ = 'BaseEventLoop','Server',
 
@@ -470,6 +481,13 @@ class BaseEventLoop(events.AbstractEventLoop):
         """
         self._check_closed()
         if self._task_factory is not None:
+            if (self._task_factory is _std_eager_task_factory
+                    and _c_call_eager_task_factory is not None):
+                if not kwargs:
+                    return _c_call_eager_task_factory(
+                        self._task_factory, self, coro)
+                return _c_call_eager_task_factory(
+                    self._task_factory, self, coro, **kwargs)
             return self._task_factory(self, coro, **kwargs)
 
         task = tasks.Task(coro, loop=self, **kwargs)
@@ -2115,3 +2133,15 @@ class BaseEventLoop(events.AbstractEventLoop):
 
         if self.is_running():
             self.call_soon_threadsafe(self._set_coroutine_origin_tracking, enabled)
+
+
+try:
+    import _asyncio as _c_asyncio
+except ImportError:
+    pass
+else:
+    _register_base_event_loop = getattr(
+        _c_asyncio, '_register_base_event_loop', None)
+    if _register_base_event_loop is not None:
+        _register_base_event_loop(BaseEventLoop)
+    del _c_asyncio, _register_base_event_loop

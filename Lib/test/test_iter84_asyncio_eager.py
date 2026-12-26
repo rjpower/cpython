@@ -29,17 +29,23 @@ class Iter84AsyncioEagerTests(unittest.TestCase):
         return self.loop.run_until_complete(coro)
 
     def test_eager_task_factory_binding_and_signature(self):
-        self.assertIs(asyncio.eager_task_factory, _asyncio._eager_task_factory)
-        self.assertIs(
+        self.assertIsInstance(asyncio.eager_task_factory, types.FunctionType)
+        self.assertIsInstance(
             asyncio.create_eager_task_factory(asyncio.Task),
-            _asyncio._eager_task_factory,
+            types.FunctionType,
         )
         sig = inspect.signature(asyncio.eager_task_factory)
         self.assertEqual(
             list(sig.parameters.keys()),
-            ["loop", "coro", "name", "context", "eager_start"],
+            ["loop", "coro", "eager_start", "kwargs"],
         )
         self.assertIs(sig.parameters["eager_start"].default, True)
+        csig = inspect.signature(_asyncio._eager_task_factory)
+        self.assertEqual(
+            list(csig.parameters.keys()),
+            ["loop", "coro", "name", "context", "eager_start"],
+        )
+        self.assertIs(csig.parameters["eager_start"].default, True)
 
     def test_create_eager_task_factory_custom_subclass_forwards_kwargs(self):
         seen = []

@@ -4,6 +4,7 @@
 
 #define Py_VALUE_CORE 1
 #include "Python.h"
+#include "pycore_cell.h"          // PyCell_GET_VALUE()
 #include "pycore_code.h"          // _PyCode_IsObserved()
 #include "pycore_dict.h"          // PyDict_SetValue()
 #include "pycore_freelist.h"      // _Py_FREELIST_POP()
@@ -162,7 +163,6 @@ GENERATE_DEBUG_SECTION(AsyncioDebug, Py_AsyncioModuleDebugOffsets _Py_AsyncioDeb
 typedef struct {
     PyTypeObject *FutureIterType;
     PyTypeObject *TaskStepMethWrapper_Type;
-    PyTypeObject *EagerTaskFactoryType;
     PyTypeObject *FutureType;
     PyTypeObject *TaskType;
 
@@ -201,15 +201,20 @@ typedef struct {
     /* Imports from traceback. */
     PyObject *traceback_extract_stack;
 
-    /* Interned names and lazy fast-path cache for standard BaseEventLoop
-       subclasses whose get_debug()/is_running() read _debug/_thread_id. */
+    /* Interned names and registered fast-path cache for standard BaseEventLoop
+       subclasses whose get_debug()/is_running() read _debug/_thread_id, plus
+       registered stock asyncio.eager_task_factory fast path. */
     PyObject *str_debug;
     PyObject *str_thread_id;
-    PyObject *str_base_events_mod;
     PyObject *base_event_loop_get_debug;
     PyObject *base_event_loop_is_running;
     uint32_t base_event_loop_get_debug_version;
     uint32_t base_event_loop_is_running_version;
+    int base_event_loop_registered;
+    PyObject *c_eager_task_factory;
+    PyObject *std_eager_task_factory;
+    uint32_t std_eager_task_factory_version;
+    int eager_task_factory_registered;
     unsigned int std_loop_version;
     PyDictKeysObject *std_loop_keys;
     Py_ssize_t std_loop_keys_nentries;
@@ -543,68 +548,6 @@ future_schedule_callbacks(asyncio_state *state, FutureObj *fut)
 
 #ifndef Py_GIL_DISABLED
 static int
-std_loop_ensure_methods(asyncio_state *state)
-{
-    if (state->base_event_loop_get_debug != NULL) {
-        return 1;
-    }
-    PyObject *mod = PyImport_GetModule(state->str_base_events_mod);
-    if (mod == NULL) {
-        if (PyErr_Occurred()) {
-            PyErr_Clear();
-        }
-        return 0;
-    }
-    PyObject *mdict = PyModule_GetDict(mod);
-    PyValue bel_v = PyValue_NULL;
-    if (mdict == NULL || PyDict_GetValueString(mdict, "BaseEventLoop", &bel_v) <= 0) {
-        PyErr_Clear();
-        Py_DECREF(mod);
-        return 0;
-    }
-    Py_DECREF(mod);
-    if (!PyValue_IsObject(bel_v)) {
-        PyValue_CLOSE(bel_v);
-        return 0;
-    }
-    PyObject *bel = PyValue_AsKnownObjectSteal(bel_v);
-    if (!PyType_Check(bel)) {
-        Py_DECREF(bel);
-        return 0;
-    }
-    PyObject *gd = _PyType_LookupRef((PyTypeObject *)bel, &_Py_ID(get_debug));
-    PyObject *ir = _PyType_LookupRef((PyTypeObject *)bel, &_Py_ID(is_running));
-    Py_DECREF(bel);
-    if (gd == NULL || ir == NULL ||
-        !PyFunction_Check(gd) || !PyFunction_Check(ir) ||
-        PyUnicode_CompareWithASCIIString(
-            ((PyCodeObject *)PyFunction_GET_CODE(gd))->co_qualname,
-            "BaseEventLoop.get_debug") != 0 ||
-        PyUnicode_CompareWithASCIIString(
-            ((PyCodeObject *)PyFunction_GET_CODE(ir))->co_qualname,
-            "BaseEventLoop.is_running") != 0)
-    {
-        Py_XDECREF(gd);
-        Py_XDECREF(ir);
-        return 0;
-    }
-    uint32_t gd_ver = ((PyFunctionObject *)gd)->func_version;
-    uint32_t ir_ver = ((PyFunctionObject *)ir)->func_version;
-    if (!_PyFunction_IsVersionValid(gd_ver) ||
-        !_PyFunction_IsVersionValid(ir_ver))
-    {
-        Py_DECREF(gd);
-        Py_DECREF(ir);
-        return 0;
-    }
-    state->base_event_loop_get_debug = gd;
-    state->base_event_loop_is_running = ir;
-    state->base_event_loop_get_debug_version = gd_ver;
-    state->base_event_loop_is_running_version = ir_ver;
-    return 1;
-}
-
-static int
 std_loop_cache_refresh(asyncio_state *state, PyTypeObject *tp)
 {
     if (!(tp->tp_flags & Py_TPFLAGS_HEAPTYPE) ||
@@ -613,7 +556,10 @@ std_loop_cache_refresh(asyncio_state *state, PyTypeObject *tp)
     {
         return 0;
     }
-    if (!std_loop_ensure_methods(state)) {
+    if (!state->base_event_loop_registered ||
+        state->base_event_loop_get_debug == NULL ||
+        state->base_event_loop_is_running == NULL)
+    {
         return 0;
     }
     unsigned int ver = 0;
@@ -4886,7 +4832,6 @@ module_traverse(PyObject *mod, visitproc visit, void *arg)
 
     Py_VISIT(state->FutureIterType);
     Py_VISIT(state->TaskStepMethWrapper_Type);
-    Py_VISIT(state->EagerTaskFactoryType);
     Py_VISIT(state->FutureType);
     Py_VISIT(state->TaskType);
 
@@ -4908,9 +4853,10 @@ module_traverse(PyObject *mod, visitproc visit, void *arg)
     Py_VISIT(state->context_kwname);
     Py_VISIT(state->str_debug);
     Py_VISIT(state->str_thread_id);
-    Py_VISIT(state->str_base_events_mod);
     Py_VISIT(state->base_event_loop_get_debug);
     Py_VISIT(state->base_event_loop_is_running);
+    Py_VISIT(state->c_eager_task_factory);
+    Py_VISIT(state->std_eager_task_factory);
 
     return 0;
 }
@@ -4922,7 +4868,6 @@ module_clear(PyObject *mod)
 
     Py_CLEAR(state->FutureIterType);
     Py_CLEAR(state->TaskStepMethWrapper_Type);
-    Py_CLEAR(state->EagerTaskFactoryType);
     Py_CLEAR(state->FutureType);
     Py_CLEAR(state->TaskType);
 
@@ -4944,11 +4889,15 @@ module_clear(PyObject *mod)
     Py_CLEAR(state->context_kwname);
     Py_CLEAR(state->str_debug);
     Py_CLEAR(state->str_thread_id);
-    Py_CLEAR(state->str_base_events_mod);
     Py_CLEAR(state->base_event_loop_get_debug);
     Py_CLEAR(state->base_event_loop_is_running);
+    Py_CLEAR(state->c_eager_task_factory);
+    Py_CLEAR(state->std_eager_task_factory);
     state->base_event_loop_get_debug_version = 0;
     state->base_event_loop_is_running_version = 0;
+    state->base_event_loop_registered = 0;
+    state->std_eager_task_factory_version = 0;
+    state->eager_task_factory_registered = 0;
     state->std_loop_version = 0;
     state->std_loop_keys = NULL;
     state->std_loop_keys_nentries = 0;
@@ -4975,6 +4924,29 @@ module_init(asyncio_state *state)
 {
     PyObject *module = NULL;
 
+    /* Initialize interned names and fast-path cache fields BEFORE importing
+       asyncio, because asyncio.base_events and asyncio.tasks re-entrantly
+       call _register_base_event_loop() and _register_eager_task_factory()
+       during PyImport_ImportModule("asyncio"). */
+    state->str_debug = PyUnicode_InternFromString("_debug");
+    if (state->str_debug == NULL) {
+        goto fail;
+    }
+    state->str_thread_id = PyUnicode_InternFromString("_thread_id");
+    if (state->str_thread_id == NULL) {
+        goto fail;
+    }
+    state->base_event_loop_get_debug_version = 0;
+    state->base_event_loop_is_running_version = 0;
+    state->base_event_loop_registered = 0;
+    state->std_eager_task_factory_version = 0;
+    state->eager_task_factory_registered = 0;
+    state->std_loop_version = 0;
+    state->std_loop_keys = NULL;
+    state->std_loop_keys_nentries = 0;
+    state->std_loop_debug_ix = -1;
+    state->std_loop_thread_id_ix = -1;
+
     state->asyncio_mod = PyImport_ImportModule("asyncio");
     if (state->asyncio_mod == NULL) {
         goto fail;
@@ -4989,26 +4961,6 @@ module_init(asyncio_state *state)
     if (state->context_kwname == NULL) {
         goto fail;
     }
-
-    state->str_debug = PyUnicode_InternFromString("_debug");
-    if (state->str_debug == NULL) {
-        goto fail;
-    }
-    state->str_thread_id = PyUnicode_InternFromString("_thread_id");
-    if (state->str_thread_id == NULL) {
-        goto fail;
-    }
-    state->str_base_events_mod = PyUnicode_InternFromString("asyncio.base_events");
-    if (state->str_base_events_mod == NULL) {
-        goto fail;
-    }
-    state->base_event_loop_get_debug_version = 0;
-    state->base_event_loop_is_running_version = 0;
-    state->std_loop_version = 0;
-    state->std_loop_keys = NULL;
-    state->std_loop_keys_nentries = 0;
-    state->std_loop_debug_ix = -1;
-    state->std_loop_thread_id_ix = -1;
 
 #define WITH_MOD(NAME) \
     Py_CLEAR(module); \
@@ -5071,26 +5023,23 @@ fail:
 #undef GET_MOD_ATTR
 }
 
-typedef struct {
-    PyObject_HEAD
-    vectorcallfunc vectorcall;
-    _Py_vectorcallvaluefunc value_vectorcall;
-} EagerTaskFactoryObj;
-
 PyDoc_STRVAR(_asyncio__eager_task_factory__doc__,
+"_eager_task_factory($module, /, loop, coro, *, name=None, context=None, eager_start=True)\n"
+"--\n"
+"\n"
 "Create and eagerly start a Task for coro on loop.");
 
 static PyValue
-eager_task_factory_vectorcall_value(PyThreadState *tstate, PyObject *callable,
-                                    const PyValue *args, size_t nargsf,
-                                    PyObject *kwnames)
+asyncio_eager_task_factory(PyValueBorrow module_v, const PyValue *args,
+                           Py_ssize_t nargs, PyObject *kwnames)
 {
-    asyncio_state *state = get_asyncio_state_by_cls(Py_TYPE(callable));
+    PyObject *module = PyValue_AsKnownObjectBorrow(module_v);
+    asyncio_state *state = get_asyncio_state(module);
+    PyThreadState *tstate = _PyThreadState_GET();
     if (_Py_EnterRecursiveCallTstate(tstate, " while calling a Python object")) {
         return PyValue_NULL;
     }
 
-    Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
     PyValueBorrow loop = PyValue_Borrow(PyValue_None);
     PyValueBorrow coro = PyValue_Borrow(PyValue_None);
     PyValueBorrow name = PyValue_Borrow(PyValue_None);
@@ -5182,95 +5131,239 @@ eager_task_factory_vectorcall_value(PyThreadState *tstate, PyObject *callable,
     return res;
 }
 
-static PyObject *
-eager_task_factory_descr_get(PyObject *self, PyObject *obj,
-                             PyObject *Py_UNUSED(type))
+#ifndef Py_GIL_DISABLED
+static inline int
+std_eager_factory_kwdefaults_and_closure_valid(asyncio_state *state,
+                                               PyFunctionObject *fn)
 {
-    if (obj == NULL || obj == Py_None) {
-        return Py_NewRef(self);
+    /* Verify __kwdefaults__ maps only 'eager_start' -> True (guards against
+       in-place dict mutation). */
+    PyObject *kwdefs = fn->func_kwdefaults;
+    if (kwdefs == NULL || !PyDict_CheckExact(kwdefs)) {
+        return 0;
     }
-    return PyMethod_New(self, obj);
+    PyDictObject *kd = (PyDictObject *)kwdefs;
+    if (kd->ma_used != 1 || !DK_IS_UNICODE(kd->ma_keys) ||
+        kd->ma_keys->dk_nentries != 1)
+    {
+        return 0;
+    }
+    PyDictUnicodeEntry *ke = &DK_UNICODE_ENTRIES(kd->ma_keys)[0];
+    if (ke->me_key != &_Py_ID(eager_start) || !PyValue_IsTrue(ke->me_value)) {
+        return 0;
+    }
+    /* Verify closure cell still holds _asyncio._eager_task_factory (guards
+       against in-place cell_contents mutation). */
+    PyObject *closure = fn->func_closure;
+    if (closure == NULL || !PyTuple_CheckExact(closure) ||
+        PyTuple_GET_SIZE(closure) != 1)
+    {
+        return 0;
+    }
+    PyValueBorrow cell_v = PyValue_Borrow(_PyTuple_ITEMS(closure)[0]);
+    if (!PyValue_IsObject(cell_v)) {
+        return 0;
+    }
+    PyObject *cell = PyValue_AsKnownObjectBorrow(cell_v);
+    if (!PyCell_Check(cell) || state->c_eager_task_factory == NULL ||
+        !_PyValue_NamesObject(PyCell_GET_VALUE(cell),
+                              state->c_eager_task_factory))
+    {
+        return 0;
+    }
+    return 1;
 }
 
-static void
-EagerTaskFactory_dealloc(PyObject *op)
+static inline int
+std_eager_factory_is_stock(asyncio_state *state, PyThreadState *tstate,
+                           PyObject *factory)
 {
-    PyTypeObject *tp = Py_TYPE(op);
-    PyObject_GC_UnTrack(op);
-    tp->tp_free(op);
-    Py_DECREF(tp);
+    if (!state->eager_task_factory_registered ||
+        factory != state->std_eager_task_factory ||
+        std_loop_global_observer_active(tstate))
+    {
+        return 0;
+    }
+    PyFunctionObject *fn = (PyFunctionObject *)factory;
+    if (fn->func_version != state->std_eager_task_factory_version ||
+        _PyCode_IsObserved((PyCodeObject *)fn->func_code))
+    {
+        return 0;
+    }
+    return std_eager_factory_kwdefaults_and_closure_valid(state, fn);
 }
+#endif
 
-static int
-EagerTaskFactory_traverse(PyObject *op, visitproc visit, void *arg)
+static PyValue
+asyncio_call_eager_task_factory(PyValueBorrow module_v, const PyValue *args,
+                                Py_ssize_t nargs, PyObject *kwnames)
 {
-    Py_VISIT(Py_TYPE(op));
-    return 0;
+    if (nargs < 1) {
+        PyErr_SetString(PyExc_TypeError,
+                        "_call_eager_task_factory() requires at least 1 argument");
+        return PyValue_NULL;
+    }
+#ifndef Py_GIL_DISABLED
+    if (nargs == 3 && PyValue_IsObject(PyValue_Borrow(args[0]))) {
+        PyObject *module = PyValue_AsKnownObjectBorrow(module_v);
+        asyncio_state *state = get_asyncio_state(module);
+        PyThreadState *tstate = _PyThreadState_GET();
+        PyObject *factory = PyValue_AsKnownObjectBorrow(PyValue_Borrow(args[0]));
+        if (std_eager_factory_is_stock(state, tstate, factory)) {
+            PyValueBorrow loop = PyValue_Borrow(args[1]);
+            PyValueBorrow coro = PyValue_Borrow(args[2]);
+            PyValueBorrow name = PyValue_Borrow(PyValue_None);
+            PyValueBorrow context = PyValue_Borrow(PyValue_None);
+            int has_eager_start = 0;
+            PyValueBorrow eager_start_v = PyValue_Borrow(PyValue_True);
+            int parsed = 1;
+            if (kwnames != NULL) {
+                Py_ssize_t nkwargs = PyTuple_GET_SIZE(kwnames);
+                const PyValue *kw_items = _PyTuple_ITEMS(kwnames);
+                unsigned int seen = 0;
+                for (Py_ssize_t i = 0; i < nkwargs; i++) {
+                    PyValueBorrow k = PyValue_Borrow(kw_items[i]);
+                    if (!PyValue_IsObject(k)) {
+                        parsed = 0;
+                        break;
+                    }
+                    PyObject *kw = PyValue_AsKnownObjectBorrow(k);
+                    if (kw == &_Py_ID(name) && !(seen & 1u)) {
+                        seen |= 1u;
+                        name = PyValue_Borrow(args[3 + i]);
+                    }
+                    else if (kw == &_Py_ID(context) && !(seen & 2u)) {
+                        seen |= 2u;
+                        context = PyValue_Borrow(args[3 + i]);
+                    }
+                    else if (kw == &_Py_ID(eager_start) && !(seen & 4u)) {
+                        seen |= 4u;
+                        has_eager_start = 1;
+                        eager_start_v = PyValue_Borrow(args[3 + i]);
+                    }
+                    else {
+                        parsed = 0;
+                        break;
+                    }
+                }
+            }
+            if (parsed) {
+                if (_Py_EnterRecursiveCallTstate(
+                        tstate, " while calling a Python object"))
+                {
+                    return PyValue_NULL;
+                }
+                int eager_start = 1;
+                if (has_eager_start) {
+                    eager_start = _PyValue_IsTrue(eager_start_v);
+                    if (eager_start < 0) {
+                        _Py_LeaveRecursiveCallTstate(tstate);
+                        return PyValue_NULL;
+                    }
+                }
+                PyValue res = task_create_fast(state, coro, loop, name,
+                                               context, eager_start);
+                _Py_LeaveRecursiveCallTstate(tstate);
+                return res;
+            }
+        }
+    }
+#else
+    (void)module_v;
+#endif
+    return _PyValue_Vectorcall(
+        PyValue_Borrow(args[0]), &args[1], (size_t)(nargs - 1), kwnames);
 }
 
 static PyObject *
-EagerTaskFactory_repr(PyObject *Py_UNUSED(op))
+asyncio_register_base_event_loop(PyObject *module, PyObject *cls)
 {
-    return PyUnicode_FromString("<_asyncio._eager_task_factory>");
+#ifndef Py_GIL_DISABLED
+    asyncio_state *state = get_asyncio_state(module);
+    /* One-shot per interpreter: called by asyncio.base_events right after
+       defining BaseEventLoop.  Ignore all subsequent calls so user code
+       cannot spoof or replace the registered stock methods. */
+    if (state->base_event_loop_registered) {
+        Py_RETURN_NONE;
+    }
+    if (!PyType_Check(cls)) {
+        Py_RETURN_NONE;
+    }
+    PyTypeObject *tp = (PyTypeObject *)cls;
+    if (!(tp->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+        Py_RETURN_NONE;
+    }
+    PyObject *mod_name = _PyType_LookupRef(tp, &_Py_ID(__module__));
+    int is_base_events_mod = (mod_name != NULL && PyUnicode_Check(mod_name) &&
+                              PyUnicode_CompareWithASCIIString(
+                                  mod_name, "asyncio.base_events") == 0);
+    Py_XDECREF(mod_name);
+    if (!is_base_events_mod) {
+        Py_RETURN_NONE;
+    }
+    PyObject *gd = _PyType_LookupRef(tp, &_Py_ID(get_debug));
+    PyObject *ir = _PyType_LookupRef(tp, &_Py_ID(is_running));
+    if (gd == NULL || ir == NULL ||
+        !PyFunction_Check(gd) || !PyFunction_Check(ir) ||
+        PyUnicode_CompareWithASCIIString(
+            ((PyCodeObject *)PyFunction_GET_CODE(gd))->co_qualname,
+            "BaseEventLoop.get_debug") != 0 ||
+        PyUnicode_CompareWithASCIIString(
+            ((PyCodeObject *)PyFunction_GET_CODE(ir))->co_qualname,
+            "BaseEventLoop.is_running") != 0)
+    {
+        Py_XDECREF(gd);
+        Py_XDECREF(ir);
+        Py_RETURN_NONE;
+    }
+    uint32_t gd_ver = ((PyFunctionObject *)gd)->func_version;
+    uint32_t ir_ver = ((PyFunctionObject *)ir)->func_version;
+    if (!_PyFunction_IsVersionValid(gd_ver) ||
+        !_PyFunction_IsVersionValid(ir_ver))
+    {
+        Py_DECREF(gd);
+        Py_DECREF(ir);
+        Py_RETURN_NONE;
+    }
+    state->base_event_loop_get_debug = gd;
+    state->base_event_loop_is_running = ir;
+    state->base_event_loop_get_debug_version = gd_ver;
+    state->base_event_loop_is_running_version = ir_ver;
+    state->base_event_loop_registered = 1;
+#else
+    (void)module;
+    (void)cls;
+#endif
+    Py_RETURN_NONE;
 }
 
 static PyObject *
-EagerTaskFactory_get_name(PyObject *Py_UNUSED(op), void *Py_UNUSED(closure))
+asyncio_register_eager_task_factory(PyObject *module, PyObject *func)
 {
-    return PyUnicode_FromString("_eager_task_factory");
+#ifndef Py_GIL_DISABLED
+    asyncio_state *state = get_asyncio_state(module);
+    if (state->eager_task_factory_registered) {
+        Py_RETURN_NONE;
+    }
+    if (!PyFunction_Check(func)) {
+        Py_RETURN_NONE;
+    }
+    PyFunctionObject *fn = (PyFunctionObject *)func;
+    uint32_t ver = fn->func_version;
+    if (!_PyFunction_IsVersionValid(ver) ||
+        !std_eager_factory_kwdefaults_and_closure_valid(state, fn))
+    {
+        Py_RETURN_NONE;
+    }
+    state->std_eager_task_factory = Py_NewRef(func);
+    state->std_eager_task_factory_version = ver;
+    state->eager_task_factory_registered = 1;
+#else
+    (void)module;
+    (void)func;
+#endif
+    Py_RETURN_NONE;
 }
-
-static PyObject *
-EagerTaskFactory_get_module(PyObject *Py_UNUSED(op), void *Py_UNUSED(closure))
-{
-    return PyUnicode_FromString("_asyncio");
-}
-
-static PyObject *
-EagerTaskFactory_get_text_signature(PyObject *Py_UNUSED(op),
-                                    void *Py_UNUSED(closure))
-{
-    return PyUnicode_FromString(
-        "(loop, coro, *, name=None, context=None, eager_start=True)");
-}
-
-static PyMemberDef EagerTaskFactory_members[] = {
-    {"__vectorcalloffset__", Py_T_PYSSIZET,
-     offsetof(EagerTaskFactoryObj, vectorcall), Py_READONLY},
-    {"__valuevectorcalloffset__", Py_T_PYSSIZET,
-     offsetof(EagerTaskFactoryObj, value_vectorcall), Py_READONLY},
-    {NULL}
-};
-
-static PyGetSetDef EagerTaskFactory_getset[] = {
-    {"__name__", EagerTaskFactory_get_name, NULL, NULL},
-    {"__qualname__", EagerTaskFactory_get_name, NULL, NULL},
-    {"__module__", EagerTaskFactory_get_module, NULL, NULL},
-    {"__text_signature__", EagerTaskFactory_get_text_signature, NULL, NULL},
-    {NULL}
-};
-
-static PyType_Slot EagerTaskFactory_slots[] = {
-    {Py_tp_doc, (void *)_asyncio__eager_task_factory__doc__},
-    {Py_tp_dealloc, EagerTaskFactory_dealloc},
-    {Py_tp_repr, EagerTaskFactory_repr},
-    {Py_tp_call, PyVectorcall_Call},
-    {Py_tp_getattro, PyObject_GenericGetAttr},
-    {Py_tp_traverse, EagerTaskFactory_traverse},
-    {Py_tp_members, EagerTaskFactory_members},
-    {Py_tp_getset, EagerTaskFactory_getset},
-    {Py_tp_descr_get, eager_task_factory_descr_get},
-    {0, NULL},
-};
-
-static PyType_Spec EagerTaskFactory_spec = {
-    .name = "_asyncio._EagerTaskFactory",
-    .basicsize = sizeof(EagerTaskFactoryObj),
-    .flags = (Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC |
-              Py_TPFLAGS_HAVE_VECTORCALL | Py_TPFLAGS_METHOD_DESCRIPTOR |
-              Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION),
-    .slots = EagerTaskFactory_slots,
-};
 
 PyDoc_STRVAR(module_doc, "Accelerator module for asyncio");
 
@@ -5290,6 +5383,15 @@ static PyMethodDef asyncio_methods[] = {
     _ASYNCIO_ALL_TASKS_METHODDEF
     _ASYNCIO_FUTURE_ADD_TO_AWAITED_BY_METHODDEF
     _ASYNCIO_FUTURE_DISCARD_FROM_AWAITED_BY_METHODDEF
+    {"_eager_task_factory", _PyCFunction_CAST(asyncio_eager_task_factory),
+     METH_VALUE | METH_KEYWORDS, _asyncio__eager_task_factory__doc__},
+    {"_call_eager_task_factory",
+     _PyCFunction_CAST(asyncio_call_eager_task_factory),
+     METH_VALUE | METH_KEYWORDS, NULL},
+    {"_register_base_event_loop", asyncio_register_base_event_loop,
+     METH_O, NULL},
+    {"_register_eager_task_factory", asyncio_register_eager_task_factory,
+     METH_O, NULL},
     {NULL, NULL}
 };
 
@@ -5309,7 +5411,6 @@ module_exec(PyObject *mod)
     } while (0)
 
     CREATE_TYPE(mod, state->TaskStepMethWrapper_Type, &TaskStepMethWrapper_spec, NULL);
-    CREATE_TYPE(mod, state->EagerTaskFactoryType, &EagerTaskFactory_spec, NULL);
     CREATE_TYPE(mod, state->FutureIterType, &FutureIter_spec, NULL);
     CREATE_TYPE(mod, state->FutureType, &Future_spec, NULL);
     CREATE_TYPE(mod, state->TaskType, &Task_spec, state->FutureType);
@@ -5318,19 +5419,11 @@ module_exec(PyObject *mod)
 
 #undef CREATE_TYPE
 
-    EagerTaskFactoryObj *factory = PyObject_GC_New(
-        EagerTaskFactoryObj, state->EagerTaskFactoryType);
-    if (factory == NULL) {
+    state->c_eager_task_factory = PyObject_GetAttrString(
+        mod, "_eager_task_factory");
+    if (state->c_eager_task_factory == NULL) {
         return -1;
     }
-    factory->vectorcall = _PyValue_VectorcallThunk;
-    factory->value_vectorcall = eager_task_factory_vectorcall_value;
-    PyObject_GC_Track(factory);
-    if (PyModule_AddObjectRef(mod, "_eager_task_factory", (PyObject *)factory) < 0) {
-        Py_DECREF(factory);
-        return -1;
-    }
-    Py_DECREF(factory);
 
     if (PyModule_AddType(mod, state->FutureType) < 0) {
         return -1;

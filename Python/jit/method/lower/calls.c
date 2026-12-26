@@ -844,9 +844,8 @@ emit_generic_py_arm(MJMethod *m, uint32_t w, uint32_t wlen,
     _PyJitRef nslots = _PyMethodJit_BeEmitBinop(
         &be, _PyJIT_OP_arith_Sub, _PyJIT_REP_I64, framesize,
         _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, (int64_t)FRAME_SPECIALS_SIZE));
-    _PyJitRef alloc_args[2] = { tstate, nslots };
-    _PyJitRef child = _PyMethodJit_BeEmitOp(
-        &be, _PyJIT_OP_frame_Allocate, _PyJIT_REP_PTR, 0, 0, alloc_args, 2);
+    _PyJitRef child = mj_emit_node(
+        &be, _PyJitB_frame_Allocate(tstate, nslots, 0), _PyJIT_REP_PTR);
     _PyJitRef words_ref = mj_emit_node(
         &be, _PyJitB_obj_AddressAt(
             exec, _PyMethodJit_BeConst(&be, _PyJIT_REP_I64,

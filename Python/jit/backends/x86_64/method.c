@@ -3781,7 +3781,11 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c, const _PyJitMethodEmit *m,
  *   rcx = fast_entry, r8 = out_bail, r9 = out_aux.
  * Pins X64_PIN_TSTATE (r12) = tstate and X64_PIN_FRAME (r13) = entry_frame,
  * invokes fast_entry(child_frame), and on bailout (rax == 0) stores
- * *out_bail = rdx (MJFastBailKind) and *out_aux = r8 (drain_val / trace_entry). */
+ * *out_bail = rdx (MJFastBailKind) and *out_aux = r8 (drain_val / trace_entry).
+ * Keep out_bail/out_aux on the stack (never in r14/r15): under preserve_none,
+ * TAIL_ARG(2..3) alias r14/r15 and cold bail trampolines write next_instr
+ * into TAIL_ARG(2) before returning via tramp_fast_ret_bail, even when
+ * fast_saved_mask omits r14/r15. */
 __asm__(
     "    .text\n"
     "    .globl _PyMethodTarget_EnterFastFromC\n"
@@ -3796,29 +3800,36 @@ __asm__(
     "    .cfi_offset %rbp, -16\n"
     "    movq %rsp, %rbp\n"
     "    .cfi_def_cfa_register %rbp\n"
+    "    pushq %rbx\n"
+    "    .cfi_offset %rbx, -24\n"
     "    pushq %r12\n"
-    "    .cfi_offset %r12, -24\n"
+    "    .cfi_offset %r12, -32\n"
     "    pushq %r13\n"
-    "    .cfi_offset %r13, -32\n"
+    "    .cfi_offset %r13, -40\n"
     "    pushq %r14\n"
-    "    .cfi_offset %r14, -40\n"
+    "    .cfi_offset %r14, -48\n"
     "    pushq %r15\n"
-    "    .cfi_offset %r15, -48\n"
+    "    .cfi_offset %r15, -56\n"
+    "    pushq %r8\n"
+    "    pushq %r9\n"
+    "    subq $8, %rsp\n"
     "    movq %rdi, %r12\n"
     "    movq %rdx, %r13\n"
-    "    movq %r8, %r14\n"
-    "    movq %r9, %r15\n"
     "    movq %rsi, %rdi\n"
     "    callq *%rcx\n"
     "    testq %rax, %rax\n"
     "    jnz 1f\n"
-    "    movq %rdx, (%r14)\n"
-    "    movq %r8, (%r15)\n"
+    "    movq -48(%rbp), %rcx\n"
+    "    movq %rdx, (%rcx)\n"
+    "    movq -56(%rbp), %rcx\n"
+    "    movq %r8, (%rcx)\n"
     "1:\n"
+    "    addq $24, %rsp\n"
     "    popq %r15\n"
     "    popq %r14\n"
     "    popq %r13\n"
     "    popq %r12\n"
+    "    popq %rbx\n"
     "    popq %rbp\n"
     "    .cfi_def_cfa %rsp, 8\n"
     "    ret\n"

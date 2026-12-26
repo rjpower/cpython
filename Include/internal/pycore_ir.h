@@ -787,6 +787,11 @@ typedef struct _PyCodeExec {
      * While nonzero, _PyCode_TryUpgradeToOpt must not replace this image. */
     uint32_t jit_pending_frames;
     uint32_t jit_eff_warmup;
+    /* Advisory saturating count (0..64) of compiled <-> interpreted EXIT_SWITCH
+     * boundary crossings into this uncompiled code object, updated via
+     * _PyJitPolicy_NoteSwitchBoundary() from _PyEval_JitDispatchInterp(). */
+    uint8_t jit_switch_boundary;
+    uint8_t _jit_switch_pad[7];
     /* Retired FAST execution image(s) retained until code_dealloc
      * (_PyCode_ClearExec) so no frame pointer into ir_words can dangle. */
     struct _PyCodeExec *retired_exec;
@@ -846,6 +851,22 @@ _PyCode_EndPendingExec(_PyCodeExec *exec)
 #else
     (void)exec;
 #endif
+}
+
+/* Record a compiled <-> interpreted EXIT_SWITCH boundary crossing on an
+ * uncompiled _PyCodeExec (hooked from _PyEval_JitDispatchInterp when
+ * frame->owner != FRAME_OWNED_BY_INTERPRETER). Saturates at 64 so steady
+ * state performs a single relaxed read with zero cache-line dirtying. */
+static inline void
+_PyJitPolicy_NoteSwitchBoundary(_PyCodeExec *exec)
+{
+    if (exec != NULL) {
+        uint8_t cur = FT_ATOMIC_LOAD_UINT8_RELAXED(exec->jit_switch_boundary);
+        if (cur < 64u) {
+            FT_ATOMIC_STORE_UINT8_RELAXED(exec->jit_switch_boundary,
+                                          (uint8_t)(cur + 1u));
+        }
+    }
 }
 
 /* The bits of _PyCodeExec.observe: the word's LINE and INSTRUCTION events

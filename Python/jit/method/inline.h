@@ -19,6 +19,22 @@
 #define MJ_INLINE_REF_RECIPE      _PyJIT_REF_RECIPE_BASE
 #define MJ_INLINE_REF_VFRAME      _PyJIT_REF_VFRAME_BASE
 
+/* Byte-calibrated MJInlinePlan budgets:
+ * With native fast_call + MJFastCallPostKind covering Call.Exact,
+ * Call.BoundExact, Call.Init, GetAttr.Property, Call.PolyExact, closures,
+ * and megamorphic Call.Generic without interpreter bounces, non-loop callers
+ * keep hot/cold code compact by declining bloated cold OOP callees while
+ * continuing to inline tiny leaves, PEA scalar-replacement callees, leaf
+ * loops, and sync-coro awaits. */
+#define MJ_INLINE_TINY_HOT_BYTES          256u
+#define MJ_INLINE_TINY_COLD_BYTES         512u
+#define MJ_INLINE_NONLOOP_MAX_HOT_BYTES   896u
+#define MJ_INLINE_NONLOOP_MAX_COLD_BYTES 1536u
+#define MJ_INLINE_PEA_MAX_HOT_BYTES      2560u
+#define MJ_INLINE_PEA_MAX_COLD_BYTES     4096u
+#define MJ_INLINE_LOOP_MAX_HOT_BYTES     4096u
+#define MJ_INLINE_LOOP_MAX_COLD_BYTES    6144u
+
 static_assert(MJ_INLINE_REF_RECIPE >= _PyJIT_MAX_INS,
               "MJ_INLINE_REF_RECIPE must not overlap IR instruction refs");
 static_assert(MJ_INLINE_REF_RECIPE + MAX_RECIPES <= MJ_INLINE_REF_VFRAME,
@@ -91,6 +107,10 @@ typedef struct {
     uint16_t nslots;
     uint16_t max_mat_slots;     /* max datastack slots needed to materialize chain */
     uint16_t hot_words;         /* sum of wlen for non-mat_only reachable words */
+    uint16_t est_hot_bytes;     /* estimated native hot bytes for inlined body */
+    uint16_t est_cold_bytes;    /* estimated native cold bytes (guards + mat stubs) */
+    uint16_t nested_hot_bytes;  /* accumulated nested callee hot bytes */
+    uint16_t nested_cold_bytes; /* accumulated nested callee cold bytes */
     uint32_t start_w;
     uint32_t ro_param_mask;     /* callee param slots (0..total_params-1) never written */
     uint8_t has_branches;
@@ -100,6 +120,10 @@ typedef struct {
     uint8_t nreturns;
     uint8_t returns_tuple;      /* reachable Build.Tuple present for PEA */
     uint8_t caller_unpacks;     /* caller's next word unpacks / indexes dst_slot */
+    uint8_t unlocks_pea;        /* 1 if callee unlocks PEA scalar replacement */
+    uint8_t has_nested_init;    /* 1 if nested Call.Init present (depth-2 PEA) */
+    uint8_t caller_in_loop;     /* 1 if root call site sits inside a caller loop */
+    uint8_t tiny_caller;        /* 1 if root caller is a tiny wrapper (<= 16w) */
     uint8_t max_depth_used;
 
     uint8_t is_head[MJ_INLINE_MAX_WORDS];

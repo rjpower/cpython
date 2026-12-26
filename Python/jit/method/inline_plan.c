@@ -39,6 +39,34 @@
 
 /* ---- Snapshot and eligibility classification ---- */
 
+/* Return 1 if `call_w` lies within any static Jump.Warm / Jump.Poll loop
+ * interval [target, backedge] in `caller_exec`. Returns 0 in O(1) for all
+ * loop-free callers. */
+static int
+inl_site_in_caller_loop(const _PyCodeExec *caller_exec, uint32_t call_w)
+{
+    if (caller_exec == NULL || !caller_exec->jit_has_loop) {
+        return 0;
+    }
+    uint32_t nw = caller_exec->nwords;
+    for (uint32_t w = 0; w < nw; ) {
+        _PyIRWord word = caller_exec->words[w];
+        uint32_t wl = (uint32_t)_PyIR_WordLength(word);
+        if (wl == 0 || w + wl > nw) {
+            break;
+        }
+        int h = IR_HANDLER(word);
+        if (h == ROP_HANDLER_Jump_Warm || h == ROP_HANDLER_Jump_Poll) {
+            int tgt = _PyIR_StaticTarget(caller_exec->words, w);
+            if (tgt >= 0 && (uint32_t)tgt <= call_w && call_w <= w) {
+                return 1;
+            }
+        }
+        w += wl;
+    }
+    return 0;
+}
+
 static int
 is_attrwrite_shape_handler(int h)
 {
@@ -1633,6 +1661,12 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
     plan->max_mat_slots = (uint16_t)(nslots + FRAME_SPECIALS_SIZE);
     plan->start_w = (uint32_t)start_w;
     plan->max_depth_used = (uint8_t)(depth + 1);
+    plan->caller_in_loop = (uint8_t)(
+        depth == 0
+        ? inl_site_in_caller_loop(ancestors[0], call_w)
+        : (ancestors[0] != NULL && ancestors[0]->jit_has_loop != 0));
+    plan->tiny_caller = (uint8_t)(
+        ancestors[0] != NULL && ancestors[0]->nwords <= 16u);
     plan->commit_start_w = -1;
     plan->trailing_get_w = -1;
     uint32_t next_cw = is_coro ? sync_done_w : (call_w + call_wlen);
@@ -1979,6 +2013,13 @@ inl_cfg_visit_nested_call(MJInlinePlan *plan, uint32_t cw, int h, uint32_t len,
         if (nested.has_user_exc_handler) {
             plan->has_user_exc_handler = 1;
         }
+        if (nested.call_kind == MJ_INL_INIT || nested.has_nested_init) {
+            plan->has_nested_init = 1;
+        }
+        uint32_t nh = (uint32_t)plan->nested_hot_bytes + (uint32_t)nested.est_hot_bytes;
+        uint32_t nc = (uint32_t)plan->nested_cold_bytes + (uint32_t)nested.est_cold_bytes;
+        plan->nested_hot_bytes = nh > UINT16_MAX ? UINT16_MAX : (uint16_t)nh;
+        plan->nested_cold_bytes = nc > UINT16_MAX ? UINT16_MAX : (uint16_t)nc;
         if (nested.max_depth_used > plan->max_depth_used) {
             plan->max_depth_used = nested.max_depth_used;
         }
@@ -2752,6 +2793,171 @@ inl_code_has_reachable_exc_handler(const MJInlinePlan *plan)
     return 0;
 }
 
+/* Estimate native hot and cold machine-code bytes for one inlined IR word. */
+static void
+inl_word_byte_cost(int h, int is_builtin, uint32_t *hot_out, uint32_t *cold_out)
+{
+    if (h == ROP_HANDLER_Resume_Warm || h == ROP_HANDLER_Resume_Poll ||
+        h == ROP_HANDLER_Jump_Direct)
+    {
+        *hot_out = 8u;
+        *cold_out = 0u;
+        return;
+    }
+    if (h == ROP_HANDLER_Return_Empty || h == ROP_HANDLER_Return_Generator ||
+        h == ROP_HANDLER_Return_GeneratorEmpty)
+    {
+        *hot_out = 16u;
+        *cold_out = 8u;
+        return;
+    }
+    if (is_builtin) {
+        *hot_out = 72u;
+        *cold_out = 96u;
+        return;
+    }
+    int arm = _PyIR_DeclaredArm(h);
+    if (arm == ROP_HANDLER_AttrWrite_ShapeAdd) {
+        *hot_out = 180u;
+        *cold_out = 320u;
+        return;
+    }
+    if (arm == ROP_HANDLER_GetAttr_Generic ||
+        arm == ROP_HANDLER_AttrWrite_Generic ||
+        arm == ROP_HANDLER_GetMethod_Generic ||
+        arm == ROP_HANDLER_Call_Generic ||
+        arm == ROP_HANDLER_Build_Map)
+    {
+        *hot_out = 140u;
+        *cold_out = 240u;
+        return;
+    }
+    if (_PyFbPoly_KindOfArm(h) != _PyFB_POLY_NONE) {
+        *hot_out = 100u;
+        *cold_out = 140u;
+        return;
+    }
+    if (arm == ROP_HANDLER_GetAttr_Shape ||
+        ((_PyIR_HandlerFamily[h] == IR_FAMILY_Add ||
+          _PyIR_HandlerFamily[h] == IR_FAMILY_Binary) &&
+         arm != ROP_HANDLER_Add_Generic &&
+         arm != ROP_HANDLER_Binary_Generic &&
+         arm != ROP_HANDLER_Add_PyMethod &&
+         arm != ROP_HANDLER_Binary_PyMethod))
+    {
+        *hot_out = 26u;
+        *cold_out = 28u;
+        return;
+    }
+    const _PyJitTpl *t = template_of(h);
+    if (t == NULL) {
+        *hot_out = 32u;
+        *cold_out = 32u;
+        return;
+    }
+    uint32_t hb = 20u + (uint32_t)t->nblocks * 8u;
+    uint32_t cb = (uint32_t)t->nblocks * 14u;
+    if (hb > 112u) {
+        hb = 112u;
+    }
+    if (cb < 12u) {
+        cb = 12u;
+    }
+    else if (cb > 160u) {
+        cb = 160u;
+    }
+    *hot_out = hb;
+    *cold_out = cb;
+}
+
+/* Populate byte-calibrated hot/cold estimates and PEA scalar-replacement
+ * classification on `plan`, then enforce byte budgets calibrated against
+ * native fast_call overhead. */
+static int
+inl_check_byte_budget(MJInlinePlan *plan, int owned_mode, int depth,
+                      int has_non_err_mat)
+{
+    const _PyCodeExec *exec = plan->exec;
+    uint32_t hot_b = 32u + (uint32_t)plan->nested_hot_bytes;
+    uint32_t cold_b = 48u + (uint32_t)plan->nested_cold_bytes;
+    int has_generic_bloat = 0;
+    if (owned_mode) {
+        hot_b += 24u;
+        cold_b += 80u + (uint32_t)plan->nslots * 8u;
+    }
+    for (uint32_t cw = plan->start_w; cw < exec->nwords; cw++) {
+        if (!plan->reach[cw]) {
+            continue;
+        }
+        if (plan->mat_only[cw]) {
+            hot_b += 8u;
+            cold_b += 48u;
+            continue;
+        }
+        if (plan->is_nested_call[cw]) {
+            hot_b += 16u;
+            cold_b += 24u;
+            continue;
+        }
+        int eh = (int)plan->eff_handler[cw];
+        int arm = _PyIR_DeclaredArm(eh);
+        if (arm == ROP_HANDLER_GetAttr_Generic ||
+            arm == ROP_HANDLER_AttrWrite_Generic ||
+            arm == ROP_HANDLER_GetMethod_Generic ||
+            arm == ROP_HANDLER_Call_Generic)
+        {
+            has_generic_bloat = 1;
+        }
+        uint32_t wh = 0u, wc = 0u;
+        inl_word_byte_cost(eh, plan->is_builtin_call[cw] != 0, &wh, &wc);
+        hot_b += wh;
+        cold_b += wc;
+    }
+    plan->est_hot_bytes = hot_b > UINT16_MAX ? UINT16_MAX : (uint16_t)hot_b;
+    plan->est_cold_bytes = cold_b > UINT16_MAX ? UINT16_MAX : (uint16_t)cold_b;
+
+    /* Clean shaped-instance constructors up to MJ_PEA_MAX_ATTRS (6) without
+     * generic fallback bloat unlock PEA scalar replacement even in non-loop
+     * callers (e.g. Point.__init__, Vec6.__init__), while bloated constructors
+     * with generic fallbacks / cold tails (e.g. InstanceState.__init__) stay
+     * on native fast_call (MJ_FC_POST_INIT). */
+    int clean_init_pea =
+        (plan->call_kind == MJ_INL_INIT && !has_non_err_mat &&
+         !has_generic_bloat && plan->hot_words <= 24u && cold_b <= 3072u);
+    int unlocks_pea =
+        (plan->returns_tuple && plan->caller_unpacks) ||
+        plan->call_kind == MJ_INL_BINARY ||
+        plan->has_nested_init ||
+        clean_init_pea;
+    plan->unlocks_pea = (uint8_t)(unlocks_pea ? 1u : 0u);
+
+    /* Tiny leaves always inline (comparable to or smaller than a call site). */
+    if (hot_b <= MJ_INLINE_TINY_HOT_BYTES &&
+        cold_b <= MJ_INLINE_TINY_COLD_BYTES)
+    {
+        return 1;
+    }
+    if (plan->is_sync_coro || plan->has_loop) {
+        return hot_b <= MJ_INLINE_LOOP_MAX_HOT_BYTES &&
+               cold_b <= MJ_INLINE_LOOP_MAX_COLD_BYTES;
+    }
+    if (unlocks_pea || (plan->tiny_caller && depth < 2)) {
+        return hot_b <= MJ_INLINE_PEA_MAX_HOT_BYTES &&
+               cold_b <= MJ_INLINE_PEA_MAX_COLD_BYTES;
+    }
+    if (plan->caller_in_loop) {
+        return hot_b <= MJ_INLINE_LOOP_MAX_HOT_BYTES &&
+               cold_b <= MJ_INLINE_LOOP_MAX_COLD_BYTES;
+    }
+    /* Non-loop callers: rely on native fast_call for larger or deep OOP
+     * callees so cold tails and multi-level chains do not bloat i-cache. */
+    if (depth >= 2) {
+        return 0;
+    }
+    return hot_b <= MJ_INLINE_NONLOOP_MAX_HOT_BYTES &&
+           cold_b <= MJ_INLINE_NONLOOP_MAX_COLD_BYTES;
+}
+
 static int
 inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode, int depth)
 {
@@ -2831,6 +3037,9 @@ inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode, int depth)
         return 0;
     }
     if (plan->has_loop && !inl_validate_leaf_loop(plan, has_non_err_mat)) {
+        return 0;
+    }
+    if (!inl_check_byte_budget(plan, owned_mode, depth, has_non_err_mat)) {
         return 0;
     }
     inl_compute_ro_params(plan);
@@ -2921,6 +3130,12 @@ inl_reset_plan_cfg_state(MJInlinePlan *plan, int owned_mode, int reuse_heads)
     uint32_t start_w = plan->start_w;
 
     plan->use_owned = (uint8_t)owned_mode;
+    plan->est_hot_bytes = 0;
+    plan->est_cold_bytes = 0;
+    plan->nested_hot_bytes = 0;
+    plan->nested_cold_bytes = 0;
+    plan->unlocks_pea = 0;
+    plan->has_nested_init = 0;
     plan->has_branches = 0;
     plan->has_loop = 0;
     plan->loop_hdr_w = 0;

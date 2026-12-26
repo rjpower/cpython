@@ -145,6 +145,17 @@ extern void _PyJitPolicy_RecordMethodCompile(
 /* Return cumulative Method-JIT compilation time (nanoseconds) for `interp`. */
 extern uint64_t _PyJitPolicy_MethodCompileNs(const PyInterpreterState *interp);
 
+/* Return deterministic work-budget counters (executed-word clock and
+ * cumulative loop-free/total compile work cost) for `interp`. */
+extern void _PyJitPolicy_WorkBudgetStats(const PyInterpreterState *interp,
+                                         uint64_t *work_out,
+                                         uint64_t *spent_out);
+
+/* Boundary-crossing notification helper `_PyJitPolicy_NoteSwitchBoundary()`
+ * is defined inline in `pycore_ir.h` so `Python/ceval_evaluator.h` can mark
+ * uncompiled EXIT_SWITCH frontier callees without pulling `jit_policy.h`
+ * across the include firewall. */
+
 /* Return current interpreter compile-spend band (0 = healthy, 1 = med, 2 = high). */
 extern uint32_t _PyJitPolicy_SpendBand(const PyInterpreterState *interp);
 

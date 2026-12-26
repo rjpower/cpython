@@ -181,7 +181,7 @@ typedef struct {
 } MJSnapGuardBuf;
 
 static void
-mj_snap_build_block_barriers(const MJMethod *m, JitBlockId bid,
+mj_snap_build_block_barriers(MJMethod *m, JitBlockId bid,
                              const uint64_t *kz_in,
                              int nfixed, int nslots,
                              uint8_t *zero_load, uint8_t *is_barrier,
@@ -199,7 +199,7 @@ mj_snap_build_block_barriers(const MJMethod *m, JitBlockId bid,
             break;
         }
     }
-    _PyJitFacts *facts = has_close ? _PyJitFacts_BuildNew(ir) : NULL;
+    _PyJitFacts *facts = has_close ? mj_facts_acquire(m, ir) : NULL;
     if (facts != NULL) {
         if ((masks.ints | masks.floats) != 0) {
             for (uint32_t fk = 0; fk < nins; fk++) {
@@ -252,6 +252,7 @@ mj_snap_build_block_barriers(const MJMethod *m, JitBlockId bid,
             _PyMethodOpt_KnownZeroTransferIns(ir, ins, nfixed, cur_kz);
         }
     }
+    mj_facts_release(m, facts);
 }
 
 static int
@@ -689,7 +690,9 @@ _PyMethodSnap_BuildPlan(MJMethod *m, const uint8_t *reachable,
                         int32_t w0_entry_block, MJSnapPlan *plan)
 {
     memset(plan, 0, sizeof(*plan));
-    if (m->tier == MJ_TIER_BASELINE || m->code == NULL || _PyMethodCfg_NumBlocks(m) == 0) {
+    if (!_PyMethodJit_CompileProfile(m).enable_snap ||
+        m->code == NULL || _PyMethodCfg_NumBlocks(m) == 0)
+    {
         return 0;
     }
     int nfixed = _PyCode_IRFixed(m->code);
@@ -724,10 +727,10 @@ _PyMethodSnap_BuildPlan(MJMethod *m, const uint8_t *reachable,
         return -1;
     }
 
-    uint64_t (*kz_in)[2] = NULL;
+    const uint64_t (*kz_in)[2] = NULL;
     if (nfixed < nslots) {
-        kz_in = _PyMethodOpt_ComputeKnownZero(
-            m, reachable, nb, w0_entry_block, NULL, nfixed, nslots);
+        kz_in = _PyMethodAn_KnownZeroMethod(
+            m, reachable, nb, w0_entry_block, nfixed, nslots);
         if (kz_in == NULL) {
             return -1;
         }

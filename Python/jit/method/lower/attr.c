@@ -3430,6 +3430,11 @@ _PyMethodSpecial_TryInlineSetattrL1(const MJInlineSite *site, uint16_t *next_slo
                       int32_t err_bid, int16_t err_pslot, int16_t err_sslot)
 {
     MJMethod *m = site->m;
+    if (_PyMethodCfg_IsCold(be->m, jit_block_id(be->bid)) &&
+        !mj_should_expand_rich_fallback(m, site->py_word, 0))
+    {
+        return 0;
+    }
     if (!mj_can_inline_typecache_l1() || fh == NULL || fh->kind != FB_ATTR ||
         (fh->state != FB_MEGA && fh->state != FB_POLY) ||
         _PyIR_DeclaredArm(site->handler) != ROP_HANDLER_AttrWrite_Generic ||

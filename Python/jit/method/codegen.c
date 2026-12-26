@@ -2164,7 +2164,7 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                 break;
             }
         }
-        if (need_facts && (c->facts = _PyJitFacts_BuildNew(ir)) != NULL) {
+        if (need_facts && (c->facts = mj_facts_acquire(m, ir)) != NULL) {
             c->has_facts = 1;
             MJBlockSlotMasks sm = _PyMethodCfg_SlotMasks(m, bid);
             if ((sm.uncounted | sm.ints | sm.floats) != 0)
@@ -2316,6 +2316,11 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                                            c->nexits, snap_plan->nfixed,
                                            exit_snaps);
             }
+        }
+        if (c->has_facts) {
+            mj_facts_release(m, c->facts);
+            c->facts = NULL;
+            c->has_facts = 0;
         }
     }
     if (c->a.failed) {
@@ -4406,12 +4411,28 @@ mj_propagate_hot_reachability(MJMethod *m, int is_baseline,
     }
 }
 
+static uint64_t
+mj_emit_ir_epochs_fp(const MJMethod *m)
+{
+    uint64_t h = 0xcbf29ce484222325ULL;
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, jit_block_id((int32_t)bi));
+        h ^= (uint64_t)_PyJitIR_Epoch(ir);
+        h *= 0x100000001b3ULL;
+    }
+    return h;
+}
+
 static int
 mj_emit_simplify_and_order(MJEmitCtx *ec)
 {
     MJMethod *m = ec->m;
-    int is_baseline = (m->tier == MJ_TIER_BASELINE);
+    MJCompileProfile prof = _PyMethodJit_CompileProfile(m);
+    int is_baseline = !prof.run_opt_cfg;
     int folded = 0;
+    uint64_t post_opt_ir_fp = 0;
+    uint32_t post_opt_nb = 0;
     if (is_baseline) {
         _PyMethodJit_ThreadAndDedupCFG(m);
     }
@@ -4420,6 +4441,8 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
         if (folded < 0) {
             return -1;
         }
+        post_opt_nb = _PyMethodCfg_NumBlocks(m);
+        post_opt_ir_fp = mj_emit_ir_epochs_fp(m);
         if (mj_elide_dead_osr_sites(m) < 0) {
             return -1;
         }
@@ -4435,6 +4458,12 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
     }
     if (mj_share_gen_return_tails(m) < 0) {
         return -1;
+    }
+    if (!is_baseline &&
+        (_PyMethodCfg_NumBlocks(m) != post_opt_nb ||
+         mj_emit_ir_epochs_fp(m) != post_opt_ir_fp))
+    {
+        _PyMethodAn_InvalidateKnownZero(m);
     }
     _PyMethodJit_VerifyIR(m, MJ_VERIFY_PRE_CODEGEN, NULL);
 
@@ -4475,7 +4504,7 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
     }
 
     mj_propagate_hot_reachability(m, is_baseline, reachable, hot_reach, bfs_q);
-    if (!is_baseline) {
+    if (prof.enable_pinned) {
         _PyMethodJit_AnnotateLoops(m);
     }
     m->plan.reachable = reachable;
@@ -5309,7 +5338,7 @@ mj_match_edge_carry(const MJEmitCtx *ec, JitBlockId bid, uint16_t load_ins,
 static void
 mj_plan_block_carry(MJEmitCtx *ec, uint32_t bi, const int32_t *preds,
                     const int8_t *pcases, uint8_t npreds, uint8_t split_entry,
-                    uint64_t (**kz_in_p)[2], int *kz_done)
+                    const uint64_t (**kz_in_p)[2], int *kz_done)
 {
     JitBlockId bid = jit_block_id((int32_t)bi);
     int any_cases = 0;
@@ -5353,9 +5382,9 @@ mj_plan_block_carry(MJEmitCtx *ec, uint32_t bi, const int32_t *preds,
                 nslots = MJ_DEAD_STORE_SLOTS;
             }
             if (nfixed >= 0 && nfixed < nslots) {
-                *kz_in_p = _PyMethodOpt_ComputeKnownZero(
-                    ec->m, ec->reachable, _PyMethodCfg_NumBlocks(ec->m), ec->w0_entry_block,
-                    NULL, nfixed, nslots);
+                *kz_in_p = _PyMethodAn_KnownZeroMethod(
+                    ec->m, ec->reachable, _PyMethodCfg_NumBlocks(ec->m),
+                    ec->w0_entry_block, nfixed, nslots);
             }
         }
         uint16_t stores[MJ_MAX_PHI_PREDS];
@@ -5546,6 +5575,11 @@ mj_forward_safe_temp_loads_block(MJEmitCtx *ec, uint32_t bi, int nfixed)
                     _PyJitRw_Erase(rw, k);
                     JitChange ch = _PyJitRw_Commit(rw);
                     (void)ch;
+                    if (sp.ins[v].op == _PyJIT_OP_core_Const &&
+                        sp.ins[v].imm == 0)
+                    {
+                        _PyMethodAn_InvalidateKnownZero(m);
+                    }
                     uint32_t nhomes = 0;
                     const _PyJitHome *homes = _PyJitIR_Homes(ir, &nhomes);
                     for (uint32_t h = 0; h < nhomes; h++) {
@@ -5660,6 +5694,9 @@ mj_forward_temp_slot_load_one(MJEmitCtx *ec, uint32_t bi, JitBlockId bid,
     _PyJitRw_Replace(rw, (_PyJitRef)k, v);
     JitChange ch = _PyJitRw_Commit(rw);
     (void)ch;
+    if ((*sp).ins[v].op == _PyJIT_OP_core_Const && (*sp).ins[v].imm == 0) {
+        _PyMethodAn_InvalidateKnownZero(m);
+    }
     uint32_t nhomes = 0;
     const _PyJitHome *homes = _PyJitIR_Homes(ir, &nhomes);
     for (uint32_t h = 0; h < nhomes; h++) {
@@ -5831,7 +5868,8 @@ mj_emit_plan_carries(MJEmitCtx *ec)
     ec->carries = carries;
     ec->ballocs = ballocs;
     ec->pinned_owned_mask_reg = 0;
-    if (m->tier == MJ_TIER_BASELINE) {
+    MJCompileProfile prof = _PyMethodJit_CompileProfile(m);
+    if (!prof.enable_snap && !prof.enable_carries && !prof.enable_pinned) {
         m->plan.npinned_locals = 0;
         return 0;
     }
@@ -5976,7 +6014,7 @@ mj_emit_plan_carries(MJEmitCtx *ec)
         }
     }
 
-    uint64_t (*kz_in)[2] = NULL;
+    const uint64_t (*kz_in)[2] = NULL;
     int kz_done = 0;
 
     for (uint32_t bi = 0; bi < nb; bi++) {
@@ -8722,7 +8760,8 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
             mj_extend_carry_snap_liveness(ec, bi, nins);
             extend_term_uses(c, m, bid, ec->carries);
             const int8_t *ext_hint = NULL;
-            if (m->tier != MJ_TIER_BASELINE) {
+            MJCompileProfile prof = _PyMethodJit_CompileProfile(m);
+            if (prof.enable_carries) {
                 int8_t *hbuf = hint_stack;
                 if (nins > sizeof(hint_stack)) {
                     if (nins > hint_cap) {
@@ -8744,7 +8783,7 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
             ba->nholds = c->nholds;
             ba->nspills = c->nspills;
             mj_bind_pinned_locals(m, ir, ba);
-            if (cold_pass == 0 && m->tier != MJ_TIER_BASELINE &&
+            if (cold_pass == 0 && prof.enable_carries &&
                 ec->carries != NULL && ec->carries[bi].ncarry > 0)
             {
                 mj_reassign_carry_dst_reg(ec, bi, pin_tstate, pin_frame,
@@ -8784,8 +8823,11 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
     }
     c->reserved_gprs = base_reserved;
 
-    if (m->tier != MJ_TIER_BASELINE) {
+    MJCompileProfile alloc_prof = _PyMethodJit_CompileProfile(m);
+    if (alloc_prof.enable_snap) {
         mj_apply_snap_decisions(ec);
+    }
+    if (alloc_prof.enable_carries) {
         mj_validate_carries_and_skips(ec, pin_tstate, pin_frame);
     }
     mj_compact_tpl_slots(ec);

@@ -581,8 +581,8 @@ _PyMethodPass_SinkTempCopies(MJMethod *m, MJPassCtx *ctx)
         }
     }
 
-    uint64_t (*kz_in)[2] = _PyMethodOpt_ComputeKnownZero(
-        m, reach, orig_nb, w0_entry, dt, nfixed, nslots);
+    const uint64_t (*kz_in)[2] = _PyMethodAn_KnownZero(
+        ctx, reach, orig_nb, w0_entry, dt, nfixed, nslots);
     if (kz_in == NULL) {
         return -1;
     }

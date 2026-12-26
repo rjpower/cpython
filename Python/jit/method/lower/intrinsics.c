@@ -183,6 +183,38 @@ emit_bound2_call_fallback(const MJIntrinsicCtx *ctx, uint16_t call_op,
     return fallback_bid;
 }
 
+/* Return 1 when `cls_slot` is written by a local 2-element Build.Tuple in the
+ * same code object, allowing PEA to scalarize `isinstance(x, (a, b))` even
+ * outside hot loops without emitting cold tuple2 trees for dynamic `cls`. */
+static int
+isinstance_cls_is_local_tuple2(const MJInlineSite *site, int cls_slot)
+{
+    if (site == NULL || site->words == NULL || cls_slot < 0) {
+        return 0;
+    }
+    uint32_t w = 0;
+    while (w < site->word_idx) {
+        int h = (int)IR_HANDLER(site->words[w]);
+        uint32_t wlen = (uint32_t)_PyIR_WordLength(site->words[w]);
+        if (wlen == 0) {
+            break;
+        }
+        if (h == ROP_HANDLER_Build_Tuple &&
+            (int)IR_A(site->words[w]) == cls_slot)
+        {
+            int first = 0, is_src = 0;
+            int cnt = _PyIR_SpanBoundsForHandle(
+                &site->words[w], ROP_HANDLER_Build_Tuple,
+                _PyIR_SpanHandle(0), &first, &is_src);
+            if (cnt == 2 && is_src) {
+                return 1;
+            }
+        }
+        w += wlen;
+    }
+    return 0;
+}
+
 static int
 emit_isinstance_dynamic_in_block(const MJInlineSite *site, MJBlockEmit *be,
                                  int x_kind, _PyJitRef x_ref, _PyJitRef cls_ref,
@@ -254,6 +286,27 @@ emit_isinstance_dynamic_in_block(const MJInlineSite *site, MJBlockEmit *be,
         cur_be, _PyJIT_OP_arith_Eq, ctp,
         _PyMethodJit_BeConst(cur_be, _PyJIT_REP_PTR,
                              (int64_t)(uintptr_t)&PyType_Type));
+
+    if (!mj_should_expand_rich_fallback(
+            m, site->py_word,
+            _PyMethodCfg_IsCold(cur_be->m, jit_block_id(cur_be->bid))) &&
+        !isinstance_cls_is_local_tuple2(site, a1_slot))
+    {
+        if (_PyMethodJit_BeEmitGuard(cur_be, is_type, fallback_bid) < 0) {
+            return -1;
+        }
+        MJIntrinsicSinkCtx ssctx = {cur_be, fallback_bid};
+        _PyJitEmitSink ssink = mj_make_intrinsic_sink(&ssctx);
+        _PyJitRef sres = _PyJIT_NO_REF;
+        if (_PyJitIntrinsic_EmitIsInstance(&ssink, x_kind, cur_x, cur_cls,
+                                           NULL, 0, 1, &sres) < 0) {
+            return -1;
+        }
+        mj_store_tpl(cur_be, JIT_TPL_SLOT(ok_pslot), sres);
+        _PyMethodCfg_SetJump(cur_be->m, jit_block_id(cur_be->bid),
+                             jit_block_id(ok_bid));
+        return m->failed ? -1 : 0;
+    }
 
     int32_t single_bid = _PyMethodCfg_AddBlock(m, -1, _PyMethodCfg_IsCold(cur_be->m, jit_block_id(cur_be->bid))).v;
     int32_t tup2_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;

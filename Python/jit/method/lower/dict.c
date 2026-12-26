@@ -345,9 +345,10 @@ _PyMethodLower_PlanContainerOp(const MJContainerShape *sh, MJDictKeyKind static_
         }
     }
 
+    int rich_cold = (sh->in_loop && !sh->is_cold);
     if (is_store) {
         p.hot_width = MJ_CDICT_W_U8;
-        p.emit_u16_sibling = 1;
+        p.emit_u16_sibling = (rich_cold || (sh->idx_mask & (2u | 4u)) != 0) ? 1 : 0;
         p.u16_cold = ((sh->idx_mask & (2u | 4u)) != 0 ||
                       (sh->idx_mask == 0 && p.key_plan == MJ_CKEY_INT51 &&
                        sh->in_loop))
@@ -367,7 +368,8 @@ _PyMethodLower_PlanContainerOp(const MJContainerShape *sh, MJDictKeyKind static_
             return p;
         }
         p.hot_width = (sh->idx_mask == 2u) ? MJ_CDICT_W_U16 : MJ_CDICT_W_U8;
-        p.emit_u16_sibling = (p.hot_width == MJ_CDICT_W_U8) ? 1 : 0;
+        p.emit_u16_sibling = (p.hot_width == MJ_CDICT_W_U8 &&
+                              (rich_cold || (sh->idx_mask & 2u) != 0)) ? 1 : 0;
         p.u16_cold = 1;
         p.emit_u32_sibling = 0;
         p.emit_probe1 = 0;
@@ -380,26 +382,27 @@ _PyMethodLower_PlanContainerOp(const MJContainerShape *sh, MJDictKeyKind static_
         p.emit_u16_sibling = 0;
         p.emit_u32_sibling = 0;
         p.emit_probe1 = can_probe1 ? 1 : 0;
-        p.probe1_cold = (sh->in_loop && !sh->is_cold && is_get) ? 0 : 1;
+        p.probe1_cold = (rich_cold && is_get) ? 0 : 1;
     }
     else if (sh->idx_mask == 2u) {
         /* Monomorphic u16 (8 <= dk_log2_size <= 15): probe u16 directly in .hot. */
         p.hot_width = MJ_CDICT_W_U16;
         p.emit_u16_sibling = 0;
-        p.emit_u32_sibling = (sh->in_loop && !sh->is_cold) ? 1 : 0;
+        p.emit_u32_sibling = rich_cold ? 1 : 0;
         p.u32_cold = 1;
         p.emit_probe1 = can_probe1 ? 1 : 0;
-        p.probe1_cold = (sh->in_loop && !sh->is_cold && is_get) ? 0 : 1;
+        p.probe1_cold = (rich_cold && is_get) ? 0 : 1;
     }
     else if (sh->idx_mask == 1u) {
-        /* Monomorphic u8 (dk_log2_size <= 7): probe u8 and in-loop probe1 in .hot. */
+        /* Monomorphic u8 (dk_log2_size <= 7): probe u8 and in-loop probe1 in .hot;
+         * only emit u16/u32 cold siblings inside hot loops. */
         p.hot_width = MJ_CDICT_W_U8;
-        p.emit_u16_sibling = 1;
+        p.emit_u16_sibling = rich_cold ? 1 : 0;
         p.u16_cold = 1;
-        p.emit_u32_sibling = (sh->in_loop && !sh->is_cold) ? 1 : 0;
+        p.emit_u32_sibling = rich_cold ? 1 : 0;
         p.u32_cold = 1;
         p.emit_probe1 = can_probe1 ? 1 : 0;
-        p.probe1_cold = (sh->in_loop && !sh->is_cold && is_get) ? 0 : 1;
+        p.probe1_cold = (rich_cold && is_get) ? 0 : 1;
     }
     else if ((sh->idx_mask & 4u) != 0) {
         /* Polymorphic widths including u32: prioritize u32 hot + fallback. */
@@ -407,20 +410,20 @@ _PyMethodLower_PlanContainerOp(const MJContainerShape *sh, MJDictKeyKind static_
         p.emit_u16_sibling = 0;
         p.emit_u32_sibling = 0;
         p.emit_probe1 = can_probe1 ? 1 : 0;
-        p.probe1_cold = (sh->in_loop && !sh->is_cold && is_get) ? 0 : 1;
+        p.probe1_cold = (rich_cold && is_get) ? 0 : 1;
     }
     else {
         /* Unobserved (0) or polymorphic u8|u16: u8 hot, keep in-loop probe1 hot. */
         p.hot_width = MJ_CDICT_W_U8;
-        p.emit_u16_sibling = 1;
+        p.emit_u16_sibling = (rich_cold || sh->idx_mask == (1u | 2u)) ? 1 : 0;
         p.u16_cold = (((sh->idx_mask == (1u | 2u)) ||
                        (sh->idx_mask == 0 && p.key_plan == MJ_CKEY_INT51)) &&
-                      sh->in_loop && !sh->is_cold && is_get)
+                      rich_cold && is_get)
             ? 0 : 1;
-        p.emit_u32_sibling = (sh->in_loop && !sh->is_cold) ? 1 : 0;
+        p.emit_u32_sibling = rich_cold ? 1 : 0;
         p.u32_cold = 1;
         p.emit_probe1 = can_probe1 ? 1 : 0;
-        p.probe1_cold = (sh->in_loop && !sh->is_cold && is_get) ? 0 : 1;
+        p.probe1_cold = (rich_cold && is_get) ? 0 : 1;
     }
     return p;
 }

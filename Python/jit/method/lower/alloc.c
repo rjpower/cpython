@@ -305,7 +305,8 @@ emit_freelist_or_mi_heap_pop_ex(MJMethod *m, uint32_t py_word,
     int32_t empty_bid = slow_bid;
 #if MJ_CAN_INLINE_MI_HEAP
     size_t wsize = (alloc_bytes + sizeof(uintptr_t) - 1) / sizeof(uintptr_t);
-    if (m->tier != MJ_TIER_BASELINE &&
+    if (mj_should_expand_rich_fallback(
+            m, py_word, _PyMethodCfg_IsCold(be->m, jit_block_id(be->bid))) &&
         alloc_bytes > 0 && alloc_bytes <= MI_SMALL_SIZE_MAX &&
         wsize < MI_PAGES_DIRECT && heap_id >= 0 &&
         heap_id < _Py_MIMALLOC_HEAP_COUNT)
@@ -1090,7 +1091,8 @@ try_inline_build_map_fixed_keys(const MJInlineSite *site, MJBlockEmit *be,
     }
     int use_mi_heap = 0;
 #if MJ_CAN_INLINE_MI_HEAP
-    use_mi_heap = (m->tier != MJ_TIER_BASELINE);
+    use_mi_heap = mj_should_expand_rich_fallback(
+        m, site->py_word, _PyMethodCfg_IsCold(be->m, jit_block_id(be->bid)));
 #endif
     if (npairs > 5 && !use_mi_heap) {
         return 0;

@@ -19,7 +19,9 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-/* ---- Private epoch-checked dominator analysis cache ---- */
+/* ---- Private epoch-checked dominator and known-zero analysis cache ---- */
+
+#define MJ_AN_KNOWN_ZERO (1u << 4)
 
 struct MJAnalysisCache {
     MJDomTree dt;
@@ -32,6 +34,14 @@ struct MJAnalysisCache {
 #if !defined(NDEBUG) || defined(Py_DEBUG)
     uint64_t  dom_cfg_fp;
 #endif
+    /* Epoch-stamped known-zero temp-slot forward must-analysis. */
+    uint64_t (*kz_in)[2];
+    uint32_t  kz_nb;
+    uint32_t  kz_epoch;
+    int32_t   kz_w0_entry;
+    int       kz_nfixed;
+    int       kz_nslots;
+    uint8_t   kz_valid;
 };
 
 /* ---- Private optimization pass context ---- */

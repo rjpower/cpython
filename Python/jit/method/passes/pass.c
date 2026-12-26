@@ -248,6 +248,104 @@ _PyMethodAn_CandScan(MJPassCtx *ctx)
     return &ctx->cand_scan;
 }
 
+void
+_PyMethodAn_InvalidateKnownZero(MJMethod *m)
+{
+    if (m == NULL || m->an_cache == NULL) {
+        return;
+    }
+    m->an_cache->kz_valid = 0;
+}
+
+static const uint64_t (*
+mj_an_known_zero_impl(MJMethod *m, uint16_t *valid_an_io,
+                      const uint8_t *reachable, uint32_t nb,
+                      int32_t w0_entry_block, const MJDomTree *dt_opt,
+                      int nfixed, int nslots))[2]
+{
+    if (m == NULL) {
+        return NULL;
+    }
+    if (m->an_cache == NULL) {
+        m->an_cache = _PyJitZone_Alloc(&m->zone, sizeof(MJAnalysisCache));
+        if (m->an_cache == NULL) {
+            return NULL;
+        }
+    }
+    MJAnalysisCache *ac = m->an_cache;
+    uint32_t epoch = _PyMethodCfg_Epoch(m);
+    if (ac->kz_valid && ac->kz_in != NULL &&
+        ac->kz_epoch == epoch && ac->kz_nb == nb &&
+        ac->kz_w0_entry == w0_entry_block &&
+        ac->kz_nfixed == nfixed && ac->kz_nslots == nslots)
+    {
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+        /* V49 honesty check: cached known-zero must match a fresh solve. */
+        uint8_t saved_susp = m->budget.suspended;
+        m->budget.suspended = 1;
+        uint64_t (*check_kz)[2] = _PyMethodOpt_ComputeKnownZero(
+            m, reachable, nb, w0_entry_block, dt_opt, nfixed, nslots);
+        m->budget.suspended = saved_susp;
+        if (check_kz != NULL) {
+            assert(memcmp(check_kz, ac->kz_in,
+                          (size_t)nb * sizeof(uint64_t[2])) == 0);
+        }
+#endif
+        if (valid_an_io != NULL) {
+            *valid_an_io |= (uint16_t)MJ_AN_KNOWN_ZERO;
+        }
+        return (const uint64_t (*)[2])ac->kz_in;
+    }
+
+    const MJDomTree *dt = dt_opt;
+    if (dt == NULL && !m->budget.exhausted && !m->failed) {
+        /* Reuse or lazily cache structural MJDomTree instead of building a
+         * throwaway DomBuild inside _PyMethodOpt_ComputeKnownZero. */
+        const MJDomTree *cached_dt = NULL;
+        int built = _PyMethodAn_DomEnsure(m, MJ_AN_DOM_STRUCT,
+                                          valid_an_io, &cached_dt);
+        if (built > 0 && cached_dt != NULL) {
+            dt = cached_dt;
+        }
+    }
+    uint64_t (*kz)[2] = _PyMethodOpt_ComputeKnownZero(
+        m, reachable, nb, w0_entry_block, dt, nfixed, nslots);
+    if (kz == NULL) {
+        return NULL;
+    }
+    ac->kz_in = kz;
+    ac->kz_nb = nb;
+    ac->kz_epoch = epoch;
+    ac->kz_w0_entry = w0_entry_block;
+    ac->kz_nfixed = nfixed;
+    ac->kz_nslots = nslots;
+    ac->kz_valid = 1;
+    if (valid_an_io != NULL) {
+        *valid_an_io |= (uint16_t)MJ_AN_KNOWN_ZERO;
+    }
+    return (const uint64_t (*)[2])kz;
+}
+
+const uint64_t (*
+_PyMethodAn_KnownZero(MJPassCtx *ctx, const uint8_t *reachable, uint32_t nb,
+                      int32_t w0_entry_block, const MJDomTree *dt_opt,
+                      int nfixed, int nslots))[2]
+{
+    if (ctx == NULL || ctx->m == NULL) {
+        return NULL;
+    }
+    return mj_an_known_zero_impl(ctx->m, &ctx->valid_an, reachable, nb,
+                                 w0_entry_block, dt_opt, nfixed, nslots);
+}
+
+const uint64_t (*
+_PyMethodAn_KnownZeroMethod(MJMethod *m, const uint8_t *reachable, uint32_t nb,
+                            int32_t w0_entry_block, int nfixed, int nslots))[2]
+{
+    return mj_an_known_zero_impl(m, NULL, reachable, nb,
+                                 w0_entry_block, NULL, nfixed, nslots);
+}
+
 static int
 mj_pass_ensure_requires(MJMethod *m, MJPassCtx *ctx, uint16_t requires)
 {
@@ -407,9 +505,6 @@ static const _PyJitPassOrderRule mj_order_rules[] = {
 
 static int mj_pass_registry_validated = 0;
 
-static uint32_t mj_select_optimization_passes(const MJMethod *m,
-                                              MJCompileEffort effort);
-
 static void
 mj_validate_pass_registry_once(void)
 {
@@ -439,22 +534,31 @@ mj_validate_pass_registry_once(void)
             assert((meta->preserves & MJ_AN_DOM_STRUCT) != 0);
         }
     }
-    /* Validate minimal (mask=0) plus COMPACT, NORMAL (with/without loops), and FULL. */
+    /* Validate minimal (baseline), COMPACT, NORMAL (with/without loops), and FULL. */
     MJMethod dummy_noloop = {0};
     MJMethod dummy_loop = {.plan = {.nsites = 1}};
-    uint32_t compact_mask = mj_select_optimization_passes(&dummy_noloop,
-                                                          MJ_EFFORT_COMPACT);
-    uint32_t normal_noloop = mj_select_optimization_passes(&dummy_noloop,
-                                                           MJ_EFFORT_NORMAL);
-    uint32_t normal_loop = mj_select_optimization_passes(&dummy_loop,
-                                                         MJ_EFFORT_NORMAL);
-    uint32_t full_mask = mj_select_optimization_passes(&dummy_loop,
-                                                       MJ_EFFORT_FULL);
+    MJCompileProfile baseline_prof = _PyMethodJit_CompileProfileFor(
+        &dummy_noloop, MJ_TIER_BASELINE, MJ_EFFORT_COMPACT);
+    MJCompileProfile compact_prof = _PyMethodJit_CompileProfileFor(
+        &dummy_noloop, MJ_TIER_OPT, MJ_EFFORT_COMPACT);
+    MJCompileProfile normal_noloop = _PyMethodJit_CompileProfileFor(
+        &dummy_noloop, MJ_TIER_OPT, MJ_EFFORT_NORMAL);
+    MJCompileProfile normal_loop = _PyMethodJit_CompileProfileFor(
+        &dummy_loop, MJ_TIER_OPT, MJ_EFFORT_NORMAL);
+    MJCompileProfile full_prof = _PyMethodJit_CompileProfileFor(
+        &dummy_loop, MJ_TIER_OPT, MJ_EFFORT_FULL);
+    assert(!baseline_prof.run_opt_cfg && baseline_prof.pass_mask == 0u &&
+           !baseline_prof.enable_snap && !baseline_prof.enable_carries &&
+           !baseline_prof.enable_pinned && !baseline_prof.enable_known_zero);
+    assert(compact_prof.run_opt_cfg &&
+           (compact_prof.pass_mask & MJ_PASS_FWD_SLOTS) == 0u &&
+           !compact_prof.enable_snap && !compact_prof.enable_carries &&
+           !compact_prof.enable_pinned && !compact_prof.enable_known_zero);
     _PyJitPassRegistry_AssertValid(&spec, 0u, MJ_AN_DOM_ALL);
-    _PyJitPassRegistry_AssertValid(&spec, compact_mask, MJ_AN_DOM_ALL);
-    _PyJitPassRegistry_AssertValid(&spec, normal_noloop, 0u);
-    _PyJitPassRegistry_AssertValid(&spec, normal_loop, 0u);
-    _PyJitPassRegistry_AssertValid(&spec, full_mask, 0u);
+    _PyJitPassRegistry_AssertValid(&spec, compact_prof.pass_mask, MJ_AN_DOM_ALL);
+    _PyJitPassRegistry_AssertValid(&spec, normal_noloop.pass_mask, 0u);
+    _PyJitPassRegistry_AssertValid(&spec, normal_loop.pass_mask, 0u);
+    _PyJitPassRegistry_AssertValid(&spec, full_prof.pass_mask, 0u);
     _Py_atomic_store_int_relaxed(&mj_pass_registry_validated, 1);
 }
 #else
@@ -464,40 +568,88 @@ mj_validate_pass_registry_once(void)
 }
 #endif
 
-/* Select the optional pass bitmask before mj_pass_ensure_requires() so
- * skipped passes never pay for dominator-tree construction.
+/* Unified compilation profile derived from (tier, effort) so passes/pass.c,
+ * snap.c, and codegen.c never disagree on enabled passes or backend analyses.
  *
- * - MJ_EFFORT_FULL:    full optimization pipeline (MJ_PASS_ALL).
- * - MJ_EFFORT_NORMAL:  single-dominator + linear passes (skips PEA,
- *                      Stage2Temps, ElideRcPost, mask_fusion, and
- *                      SinkTempCopies/ComputeKnownZero).
- * - MJ_EFFORT_COMPACT: strictly linear O(N) passes with ZERO dominator
- *                      builds (enforced by mj_validate_pass_registry_once:
- *                      no enabled pass may declare MJ_AN_DOM_* in requires). */
-static uint32_t
-mj_select_optimization_passes(const MJMethod *m, MJCompileEffort effort)
+ * - MJ_TIER_BASELINE:  no CFG opt passes; no snap/carries/pinned/known_zero.
+ * - MJ_EFFORT_COMPACT: strictly linear O(N) passes with ZERO dominator builds,
+ *                      skipping ForwardSlots, KnownZero, SnapPlan, EdgeCarries,
+ *                      PinnedBudget, and CarryValidate.
+ * - MJ_EFFORT_NORMAL:  single-dominator + linear passes with full codegen.
+ * - MJ_EFFORT_FULL:    full optimization pipeline (MJ_PASS_ALL) + full codegen. */
+MJCompileProfile
+_PyMethodJit_CompileProfileFor(const MJMethod *m, uint8_t tier,
+                               MJCompileEffort effort)
 {
+    if (tier == MJ_TIER_BASELINE) {
+        return (MJCompileProfile){0};
+    }
     switch (effort) {
         case MJ_EFFORT_COMPACT:
-            return MJ_PASS_FOLD_TPL |
-                   MJ_PASS_ELIDE_RC |
-                   MJ_PASS_LOWER_TUP |
-                   MJ_PASS_FWD_SLOTS |
-                   MJ_PASS_LATE_CLEANUP;
-        case MJ_EFFORT_NORMAL:
-            return MJ_PASS_FOLD_TPL |
-                   MJ_PASS_ELIDE_RC |
-                   MJ_PASS_DOM_OPT |
-                   MJ_PASS_SWITCH |
-                   ((m->plan.nsites + (uint32_t)m->regions.nviter_loops) > 0
-                    ? MJ_PASS_FORITER : 0u) |
-                   MJ_PASS_LOWER_TUP |
-                   MJ_PASS_FWD_SLOTS |
-                   MJ_PASS_LATE_CLEANUP;
+            return (MJCompileProfile){
+                .pass_mask = MJ_PASS_FOLD_TPL |
+                             MJ_PASS_ELIDE_RC |
+                             MJ_PASS_LOWER_TUP |
+                             MJ_PASS_LATE_CLEANUP,
+                .run_opt_cfg = 1,
+                .enable_snap = 0,
+                .enable_carries = 0,
+                .enable_pinned = 0,
+                .enable_known_zero = 0,
+            };
+        case MJ_EFFORT_NORMAL: {
+            uint32_t total_loops = (m != NULL)
+                ? (m->plan.nsites + (uint32_t)m->regions.nviter_loops) : 0u;
+            return (MJCompileProfile){
+                .pass_mask = MJ_PASS_FOLD_TPL |
+                             MJ_PASS_ELIDE_RC |
+                             MJ_PASS_DOM_OPT |
+                             MJ_PASS_SWITCH |
+                             (total_loops > 0 ? MJ_PASS_FORITER : 0u) |
+                             MJ_PASS_LOWER_TUP |
+                             MJ_PASS_FWD_SLOTS |
+                             MJ_PASS_LATE_CLEANUP,
+                .run_opt_cfg = 1,
+                .enable_snap = 1,
+                .enable_carries = 1,
+                .enable_pinned = 1,
+                .enable_known_zero = 1,
+            };
+        }
         case MJ_EFFORT_FULL:
         default:
-            return MJ_PASS_ALL;
+            return (MJCompileProfile){
+                .pass_mask = MJ_PASS_ALL,
+                .run_opt_cfg = 1,
+                .enable_snap = 1,
+                .enable_carries = 1,
+                .enable_pinned = 1,
+                .enable_known_zero = 1,
+            };
     }
+}
+
+MJCompileProfile
+_PyMethodJit_CompileProfile(const MJMethod *m)
+{
+    if (m == NULL) {
+        return (MJCompileProfile){0};
+    }
+    if (m->tier == MJ_TIER_BASELINE) {
+        return _PyMethodJit_CompileProfileFor(m, MJ_TIER_BASELINE,
+                                              MJ_EFFORT_COMPACT);
+    }
+    MJCompileEffort effort;
+    if (m->unit != NULL) {
+        effort = (MJCompileEffort)m->unit->effort;
+    }
+    else {
+        const PyInterpreterState *interp = _PyInterpreterState_GET();
+        uint32_t total_loops = m->plan.nsites + (uint32_t)m->regions.nviter_loops;
+        effort = (MJCompileEffort)_PyJitPolicy_SelectEffort(
+            interp, m->exec, _PyMethodCfg_NumBlocks(m), total_loops);
+    }
+    return _PyMethodJit_CompileProfileFor(m, m->tier, effort);
 }
 
 static void
@@ -519,13 +671,8 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
     MJPassCtx ctx;
     memset(&ctx, 0, sizeof(ctx));
     ctx.m = m;
-    const PyInterpreterState *interp = _PyInterpreterState_GET();
-    uint32_t total_loops = m->plan.nsites + (uint32_t)m->regions.nviter_loops;
-    MJCompileEffort effort = (m->unit != NULL)
-        ? (MJCompileEffort)m->unit->effort
-        : (MJCompileEffort)_PyJitPolicy_SelectEffort(
-              interp, m->exec, _PyMethodCfg_NumBlocks(m), total_loops);
-    uint32_t mask = mj_select_optimization_passes(m, effort);
+    MJCompileProfile prof = _PyMethodJit_CompileProfile(m);
+    uint32_t mask = prof.pass_mask;
     if (_PyMethodCfg_SyncRegions(m) < 0) {
         return -1;
     }
@@ -594,6 +741,8 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
 #endif
         if (rc > 0) {
             ctx.any_changed = 1;
+            ctx.valid_an &= ~(uint16_t)MJ_AN_KNOWN_ZERO;
+            _PyMethodAn_InvalidateKnownZero(m);
             if (_PyMethodCfg_HasPendingSeals(m)) {
                 if (_PyMethodCfg_SealPending(m) < 0) {
                     return -1;

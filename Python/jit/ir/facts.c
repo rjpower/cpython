@@ -53,7 +53,7 @@ versioned_facts(void)
 }
 
 static int
-grow(_PyJitFacts *f, uint32_t n)
+grow_in_zone(_PyJitFacts *f, _PyJitZone *zone, uint32_t n)
 {
     if (n <= f->cap) {
         return 0;
@@ -62,7 +62,6 @@ grow(_PyJitFacts *f, uint32_t n)
     while (cap < n) {
         cap *= 2;
     }
-    _PyJitZone *zone = f->ir->zone;
     _PyJitRef *root = _PyJitZone_Grow(zone, f->root, (size_t)f->cap * sizeof(_PyJitRef),
                                           (size_t)cap * sizeof(_PyJitRef));
     if (root == NULL) {
@@ -77,6 +76,12 @@ grow(_PyJitFacts *f, uint32_t n)
     f->of = of;
     f->cap = cap;
     return 0;
+}
+
+static int
+grow(_PyJitFacts *f, uint32_t n)
+{
+    return grow_in_zone(f, f->ir->zone, n);
 }
 
 _PyJitFacts *
@@ -109,6 +114,67 @@ _PyJitFacts_BuildNew(const _PyJitIR *ir)
         return NULL;
     }
     return f;
+}
+
+_PyJitFactsScratch *
+_PyJitFactsScratch_New(_PyJitZone *zone)
+{
+    if (zone == NULL) {
+        return NULL;
+    }
+    _PyJitFactsScratch *s = _PyJitZone_Alloc(zone, sizeof(_PyJitFactsScratch));
+    if (s == NULL) {
+        return NULL;
+    }
+    s->zone = zone;
+    s->facts.loop = NEVER;
+    return s;
+}
+
+_PyJitFacts *
+_PyJitFactsScratch_Build(_PyJitFactsScratch *scratch, const _PyJitIR *ir)
+{
+    if (ir == NULL || ir->zone == NULL) {
+        return NULL;
+    }
+    if (scratch == NULL || scratch->in_use) {
+        return _PyJitFacts_BuildNew(ir);
+    }
+    scratch->in_use = 1;
+    _PyJitFacts *f = &scratch->facts;
+    f->ir = ir;
+    f->n = 0;
+    f->loop = NEVER;
+    f->or_guard_n = 0;
+    if (grow_in_zone(f, scratch->zone, ir->nins + 1) < 0) {
+        f->ir = NULL;
+        scratch->in_use = 0;
+        return NULL;
+    }
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        _PyTrace_Work.steps++;
+        if (_PyJitFacts_Add(f, k) < 0) {
+            f->ir = NULL;
+            f->n = 0;
+            scratch->in_use = 0;
+            return NULL;
+        }
+    }
+    return f;
+}
+
+void
+_PyJitFactsScratch_Release(_PyJitFactsScratch *scratch, _PyJitFacts *f)
+{
+    if (scratch == NULL || f == NULL) {
+        return;
+    }
+    if (f == &scratch->facts) {
+        assert(scratch->in_use);
+        f->ir = NULL;
+        f->n = 0;
+        scratch->in_use = 0;
+    }
 }
 
 int

@@ -1619,7 +1619,7 @@ _PyMethodPass_ElideRc(MJMethod *m, MJPassCtx *ctx)
             continue;
         }
         _PyJitFacts *facts = (_PyMethodCfg_NumGuards(m, bid) > 0)
-            ? _PyJitFacts_BuildNew(ir) : NULL;
+            ? mj_facts_acquire(m, ir) : NULL;
         if (facts != NULL && mj_elide_block_uncounted(m, bid, facts)) {
             any_changed = 1;
         }
@@ -1648,6 +1648,7 @@ _PyMethodPass_ElideRc(MJMethod *m, MJPassCtx *ctx)
                 any_changed = 1;
             }
         }
+        mj_facts_release(m, facts);
         if (fl.n > 0) {
             if (mj_apply_guard_fixups(m, bi, &fl) < 0) {
                 return -1;
@@ -2065,7 +2066,7 @@ mj_reg_scan_block(MJDomRegCtx *rc, int idx)
             if (rb->nld == 0 || _PyMethodCfg_NumGuards(rc->m, rbid) == 0) {
                 return 0;
             }
-            _PyJitFacts *xfacts = _PyJitFacts_BuildNew(ir);
+            _PyJitFacts *xfacts = mj_facts_acquire(rc->m, ir);
             if (xfacts == NULL) {
                 return 0;
             }
@@ -2077,6 +2078,7 @@ mj_reg_scan_block(MJDomRegCtx *rc, int idx)
                     break;
                 }
             }
+            mj_facts_release(rc->m, xfacts);
             if (!proven) {
                 return 0;
             }
@@ -4076,7 +4078,7 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
             continue;
         }
         MJBlockSlotMasks masks = _PyMethodCfg_SlotMasks(m, bid);
-        _PyJitFacts *facts = _PyJitFacts_BuildNew(ir);
+        _PyJitFacts *facts = mj_facts_acquire(m, ir);
         if (facts != NULL && (masks.ints | masks.floats) != 0) {
             for (uint32_t k = 0; k < sp.n; k++) {
                 int sl = -1;
@@ -4117,6 +4119,7 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
                     if (rw == NULL) {
                         rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
                         if (rw == NULL) {
+                            mj_facts_release(m, facts);
                             return -1;
                         }
                     }
@@ -4133,6 +4136,7 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
                     if (rw == NULL) {
                         rw = _PyMethodCfg_BeginRewrite(m, bid, JIT_RW_EDIT);
                         if (rw == NULL) {
+                            mj_facts_release(m, facts);
                             return -1;
                         }
                     }
@@ -4144,6 +4148,7 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
             }
         }
         if (rw != NULL && (_PyJitRw_Commit(rw) & JIT_CHANGE_ERROR)) {
+            mj_facts_release(m, facts);
             return -1;
         }
         MJGuardFixupList fl = {.n = 0};
@@ -4179,6 +4184,7 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
                 }
             }
         }
+        mj_facts_release(m, facts);
         if (fl.n > 0) {
             if (mj_apply_guard_fixups(m, bi, &fl) < 0) {
                 return -1;

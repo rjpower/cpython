@@ -41,6 +41,12 @@ struct _PyJitFacts {
     _PyJitRef or_guard[8];
 };
 
+struct _PyJitFactsScratch {
+    _PyJitZone *zone;
+    _PyJitFacts facts;
+    uint8_t in_use;
+};
+
 #ifdef __cplusplus
 }
 #endif

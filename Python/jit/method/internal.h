@@ -18,6 +18,7 @@
 #include "pycore_ir.h"
 #include "pycore_jit.h"
 #include "jit_ir.h"
+#include "jit_facts.h"
 #include "jit_loc.h"
 #include "jit_rewrite.h"
 #include "jit_annot.h"
@@ -346,6 +347,28 @@ typedef enum {
     MJ_TIER_BASELINE = _PyJIT_TIER_BASELINE,
     MJ_TIER_OPT      = _PyJIT_TIER_OPT,
 } MJCompileTier;
+
+/* Declarative compilation profile computed once from (tier, effort) so
+ * passes/pass.c, snap.c, and codegen.c agree on enabled optimization and
+ * codegen features without split-brain between COMPACT and TIER_BASELINE. */
+typedef struct {
+    uint32_t pass_mask;         /* Enabled optional passes in mj_passes[] */
+    uint8_t  run_opt_cfg;       /* 1 = run _PyMethodJit_OptimizeCFG */
+    uint8_t  enable_snap;       /* Deferred temp-slot guard snapshots */
+    uint8_t  enable_carries;    /* Cross-block register carries & validation */
+    uint8_t  enable_pinned;     /* Callee-saved pinned locals & writeback */
+    uint8_t  enable_known_zero; /* Known-zero temp-slot dataflow analysis */
+} MJCompileProfile;
+
+/* Cold fallback expansion policy categories gated by
+ * mj_should_expand_rich_fallback(). */
+typedef enum {
+    MJ_FALLBACK_ATTR_SET_L1    = 0, /* AttrWrite.ShapeAdd cold L1 + dict-probe tree */
+    MJ_FALLBACK_BAKED_GLOBAL   = 1, /* GlobalRead watched-dict cold template copy */
+    MJ_FALLBACK_MI_HEAP        = 2, /* Secondary inline mi_heap pop behind freelist */
+    MJ_FALLBACK_ISINSTANCE_TUP = 3, /* Dynamic isinstance 2-tuple cold slow path */
+    MJ_FALLBACK_DICT_SIBLING   = 4, /* Monomorphic u8 dict u16/u32 cold sibling */
+} MJFallbackKind;
 
 /* Special hand-lowered handlers (unified descriptor table in special_calls.c). */
 typedef enum {
@@ -1037,9 +1060,11 @@ struct MJMethod {
     JitLocTable     *loctab;
     MJWordInfo      *winfo;
 
-    /* Sealed CFG storage (cfg_impl.h) and analysis cache (pass_impl.h) */
-    MJCfgStore      *cfg;
-    MJAnalysisCache *an_cache;
+    /* Sealed CFG storage (cfg_impl.h), analysis cache (pass_impl.h), and
+     * unit-scoped LIFO value-fact scratch pool (ir/facts.c). */
+    MJCfgStore          *cfg;
+    MJAnalysisCache     *an_cache;
+    _PyJitFactsScratch  *facts_scratch;
 
     /* Cohesive compilation facets */
     MJMethodRegions  regions;
@@ -2184,6 +2209,61 @@ extern void _PyMethodJit_ComputeReachability(const MJMethod *m,
                                              uint32_t *bfs_q);
 extern void _PyMethodJit_ThreadAndDedupCFG(MJMethod *m);
 extern int _PyMethodJit_OptimizeCFG(MJMethod *m);
+extern MJCompileProfile _PyMethodJit_CompileProfile(const MJMethod *m);
+extern MJCompileProfile _PyMethodJit_CompileProfileFor(const MJMethod *m,
+                                                       uint8_t tier,
+                                                       MJCompileEffort effort);
+
+/* Gate large multi-block cold fallback trees to hot active loops at OPT tier
+ * (and FULL effort when effort is known) so cold-miss and straight-line paths
+ * bail cleanly to existing C helpers / exit_miss. */
+static inline int
+mj_should_expand_rich_fallback(const MJMethod *m, uint32_t py_word,
+                               int is_cold_block)
+{
+    if (m == NULL || m->tier == MJ_TIER_BASELINE || is_cold_block) {
+        return 0;
+    }
+    if (m->unit != NULL && m->unit->effort != 0 &&
+        (MJCompileEffort)m->unit->effort != MJ_EFFORT_FULL)
+    {
+        return 0;
+    }
+    return (py_word < m->nwords && m->winfo != NULL &&
+            m->winfo[py_word].in_loop != 0);
+}
+
+/* Unit-scoped LIFO _PyJitFacts scratch lease helpers. */
+static inline _PyJitFacts *
+mj_facts_acquire(MJMethod *m, const _PyJitIR *ir)
+{
+    if (m == NULL) {
+        return _PyJitFacts_BuildNew(ir);
+    }
+    if (m->facts_scratch == NULL) {
+        m->facts_scratch = _PyJitFactsScratch_New(&m->zone);
+    }
+    return _PyJitFactsScratch_Build(m->facts_scratch, ir);
+}
+
+static inline void
+mj_facts_release(MJMethod *m, _PyJitFacts *f)
+{
+    if (m != NULL && m->facts_scratch != NULL) {
+        _PyJitFactsScratch_Release(m->facts_scratch, f);
+    }
+}
+
+/* Epoch-stamped cached known-zero temp-slot analysis (passes/pass.c). */
+struct MJPassCtx;
+extern const uint64_t (*_PyMethodAn_KnownZero(
+    struct MJPassCtx *ctx, const uint8_t *reachable, uint32_t nb,
+    int32_t w0_entry_block, const MJDomTree *dt_opt,
+    int nfixed, int nslots))[2];
+extern const uint64_t (*_PyMethodAn_KnownZeroMethod(
+    MJMethod *m, const uint8_t *reachable, uint32_t nb,
+    int32_t w0_entry_block, int nfixed, int nslots))[2];
+extern void _PyMethodAn_InvalidateKnownZero(MJMethod *m);
 extern void _PyMethodJit_HoistBodyGate(MJMethod *m, uint32_t src_bid,
                                        int32_t host_bid);
 extern void _PyMethodJit_AnnotateLoops(MJMethod *m);

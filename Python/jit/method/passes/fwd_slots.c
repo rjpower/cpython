@@ -620,7 +620,7 @@ _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
     if (nslots > MJ_DEAD_STORE_SLOTS) {
         nslots = MJ_DEAD_STORE_SLOTS;
     }
-    uint64_t (*kz_in)[2] = NULL;
+    const uint64_t (*kz_in)[2] = NULL;
     int kz_computed = 0;
     uint64_t lmask_lo = (nfixed >= 64) ? ~0ULL
         : (nfixed <= 0 ? 0ULL : ((UINT64_C(1) << nfixed) - 1ULL));
@@ -641,8 +641,8 @@ _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
             if (!kz_computed) {
                 int32_t w0_entry = (m->nwords > 0 && m->winfo[0].is_head && m->winfo[0].lowered)
                     ? m->winfo[0].entry_block : -1;
-                kz_in = _PyMethodOpt_ComputeKnownZero(
-                    m, reach, _PyMethodCfg_NumBlocks(m), w0_entry, dt, nfixed, nslots);
+                kz_in = _PyMethodAn_KnownZero(
+                    ctx, reach, _PyMethodCfg_NumBlocks(m), w0_entry, dt, nfixed, nslots);
                 kz_computed = 1;
             }
             if (kz_in != NULL &&

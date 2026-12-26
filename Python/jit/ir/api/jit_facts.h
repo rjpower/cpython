@@ -72,11 +72,26 @@ typedef uint32_t _PyJitFactSet;
  * ir/facts_impl.h (owned by Python/jit/ir/facts.c). */
 typedef struct _PyJitFacts _PyJitFacts;
 
+/* Opaque unit-scoped LIFO scratch pool for _PyJitFacts leases; concrete
+ * layout lives in private ir/facts_impl.h. Amortizes root/fact-table
+ * allocations across blocks with O(1) reset between leases. */
+typedef struct _PyJitFactsScratch _PyJitFactsScratch;
+
 /* Zone-allocated constructors (allocated in ir->zone; no separate free).
  * New() returns an empty analysis for incremental Add(); BuildNew() adds
  * every instruction in ir.  NULL on no memory. */
 PyAPI_FUNC(_PyJitFacts *) _PyJitFacts_New(const _PyJitIR *ir);
 PyAPI_FUNC(_PyJitFacts *) _PyJitFacts_BuildNew(const _PyJitIR *ir);
+
+/* Allocate a reusable facts scratch arena in `zone` (NULL on no memory).
+ * Acquire a block-scoped _PyJitFacts via _PyJitFactsScratch_Build() and
+ * release it LIFO via _PyJitFactsScratch_Release(); nested acquisitions
+ * fall back to _PyJitFacts_BuildNew(). */
+PyAPI_FUNC(_PyJitFactsScratch *) _PyJitFactsScratch_New(_PyJitZone *zone);
+PyAPI_FUNC(_PyJitFacts *) _PyJitFactsScratch_Build(_PyJitFactsScratch *scratch,
+                                                   const _PyJitIR *ir);
+PyAPI_FUNC(void) _PyJitFactsScratch_Release(_PyJitFactsScratch *scratch,
+                                            _PyJitFacts *f);
 
 /* An empty analysis of ir, whose instructions Add() takes in order (the
  * compiler's), or one that has added every instruction (Build).  -1 on no

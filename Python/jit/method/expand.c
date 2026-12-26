@@ -3271,11 +3271,12 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
                             op->op == _PyJIT_OP_obj_ValueGetattr &&
                             _PyMethodJit_FindTryHandler(
                                 wc->m, wc->w, PyExc_AttributeError) != NULL);
-    if (!wc->force_cold ||
-        (wc->raw_miss_bid >= 0 && op->op == _PyJIT_OP_obj_ValueSetattr) ||
-        cold_try_getattr) {
+    int cold_try_setattr = (wc->raw_miss_bid >= 0 &&
+                            op->op == _PyJIT_OP_obj_ValueSetattr &&
+                            mj_should_expand_rich_fallback(wc->m, wc->w, 0));
+    if (!wc->force_cold || cold_try_setattr || cold_try_getattr) {
         MJInlineSite site = mj_site_outer(wc->m, wc->w);
-        if (wc->raw_miss_bid >= 0 && op->op == _PyJIT_OP_obj_ValueSetattr) {
+        if (cold_try_setattr) {
             site.handler = ROP_HANDLER_AttrWrite_Generic;
         }
         else if (cold_try_getattr) {
@@ -3716,35 +3717,45 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
     if (ebb != NULL) {
         ebb->baked_cold_bid = -1;
     }
+    int want_rich_cold = mj_should_expand_rich_fallback(m, w, 0);
     int32_t join_bid = -1;
     int32_t fallback_bid = -1;
     int32_t next_cold_bid = -1;
     if (need_guard || prev_cold >= 0) {
-        int next_is_baked =
-            can_continue && ebb != NULL &&
-            is_baked_global_handler(m->winfo[next_w].handler) &&
-            _PyJitIR_NIns(_PyMethodCfg_BlockIR(m, jit_block_id(be.bid))) < 520 &&
-            _PyMethodCfg_NumGuards(m, jit_block_id(be.bid)) < MJ_MAX_BLOCK_GUARDS - 24;
-        if (next_is_baked) {
-            next_cold_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
-            if (next_cold_bid < 0) {
+        if (want_rich_cold || prev_cold >= 0) {
+            int next_is_baked =
+                want_rich_cold && can_continue && ebb != NULL &&
+                is_baked_global_handler(m->winfo[next_w].handler) &&
+                mj_should_expand_rich_fallback(m, next_w, 0) &&
+                _PyJitIR_NIns(_PyMethodCfg_BlockIR(m, jit_block_id(be.bid))) < 520 &&
+                _PyMethodCfg_NumGuards(m, jit_block_id(be.bid)) < MJ_MAX_BLOCK_GUARDS - 24;
+            if (next_is_baked) {
+                next_cold_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
+                if (next_cold_bid < 0) {
+                    return -1;
+                }
+            }
+            else if (can_continue) {
+                join_bid = _PyMethodCfg_AddBlock(m, -1, 0).v;
+                if (join_bid < 0) {
+                    return -1;
+                }
+            }
+            fallback_bid = (prev_cold >= 0) ? prev_cold : _PyMethodCfg_AddBlock(m, -1, 1).v;
+            if (fallback_bid < 0) {
+                return -1;
+            }
+            int32_t cold_next = (next_cold_bid >= 0) ? next_cold_bid : join_bid;
+            if (expand_template_word_ex(m, w, handler, fallback_bid, 1, -1,
+                                        NULL, UINT32_MAX, NULL, cold_next) < 0) {
                 return -1;
             }
         }
-        else if (can_continue) {
-            join_bid = _PyMethodCfg_AddBlock(m, -1, 0).v;
-            if (join_bid < 0) {
+        else {
+            fallback_bid = _PyMethodCfg_GetInterpretBlock(m, w).v;
+            if (fallback_bid < 0) {
                 return -1;
             }
-        }
-        fallback_bid = (prev_cold >= 0) ? prev_cold : _PyMethodCfg_AddBlock(m, -1, 1).v;
-        if (fallback_bid < 0) {
-            return -1;
-        }
-        int32_t cold_next = (next_cold_bid >= 0) ? next_cold_bid : join_bid;
-        if (expand_template_word_ex(m, w, handler, fallback_bid, 1, -1,
-                                    NULL, UINT32_MAX, NULL, cold_next) < 0) {
-            return -1;
         }
     }
 

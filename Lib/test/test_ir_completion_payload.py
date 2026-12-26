@@ -1,4 +1,4 @@
-"""Semantic completion reports the actual returned value as one payload."""
+"""Semantic completion matches upstream PyErr_SetObject(StopIteration, value)."""
 from contextlib import contextmanager
 import sys
 import unittest
@@ -58,10 +58,25 @@ class CompletionPayloadTests(unittest.TestCase):
         seen = []
         def stop(code, offset, error):
             self.assertIs(type(error), StopIteration)
-            self.assertIs(error.value, payload)
-            self.assertIsNot(error, payload)
             if payload is None:
+                self.assertIsNone(error.value)
+                self.assertIsNot(error, payload)
                 self.assertEqual(error.args, ())
+            elif isinstance(payload, StopIteration):
+                # Upstream PyErr_SetObject(StopIteration, exc) passes an
+                # existing StopIteration instance through directly.
+                self.assertIs(error, payload)
+            elif isinstance(payload, tuple):
+                # Upstream PyErr_SetObject(StopIteration, tup) unpacks a tuple
+                # as StopIteration(*tup).
+                self.assertIsNot(error, payload)
+                self.assertEqual(error.args, payload)
+                expected_val = payload[0] if payload else None
+                self.assertEqual(error.value, expected_val)
+            else:
+                self.assertIs(error.value, payload)
+                self.assertIsNot(error, payload)
+                self.assertEqual(error.args, (payload,))
             seen.append(error)
         tool = 4
         sys.monitoring.use_tool_id(tool, 'completion-payload-test')
@@ -202,7 +217,8 @@ class CompletionPayloadTests(unittest.TestCase):
                             caught.append(True)
                     drive = consume
                 def stop(code, offset, error):
-                    self.assertIs(error.value, payload)
+                    self.assertEqual(error.args, payload)
+                    self.assertEqual(error.value, payload[0])
                     self.assertEqual(sum(range(3)), 3)
                     raise HookError
                 with observers(consume.__code__, [(4, stop, False)]):

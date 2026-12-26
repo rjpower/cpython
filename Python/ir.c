@@ -29,7 +29,10 @@
 #include "pycore_pyatomic_ft_wrappers.h"
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_rop_metadata.h"    // _PyRop_SelectReturn(), ROP_HANDLER_*
+#include "pycore_tuple.h"           // PyTuple_GET_VALUE()
 #include "pycore_value.h"
+
+#include <math.h>                   // isnan()
 
 static_assert(sizeof(_PyCodeExec) % sizeof(_PyIRWord) == 0,
               "words must follow the header aligned");
@@ -207,6 +210,107 @@ exec_discard_slot(_PyIRWord word, uint32_t discard)
     return word;
 }
 
+void
+_PyIR_BakeExecWords(const _PyIRWord *source, uint32_t nwords,
+                    uint32_t nfixed, _PyIRWord *dst, uint8_t *has_loop_out)
+{
+    uint32_t discard = nfixed - 1;
+    uint8_t has_loop = 0;
+    for (uint32_t i = 0; i < nwords; ) {
+        _PyIRWord src = source[i];
+        assert(!(src & IR_F_LOCAL_MASK));
+        int src_h = IR_HANDLER(src);
+        int wlen = _PyIR_WordLength(src);
+        _PyIRWord w = exec_discard_slot(src, discard);
+        w |= _PyIR_ExecLocalFlags(w, nfixed);
+        /* An arm with slot-class members runs the member its flags select */
+        uint32_t h = (uint32_t)_PyIR_LocalsArm(src_h, w);
+        w = (w & ~(_PyIRWord)IR_HANDLER_MASK) | (_PyIRWord)h;
+        dst[i] = w;
+        if (h == ROP_HANDLER_Jump_Warm || h == ROP_HANDLER_Jump_Poll) {
+            has_loop = 1;
+        }
+        if (wlen > 1) {
+            if (_PyIR_HandlerHasOperands(src_h)) {
+                /* A call is a head and its operand words, whose fields name
+                 * its operands. */
+                for (int k = 1; k < wlen; k++) {
+                    _PyIRWord osrc = source[i + k];
+                    assert(!(osrc & IR_F_LOCAL_MASK));
+                    _PyIRWord ow = exec_discard_slot(osrc, discard);
+                    ow |= _PyIR_ExecLocalFlags(ow, nfixed);
+                    ow = (ow & ~(_PyIRWord)IR_HANDLER_MASK)
+                         | (_PyIRWord)_PyIR_LocalsArm(IR_HANDLER(ow), ow);
+                    dst[i + k] = ow;
+                }
+                dst[i] = (w & ~(IR_F_CALL_OWES_CALLABLE | IR_F_CALL_OWES_OPERANDS))
+                         | _PyIR_ExecCallFlags(&dst[i], nfixed);
+            }
+            else {
+                /* An arm's fixed operand words are payload: no handler field,
+                 * no slot flags. */
+                for (int k = 1; k < wlen; k++) {
+                    dst[i + k] = source[i + k];
+                }
+            }
+        }
+        else if (_PyIR_HandlerHasOperands(h)) {
+            dst[i] = (w & ~(IR_F_CALL_OWES_CALLABLE | IR_F_CALL_OWES_OPERANDS))
+                     | _PyIR_ExecCallFlags(&dst[i], nfixed);
+        }
+        i += (uint32_t)wlen;
+    }
+    if (has_loop_out != NULL) {
+        *has_loop_out = has_loop;
+    }
+}
+
+int
+_PyIR_FoldOneshotFeedback(_PyIRWord *words, uint32_t nwords,
+                          uint32_t *nfeedback_io, uint32_t *fbinit)
+{
+    if (*nfeedback_io <= 1) {
+        return 0;
+    }
+    int has_fb = 0;
+    for (uint32_t i = 0; i < nwords; ) {
+        _PyIRWord w = words[i];
+        int h = IR_HANDLER(w);
+        if (h == ROP_HANDLER_Jump_Warm || h == ROP_HANDLER_Jump_Poll) {
+            return 0;
+        }
+        const _PyIRFormat *fmt = _PyIR_FormatOf(h);
+        if (fmt->imm == _PyIR_LOC_FBARG) {
+            /* Semantic operation lives in fb->arg; private entry is required. */
+            return 0;
+        }
+        if (fmt->fb != _PyIR_LOC_NONE || fmt->fixed_words != 0) {
+            has_fb = 1;
+        }
+        i += (uint32_t)_PyIR_WordLength(w);
+    }
+    if (!has_fb) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < nwords; ) {
+        _PyIRWord w = words[i];
+        int h = IR_HANDLER(w);
+        const _PyIRFormat *fmt = _PyIR_FormatOf(h);
+        if (fmt->fb >= _PyIR_LOC_A && fmt->fb <= _PyIR_LOC_D) {
+            int shift = 16 + 12 * (fmt->fb - _PyIR_LOC_A);
+            words[i] = (w & ~((_PyIRWord)IR_FIELD_MAX << shift)) |
+                       ((_PyIRWord)IR_FB_SHARED << shift);
+        }
+        else if (fmt->fb == _PyIR_LOC_NONE && fmt->fixed_words != 0) {
+            words[i + 1] = (_PyIRWord)IR_FB_SHARED;
+        }
+        i += (uint32_t)_PyIR_WordLength(w);
+    }
+    *nfeedback_io = 1;
+    fbinit[0] = _PyIR_FBINIT(FB_COUNTER, IR_FB_SHARED, IR_FB_FIRST_UNIT);
+    return 1;
+}
+
 static _PyCodeExec *
 make_exec(PyCodeObject *co, const _PyCodeIR *ir)
 {
@@ -254,56 +358,14 @@ make_exec(PyCodeObject *co, const _PyCodeIR *ir)
         }
         exec->const_image = values;
     }
-    /* The slot-class flags are a cache of the fields and nfixed,
-     * which handlers test in the word instead of loading nfixed.
-     * Fuse word lowering, loop detection, and call-operand flag computation
-     * into a single pass over ir->words to trim startup exec creation cost. */
-    const _PyIRWord *source = ir->words;
-    uint32_t discard = ir->nfixed - 1;
-    uint32_t nfixed = exec->nfixed;
-    for (Py_ssize_t i = 0; i < nwords; ) {
-        _PyIRWord src = source[i];
-        assert(!(src & IR_F_LOCAL_MASK));
-        int src_h = IR_HANDLER(src);
-        int wlen = _PyIR_WordLength(src);
-        _PyIRWord w = exec_discard_slot(src, discard);
-        w |= _PyIR_ExecLocalFlags(w, nfixed);
-        /* An arm with slot-class members runs the member its flags select */
-        uint32_t h = (uint32_t)_PyIR_LocalsArm(src_h, w);
-        w = (w & ~(_PyIRWord)IR_HANDLER_MASK) | (_PyIRWord)h;
-        words[i] = w;
-        if (h == ROP_HANDLER_Jump_Warm || h == ROP_HANDLER_Jump_Poll) {
-            exec->jit_has_loop = 1;
-        }
-        if (wlen > 1) {
-            if (_PyIR_HandlerHasOperands(src_h)) {
-                /* A call is a head and its operand words, whose fields name
-                 * its operands. */
-                for (int k = 1; k < wlen; k++) {
-                    _PyIRWord osrc = source[i + k];
-                    assert(!(osrc & IR_F_LOCAL_MASK));
-                    _PyIRWord ow = exec_discard_slot(osrc, discard);
-                    ow |= _PyIR_ExecLocalFlags(ow, nfixed);
-                    ow = (ow & ~(_PyIRWord)IR_HANDLER_MASK)
-                         | (_PyIRWord)_PyIR_LocalsArm(IR_HANDLER(ow), ow);
-                    words[i + k] = ow;
-                }
-                words[i] = (w & ~(IR_F_CALL_OWES_CALLABLE | IR_F_CALL_OWES_OPERANDS))
-                           | _PyIR_ExecCallFlags(&words[i], nfixed);
-            }
-            else {
-                /* An arm's fixed operand words are payload: no handler field,
-                 * no slot flags. */
-                for (int k = 1; k < wlen; k++) {
-                    words[i + k] = source[i + k];
-                }
-            }
-        }
-        else if (_PyIR_HandlerHasOperands(h)) {
-            words[i] = (w & ~(IR_F_CALL_OWES_CALLABLE | IR_F_CALL_OWES_OPERANDS))
-                       | _PyIR_ExecCallFlags(&words[i], nfixed);
-        }
-        i += wlen;
+    if (ir->exec_words != NULL) {
+        /* Pre-baked executing words from build-time frozen IR: single memcpy. */
+        memcpy(words, ir->exec_words, words_size);
+        exec->jit_has_loop = (ir->flags & _PyIR_CODE_HAS_LOOP) != 0;
+    }
+    else {
+        _PyIR_BakeExecWords(ir->words, (uint32_t)nwords, exec->nfixed,
+                            words, &exec->jit_has_loop);
     }
     if (fb_size == 0) {
         return exec;
@@ -556,7 +618,7 @@ frozen_hash_mix_bytes(uint64_t *h1, uint64_t *h2, const uint8_t *data, size_t le
     }
 }
 
-#define _PyFROZEN_IR_SCHEMA_VERSION 4u
+#define _PyFROZEN_IR_SCHEMA_VERSION 5u
 
 uint64_t
 _PyFrozenIR_SchemaHash(void)
@@ -1210,6 +1272,10 @@ _PyCode_ExecSizeOf(PyCodeObject *co)
 {
     _PyCodeExec *exec = FT_ATOMIC_LOAD_PTR_ACQUIRE(co->_co_exec);
     if (exec == NULL) {
+        const _PyCodeIR *ir = FT_ATOMIC_LOAD_PTR_ACQUIRE(co->_co_ir);
+        if (ir != NULL && (ir->flags & _PyIR_CODE_STATIC) == 0) {
+            return ir->nbytes;
+        }
         return 0;
     }
     size_t res = exec_and_ir_sizeof(exec, co->_co_ir);
@@ -1345,4 +1411,613 @@ _PyIR_DelegatedReceiverHome(_PyInterpreterFrame *frame)
         return -1;
     }
     return receiver;
+}
+
+/* ---- Schema-validated .pyc _PyCodeIR trailer persistence ---- */
+
+#define PYC_IR_MAGIC "PYIR\x01\x00\x00\x00"
+#define PYC_IR_MAX_DEPTH 64
+#define PYC_IR_MAX_CODES 8192u
+#define PYC_IR_MAX_CONST_SLOTS 16u
+#define PYC_IR_ALIGN8(N) (((N) + 7u) & ~(size_t)7u)
+
+typedef struct {
+    char magic[8];
+    uint64_t schema_hash;
+    uint32_t total_len;
+    uint32_t count;
+} pyc_ir_header;
+
+typedef struct {
+    uint64_t h1;
+    uint64_t h2;
+    uint32_t nwords;
+    uint32_t nfixed;
+    uint32_t nslots;
+    uint32_t first_traceable;
+    uint32_t flags;
+    uint32_t nfeedback;
+    uint32_t nconst;
+    uint32_t const_first;
+    uint32_t nexceptions;
+    uint32_t nrecords;
+    uint32_t nrecipes;
+    uint32_t nscopes;
+} pyc_ir_entry_hdr;
+
+enum {
+    PYC_CONST_INLINE_INT = 0,
+    PYC_CONST_INLINE_FLOAT = 1,
+    PYC_CONST_COMMON = 2,
+    PYC_CONST_CO_CONST = 3,
+};
+
+typedef struct {
+    uint32_t kind;
+    uint32_t index;
+    uint64_t raw;
+} pyc_ir_const_desc;
+
+typedef struct {
+    uint8_t *data;
+    size_t size;
+    size_t cap;
+    uint32_t count;
+    int error;
+} pyc_ir_writer;
+
+static int
+pyc_ir_buf_append(pyc_ir_writer *w, const void *src, size_t n)
+{
+    if (n == 0) {
+        return 0;
+    }
+    if (w->size > SIZE_MAX - n) {
+        w->error = 1;
+        return -1;
+    }
+    size_t need = w->size + n;
+    if (need > w->cap) {
+        size_t ncap = w->cap ? w->cap * 2 : 1024;
+        while (ncap < need) {
+            if (ncap > SIZE_MAX / 2) {
+                ncap = need;
+                break;
+            }
+            ncap *= 2;
+        }
+        uint8_t *p = PyMem_Realloc(w->data, ncap);
+        if (p == NULL) {
+            w->error = 1;
+            return -1;
+        }
+        w->data = p;
+        w->cap = ncap;
+    }
+    memcpy(w->data + w->size, src, n);
+    w->size = need;
+    return 0;
+}
+
+static int
+pyc_ir_is_allowed_common_const(uint32_t idx)
+{
+    return idx == CONSTANT_NONE || idx == CONSTANT_TRUE ||
+           idx == CONSTANT_FALSE || idx == CONSTANT_MINUS_ONE ||
+           idx == CONSTANT_EMPTY_STR || idx == CONSTANT_EMPTY_TUPLE;
+}
+
+static int
+pyc_ir_encode_const(PyInterpreterState *interp, PyCodeObject *co,
+                    PyValueBorrow val, pyc_ir_const_desc *out)
+{
+    if (PyValue_IsInlineInt(val)) {
+        out->kind = PYC_CONST_INLINE_INT;
+        out->index = 0;
+        out->raw = (uint64_t)PyValue_InlineInt64(val);
+        return 0;
+    }
+    if (PyValue_IsInlineFloat(val)) {
+        double d = PyValue_InlineFloat(val);
+        if (isnan(d)) {
+            return -1;
+        }
+        out->kind = PYC_CONST_INLINE_FLOAT;
+        out->index = 0;
+        out->raw = 0;
+        memcpy(&out->raw, &d, sizeof(d));
+        return 0;
+    }
+    uintptr_t vid = _PyValue_Identity(val);
+    static const uint32_t common_ids[] = {
+        CONSTANT_NONE, CONSTANT_TRUE, CONSTANT_FALSE,
+        CONSTANT_MINUS_ONE, CONSTANT_EMPTY_STR, CONSTANT_EMPTY_TUPLE,
+    };
+    if (interp != NULL) {
+        for (size_t i = 0; i < Py_ARRAY_LENGTH(common_ids); i++) {
+            uint32_t cid = common_ids[i];
+            if (_PyValue_Identity(PyValue_Borrow(interp->common_consts[cid])) == vid) {
+                out->kind = PYC_CONST_COMMON;
+                out->index = cid;
+                out->raw = 0;
+                return 0;
+            }
+        }
+    }
+    PyObject *consts = co->co_consts;
+    Py_ssize_t nc = PyTuple_GET_SIZE(consts);
+    for (Py_ssize_t i = 0; i < nc; i++) {
+        PyValueBorrow item = PyTuple_GET_VALUE(consts, i);
+        if (!PyValue_IsNull(item) && !PyValue_RefcountOnObject(item) &&
+            _PyValue_Identity(item) == vid)
+        {
+            out->kind = PYC_CONST_CO_CONST;
+            out->index = (uint32_t)i;
+            out->raw = 0;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static void
+pyc_ir_write_tree(pyc_ir_writer *w, PyInterpreterState *interp,
+                  PyCodeObject *co, int depth)
+{
+    if (w->error || depth >= PYC_IR_MAX_DEPTH || w->count >= PYC_IR_MAX_CODES) {
+        return;
+    }
+    w->count++;
+
+    const _PyCodeIR *ir = NULL;
+    _PyCodeIR *owned_ir = NULL;
+    if (co->_co_ir != NULL &&
+        (co->_co_ir->flags & (_PyIR_CODE_FAST_LOWERED | _PyIR_CODE_STATIC)) == 0)
+    {
+        ir = co->_co_ir;
+    }
+    else {
+        owned_ir = lower_code_with_mode(co, 0);
+        if (owned_ir == NULL) {
+            PyErr_Clear();
+        }
+        ir = owned_ir;
+    }
+
+    pyc_ir_const_desc const_descs[PYC_IR_MAX_CONST_SLOTS];
+    int can_emit = (ir != NULL && ir->nwords > 0 &&
+                    ir->nconst <= PYC_IR_MAX_CONST_SLOTS);
+    if (can_emit && ir->nconst > 0) {
+        for (uint32_t j = 0; j < ir->nconst; j++) {
+            if (pyc_ir_encode_const(interp, co, ir->const_values[j],
+                                    &const_descs[j]) < 0)
+            {
+                can_emit = 0;
+                break;
+            }
+        }
+    }
+
+    uint64_t h1 = 0, h2 = 0;
+    _PyFrozenIR_CodeHash(co, &h1, &h2);
+    pyc_ir_entry_hdr eh = {0};
+    eh.h1 = h1;
+    eh.h2 = h2;
+    if (can_emit) {
+        eh.nwords = ir->nwords;
+        eh.nfixed = ir->nfixed;
+        eh.nslots = ir->nslots;
+        eh.first_traceable = ir->first_traceable;
+        eh.flags = ir->flags & _PyIR_CODE_VIRTUAL_KWARGS;
+        eh.nfeedback = ir->nfeedback;
+        eh.nconst = ir->nconst;
+        eh.const_first = ir->const_first;
+        eh.nexceptions = ir->nexceptions;
+        eh.nrecords = ir->nrecords;
+        eh.nrecipes = ir->nrecipes;
+        eh.nscopes = ir->nscopes;
+    }
+
+    if (pyc_ir_buf_append(w, &eh, sizeof(eh)) == 0 && can_emit) {
+        (void)pyc_ir_buf_append(w, ir->words,
+                                (size_t)ir->nwords * sizeof(_PyIRWord));
+        if (ir->nconst > 0) {
+            (void)pyc_ir_buf_append(w, const_descs,
+                                    (size_t)ir->nconst * sizeof(pyc_ir_const_desc));
+        }
+        (void)pyc_ir_buf_append(w, ir->pcmap,
+                                (size_t)ir->nwords * sizeof(uint32_t));
+        if (ir->nfeedback > 0) {
+            (void)pyc_ir_buf_append(w, ir->fbinit,
+                                    (size_t)ir->nfeedback * sizeof(uint32_t));
+        }
+        if (ir->nexceptions > 0) {
+            (void)pyc_ir_buf_append(w, ir->exceptions, ir->nexceptions);
+        }
+        if (ir->nrecords > 0) {
+            (void)pyc_ir_buf_append(w, ir->records,
+                                    (size_t)ir->nrecords * _PyIR_RECOVERY_RECORD);
+            (void)pyc_ir_buf_append(w, ir->positions,
+                                    (size_t)ir->nrecords * _PyIR_POSITION_RECORD);
+        }
+        if (ir->nrecipes > 0) {
+            (void)pyc_ir_buf_append(w, ir->recipes,
+                                    (size_t)ir->nrecipes * sizeof(int32_t));
+        }
+        if (ir->nscopes > 0) {
+            (void)pyc_ir_buf_append(w, ir->scopes,
+                                    (size_t)ir->nscopes * sizeof(_PyIRScope));
+        }
+    }
+    if (owned_ir != NULL) {
+        _PyIR_Free(owned_ir);
+    }
+
+    PyObject *consts = co->co_consts;
+    Py_ssize_t nc = PyTuple_GET_SIZE(consts);
+    for (Py_ssize_t i = 0; i < nc && !w->error; i++) {
+        PyValueBorrow item = PyTuple_GET_VALUE(consts, i);
+        if (PyValue_IsObject(item)) {
+            PyObject *obj = PyValue_AsKnownObjectBorrow(item);
+            if (PyCode_Check(obj)) {
+                pyc_ir_write_tree(w, interp, (PyCodeObject *)obj, depth + 1);
+            }
+        }
+    }
+}
+
+PyObject *
+_PyIR_AppendPycTrailer(PyCodeObject *root, PyObject *marshalled)
+{
+    if (root == NULL || marshalled == NULL || !PyBytes_CheckExact(marshalled)) {
+        return marshalled;
+    }
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (_PyIR_MaxForward != IR_MAX_FORWARD) {
+        return marshalled;
+    }
+    if (interp != NULL) {
+        const _PyJitConfig *jcfg = &interp->ceval.jit_config;
+        if (jcfg->regcfg_dump || jcfg->regcfg_verify ||
+            jcfg->regcfg_max_slots != IR_MAX_SLOTS ||
+            jcfg->regcfg_keep_across_code != 0)
+        {
+            return marshalled;
+        }
+    }
+
+    pyc_ir_writer w = {0};
+    pyc_ir_header hdr = {0};
+    memcpy(hdr.magic, PYC_IR_MAGIC, 8);
+    hdr.schema_hash = _PyFrozenIR_SchemaHash();
+    if (pyc_ir_buf_append(&w, &hdr, sizeof(hdr)) < 0) {
+        PyMem_Free(w.data);
+        return marshalled;
+    }
+    pyc_ir_write_tree(&w, interp, root, 0);
+    if (w.error || w.size > UINT32_MAX || w.count == 0) {
+        PyMem_Free(w.data);
+        return marshalled;
+    }
+    hdr.total_len = (uint32_t)w.size;
+    hdr.count = w.count;
+    memcpy(w.data, &hdr, sizeof(hdr));
+
+    Py_ssize_t base_len = PyBytes_GET_SIZE(marshalled);
+    if ((size_t)base_len > (size_t)PY_SSIZE_T_MAX - w.size) {
+        PyMem_Free(w.data);
+        return marshalled;
+    }
+    PyObject *out = PyBytes_FromStringAndSize(NULL, base_len + (Py_ssize_t)w.size);
+    if (out == NULL) {
+        PyErr_Clear();
+        PyMem_Free(w.data);
+        return marshalled;
+    }
+    char *dst = PyBytes_AS_STRING(out);
+    memcpy(dst, PyBytes_AS_STRING(marshalled), (size_t)base_len);
+    memcpy(dst + base_len, w.data, w.size);
+    PyMem_Free(w.data);
+    Py_DECREF(marshalled);
+    return out;
+}
+
+typedef struct {
+    const uint8_t *cur;
+    const uint8_t *end;
+    uint32_t remaining;
+    int aborted;
+} pyc_ir_reader;
+
+static int
+pyc_ir_read_bytes(pyc_ir_reader *r, void *dst, size_t n)
+{
+    if (n > (size_t)(r->end - r->cur)) {
+        r->aborted = 1;
+        return -1;
+    }
+    if (dst != NULL && n > 0) {
+        memcpy(dst, r->cur, n);
+    }
+    r->cur += n;
+    return 0;
+}
+
+static int
+pyc_ir_validate_words(const _PyIRWord *words, uint32_t nwords)
+{
+    uint32_t i = 0;
+    while (i < nwords) {
+        _PyIRWord w = words[i];
+        int h = IR_HANDLER(w);
+        if (h < 0 || h >= IR_NUM_HANDLERS) {
+            return -1;
+        }
+        if ((_PyIR_Formats[h].flags & _PyIR_VALID) == 0) {
+            return -1;
+        }
+        if (!_PyIR_CanonicalFlagsValid(w)) {
+            return -1;
+        }
+        int wlen = _PyIR_WordLength(w);
+        if (wlen <= 0 || (uint32_t)wlen > nwords - i) {
+            return -1;
+        }
+        i += (uint32_t)wlen;
+    }
+    return 0;
+}
+
+static void
+pyc_ir_attach_tree(pyc_ir_reader *r, PyInterpreterState *interp,
+                   PyCodeObject *co, int depth)
+{
+    if (r->aborted || depth >= PYC_IR_MAX_DEPTH || r->remaining == 0) {
+        return;
+    }
+    r->remaining--;
+
+    pyc_ir_entry_hdr eh;
+    if (pyc_ir_read_bytes(r, &eh, sizeof(eh)) < 0) {
+        return;
+    }
+
+    if (eh.nwords > 0) {
+        if (eh.nwords > (1u << 22) || eh.nconst > PYC_IR_MAX_CONST_SLOTS ||
+            eh.nfeedback > (1u << 20) || eh.nexceptions > (1u << 22) ||
+            eh.nrecords > (1u << 20) || eh.nrecipes > (1u << 20) ||
+            eh.nscopes > (1u << 16))
+        {
+            r->aborted = 1;
+            return;
+        }
+        size_t words_bytes = (size_t)eh.nwords * sizeof(_PyIRWord);
+        size_t const_desc_bytes = (size_t)eh.nconst * sizeof(pyc_ir_const_desc);
+        size_t pcmap_bytes = (size_t)eh.nwords * sizeof(uint32_t);
+        size_t fb_bytes = (size_t)eh.nfeedback * sizeof(uint32_t);
+        size_t exc_bytes = (size_t)eh.nexceptions;
+        size_t rec_bytes = (size_t)eh.nrecords * _PyIR_RECOVERY_RECORD;
+        size_t pos_bytes = (size_t)eh.nrecords * _PyIR_POSITION_RECORD;
+        size_t recipe_bytes = (size_t)eh.nrecipes * sizeof(int32_t);
+        size_t scope_bytes = (size_t)eh.nscopes * sizeof(_PyIRScope);
+        size_t payload = words_bytes + const_desc_bytes + pcmap_bytes +
+                         fb_bytes + exc_bytes + rec_bytes + pos_bytes +
+                         recipe_bytes + scope_bytes;
+        if (payload > (size_t)(r->end - r->cur)) {
+            r->aborted = 1;
+            return;
+        }
+        const uint8_t *entry_start = r->cur;
+        r->cur += payload;
+
+        if (co->_co_ir == NULL && co->_co_exec == NULL) {
+            uint64_t ch1 = 0, ch2 = 0;
+            _PyFrozenIR_CodeHash(co, &ch1, &ch2);
+            int valid = (ch1 == eh.h1 && ch2 == eh.h2 &&
+                         eh.nfixed >= (uint32_t)co->co_nlocalsplus + 1u &&
+                         eh.nslots > eh.nfixed &&
+                         eh.nslots <= IR_MAX_SLOTS &&
+                         eh.first_traceable <= eh.nwords &&
+                         (eh.nconst == 0 ||
+                          (eh.const_first + eh.nconst < eh.nfixed)));
+            PyValueBorrow const_vals[PYC_IR_MAX_CONST_SLOTS];
+            const uint8_t *p = entry_start;
+            const _PyIRWord *src_words = (const _PyIRWord *)p;
+            p += words_bytes;
+            if (valid && pyc_ir_validate_words(src_words, eh.nwords) < 0) {
+                valid = 0;
+            }
+            if (valid && eh.nconst > 0) {
+                PyObject *consts = co->co_consts;
+                Py_ssize_t nc = PyTuple_GET_SIZE(consts);
+                for (uint32_t j = 0; j < eh.nconst; j++) {
+                    pyc_ir_const_desc cd;
+                    memcpy(&cd, p + j * sizeof(cd), sizeof(cd));
+                    if (cd.kind == PYC_CONST_INLINE_INT) {
+                        int64_t iv = (int64_t)cd.raw;
+                        if (iv < Py_INT_MIN || iv > Py_INT_MAX) {
+                            valid = 0;
+                            break;
+                        }
+                        const_vals[j] = PyValue_Borrow(PyValue_FromInlineInt(iv));
+                    }
+                    else if (cd.kind == PYC_CONST_INLINE_FLOAT) {
+                        double dv;
+                        memcpy(&dv, &cd.raw, sizeof(dv));
+                        if (isnan(dv)) {
+                            valid = 0;
+                            break;
+                        }
+                        const_vals[j] = PyValue_Borrow(PyValue_FromDoubleNotNaN(dv));
+                    }
+                    else if (cd.kind == PYC_CONST_COMMON) {
+                        if (interp == NULL ||
+                            !pyc_ir_is_allowed_common_const(cd.index))
+                        {
+                            valid = 0;
+                            break;
+                        }
+                        const_vals[j] = PyValue_Borrow(
+                            interp->common_consts[cd.index]);
+                    }
+                    else if (cd.kind == PYC_CONST_CO_CONST) {
+                        if ((Py_ssize_t)cd.index >= nc) {
+                            valid = 0;
+                            break;
+                        }
+                        PyValueBorrow item = PyTuple_GET_VALUE(consts,
+                                                               (Py_ssize_t)cd.index);
+                        if (PyValue_IsNull(item) ||
+                            PyValue_RefcountOnObject(item))
+                        {
+                            valid = 0;
+                            break;
+                        }
+                        const_vals[j] = item;
+                    }
+                    else {
+                        valid = 0;
+                        break;
+                    }
+                }
+            }
+            p += const_desc_bytes;
+            if (valid) {
+                size_t alloc_size = PYC_IR_ALIGN8(sizeof(_PyCodeIR))
+                    + PYC_IR_ALIGN8(words_bytes)
+                    + PYC_IR_ALIGN8((size_t)eh.nconst * sizeof(PyValueBorrow))
+                    + PYC_IR_ALIGN8(pcmap_bytes)
+                    + PYC_IR_ALIGN8(fb_bytes)
+                    + PYC_IR_ALIGN8(exc_bytes)
+                    + PYC_IR_ALIGN8(rec_bytes)
+                    + PYC_IR_ALIGN8(pos_bytes)
+                    + PYC_IR_ALIGN8(recipe_bytes)
+                    + PYC_IR_ALIGN8(scope_bytes);
+                char *block = PyMem_Malloc(alloc_size);
+                if (block != NULL) {
+                    _PyCodeIR *ir = (_PyCodeIR *)block;
+                    char *dst = block + PYC_IR_ALIGN8(sizeof(_PyCodeIR));
+                    ir->words = (_PyIRWord *)dst;
+                    memcpy(dst, entry_start, words_bytes);
+                    dst += PYC_IR_ALIGN8(words_bytes);
+                    ir->const_values = (PyValueBorrow *)dst;
+                    if (eh.nconst > 0) {
+                        memcpy(dst, const_vals,
+                               (size_t)eh.nconst * sizeof(PyValueBorrow));
+                    }
+                    dst += PYC_IR_ALIGN8((size_t)eh.nconst * sizeof(PyValueBorrow));
+                    ir->pcmap = (uint32_t *)dst;
+                    memcpy(dst, p, pcmap_bytes);
+                    p += pcmap_bytes;
+                    dst += PYC_IR_ALIGN8(pcmap_bytes);
+                    ir->fbinit = (uint32_t *)dst;
+                    if (fb_bytes > 0) {
+                        memcpy(dst, p, fb_bytes);
+                        p += fb_bytes;
+                    }
+                    dst += PYC_IR_ALIGN8(fb_bytes);
+                    ir->exceptions = (uint8_t *)dst;
+                    if (exc_bytes > 0) {
+                        memcpy(dst, p, exc_bytes);
+                        p += exc_bytes;
+                    }
+                    dst += PYC_IR_ALIGN8(exc_bytes);
+                    ir->records = (uint8_t *)dst;
+                    if (rec_bytes > 0) {
+                        memcpy(dst, p, rec_bytes);
+                        p += rec_bytes;
+                    }
+                    dst += PYC_IR_ALIGN8(rec_bytes);
+                    ir->positions = (uint8_t *)dst;
+                    if (pos_bytes > 0) {
+                        memcpy(dst, p, pos_bytes);
+                        p += pos_bytes;
+                    }
+                    dst += PYC_IR_ALIGN8(pos_bytes);
+                    ir->recipes = (int32_t *)dst;
+                    if (recipe_bytes > 0) {
+                        memcpy(dst, p, recipe_bytes);
+                        p += recipe_bytes;
+                    }
+                    dst += PYC_IR_ALIGN8(recipe_bytes);
+                    if (scope_bytes > 0) {
+                        ir->scopes = (_PyIRScope *)dst;
+                        memcpy(dst, p, scope_bytes);
+                    }
+                    else {
+                        ir->scopes = NULL;
+                    }
+                    ir->nwords = eh.nwords;
+                    ir->nfixed = eh.nfixed;
+                    ir->nslots = eh.nslots;
+                    ir->first_traceable = eh.first_traceable;
+                    ir->flags = eh.flags & _PyIR_CODE_VIRTUAL_KWARGS;
+                    ir->nfeedback = eh.nfeedback;
+                    ir->nconst = eh.nconst;
+                    ir->const_first = eh.const_first;
+                    ir->nexceptions = eh.nexceptions;
+                    ir->nrecords = eh.nrecords;
+                    ir->nrecipes = eh.nrecipes;
+                    ir->nscopes = eh.nscopes;
+                    ir->nbytes = (uint32_t)alloc_size;
+                    ir->exec_words = NULL;
+                    co->_co_ir = ir;
+                    co->co_framesize = (int)ir->nslots + FRAME_SPECIALS_SIZE;
+                }
+            }
+        }
+    }
+
+    PyObject *consts = co->co_consts;
+    Py_ssize_t nc = PyTuple_GET_SIZE(consts);
+    for (Py_ssize_t i = 0; i < nc && !r->aborted; i++) {
+        PyValueBorrow item = PyTuple_GET_VALUE(consts, i);
+        if (PyValue_IsObject(item)) {
+            PyObject *obj = PyValue_AsKnownObjectBorrow(item);
+            if (PyCode_Check(obj)) {
+                pyc_ir_attach_tree(r, interp, (PyCodeObject *)obj, depth + 1);
+            }
+        }
+    }
+}
+
+void
+_PyIR_AttachPycTrailer(PyCodeObject *root, const char *buf, size_t len)
+{
+    if (root == NULL || buf == NULL || len < sizeof(pyc_ir_header)) {
+        return;
+    }
+    if (memcmp(buf, PYC_IR_MAGIC, 8) != 0) {
+        return;
+    }
+    pyc_ir_header hdr;
+    memcpy(&hdr, buf, sizeof(hdr));
+    if (hdr.schema_hash != _PyFrozenIR_SchemaHash() ||
+        hdr.total_len < sizeof(pyc_ir_header) ||
+        hdr.total_len > len ||
+        hdr.count == 0 ||
+        hdr.count > PYC_IR_MAX_CODES)
+    {
+        return;
+    }
+    if (_PyIR_MaxForward != IR_MAX_FORWARD) {
+        return;
+    }
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (interp != NULL) {
+        const _PyJitConfig *jcfg = &interp->ceval.jit_config;
+        if (jcfg->regcfg_dump || jcfg->regcfg_verify ||
+            jcfg->regcfg_max_slots != IR_MAX_SLOTS ||
+            jcfg->regcfg_keep_across_code != 0)
+        {
+            return;
+        }
+    }
+    pyc_ir_reader r = {
+        .cur = (const uint8_t *)buf + sizeof(hdr),
+        .end = (const uint8_t *)buf + hdr.total_len,
+        .remaining = hdr.count,
+        .aborted = 0,
+    };
+    pyc_ir_attach_tree(&r, interp, root, 0);
 }

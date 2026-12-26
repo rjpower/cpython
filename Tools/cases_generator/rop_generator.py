@@ -296,34 +296,163 @@ def write_left_out(out: TextIO, p: Products) -> None:
     out.write("\n")
 
 
+def _low_has_log_case(low: Lowering) -> bool:
+    return (any("IR_LOG_CASE" in ln for ln in low.body) or
+            any("IR_LOG_CASE" in ln for c in low.cold for ln in c.body))
+
+
+_FB_CACHE_TOKENS = ("_PyFb", "AttrRecipe", "GlobalRecipe", "CallEntry", "IR_FB")
+
+
+def _low_reads_feedback(low: Lowering) -> bool:
+    return (any(tok in ln for ln in low.body for tok in _FB_CACHE_TOKENS) or
+            any(tok in ln for c in low.cold for ln in c.body for tok in _FB_CACHE_TOKENS))
+
+
+def observing_collapse_map(p: Products) -> dict[str, str]:
+    """Map c_name(arm) -> c_name(target) for arms that collapse in the
+    observing evaluator (`IR_OBSERVING`):
+      1. Observer-gated non-observer arms (already routed to their observer
+         in `IR_OBSERVING_TARGETS`, so their own `ir_observe_*` clone is dead).
+      2. Slot-class variants (`arm.locals` set), which are semantically
+         identical to their base arm (transitively resolved if the base arm
+         also collapses).
+      3. Specialized miss arms (`miss` in exits, not `observes`, not
+         `in_place`, not `inlines`, no `IR_LOG_CASE`) whose family has an
+         emitted generic arm: `IR_OBSERVING_TARGETS` dispatches directly to
+         the family's generic arm instead of duplicating ~200 cold clones.
+    """
+    by_arm = emitted_arm_ids(p)
+    by_cname = {entry.name: entry for entry in by_arm.values()}
+    direct: dict[str, str] = {}
+    for arm_key, low in p.lowered.items():
+        arm = p.program.arms[arm_key]
+        cname = c_name(arm_key)
+        entry = by_cname.get(cname)
+        if arm.observes:
+            continue
+        if entry is not None and entry.observer and entry.observer_gates:
+            direct[cname] = entry.observer
+            continue
+        if arm.locals:
+            suffix = "_" + arm.locals
+            if arm_key.endswith(suffix):
+                base_key = arm_key[:-len(suffix)]
+                if base_key in p.lowered:
+                    direct[cname] = c_name(base_key)
+                    continue
+        gen_key = p.generic.get(arm.family)
+        if gen_key is None or arm_key == gen_key:
+            continue
+        gen_low = p.lowered.get(gen_key)
+        gen_ft = p.lowered_ft.get(gen_key)
+        if gen_low is None or _low_has_log_case(gen_low) or (
+                gen_ft is not None and _low_has_log_case(gen_ft)):
+            continue
+        ft = p.lowered_ft.get(arm_key)
+        has_log = _low_has_log_case(low) or (ft is not None and _low_has_log_case(ft))
+        reads_fb = _low_reads_feedback(low) or (ft is not None and _low_reads_feedback(ft))
+        if ("miss" in arm.contract.exits and
+                Effect.runs_python in arm.contract.effect_set and
+                not arm.in_place and
+                not arm.inlines and
+                not arm.poly and
+                not has_log and
+                not reads_fb):
+            direct[cname] = c_name(gen_key)
+    # Transitively resolve chains (e.g. Add_Int_TLL -> Add_Int -> Add_Generic).
+    resolved: dict[str, str] = {}
+    for src, dst in direct.items():
+        cur = dst
+        seen = {src}
+        while cur in direct and cur not in seen:
+            seen.add(cur)
+            cur = direct[cur]
+        resolved[src] = cur
+    return resolved
+
+
+_OUTLINE_REF_RE = re.compile(r"IR_OUTLINE(?:_HOT)?_GOTO\(([^)]+)\)")
+
+
+def observing_needed_regions(p: Products, collapsed: Container[str]) -> set[str]:
+    """All outlined region names (`Cold_*` / `Out_*`) transitively referenced
+    by arms that remain emitted when `IR_OBSERVING` is set."""
+    all_regions: dict[str, list[ColdRegion]] = {}
+    for low_map in (p.lowered, p.lowered_ft):
+        for low in low_map.values():
+            for c in low.cold:
+                all_regions.setdefault(c.name, []).append(c)
+
+    needed: set[str] = set()
+    work: list[str] = []
+
+    def add_refs(lines: Sequence[str]) -> None:
+        for ln in lines:
+            for ref in _OUTLINE_REF_RE.findall(ln):
+                if ref not in needed:
+                    needed.add(ref)
+                    work.append(ref)
+
+    for arm_key, low in p.lowered.items():
+        if c_name(arm_key) in collapsed:
+            continue
+        add_refs(low.body)
+        ft = p.lowered_ft.get(arm_key)
+        if ft is not None:
+            add_refs(ft.body)
+
+    while work:
+        rname = work.pop()
+        for c in all_regions.get(rname, ()):
+            add_refs(c.body)
+    return needed
+
+
 def write_cases(out: TextIO, p: Products, sources: list[str]) -> None:
     write_header(__file__, sources, out)
     write_left_out(out, p)
     out.write(MISS_MACRO)
+    collapsed = set(observing_collapse_map(p))
+    obs_regions = observing_needed_regions(p, collapsed)
     for name, low in p.lowered.items():
         arm = p.program.arms[name]
         ft = p.lowered_ft.get(name)
+        arm_collapsed = c_name(name) in collapsed
         if ft is None:
-            write_arm(out, arm, low)
+            write_arm(out, arm, low, arm_collapsed, obs_regions)
             continue
         # One lowering per build, each with its own regions (jit.md §3.7)
         out.write("\n#ifdef Py_GIL_DISABLED\n")
-        write_arm(out, arm, ft)
+        write_arm(out, arm, ft, arm_collapsed, obs_regions)
         out.write("\n#else\n")
-        write_arm(out, arm, low)
+        write_arm(out, arm, low, arm_collapsed, obs_regions)
         out.write("\n#endif\n")
 
 
-def write_arm(out: TextIO, arm: Arm, low: Lowering) -> None:
+def write_arm(out: TextIO, arm: Arm, low: Lowering,
+              arm_collapsed: bool = False,
+              obs_regions: Container[str] = ()) -> None:
     # The inputs and declarations first: a region may tail-call another
     for c in low.cold:
         text = cold_region_inputs(c) + [f"IR_OUTLINED_FN({c.name});"]
-        out.write("\n" + "\n".join(text) + "\n")
+        if c.name not in obs_regions:
+            out.write("\n#if !IR_OBSERVING\n" + "\n".join(text) + "\n#endif\n")
+        else:
+            out.write("\n" + "\n".join(text) + "\n")
     for c in low.cold:
-        out.write("\n" + "\n".join(cold_region_text(arm, low, c)) + "\n")
-    out.write(f"\n        TARGET({c_name(arm.name)}) {{\n")
+        body = "\n".join(cold_region_text(arm, low, c))
+        if c.name not in obs_regions:
+            out.write("\n#if !IR_OBSERVING\n" + body + "\n#endif\n")
+        else:
+            out.write("\n" + body + "\n")
     text = handler_text(arm, low, "            ")
-    out.write("\n".join(text) + "\n        }\n")
+    if arm_collapsed:
+        out.write(f"\n#if !IR_OBSERVING\n        TARGET({c_name(arm.name)}) {{\n")
+        out.write("\n".join(text) + "\n        }\n#endif\n")
+    else:
+        out.write(f"\n        TARGET({c_name(arm.name)}) {{\n")
+        out.write("\n".join(text) + "\n        }\n")
 
 
 MISS_MACRO = """\
@@ -502,15 +631,22 @@ def emitted_arm_ids(p: Products) -> dict[int, ir_arms.ArmEntry]:
     return {first + arm.index: arm for arm in arm_entries(p) if arm.emitted}
 
 
-def target_name(i: int, by_arm: Mapping[int, ir_arms.ArmEntry], observing: bool) -> str:
+def target_name(i: int, by_arm: Mapping[int, ir_arms.ArmEntry], observing: bool,
+                collapse_map: Mapping[str, str] = ()) -> str:
     """The function that dispatch of handler id i tail-calls: in the
     observing table an arm of a family whose observer gates runs the
-    observer.  An observer that does not gate runs where the word's location
-    is observed (_PyIR_ObservingHandler, Python/ceval_evaluator.h)."""
+    observer, and collapsed slot-class / specialized miss arms share their
+    base or generic observing handler.  An observer that does not gate runs
+    where the word's location is observed (_PyIR_ObservingHandler,
+    Python/ceval_evaluator.h)."""
     if i in by_arm:
         arm = by_arm[i]
-        gated = observing and arm.observer and arm.observer_gates
-        return arm.observer if gated else arm.name
+        if observing:
+            if arm.observer and arm.observer_gates:
+                return arm.observer
+            if arm.name in collapse_map:
+                return collapse_map[arm.name]
+        return arm.name
     if i == IR_OPERANDS_ID:
         return "operand_words"
     if i == IR_SWITCH_ID:
@@ -518,7 +654,7 @@ def target_name(i: int, by_arm: Mapping[int, ir_arms.ArmEntry], observing: bool)
     return "UNKNOWN_OPCODE"
 
 
-def layout_order(p: Products) -> list[str]:
+def layout_order(p: Products, skip: Container[str] = ()) -> list[str]:
     """The arms in the order the evaluator's functions are laid out (the
     functions of a section follow the order of their first declaration,
     Python/ceval_evaluator.h): the arms of the families declared `hot`, less
@@ -531,7 +667,7 @@ def layout_order(p: Products) -> list[str]:
 
     def with_regions(name: str) -> list[str]:
         return [c_name(name)] + [c.name for c in p.lowered[name].cold if c.hot]
-    names = list(p.lowered)
+    names = [n for n in p.lowered if c_name(n) not in skip]
     return [f for n in names if is_hot(n) for f in with_regions(n)] + \
            [f for n in names if not is_hot(n) for f in with_regions(n)]
 
@@ -541,21 +677,41 @@ def write_targets(out: TextIO, p: Products, sources: list[str]) -> None:
     interpreter (Python/ceval_evaluator.h), X(ID, NAME) for every handler
     id: IR_TARGETS(X), the normal table, and IR_OBSERVING_TARGETS(X), the
     observing one (IR_OBSERVING), which sends the words of each family whose
-    observer gates to the observer.  Dispatch masks the word with
-    IR_HANDLER_MASK, so a table covers every id the mask yields."""
+    observer gates to the observer and collapses duplicate specialized arms.
+    Dispatch masks the word with IR_HANDLER_MASK, so a table covers every id
+    the mask yields."""
     write_header(__file__, sources, out)
     by_arm = emitted_arm_ids(p)
+    collapse = observing_collapse_map(p)
     out.write(f"\n#define IR_TARGETS_COUNT {ir_arms.IR_LIMIT}\n")
     out.write("static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,\n"
               '              "dispatch covers every id that IR_HANDLER yields");\n')
     for macro, observing in (("IR_TARGETS", False), ("IR_OBSERVING_TARGETS", True)):
         out.write(f"\n#define {macro}(X) \\\n")
         for i in range(ir_arms.IR_LIMIT):
-            out.write(f"    X({i}, {target_name(i, by_arm, observing)}) \\\n")
+            out.write(f"    X({i}, {target_name(i, by_arm, observing, collapse)}) \\\n")
         out.write("\n")
     out.write("\n#define IR_TARGET_LAYOUT(X) \\\n")
     for name in layout_order(p):
         out.write(f"    X({name}) \\\n")
+    out.write("\n")
+    out.write("\n#define IR_OBSERVING_TARGET_LAYOUT(X) \\\n")
+    for name in layout_order(p, skip=collapse):
+        out.write(f"    X({name}) \\\n")
+    out.write("\n")
+    out.write("\n#define IR_OBSERVING_COLLAPSED_GENERIC(X) \\\n")
+    cname_to_key = {c_name(k): k for k in p.program.arms}
+    for i in range(ir_arms.IR_LIMIT):
+        if i in by_arm and by_arm[i].name in collapse:
+            # Record only arms collapsed to their family's generic arm (not
+            # observer-gated arms or slot-class variants sharing a specialized
+            # base arm).
+            arm = by_arm[i]
+            if arm.observer and arm.observer_gates:
+                continue
+            gen_key = p.generic.get(p.program.arms[cname_to_key[arm.name]].family)
+            if gen_key is not None and collapse[arm.name] == c_name(gen_key):
+                out.write(f"    X({i}, {handler(gen_key)}) \\\n")
     out.write("\n")
 
 

@@ -22,6 +22,24 @@
  * its declaration).  The first declaration fixes the function's place in its
  * section (IR_TAIL_HEAD): the arms in IR_TARGET_LAYOUT's order come first,
  * hot families before the rest. */
+#if IR_OBSERVING
+#define IR_TAIL_LAYOUT(NAME) IR_TAIL_FN(NAME);
+IR_OBSERVING_TARGET_LAYOUT(IR_TAIL_LAYOUT)
+#undef IR_TAIL_LAYOUT
+#if defined(__clang__)
+/* Clang ignores declarations: it places a static function where code first
+ * refers to it, or else where it is defined.  This list, never read, refers
+ * to the layout's functions in order before any other code does. */
+static const _PyIRTailFn ir_tail_layout_order[] __attribute__((used)) = {
+#define IR_TAIL_LAYOUT(NAME) IR_TAIL_ID(NAME),
+IR_OBSERVING_TARGET_LAYOUT(IR_TAIL_LAYOUT)
+#undef IR_TAIL_LAYOUT
+};
+#endif
+#define IR_TAIL_DECLARE(ID, NAME) IR_TAIL_FN(NAME);
+IR_OBSERVING_TARGETS(IR_TAIL_DECLARE)
+#undef IR_TAIL_DECLARE
+#else
 #define IR_TAIL_LAYOUT(NAME) IR_TAIL_FN(NAME);
 IR_TARGET_LAYOUT(IR_TAIL_LAYOUT)
 #undef IR_TAIL_LAYOUT
@@ -38,6 +56,7 @@ IR_TARGET_LAYOUT(IR_TAIL_LAYOUT)
 #define IR_TAIL_DECLARE(ID, NAME) IR_TAIL_FN(NAME);
 IR_TARGETS(IR_TAIL_DECLARE)
 #undef IR_TAIL_DECLARE
+#endif
 IR_TAIL_FN(start_frame);
 IR_TAIL_FN(throw_error);
 IR_TAIL_FN(process_error);
@@ -108,9 +127,26 @@ static const _PyIRTailFn ir_tail_table[IR_TARGETS_COUNT] = {
  * IR_ERROR_SWITCH / GEN_DISPATCH). */
 static const int ir_leaf_drained = 0;
 static _PyIRWord *const this_instr = NULL;
+#if IR_OBSERVING
+/* Specialized arms collapsed to their family's generic handler in the
+ * observing evaluator.  Maps collapsed handler id -> generic handler id (0
+ * otherwise) so _PyFb_TickQuiet() keeps fb.Tick quiet when an already-
+ * specialized word runs its generic handler without having genuinely missed. */
+static const uint16_t ir_observing_collapsed_generic[IR_TARGETS_COUNT] = {
+#define IR_COLLAPSED_ENTRY(ID, GEN) [ID] = (GEN),
+    IR_OBSERVING_COLLAPSED_GENERIC(IR_COLLAPSED_ENTRY)
+#undef IR_COLLAPSED_ENTRY
+};
+#define _PyFb_TickQuiet(H) \
+    (ir_observing_collapsed_generic[IR_HANDLER(*this_instr)] != 0 \
+     ? true : (_PyFb_TickQuiet)(H))
+#endif
 #include "ceval_labels.h"
 #include "generated_rop_cases.c.h"
 #include "ceval_routines.h"
+#if IR_OBSERVING
+#undef _PyFb_TickQuiet
+#endif
 #pragma GCC diagnostic pop
 
 #if IR_OBSERVING
@@ -126,26 +162,30 @@ IR_TAIL_FN(observe_word)
 {
     int opcode;
 #if _Py_TRACE_RECORDING
-    if (((_PyThreadStateImpl *)tstate)->trace_recording) {
+    if (Py_UNLIKELY(((_PyThreadStateImpl *)tstate)->trace_recording)) {
         (void)_PyTrace_RecordWord(tstate, frame, next_instr);
+        if (Py_UNLIKELY(_PyEval_SwitchesLoop(frame, IR_OBSERVING) &&
+                        _PyEval_PrepareLeaveObserving(tstate, frame))) {
+            Py_MUSTTAIL return IR_OTHER_EVALUATOR(tstate, frame, next_instr, ir_word);
+        }
     }
 #endif
-    if (Py_UNLIKELY(_PyEval_SwitchesLoop(frame, IR_OBSERVING) &&
-                    _PyEval_PrepareLeaveObserving(tstate, frame))) {
-        Py_MUSTTAIL return IR_OTHER_EVALUATOR(tstate, frame, next_instr, ir_word);
-    }
     uint8_t observed = _PyFrame_Observed(frame, next_instr);
     if (observed & (_PyIR_OBSERVE_LINE | _PyIR_OBSERVE_INSTRUCTION)) {
-        int status = _PyEval_LocationEvents(tstate, frame, next_instr);
+        int status = _PyEval_LocationEvents(tstate, frame, next_instr, &observed);
         if (status < 0) {
             PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
         }
         if (status > 0) {
             IR_REDIRECT();
         }
-        observed = _PyFrame_Observed(frame, next_instr);
+        /* Reload after callbacks: a callback may have specialised the word or
+         * changed what is observed. */
+        NEXTOPARG();
     }
-    NEXTOPARG();
+    else {
+        opcode = IR_HANDLER(ir_word);
+    }
     if (observed & _PyIR_OBSERVE_EVENTS) {
         opcode = _PyIR_ObservingHandler[opcode];
     }

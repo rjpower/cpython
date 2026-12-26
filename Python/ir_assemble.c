@@ -1864,6 +1864,7 @@ make_ir(struct assembler *a, _PyRegCfg *cfg, int nfixed, int nslots,
     ir->nexceptions = (uint32_t)nexc;
     ir->nrecords = (uint32_t)nrecords;
     ir->nbytes = (uint32_t)size;
+    ir->exec_words = NULL;
     ir->flags = cfg->virtual_kwargs ? _PyIR_CODE_VIRTUAL_KWARGS : 0;
     /* The entry RESUME starts the code's execution, past the prefix of a
      * generator */

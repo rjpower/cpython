@@ -17776,12 +17776,15 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_truth_at_origin2_Failed) {
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
         }
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     int64_t full;
 } rop_in_Cold_Add_Int_TLL_Overflow;
 static_assert(sizeof(rop_in_Cold_Add_Int_TLL_Overflow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Add_Int_TLL_Overflow);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Add_Int_TLL_Overflow) {
     // Add.Int_TLL: the cold region from rop_Add_Int_TLL_Overflow
     int opcode = ROP_HANDLER_Add_Int_TLL;
@@ -17825,7 +17828,9 @@ IR_OUTLINED_FN(Cold_Add_Int_TLL_Overflow) {
     rop_Add_Int_TLL_AllocFailed1:
     PROCESS_ERROR_AT(RAISE, 1, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Add_Int_TLL) {
             // Add.Int_TLL (inline)
             int opcode = ROP_HANDLER_Add_Int_TLL;
@@ -17878,13 +17883,17 @@ IR_OUTLINED_FN(Cold_Add_Int_TLL_Overflow) {
             ir_miss:
                 JUMP_TO_PREDICTED(Add_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     int64_t full;
 } rop_in_Cold_Add_Int_TTL_Overflow;
 static_assert(sizeof(rop_in_Cold_Add_Int_TTL_Overflow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Add_Int_TTL_Overflow);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Add_Int_TTL_Overflow) {
     // Add.Int_TTL: the cold region from rop_Add_Int_TTL_Overflow
     int opcode = ROP_HANDLER_Add_Int_TTL;
@@ -17929,7 +17938,9 @@ IR_OUTLINED_FN(Cold_Add_Int_TTL_Overflow) {
     rop_Add_Int_TTL_AllocFailed1:
     PROCESS_ERROR_AT(RAISE, 1, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Add_Int_TTL) {
             // Add.Int_TTL (inline)
             int opcode = ROP_HANDLER_Add_Int_TTL;
@@ -17983,6 +17994,7 @@ IR_OUTLINED_FN(Cold_Add_Int_TTL_Overflow) {
             ir_miss:
                 JUMP_TO_PREDICTED(Add_Generic);
         }
+#endif
 
 typedef struct __attribute__((__may_alias__)) {
     int64_t full;
@@ -18110,12 +18122,15 @@ IR_OUTLINED_FN(Cold_Add_Int_Overflow) {
                 JUMP_TO_PREDICTED(Add_Generic);
         }
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     double s;
 } rop_in_Cold_Add_Float_TTT_NaN;
 static_assert(sizeof(rop_in_Cold_Add_Float_TTT_NaN) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Add_Float_TTT_NaN);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Add_Float_TTT_NaN) {
     // Add.Float_TTT: the cold region from rop_Add_Float_TTT_NaN
     int opcode = ROP_HANDLER_Add_Float_TTT;
@@ -18152,7 +18167,9 @@ IR_OUTLINED_FN(Cold_Add_Float_TTT_NaN) {
     z = box_float;
     goto rop_Add_Float_TTT_Finish;
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Add_Float_TTT) {
             // Add.Float_TTT (shared)
             int opcode = ROP_HANDLER_Add_Float_TTT;
@@ -18202,6 +18219,7 @@ IR_OUTLINED_FN(Cold_Add_Float_TTT_NaN) {
             ir_miss:
                 JUMP_TO_PREDICTED(Add_Generic);
         }
+#endif
 
 typedef struct __attribute__((__may_alias__)) {
     double s;
@@ -19521,6 +19539,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Instance_Slow) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(AttrWrite_Shape_TT) {
             // AttrWrite.Shape_TT (inline)
             int opcode = ROP_HANDLER_AttrWrite_Shape_TT;
@@ -19653,7 +19672,9 @@ IR_OUTLINED_FN(Cold_AttrWrite_Instance_Slow) {
             ir_miss:
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
         TARGET(AttrWrite_Shape_LL) {
             // AttrWrite.Shape_LL (inline)
             int opcode = ROP_HANDLER_AttrWrite_Shape_LL;
@@ -19775,6 +19796,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Instance_Slow) {
             ir_miss:
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
         }
+#endif
 
         TARGET(AttrWrite_Shape) {
             // AttrWrite.Shape (inline)
@@ -19910,6 +19932,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Instance_Slow) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(AttrWrite_ShapeAdd_LL) {
             // AttrWrite.ShapeAdd_LL (inline)
             int opcode = ROP_HANDLER_AttrWrite_ShapeAdd_LL;
@@ -20031,6 +20054,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Instance_Slow) {
             ir_miss:
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
         }
+#endif
 
         TARGET(AttrWrite_ShapeAdd) {
             // AttrWrite.ShapeAdd (inline)
@@ -20456,8 +20480,11 @@ IR_OUTLINED_FN(Cold_AttrWrite_Hint_Slow) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
         }
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed) {
     // AttrWrite.Slot_LT: the cold region from rop_AttrWrite_Slot_LT_setattr_at_origin1_Failed
     int opcode = ROP_HANDLER_AttrWrite_Slot_LT;
@@ -20504,7 +20531,9 @@ IR_OUTLINED_FN(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs2));
     PROCESS_ERROR_AT(RAISE, 20, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(AttrWrite_Slot_LT) {
             // AttrWrite.Slot_LT (inline)
             int opcode = ROP_HANDLER_AttrWrite_Slot_LT;
@@ -20635,9 +20664,13 @@ IR_OUTLINED_FN(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed) {
     // AttrWrite.Slot_TT: the cold region from rop_AttrWrite_Slot_TT_setattr_at_origin1_Failed
     int opcode = ROP_HANDLER_AttrWrite_Slot_TT;
@@ -20685,7 +20718,9 @@ IR_OUTLINED_FN(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs2));
     PROCESS_ERROR_AT(RAISE, 20, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(AttrWrite_Slot_TT) {
             // AttrWrite.Slot_TT (inline)
             int opcode = ROP_HANDLER_AttrWrite_Slot_TT;
@@ -20834,6 +20869,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
         }
+#endif
 
 IR_OUTLINED_FN(Cold_AttrWrite_Slot_setattr_at_origin1_Failed);
 
@@ -21070,6 +21106,7 @@ IR_OUTLINED_FN(Cold_SuperAttr_Builtin_Failed) {
     PROCESS_ERROR_AT(RAISE, 190, this_instr);
 }
 
+#if !IR_OBSERVING
         TARGET(SuperAttr_Builtin) {
             // SuperAttr.Builtin (inline)
             int opcode = ROP_HANDLER_SuperAttr_Builtin;
@@ -21123,6 +21160,7 @@ IR_OUTLINED_FN(Cold_SuperAttr_Builtin_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(SuperAttr_Generic);
         }
+#endif
 
         TARGET(SuperAttr_Observed) {
             // SuperAttr.Observed (split)
@@ -21200,6 +21238,7 @@ IR_OUTLINED_FN(Cold_SuperAttrExplicit_Builtin_Failed) {
     PROCESS_ERROR_AT(RAISE, 192, this_instr);
 }
 
+#if !IR_OBSERVING
         TARGET(SuperAttrExplicit_Builtin) {
             // SuperAttrExplicit.Builtin (inline)
             int opcode = ROP_HANDLER_SuperAttrExplicit_Builtin;
@@ -21253,6 +21292,7 @@ IR_OUTLINED_FN(Cold_SuperAttrExplicit_Builtin_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(SuperAttrExplicit_Generic);
         }
+#endif
 
         TARGET(SuperAttrExplicit_Observed) {
             // SuperAttrExplicit.Observed (split)
@@ -21336,6 +21376,7 @@ IR_OUTLINED_FN(Cold_SuperMethod_Builtin_Failed) {
     PROCESS_ERROR_AT(RAISE, 194, this_instr);
 }
 
+#if !IR_OBSERVING
         TARGET(SuperMethod_Builtin) {
             // SuperMethod.Builtin (inline)
             int opcode = ROP_HANDLER_SuperMethod_Builtin;
@@ -21409,6 +21450,7 @@ IR_OUTLINED_FN(Cold_SuperMethod_Builtin_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(SuperMethod_Generic);
         }
+#endif
 
         TARGET(SuperMethod_Observed) {
             // SuperMethod.Observed (split)
@@ -21512,6 +21554,7 @@ IR_OUTLINED_FN(Cold_SuperMethodExplicit_Builtin_Failed) {
     PROCESS_ERROR_AT(RAISE, 196, this_instr);
 }
 
+#if !IR_OBSERVING
         TARGET(SuperMethodExplicit_Builtin) {
             // SuperMethodExplicit.Builtin (inline)
             int opcode = ROP_HANDLER_SuperMethodExplicit_Builtin;
@@ -21585,6 +21628,7 @@ IR_OUTLINED_FN(Cold_SuperMethodExplicit_Builtin_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(SuperMethodExplicit_Generic);
         }
+#endif
 
         TARGET(SuperMethodExplicit_Observed) {
             // SuperMethodExplicit.Observed (split)
@@ -23818,8 +23862,11 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
                 JUMP_TO_PREDICTED(Call_Generic);
         }
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_Type1_LT_switch_pending3_Pending);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_Type1_LT_switch_pending3_Pending) {
     // Call.Type1_LT: the cold region from rop_Call_Type1_LT_switch_pending3_Pending
     int opcode = ROP_HANDLER_Call_Type1_LT;
@@ -23854,7 +23901,9 @@ IR_OUTLINED_FN(Cold_Call_Type1_LT_switch_pending3_Pending) {
     ROP_MARK_DRAINED();
     IR_OUTLINE_DISPATCH();
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Call_Type1_LT) {
             // Call.Type1_LT (split)
             int opcode = ROP_HANDLER_Call_Type1_LT;
@@ -23962,7 +24011,9 @@ IR_OUTLINED_FN(Cold_Call_Type1_LT_switch_pending3_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Call_Type1) {
             // Call.Type1 (split)
             int opcode = ROP_HANDLER_Call_Type1;
@@ -24071,13 +24122,21 @@ IR_OUTLINED_FN(Cold_Call_Type1_LT_switch_pending3_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_Str1_Failed);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_Str1_switch_pending2_Pending);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_Str1_Failed) {
     // Call.Str1: the cold region from rop_Call_Str1_Failed
     int opcode = ROP_HANDLER_Call_Str1;
@@ -24118,7 +24177,9 @@ IR_OUTLINED_FN(Cold_Call_Str1_Failed) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
     PROCESS_ERROR_AT(RAISE, 46, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_Str1_switch_pending2_Pending) {
     // Call.Str1: the cold region from rop_Call_Str1_switch_pending2_Pending
     int opcode = ROP_HANDLER_Call_Str1;
@@ -24170,7 +24231,9 @@ IR_OUTLINED_FN(Cold_Call_Str1_switch_pending2_Pending) {
     rop_Call_Str1_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
     // Call.Str1: the cold region from rop_Call_Str1_events_pending1_Pending
     int opcode = ROP_HANDLER_Call_Str1;
@@ -24224,7 +24287,9 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
     rop_Call_Str1_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Call_Str1) {
             // Call.Str1 (split)
             int opcode = ROP_HANDLER_Call_Str1;
@@ -24364,7 +24429,9 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Call_Tuple1) {
             // Call.Tuple1 (split)
             int opcode = ROP_HANDLER_Call_Tuple1;
@@ -24504,7 +24571,9 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Call_BuiltinClass) {
             // Call.BuiltinClass (split)
             int opcode = ROP_HANDLER_Call_BuiltinClass;
@@ -24655,7 +24724,9 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Call_BuiltinO) {
             // Call.BuiltinO (split)
             int opcode = ROP_HANDLER_Call_BuiltinO;
@@ -24864,35 +24935,55 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
     size_t n1;
 } rop_in_Cold_Call_BuiltinFast_LT_Static1;
 static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_LT_Static1) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static1);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value4_Err);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value4_Fallback);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Fallback);
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
     size_t total;
 } rop_in_Cold_Call_BuiltinFast_LT_Static0;
 static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_LT_Static0) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static0);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value6_Err);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value6_Fallback);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_switch_pending2_Pending);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static1) {
     // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_Static1
     int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
@@ -25181,7 +25272,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static1) {
     rop_Call_BuiltinFast_LT_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value4_Err) {
     // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_invoke_c_value4_Err
     int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
@@ -25323,7 +25416,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value4_Err) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
     PROCESS_ERROR_AT(RAISE, 46, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value4_Fallback) {
     // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_invoke_c_value4_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
@@ -25464,7 +25559,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value4_Fallback) {
     rop_Call_BuiltinFast_LT_invoke_c_value4_Fallback:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_Fallback);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Fallback) {
     // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
@@ -25678,7 +25775,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Fallback) {
     rop_Call_BuiltinFast_LT_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static0) {
     // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_Static0
     int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
@@ -25969,7 +26068,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static0) {
     rop_Call_BuiltinFast_LT_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value6_Err) {
     // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_invoke_c_value6_Err
     int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
@@ -26113,7 +26214,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value6_Err) {
     rop_Call_BuiltinFast_LT_invoke_c_value6_Err:
     goto rop_Call_BuiltinFast_LT_Failed;
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value6_Fallback) {
     // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_invoke_c_value6_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
@@ -26256,7 +26359,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value6_Fallback) {
     rop_Call_BuiltinFast_LT_invoke_c_value6_Fallback:
     goto rop_Call_BuiltinFast_LT_Fallback;
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_switch_pending2_Pending) {
     // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_switch_pending2_Pending
     int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
@@ -26409,7 +26514,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_switch_pending2_Pending) {
     rop_Call_BuiltinFast_LT_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending) {
     // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_events_pending1_Pending
     int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
@@ -26564,7 +26671,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending) {
     rop_Call_BuiltinFast_LT_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Call_BuiltinFast_LT) {
             // Call.BuiltinFast_LT (split)
             int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
@@ -27098,27 +27207,39 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
     size_t n1;
 } rop_in_Cold_Call_BuiltinFast_TT_Static1;
 static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_TT_Static1) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static1);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value4_Fallback);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Fallback);
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
     size_t total;
 } rop_in_Cold_Call_BuiltinFast_TT_Static0;
 static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_TT_Static0) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static0);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value6_Fallback);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static1) {
     // Call.BuiltinFast_TT: the cold region from rop_Call_BuiltinFast_TT_Static1
     int opcode = ROP_HANDLER_Call_BuiltinFast_TT;
@@ -27407,7 +27528,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static1) {
     rop_Call_BuiltinFast_TT_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value4_Fallback) {
     // Call.BuiltinFast_TT: the cold region from rop_Call_BuiltinFast_TT_invoke_c_value4_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinFast_TT;
@@ -27548,7 +27671,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value4_Fallback) {
     rop_Call_BuiltinFast_TT_invoke_c_value4_Fallback:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_TT_Fallback);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Fallback) {
     // Call.BuiltinFast_TT: the cold region from rop_Call_BuiltinFast_TT_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinFast_TT;
@@ -27762,7 +27887,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Fallback) {
     rop_Call_BuiltinFast_TT_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static0) {
     // Call.BuiltinFast_TT: the cold region from rop_Call_BuiltinFast_TT_Static0
     int opcode = ROP_HANDLER_Call_BuiltinFast_TT;
@@ -28053,7 +28180,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static0) {
     rop_Call_BuiltinFast_TT_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value6_Fallback) {
     // Call.BuiltinFast_TT: the cold region from rop_Call_BuiltinFast_TT_invoke_c_value6_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinFast_TT;
@@ -28196,7 +28325,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value6_Fallback) {
     rop_Call_BuiltinFast_TT_invoke_c_value6_Fallback:
     goto rop_Call_BuiltinFast_TT_Fallback;
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Call_BuiltinFast_TT) {
             // Call.BuiltinFast_TT (split)
             int opcode = ROP_HANDLER_Call_BuiltinFast_TT;
@@ -28730,27 +28861,39 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value6_Fallback) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
     size_t n1;
 } rop_in_Cold_Call_BuiltinFast_Static1;
 static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_Static1) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static1);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value4_Fallback);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_Fallback);
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
     size_t total;
 } rop_in_Cold_Call_BuiltinFast_Static0;
 static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_Static0) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static0);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value6_Fallback);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static1) {
     // Call.BuiltinFast: the cold region from rop_Call_BuiltinFast_Static1
     int opcode = ROP_HANDLER_Call_BuiltinFast;
@@ -29041,7 +29184,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static1) {
     rop_Call_BuiltinFast_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value4_Fallback) {
     // Call.BuiltinFast: the cold region from rop_Call_BuiltinFast_invoke_c_value4_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinFast;
@@ -29182,7 +29327,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value4_Fallback) {
     rop_Call_BuiltinFast_invoke_c_value4_Fallback:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_Fallback);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_Fallback) {
     // Call.BuiltinFast: the cold region from rop_Call_BuiltinFast_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinFast;
@@ -29398,7 +29545,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_Fallback) {
     rop_Call_BuiltinFast_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static0) {
     // Call.BuiltinFast: the cold region from rop_Call_BuiltinFast_Static0
     int opcode = ROP_HANDLER_Call_BuiltinFast;
@@ -29691,7 +29840,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static0) {
     rop_Call_BuiltinFast_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value6_Fallback) {
     // Call.BuiltinFast: the cold region from rop_Call_BuiltinFast_invoke_c_value6_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinFast;
@@ -29834,7 +29985,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value6_Fallback) {
     rop_Call_BuiltinFast_invoke_c_value6_Fallback:
     goto rop_Call_BuiltinFast_Fallback;
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Call_BuiltinFast) {
             // Call.BuiltinFast (split)
             int opcode = ROP_HANDLER_Call_BuiltinFast;
@@ -30369,21 +30522,33 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value6_Fallback) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
 } rop_in_Cold_Call_BuiltinFastKeywords_StaticSelf;
 static_assert(sizeof(rop_in_Cold_Call_BuiltinFastKeywords_StaticSelf) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_StaticSelf);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Fallback);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_Fallback);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Err);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Fallback);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_StaticSelf) {
     // Call.BuiltinFastKeywords: the cold region from rop_Call_BuiltinFastKeywords_StaticSelf
     int opcode = ROP_HANDLER_Call_BuiltinFastKeywords;
@@ -30733,7 +30898,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_StaticSelf) {
     rop_Call_BuiltinFastKeywords_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Fallback) {
     // Call.BuiltinFastKeywords: the cold region from rop_Call_BuiltinFastKeywords_invoke_c_value4_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinFastKeywords;
@@ -30835,7 +31002,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Fallback) {
     rop_Call_BuiltinFastKeywords_invoke_c_value4_Fallback:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFastKeywords_Fallback);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_Fallback) {
     // Call.BuiltinFastKeywords: the cold region from rop_Call_BuiltinFastKeywords_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinFastKeywords;
@@ -31012,7 +31181,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_Fallback) {
     rop_Call_BuiltinFastKeywords_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Err) {
     // Call.BuiltinFastKeywords: the cold region from rop_Call_BuiltinFastKeywords_invoke_c_value5_Err
     int opcode = ROP_HANDLER_Call_BuiltinFastKeywords;
@@ -31117,7 +31288,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Err) {
     rop_Call_BuiltinFastKeywords_invoke_c_value5_Err:
     goto rop_Call_BuiltinFastKeywords_Failed;
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Fallback) {
     // Call.BuiltinFastKeywords: the cold region from rop_Call_BuiltinFastKeywords_invoke_c_value5_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinFastKeywords;
@@ -31221,7 +31394,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Fallback) {
     rop_Call_BuiltinFastKeywords_invoke_c_value5_Fallback:
     goto rop_Call_BuiltinFastKeywords_Fallback;
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Call_BuiltinFastKeywords) {
             // Call.BuiltinFastKeywords (split)
             int opcode = ROP_HANDLER_Call_BuiltinFastKeywords;
@@ -31626,6 +31801,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Fallback) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
 IR_OUTLINED_FN(Cold_Call_Bound1_switch_pending1_Pending);
 
@@ -31766,6 +31942,7 @@ IR_OUTLINED_FN(Cold_Call_Bound1_switch_pending1_Pending) {
                 JUMP_TO_PREDICTED(Call_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(Call_Bound2_TT) {
             // Call.Bound2_TT (split)
             int opcode = ROP_HANDLER_Call_Bound2_TT;
@@ -31869,6 +32046,7 @@ IR_OUTLINED_FN(Cold_Call_Bound1_switch_pending1_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
         TARGET(Call_Bound2) {
             // Call.Bound2 (split)
@@ -32061,6 +32239,7 @@ IR_OUTLINED_FN(Cold_Call_Bound1_switch_pending1_Pending) {
                 JUMP_TO_PREDICTED(Call_Generic);
         }
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
     PyTypeObject * d_type;
@@ -32069,11 +32248,17 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_Call_DescriptorO_receiver_is_type4_Inline;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorO_receiver_is_type4_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorO_receiver_is_type4_Inline);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorO_switch_pending2_Pending);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorO_events_pending1_Pending);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorO_receiver_is_type4_Inline) {
     // Call.DescriptorO: the cold region from rop_Call_DescriptorO_receiver_is_type4_Inline
     int opcode = ROP_HANDLER_Call_DescriptorO;
@@ -32263,7 +32448,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_receiver_is_type4_Inline) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorO_switch_pending2_Pending) {
     // Call.DescriptorO: the cold region from rop_Call_DescriptorO_switch_pending2_Pending
     int opcode = ROP_HANDLER_Call_DescriptorO;
@@ -32355,7 +32542,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_switch_pending2_Pending) {
     rop_Call_DescriptorO_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorO_events_pending1_Pending) {
     // Call.DescriptorO: the cold region from rop_Call_DescriptorO_events_pending1_Pending
     int opcode = ROP_HANDLER_Call_DescriptorO;
@@ -32449,7 +32638,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_events_pending1_Pending) {
     rop_Call_DescriptorO_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Call_DescriptorO) {
             // Call.DescriptorO (split)
             int opcode = ROP_HANDLER_Call_DescriptorO;
@@ -32715,7 +32906,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_events_pending1_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     int64_t flags;
     PyTypeObject * d_type;
@@ -32723,9 +32916,13 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_Call_DescriptorFast_TT_SelfAbsent;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_TT_SelfAbsent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_SelfAbsent);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_Fallback);
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
     int64_t flags;
@@ -32735,13 +32932,21 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_Call_DescriptorFast_TT_receiver_is_type8_Inline;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_TT_receiver_is_type8_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_receiver_is_type8_Inline);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_invoke_c_value6_Fallback);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_switch_pending2_Pending);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_SelfAbsent) {
     // Call.DescriptorFast_TT: the cold region from rop_Call_DescriptorFast_TT_SelfAbsent
     int opcode = ROP_HANDLER_Call_DescriptorFast_TT;
@@ -32968,7 +33173,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_SelfAbsent) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_Fallback) {
     // Call.DescriptorFast_TT: the cold region from rop_Call_DescriptorFast_TT_Fallback
     int opcode = ROP_HANDLER_Call_DescriptorFast_TT;
@@ -33176,7 +33383,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_Fallback) {
     rop_Call_DescriptorFast_TT_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_receiver_is_type8_Inline) {
     // Call.DescriptorFast_TT: the cold region from rop_Call_DescriptorFast_TT_receiver_is_type8_Inline
     int opcode = ROP_HANDLER_Call_DescriptorFast_TT;
@@ -33501,7 +33710,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_receiver_is_type8_Inline) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_invoke_c_value6_Fallback) {
     // Call.DescriptorFast_TT: the cold region from rop_Call_DescriptorFast_TT_invoke_c_value6_Fallback
     int opcode = ROP_HANDLER_Call_DescriptorFast_TT;
@@ -33640,7 +33851,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_invoke_c_value6_Fallback) {
     rop_Call_DescriptorFast_TT_invoke_c_value6_Fallback:
     goto rop_Call_DescriptorFast_TT_Fallback;
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_switch_pending2_Pending) {
     // Call.DescriptorFast_TT: the cold region from rop_Call_DescriptorFast_TT_switch_pending2_Pending
     int opcode = ROP_HANDLER_Call_DescriptorFast_TT;
@@ -33789,7 +34002,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_switch_pending2_Pending) {
     rop_Call_DescriptorFast_TT_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
     // Call.DescriptorFast_TT: the cold region from rop_Call_DescriptorFast_TT_events_pending1_Pending
     int opcode = ROP_HANDLER_Call_DescriptorFast_TT;
@@ -33940,7 +34155,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
     rop_Call_DescriptorFast_TT_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Call_DescriptorFast_TT) {
             // Call.DescriptorFast_TT (split)
             int opcode = ROP_HANDLER_Call_DescriptorFast_TT;
@@ -34350,7 +34567,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     int64_t flags;
     PyTypeObject * d_type;
@@ -34358,9 +34577,13 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_Call_DescriptorFast_LT_SelfAbsent;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_LT_SelfAbsent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_SelfAbsent);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_Fallback);
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
     int64_t flags;
@@ -34370,9 +34593,13 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_Call_DescriptorFast_LT_receiver_is_type8_Inline;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_LT_receiver_is_type8_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_receiver_is_type8_Inline);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_invoke_c_value6_Fallback);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_SelfAbsent) {
     // Call.DescriptorFast_LT: the cold region from rop_Call_DescriptorFast_LT_SelfAbsent
     int opcode = ROP_HANDLER_Call_DescriptorFast_LT;
@@ -34599,7 +34826,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_SelfAbsent) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_Fallback) {
     // Call.DescriptorFast_LT: the cold region from rop_Call_DescriptorFast_LT_Fallback
     int opcode = ROP_HANDLER_Call_DescriptorFast_LT;
@@ -34807,7 +35036,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_Fallback) {
     rop_Call_DescriptorFast_LT_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_receiver_is_type8_Inline) {
     // Call.DescriptorFast_LT: the cold region from rop_Call_DescriptorFast_LT_receiver_is_type8_Inline
     int opcode = ROP_HANDLER_Call_DescriptorFast_LT;
@@ -35132,7 +35363,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_receiver_is_type8_Inline) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_invoke_c_value6_Fallback) {
     // Call.DescriptorFast_LT: the cold region from rop_Call_DescriptorFast_LT_invoke_c_value6_Fallback
     int opcode = ROP_HANDLER_Call_DescriptorFast_LT;
@@ -35271,7 +35504,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_invoke_c_value6_Fallback) {
     rop_Call_DescriptorFast_LT_invoke_c_value6_Fallback:
     goto rop_Call_DescriptorFast_LT_Fallback;
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Call_DescriptorFast_LT) {
             // Call.DescriptorFast_LT (split)
             int opcode = ROP_HANDLER_Call_DescriptorFast_LT;
@@ -35681,7 +35916,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_invoke_c_value6_Fallback) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     int64_t flags;
     PyTypeObject * d_type;
@@ -35689,9 +35926,13 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_Call_DescriptorFast_SelfAbsent;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_SelfAbsent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_SelfAbsent);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_Fallback);
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
     int64_t flags;
@@ -35701,9 +35942,13 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_Call_DescriptorFast_receiver_is_type8_Inline;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_receiver_is_type8_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type8_Inline);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_invoke_c_value6_Fallback);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_SelfAbsent) {
     // Call.DescriptorFast: the cold region from rop_Call_DescriptorFast_SelfAbsent
     int opcode = ROP_HANDLER_Call_DescriptorFast;
@@ -35930,7 +36175,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_SelfAbsent) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_Fallback) {
     // Call.DescriptorFast: the cold region from rop_Call_DescriptorFast_Fallback
     int opcode = ROP_HANDLER_Call_DescriptorFast;
@@ -36140,7 +36387,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_Fallback) {
     rop_Call_DescriptorFast_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type8_Inline) {
     // Call.DescriptorFast: the cold region from rop_Call_DescriptorFast_receiver_is_type8_Inline
     int opcode = ROP_HANDLER_Call_DescriptorFast;
@@ -36467,7 +36716,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type8_Inline) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_invoke_c_value6_Fallback) {
     // Call.DescriptorFast: the cold region from rop_Call_DescriptorFast_invoke_c_value6_Fallback
     int opcode = ROP_HANDLER_Call_DescriptorFast;
@@ -36606,7 +36857,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_invoke_c_value6_Fallback) {
     rop_Call_DescriptorFast_invoke_c_value6_Fallback:
     goto rop_Call_DescriptorFast_Fallback;
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Call_DescriptorFast) {
             // Call.DescriptorFast (split)
             int opcode = ROP_HANDLER_Call_DescriptorFast;
@@ -37017,16 +37270,22 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_invoke_c_value6_Fallback) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyTypeObject * d_type;
     size_t total;
 } rop_in_Cold_Call_DescriptorFastKeywords_SelfAbsent;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorFastKeywords_SelfAbsent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_SelfAbsent);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_Fallback);
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
     int64_t flags;
@@ -37036,9 +37295,13 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_Call_DescriptorFastKeywords_receiver_is_type6_Inline;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorFastKeywords_receiver_is_type6_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type6_Inline);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_invoke_c_value5_Fallback);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_SelfAbsent) {
     // Call.DescriptorFastKeywords: the cold region from rop_Call_DescriptorFastKeywords_SelfAbsent
     int opcode = ROP_HANDLER_Call_DescriptorFastKeywords;
@@ -37195,7 +37458,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_SelfAbsent) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_Fallback) {
     // Call.DescriptorFastKeywords: the cold region from rop_Call_DescriptorFastKeywords_Fallback
     int opcode = ROP_HANDLER_Call_DescriptorFastKeywords;
@@ -37375,7 +37640,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_Fallback) {
     rop_Call_DescriptorFastKeywords_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type6_Inline) {
     // Call.DescriptorFastKeywords: the cold region from rop_Call_DescriptorFastKeywords_receiver_is_type6_Inline
     int opcode = ROP_HANDLER_Call_DescriptorFastKeywords;
@@ -37673,7 +37940,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type6_Inline) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_invoke_c_value5_Fallback) {
     // Call.DescriptorFastKeywords: the cold region from rop_Call_DescriptorFastKeywords_invoke_c_value5_Fallback
     int opcode = ROP_HANDLER_Call_DescriptorFastKeywords;
@@ -37782,7 +38051,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_invoke_c_value5_Fallback) {
     rop_Call_DescriptorFastKeywords_invoke_c_value5_Fallback:
     goto rop_Call_DescriptorFastKeywords_Fallback;
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Call_DescriptorFastKeywords) {
             // Call.DescriptorFastKeywords (split)
             int opcode = ROP_HANDLER_Call_DescriptorFastKeywords;
@@ -38134,7 +38405,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_invoke_c_value5_Fallback) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyMethodDef * ml;
     PyTypeObject * d_type;
@@ -38142,7 +38415,9 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_Call_DescriptorNoargs_receiver_is_type4_Inline;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
     // Call.DescriptorNoargs: the cold region from rop_Call_DescriptorNoargs_receiver_is_type4_Inline
     int opcode = ROP_HANDLER_Call_DescriptorNoargs;
@@ -38321,7 +38596,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Call_DescriptorNoargs) {
             // Call.DescriptorNoargs (split)
             int opcode = ROP_HANDLER_Call_DescriptorNoargs;
@@ -38564,26 +38841,42 @@ IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     int64_t flags;
     void * meth;
 } rop_in_Cold_Call_BuiltinVarargs_StaticSelf;
 static_assert(sizeof(rop_in_Cold_Call_BuiltinVarargs_StaticSelf) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_StaticSelf);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs4_Err);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs4_Fallback);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs5_Err);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs5_Fallback);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_switch_pending2_Pending);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_events_pending1_Pending);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_StaticSelf) {
     // Call.BuiltinVarargs: the cold region from rop_Call_BuiltinVarargs_StaticSelf
     int opcode = ROP_HANDLER_Call_BuiltinVarargs;
@@ -38871,7 +39164,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_StaticSelf) {
     rop_Call_BuiltinVarargs_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinVarargs_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs4_Err) {
     // Call.BuiltinVarargs: the cold region from rop_Call_BuiltinVarargs_invoke_c_varargs4_Err
     int opcode = ROP_HANDLER_Call_BuiltinVarargs;
@@ -38953,7 +39248,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs4_Err) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
     PROCESS_ERROR_AT(RAISE, 46, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs4_Fallback) {
     // Call.BuiltinVarargs: the cold region from rop_Call_BuiltinVarargs_invoke_c_varargs4_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinVarargs;
@@ -39109,7 +39406,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs4_Fallback) {
     rop_Call_BuiltinVarargs_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinVarargs_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs5_Err) {
     // Call.BuiltinVarargs: the cold region from rop_Call_BuiltinVarargs_invoke_c_varargs5_Err
     int opcode = ROP_HANDLER_Call_BuiltinVarargs;
@@ -39193,7 +39492,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs5_Err) {
     rop_Call_BuiltinVarargs_invoke_c_varargs5_Err:
     goto rop_Call_BuiltinVarargs_Failed;
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs5_Fallback) {
     // Call.BuiltinVarargs: the cold region from rop_Call_BuiltinVarargs_invoke_c_varargs5_Fallback
     int opcode = ROP_HANDLER_Call_BuiltinVarargs;
@@ -39351,7 +39652,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs5_Fallback) {
     rop_Call_BuiltinVarargs_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinVarargs_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_switch_pending2_Pending) {
     // Call.BuiltinVarargs: the cold region from rop_Call_BuiltinVarargs_switch_pending2_Pending
     int opcode = ROP_HANDLER_Call_BuiltinVarargs;
@@ -39444,7 +39747,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_switch_pending2_Pending) {
     rop_Call_BuiltinVarargs_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_events_pending1_Pending) {
     // Call.BuiltinVarargs: the cold region from rop_Call_BuiltinVarargs_events_pending1_Pending
     int opcode = ROP_HANDLER_Call_BuiltinVarargs;
@@ -39539,7 +39844,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_events_pending1_Pending) {
     rop_Call_BuiltinVarargs_PollFailed:
     PROCESS_ERROR_AT(RAISE, 49, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Call_BuiltinVarargs) {
             // Call.BuiltinVarargs (split)
             int opcode = ROP_HANDLER_Call_BuiltinVarargs;
@@ -39886,7 +40193,9 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_events_pending1_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     int64_t flags;
     void * meth;
@@ -39895,7 +40204,9 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_Call_DescriptorVarargs_SelfAbsent;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorVarargs_SelfAbsent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_SelfAbsent);
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     int64_t flags;
     void * meth;
@@ -39905,11 +40216,17 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_Call_DescriptorVarargs_receiver_is_type6_Inline;
 static_assert(sizeof(rop_in_Cold_Call_DescriptorVarargs_receiver_is_type6_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_receiver_is_type6_Inline);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Err);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_SelfAbsent) {
     // Call.DescriptorVarargs: the cold region from rop_Call_DescriptorVarargs_SelfAbsent
     int opcode = ROP_HANDLER_Call_DescriptorVarargs;
@@ -40202,7 +40519,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_SelfAbsent) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_receiver_is_type6_Inline) {
     // Call.DescriptorVarargs: the cold region from rop_Call_DescriptorVarargs_receiver_is_type6_Inline
     int opcode = ROP_HANDLER_Call_DescriptorVarargs;
@@ -40471,7 +40790,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_receiver_is_type6_Inline) {
     ir_miss:
         JUMP_TO_PREDICTED(Call_Generic);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Err) {
     // Call.DescriptorVarargs: the cold region from rop_Call_DescriptorVarargs_invoke_c_varargs7_Err
     int opcode = ROP_HANDLER_Call_DescriptorVarargs;
@@ -40581,7 +40902,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Err) {
     rop_Call_DescriptorVarargs_invoke_c_varargs7_Err:
     goto rop_Call_DescriptorVarargs_Failed;
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
     // Call.DescriptorVarargs: the cold region from rop_Call_DescriptorVarargs_invoke_c_varargs7_Fallback
     int opcode = ROP_HANDLER_Call_DescriptorVarargs;
@@ -40765,7 +41088,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
     rop_Call_DescriptorVarargs_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinVarargs_events_pending1_Pending);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Call_DescriptorVarargs) {
             // Call.DescriptorVarargs (split)
             int opcode = ROP_HANDLER_Call_DescriptorVarargs;
@@ -41102,6 +41427,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             ir_miss:
                 JUMP_TO_PREDICTED(Call_Generic);
         }
+#endif
 
         TARGET(CallKw_Generator) {
             // CallKw.Generator (split)
@@ -41418,8 +41744,11 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
         }
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_CallKw_NonPy_events_pending1_Pending);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_CallKw_NonPy_events_pending1_Pending) {
     // CallKw.NonPy: the cold region from rop_CallKw_NonPy_events_pending1_Pending
     int opcode = ROP_HANDLER_CallKw_NonPy;
@@ -41456,7 +41785,9 @@ IR_OUTLINED_FN(Cold_CallKw_NonPy_events_pending1_Pending) {
     rop_CallKw_NonPy_PollFailed:
     PROCESS_ERROR_AT(RAISE, 57, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(CallKw_NonPy) {
             // CallKw.NonPy (split)
             int opcode = ROP_HANDLER_CallKw_NonPy;
@@ -41543,6 +41874,7 @@ IR_OUTLINED_FN(Cold_CallKw_NonPy_events_pending1_Pending) {
             ir_miss:
                 JUMP_TO_PREDICTED(CallKw_Generic);
         }
+#endif
 
 typedef struct __attribute__((__may_alias__)) {
     PyValue efo;
@@ -43493,12 +43825,15 @@ IR_OUTLINED_FN(Cold_EndAsyncFor_Observed_Reraise) {
             PROCESS_ERROR_AT(RAISE, 39, this_instr);
         }
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow container_v;
 } rop_in_Cold_AddElement_Append_TT_Grow;
 static_assert(sizeof(rop_in_Cold_AddElement_Append_TT_Grow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_AddElement_Append_TT_Grow);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_AddElement_Append_TT_Grow) {
     // AddElement.Append_TT: the cold region from rop_AddElement_Append_TT_Grow
     int opcode = ROP_HANDLER_AddElement_Append_TT;
@@ -43532,7 +43867,9 @@ IR_OUTLINED_FN(Cold_AddElement_Append_TT_Grow) {
     rop_AddElement_Append_TT_AllocFailed1:
     PROCESS_ERROR_AT(RAISE, 5, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(AddElement_Append_TT) {
             // AddElement.Append_TT (shared)
             int opcode = ROP_HANDLER_AddElement_Append_TT;
@@ -43573,6 +43910,7 @@ IR_OUTLINED_FN(Cold_AddElement_Append_TT_Grow) {
             }
             IR_OUTLINE_GOTO(Cold_AddElement_Append_TT_Grow);
         }
+#endif
 
 typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow container_v;
@@ -43855,13 +44193,16 @@ IR_OUTLINED_FN(Cold_AddElement_Append_Grow) {
             PROCESS_ERROR_AT(RAISE, 142, this_instr);
         }
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow v;
     size_t count1;
 } rop_in_Cold_Unpack_Tuple_tuple_items2_Held;
 static_assert(sizeof(rop_in_Cold_Unpack_Tuple_tuple_items2_Held) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Unpack_Tuple_tuple_items2_Held);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Unpack_Tuple_tuple_items2_Held) {
     // Unpack.Tuple: the cold region from rop_Unpack_Tuple_tuple_items2_Held
     int opcode = ROP_HANDLER_Unpack_Tuple;
@@ -43911,7 +44252,9 @@ IR_OUTLINED_FN(Cold_Unpack_Tuple_tuple_items2_Held) {
     vals = tuple_items2_held;
     goto rop_Unpack_Tuple_tuple_items2_rest;
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Unpack_Tuple) {
             // Unpack.Tuple (shared)
             int opcode = ROP_HANDLER_Unpack_Tuple;
@@ -44003,15 +44346,19 @@ IR_OUTLINED_FN(Cold_Unpack_Tuple_tuple_items2_Held) {
             ir_miss:
                 JUMP_TO_PREDICTED(Unpack_Generic);
         }
+#endif
 
 #ifdef Py_GIL_DISABLED
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow v;
 } rop_in_Cold_Unpack_List_list_items_ft2_Changed;
 static_assert(sizeof(rop_in_Cold_Unpack_List_list_items_ft2_Changed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Unpack_List_list_items_ft2_Changed);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Unpack_List_list_items_ft2_Changed) {
     // Unpack.List: the cold region from rop_Unpack_List_list_items_ft2_Changed
     int opcode = ROP_HANDLER_Unpack_List;
@@ -44070,7 +44417,9 @@ IR_OUTLINED_FN(Cold_Unpack_List_list_items_ft2_Changed) {
     }
     IR_OUTLINE_DISPATCH();
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Unpack_List) {
             // Unpack.List (shared)
             int opcode = ROP_HANDLER_Unpack_List;
@@ -44168,16 +44517,20 @@ IR_OUTLINED_FN(Cold_Unpack_List_list_items_ft2_Changed) {
             ir_miss:
                 JUMP_TO_PREDICTED(Unpack_Generic);
         }
+#endif
 
 #else
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow v;
     size_t count1;
 } rop_in_Cold_Unpack_List_list_items2_Copy;
 static_assert(sizeof(rop_in_Cold_Unpack_List_list_items2_Copy) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Unpack_List_list_items2_Copy);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Unpack_List_list_items2_Copy) {
     // Unpack.List: the cold region from rop_Unpack_List_list_items2_Copy
     int opcode = ROP_HANDLER_Unpack_List;
@@ -44264,7 +44617,9 @@ IR_OUTLINED_FN(Cold_Unpack_List_list_items2_Copy) {
     }
     IR_OUTLINE_DISPATCH();
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Unpack_List) {
             // Unpack.List (shared)
             int opcode = ROP_HANDLER_Unpack_List;
@@ -44364,6 +44719,7 @@ IR_OUTLINED_FN(Cold_Unpack_List_list_items2_Copy) {
             ir_miss:
                 JUMP_TO_PREDICTED(Unpack_Generic);
         }
+#endif
 
 #endif
 
@@ -45019,6 +45375,7 @@ IR_OUTLINED_FN(Cold_ExceptGroupMatch_Split_Invalid) {
             PROCESS_ERROR_AT(RAISE, 125, this_instr);
         }
 
+#if !IR_OBSERVING
         TARGET(GetAttr_Instance_TL) {
             // GetAttr.Instance_TL (inline)
             int opcode = ROP_HANDLER_GetAttr_Instance_TL;
@@ -45110,6 +45467,7 @@ IR_OUTLINED_FN(Cold_ExceptGroupMatch_Split_Invalid) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetAttr_Generic);
         }
+#endif
 
         TARGET(GetAttr_Instance) {
             // GetAttr.Instance (inline)
@@ -45509,6 +45867,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(GetAttr_Shape_TL) {
             // GetAttr.Shape_TL (inline)
             int opcode = ROP_HANDLER_GetAttr_Shape_TL;
@@ -45620,6 +45979,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetAttr_Generic);
         }
+#endif
 
         TARGET(GetAttr_Shape) {
             // GetAttr.Shape (inline)
@@ -45747,6 +46107,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(GetAttr_PolyInstance_TL) {
             // GetAttr.PolyInstance_TL (inline)
             int opcode = ROP_HANDLER_GetAttr_PolyInstance_TL;
@@ -45817,6 +46178,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetAttr_Generic);
         }
+#endif
 
         TARGET(GetAttr_PolyInstance) {
             // GetAttr.PolyInstance (inline)
@@ -45901,6 +46263,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(GetAttr_PolyShape_TL) {
             // GetAttr.PolyShape_TL (inline)
             int opcode = ROP_HANDLER_GetAttr_PolyShape_TL;
@@ -45940,6 +46303,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetAttr_Generic);
         }
+#endif
 
         TARGET(GetAttr_PolyShape) {
             // GetAttr.PolyShape (inline)
@@ -46261,6 +46625,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(GetAttr_ValueSlot_TL) {
             // GetAttr.ValueSlot_TL (inline)
             int opcode = ROP_HANDLER_GetAttr_ValueSlot_TL;
@@ -46336,6 +46701,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetAttr_Generic);
         }
+#endif
 
         TARGET(GetAttr_ValueSlot) {
             // GetAttr.ValueSlot (inline)
@@ -46517,6 +46883,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(GetAttr_Class_TT) {
             // GetAttr.Class_TT (inline)
             int opcode = ROP_HANDLER_GetAttr_Class_TT;
@@ -46638,6 +47005,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetAttr_Generic);
         }
+#endif
 
         TARGET(GetAttr_Class) {
             // GetAttr.Class (inline)
@@ -46960,6 +47328,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(GetMethod_MethodValues_TTL) {
             // GetMethod.MethodValues_TTL (inline)
             int opcode = ROP_HANDLER_GetMethod_MethodValues_TTL;
@@ -47050,6 +47419,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetMethod_Generic);
         }
+#endif
 
         TARGET(GetMethod_MethodValues) {
             // GetMethod.MethodValues (inline)
@@ -47300,6 +47670,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(GetMethod_PolyMethod_TTL) {
             // GetMethod.PolyMethod_TTL (inline)
             int opcode = ROP_HANDLER_GetMethod_PolyMethod_TTL;
@@ -47384,6 +47755,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetMethod_Generic);
         }
+#endif
 
         TARGET(GetMethod_PolyMethod) {
             // GetMethod.PolyMethod (inline)
@@ -47483,6 +47855,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(GetMethod_NoDict_TTL) {
             // GetMethod.NoDict_TTL (inline)
             int opcode = ROP_HANDLER_GetMethod_NoDict_TTL;
@@ -47557,6 +47930,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetMethod_Generic);
         }
+#endif
 
         TARGET(GetMethod_NoDict) {
             // GetMethod.NoDict (inline)
@@ -48498,6 +48872,7 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
 
 #ifdef Py_GIL_DISABLED
 
+#if !IR_OBSERVING
         TARGET(GetItem_ListIndex_TLL) {
             // GetItem.ListIndex_TLL (inline)
             int opcode = ROP_HANDLER_GetItem_ListIndex_TLL;
@@ -48608,9 +48983,11 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetItem_Generic);
         }
+#endif
 
 #else
 
+#if !IR_OBSERVING
         TARGET(GetItem_ListIndex_TLL) {
             // GetItem.ListIndex_TLL (inline)
             int opcode = ROP_HANDLER_GetItem_ListIndex_TLL;
@@ -48710,11 +49087,13 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetItem_Generic);
         }
+#endif
 
 #endif
 
 #ifdef Py_GIL_DISABLED
 
+#if !IR_OBSERVING
         TARGET(GetItem_ListIndex_LLL) {
             // GetItem.ListIndex_LLL (inline)
             int opcode = ROP_HANDLER_GetItem_ListIndex_LLL;
@@ -48831,9 +49210,11 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetItem_Generic);
         }
+#endif
 
 #else
 
+#if !IR_OBSERVING
         TARGET(GetItem_ListIndex_LLL) {
             // GetItem.ListIndex_LLL (inline)
             int opcode = ROP_HANDLER_GetItem_ListIndex_LLL;
@@ -48939,6 +49320,7 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetItem_Generic);
         }
+#endif
 
 #endif
 
@@ -49193,6 +49575,7 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
 
 #endif
 
+#if !IR_OBSERVING
         TARGET(GetItem_TupleIndex_TTL) {
             // GetItem.TupleIndex_TTL (inline)
             int opcode = ROP_HANDLER_GetItem_TupleIndex_TTL;
@@ -49287,7 +49670,9 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetItem_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
         TARGET(GetItem_TupleIndex_TLL) {
             // GetItem.TupleIndex_TLL (inline)
             int opcode = ROP_HANDLER_GetItem_TupleIndex_TLL;
@@ -49377,6 +49762,7 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetItem_Generic);
         }
+#endif
 
         TARGET(GetItem_TupleIndex) {
             // GetItem.TupleIndex (inline)
@@ -49722,8 +50108,11 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
         }
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed) {
     // GetItem.ListSlice_TTT: the cold region from rop_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed
     int opcode = ROP_HANDLER_GetItem_ListSlice_TTT;
@@ -49760,7 +50149,9 @@ IR_OUTLINED_FN(Cold_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs2));
     PROCESS_ERROR_AT(RAISE, 110, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(GetItem_ListSlice_TTT) {
             // GetItem.ListSlice_TTT (shared)
             int opcode = ROP_HANDLER_GetItem_ListSlice_TTT;
@@ -49855,9 +50246,13 @@ IR_OUTLINED_FN(Cold_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetItem_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_GetItem_ListSlice_list_slice_at_origin3_Failed);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_GetItem_ListSlice_list_slice_at_origin3_Failed) {
     // GetItem.ListSlice: the cold region from rop_GetItem_ListSlice_list_slice_at_origin3_Failed
     int opcode = ROP_HANDLER_GetItem_ListSlice;
@@ -49895,7 +50290,9 @@ IR_OUTLINED_FN(Cold_GetItem_ListSlice_list_slice_at_origin3_Failed) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs2));
     PROCESS_ERROR_AT(RAISE, 110, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(GetItem_ListSlice) {
             // GetItem.ListSlice (shared)
             int opcode = ROP_HANDLER_GetItem_ListSlice;
@@ -49998,9 +50395,13 @@ IR_OUTLINED_FN(Cold_GetItem_ListSlice_list_slice_at_origin3_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetItem_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed) {
     // GetItem.Dict_TTL: the cold region from rop_GetItem_Dict_TTL_getitem_at_origin1_Failed
     int opcode = ROP_HANDLER_GetItem_Dict_TTL;
@@ -50031,7 +50432,9 @@ IR_OUTLINED_FN(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs3));
     PROCESS_ERROR_AT(RAISE, 110, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(GetItem_Dict_TTL) {
             // GetItem.Dict_TTL (inline)
             int opcode = ROP_HANDLER_GetItem_Dict_TTL;
@@ -50103,9 +50506,13 @@ IR_OUTLINED_FN(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetItem_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed) {
     // GetItem.Dict_TTT: the cold region from rop_GetItem_Dict_TTT_getitem_at_origin1_Failed
     int opcode = ROP_HANDLER_GetItem_Dict_TTT;
@@ -50138,7 +50545,9 @@ IR_OUTLINED_FN(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs3));
     PROCESS_ERROR_AT(RAISE, 110, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(GetItem_Dict_TTT) {
             // GetItem.Dict_TTT (inline)
             int opcode = ROP_HANDLER_GetItem_Dict_TTT;
@@ -50218,6 +50627,7 @@ IR_OUTLINED_FN(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(GetItem_Generic);
         }
+#endif
 
 IR_OUTLINED_FN(Cold_GetItem_Dict_getitem_at_origin1_Failed);
 
@@ -50357,14 +50767,19 @@ IR_OUTLINED_FN(Cold_GetItem_Dict_getitem_at_origin1_Failed) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
         }
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow l;
 } rop_in_Cold_SetItem_ListIndex_TLT_list_exchange_locked5_Out;
 static_assert(sizeof(rop_in_Cold_SetItem_ListIndex_TLT_list_exchange_locked5_Out) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_list_exchange_locked5_Out);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_Slow);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_list_exchange_locked5_Out) {
     // SetItem.ListIndex_TLT: the cold region from rop_SetItem_ListIndex_TLT_list_exchange_locked5_Out
     int opcode = ROP_HANDLER_SetItem_ListIndex_TLT;
@@ -50418,7 +50833,9 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_list_exchange_locked5_Out) {
     UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
     IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_TLT_Slow);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_Slow) {
     // SetItem.ListIndex_TLT: the cold region from rop_SetItem_ListIndex_TLT_Slow
     int opcode = ROP_HANDLER_SetItem_ListIndex_TLT;
@@ -50495,7 +50912,9 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_Slow) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs2));
     PROCESS_ERROR_AT(RAISE, 179, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(SetItem_ListIndex_TLT) {
             // SetItem.ListIndex_TLT (inline)
             int opcode = ROP_HANDLER_SetItem_ListIndex_TLT;
@@ -50646,15 +51065,21 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_Slow) {
             ir_miss:
                 JUMP_TO_PREDICTED(SetItem_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow l;
 } rop_in_Cold_SetItem_ListIndex_TTT_list_exchange_locked5_Out;
 static_assert(sizeof(rop_in_Cold_SetItem_ListIndex_TTT_list_exchange_locked5_Out) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_list_exchange_locked5_Out);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_Slow);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_list_exchange_locked5_Out) {
     // SetItem.ListIndex_TTT: the cold region from rop_SetItem_ListIndex_TTT_list_exchange_locked5_Out
     int opcode = ROP_HANDLER_SetItem_ListIndex_TTT;
@@ -50709,7 +51134,9 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_list_exchange_locked5_Out) {
     UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
     IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_TTT_Slow);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_Slow) {
     // SetItem.ListIndex_TTT: the cold region from rop_SetItem_ListIndex_TTT_Slow
     int opcode = ROP_HANDLER_SetItem_ListIndex_TTT;
@@ -50794,7 +51221,9 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_Slow) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs2));
     PROCESS_ERROR_AT(RAISE, 179, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(SetItem_ListIndex_TTT) {
             // SetItem.ListIndex_TTT (inline)
             int opcode = ROP_HANDLER_SetItem_ListIndex_TTT;
@@ -50947,7 +51376,9 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_Slow) {
             ir_miss:
                 JUMP_TO_PREDICTED(SetItem_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow l;
     PyValue own_obj;
@@ -50955,14 +51386,18 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_SetItem_ListIndex_list_exchange_locked5_Out;
 static_assert(sizeof(rop_in_Cold_SetItem_ListIndex_list_exchange_locked5_Out) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_SetItem_ListIndex_list_exchange_locked5_Out);
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyValue own_obj;
     PyValue own_value;
 } rop_in_Cold_SetItem_ListIndex_Slow;
 static_assert(sizeof(rop_in_Cold_SetItem_ListIndex_Slow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_SetItem_ListIndex_Slow);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_SetItem_ListIndex_list_exchange_locked5_Out) {
     // SetItem.ListIndex: the cold region from rop_SetItem_ListIndex_list_exchange_locked5_Out
     int opcode = ROP_HANDLER_SetItem_ListIndex;
@@ -51023,7 +51458,9 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_list_exchange_locked5_Out) {
     }
     IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_Slow);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_SetItem_ListIndex_Slow) {
     // SetItem.ListIndex: the cold region from rop_SetItem_ListIndex_Slow
     int opcode = ROP_HANDLER_SetItem_ListIndex;
@@ -51118,7 +51555,9 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_Slow) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs2));
     PROCESS_ERROR_AT(RAISE, 179, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(SetItem_ListIndex) {
             // SetItem.ListIndex (inline)
             int opcode = ROP_HANDLER_SetItem_ListIndex;
@@ -51282,9 +51721,13 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_Slow) {
             ir_miss:
                 JUMP_TO_PREDICTED(SetItem_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_SetItem_Dict_dict_store_at_origin1_Failed);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_SetItem_Dict_dict_store_at_origin1_Failed) {
     // SetItem.Dict: the cold region from rop_SetItem_Dict_dict_store_at_origin1_Failed
     int opcode = ROP_HANDLER_SetItem_Dict;
@@ -51310,7 +51753,9 @@ IR_OUTLINED_FN(Cold_SetItem_Dict_dict_store_at_origin1_Failed) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs2));
     PROCESS_ERROR_AT(RAISE, 179, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(SetItem_Dict) {
             // SetItem.Dict (inline)
             int opcode = ROP_HANDLER_SetItem_Dict;
@@ -51378,6 +51823,7 @@ IR_OUTLINED_FN(Cold_SetItem_Dict_dict_store_at_origin1_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(SetItem_Generic);
         }
+#endif
 
         TARGET(IterOpen_Self) {
             // IterOpen.Self (inline)
@@ -53148,6 +53594,7 @@ IR_OUTLINED_FN(Cold_ForIter_Indexed_ExitMoved) {
     IR_REDIRECT();
 }
 
+#if !IR_OBSERVING
         TARGET(ForIter_Indexed) {
             // ForIter.Indexed (split)
             int opcode = ROP_HANDLER_ForIter_Indexed;
@@ -53259,6 +53706,7 @@ IR_OUTLINED_FN(Cold_ForIter_Indexed_ExitMoved) {
             ir_miss:
                 JUMP_TO_PREDICTED(ForIter_Generic);
         }
+#endif
 
 IR_OUTLINED_FN(Out_ForIter_Gen_entry);
 
@@ -54977,8 +55425,11 @@ IR_OUTLINED_FN(Cold_ForIter_DictValues_dict_dense_single2_Slow) {
                 JUMP_TO_PREDICTED(ForIter_Generic);
         }
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_ForIter_Set_SizeChanged);
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow r;
     size_t pos;
@@ -54986,7 +55437,9 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_ForIter_Set_Materialize;
 static_assert(sizeof(rop_in_Cold_ForIter_Set_Materialize) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_ForIter_Set_Materialize);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_ForIter_Set_SizeChanged) {
     // ForIter.Set: the cold region from rop_ForIter_Set_SizeChanged
     int opcode = ROP_HANDLER_ForIter_Set;
@@ -55037,7 +55490,9 @@ IR_OUTLINED_FN(Cold_ForIter_Set_SizeChanged) {
     _PyRop_Extern(_PyHonesty_PYTHON, "obj.SetSizeChangedErr", _PyRop_SetSizeChangedErr());
     PROCESS_ERROR_AT(RAISE, 96, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_ForIter_Set_Materialize) {
     // ForIter.Set: the cold region from rop_ForIter_Set_Materialize
     int opcode = ROP_HANDLER_ForIter_Set;
@@ -55146,7 +55601,9 @@ IR_OUTLINED_FN(Cold_ForIter_Set_Materialize) {
     rop_ForIter_Set_Tail1_Rest3:
     ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(ForIter_Set) {
             // ForIter.Set (split)
             int opcode = ROP_HANDLER_ForIter_Set;
@@ -55301,7 +55758,9 @@ IR_OUTLINED_FN(Cold_ForIter_Set_Materialize) {
             ir_miss:
                 JUMP_TO_PREDICTED(ForIter_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow r;
     size_t pos;
@@ -55309,7 +55768,9 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_ForIter_FrozenSet_Materialize;
 static_assert(sizeof(rop_in_Cold_ForIter_FrozenSet_Materialize) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_ForIter_FrozenSet_Materialize);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_ForIter_FrozenSet_Materialize) {
     // ForIter.FrozenSet: the cold region from rop_ForIter_FrozenSet_Materialize
     int opcode = ROP_HANDLER_ForIter_FrozenSet;
@@ -55416,7 +55877,9 @@ IR_OUTLINED_FN(Cold_ForIter_FrozenSet_Materialize) {
     rop_ForIter_FrozenSet_Failed:
     PROCESS_ERROR_AT(RAISE, 96, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(ForIter_FrozenSet) {
             // ForIter.FrozenSet (split)
             int opcode = ROP_HANDLER_ForIter_FrozenSet;
@@ -55562,7 +56025,9 @@ IR_OUTLINED_FN(Cold_ForIter_FrozenSet_Materialize) {
             ir_miss:
                 JUMP_TO_PREDICTED(ForIter_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
         TARGET(ForIter_DictItemIter) {
             // ForIter.DictItemIter (split)
             int opcode = ROP_HANDLER_ForIter_DictItemIter;
@@ -55660,6 +56125,7 @@ IR_OUTLINED_FN(Cold_ForIter_FrozenSet_Materialize) {
             ir_miss:
                 JUMP_TO_PREDICTED(ForIter_Generic);
         }
+#endif
 
 #ifdef Py_GIL_DISABLED
 
@@ -56776,6 +57242,7 @@ IR_OUTLINED_FN(Cold_IterClose_Observed_Moved) {
             IR_OUTLINE_GOTO(Cold_IterClose_Observed_Moved);
         }
 
+#if !IR_OBSERVING
         TARGET(GlobalRead_Module_T) {
             // GlobalRead.Module_T (inline)
             int opcode = ROP_HANDLER_GlobalRead_Module_T;
@@ -56860,6 +57327,7 @@ IR_OUTLINED_FN(Cold_IterClose_Observed_Moved) {
             ir_miss:
                 JUMP_TO_PREDICTED(GlobalRead_Generic);
         }
+#endif
 
         TARGET(GlobalRead_Module) {
             // GlobalRead.Module (inline)
@@ -56951,6 +57419,7 @@ IR_OUTLINED_FN(Cold_IterClose_Observed_Moved) {
                 JUMP_TO_PREDICTED(GlobalRead_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(GlobalRead_Builtin_T) {
             // GlobalRead.Builtin_T (inline)
             int opcode = ROP_HANDLER_GlobalRead_Builtin_T;
@@ -57075,6 +57544,7 @@ IR_OUTLINED_FN(Cold_IterClose_Observed_Moved) {
             ir_miss:
                 JUMP_TO_PREDICTED(GlobalRead_Generic);
         }
+#endif
 
         TARGET(GlobalRead_Builtin) {
             // GlobalRead.Builtin (inline)
@@ -57683,12 +58153,15 @@ IR_OUTLINED_FN(Cold_NamespaceReadFrom_Mapping_Failed) {
             PROCESS_ERROR_AT(RAISE, 121, this_instr);
         }
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     int64_t int_binary1_w;
 } rop_in_Cold_Binary_Int_NB_INPLACE_ADD_LLL_int_binary1_Overflow;
 static_assert(sizeof(rop_in_Cold_Binary_Int_NB_INPLACE_ADD_LLL_int_binary1_Overflow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Binary_Int_NB_INPLACE_ADD_LLL_int_binary1_Overflow);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Binary_Int_NB_INPLACE_ADD_LLL_int_binary1_Overflow) {
     // Binary.Int_NB_INPLACE_ADD_LLL: the cold region from rop_Binary_Int_NB_INPLACE_ADD_LLL_int_binary1_Overflow
     int opcode = ROP_HANDLER_Binary_Int_NB_INPLACE_ADD_LLL;
@@ -57742,7 +58215,9 @@ IR_OUTLINED_FN(Cold_Binary_Int_NB_INPLACE_ADD_LLL_int_binary1_Overflow) {
     rop_Binary_Int_NB_INPLACE_ADD_LLL_AllocFailed1:
     PROCESS_ERROR_AT(RAISE, 23, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Binary_Int_NB_INPLACE_ADD_LLL) {
             // Binary.Int_NB_INPLACE_ADD_LLL (shared)
             int opcode = ROP_HANDLER_Binary_Int_NB_INPLACE_ADD_LLL;
@@ -57813,6 +58288,7 @@ IR_OUTLINED_FN(Cold_Binary_Int_NB_INPLACE_ADD_LLL_int_binary1_Overflow) {
             ir_miss:
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
+#endif
 
 typedef struct __attribute__((__may_alias__)) {
     int64_t int_binary1_w;
@@ -57956,12 +58432,15 @@ IR_OUTLINED_FN(Cold_Binary_Int_NB_INPLACE_ADD_int_binary1_Overflow) {
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     int64_t int_binary1_w;
 } rop_in_Cold_Binary_Int_NB_SUBTRACT_TLL_int_binary1_Overflow;
 static_assert(sizeof(rop_in_Cold_Binary_Int_NB_SUBTRACT_TLL_int_binary1_Overflow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Binary_Int_NB_SUBTRACT_TLL_int_binary1_Overflow);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Binary_Int_NB_SUBTRACT_TLL_int_binary1_Overflow) {
     // Binary.Int_NB_SUBTRACT_TLL: the cold region from rop_Binary_Int_NB_SUBTRACT_TLL_int_binary1_Overflow
     int opcode = ROP_HANDLER_Binary_Int_NB_SUBTRACT_TLL;
@@ -58009,7 +58488,9 @@ IR_OUTLINED_FN(Cold_Binary_Int_NB_SUBTRACT_TLL_int_binary1_Overflow) {
     rop_Binary_Int_NB_SUBTRACT_TLL_AllocFailed1:
     PROCESS_ERROR_AT(RAISE, 23, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Binary_Int_NB_SUBTRACT_TLL) {
             // Binary.Int_NB_SUBTRACT_TLL (shared)
             int opcode = ROP_HANDLER_Binary_Int_NB_SUBTRACT_TLL;
@@ -58074,6 +58555,7 @@ IR_OUTLINED_FN(Cold_Binary_Int_NB_SUBTRACT_TLL_int_binary1_Overflow) {
             ir_miss:
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
+#endif
 
         TARGET(Binary_Int_NB_SUBTRACT) {
             // Binary.Int_NB_SUBTRACT (shared)
@@ -58151,12 +58633,15 @@ IR_OUTLINED_FN(Cold_Binary_Int_NB_SUBTRACT_TLL_int_binary1_Overflow) {
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     int64_t int_binary1_w;
 } rop_in_Cold_Binary_Int_NB_INPLACE_SUBTRACT_TTL_int_binary1_Overflow;
 static_assert(sizeof(rop_in_Cold_Binary_Int_NB_INPLACE_SUBTRACT_TTL_int_binary1_Overflow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Binary_Int_NB_INPLACE_SUBTRACT_TTL_int_binary1_Overflow);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Binary_Int_NB_INPLACE_SUBTRACT_TTL_int_binary1_Overflow) {
     // Binary.Int_NB_INPLACE_SUBTRACT_TTL: the cold region from rop_Binary_Int_NB_INPLACE_SUBTRACT_TTL_int_binary1_Overflow
     int opcode = ROP_HANDLER_Binary_Int_NB_INPLACE_SUBTRACT_TTL;
@@ -58205,7 +58690,9 @@ IR_OUTLINED_FN(Cold_Binary_Int_NB_INPLACE_SUBTRACT_TTL_int_binary1_Overflow) {
     rop_Binary_Int_NB_INPLACE_SUBTRACT_TTL_AllocFailed1:
     PROCESS_ERROR_AT(RAISE, 23, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Binary_Int_NB_INPLACE_SUBTRACT_TTL) {
             // Binary.Int_NB_INPLACE_SUBTRACT_TTL (shared)
             int opcode = ROP_HANDLER_Binary_Int_NB_INPLACE_SUBTRACT_TTL;
@@ -58271,6 +58758,7 @@ IR_OUTLINED_FN(Cold_Binary_Int_NB_INPLACE_SUBTRACT_TTL_int_binary1_Overflow) {
             ir_miss:
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
+#endif
 
         TARGET(Binary_Int_NB_INPLACE_SUBTRACT) {
             // Binary.Int_NB_INPLACE_SUBTRACT (shared)
@@ -58348,13 +58836,16 @@ IR_OUTLINED_FN(Cold_Binary_Int_NB_INPLACE_SUBTRACT_TTL_int_binary1_Overflow) {
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     int64_t a;
     int64_t b;
 } rop_in_Cold_Binary_Int_NB_MULTIPLY_TTT_int_binary1_Product;
 static_assert(sizeof(rop_in_Cold_Binary_Int_NB_MULTIPLY_TTT_int_binary1_Product) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Binary_Int_NB_MULTIPLY_TTT_int_binary1_Product);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Binary_Int_NB_MULTIPLY_TTT_int_binary1_Product) {
     // Binary.Int_NB_MULTIPLY_TTT: the cold region from rop_Binary_Int_NB_MULTIPLY_TTT_int_binary1_Product
     int opcode = ROP_HANDLER_Binary_Int_NB_MULTIPLY_TTT;
@@ -58403,7 +58894,9 @@ IR_OUTLINED_FN(Cold_Binary_Int_NB_MULTIPLY_TTT_int_binary1_Product) {
     rop_Binary_Int_NB_MULTIPLY_TTT_AllocFailed2:
     PROCESS_ERROR_AT(RAISE, 23, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Binary_Int_NB_MULTIPLY_TTT) {
             // Binary.Int_NB_MULTIPLY_TTT (shared)
             int opcode = ROP_HANDLER_Binary_Int_NB_MULTIPLY_TTT;
@@ -58470,6 +58963,7 @@ IR_OUTLINED_FN(Cold_Binary_Int_NB_MULTIPLY_TTT_int_binary1_Product) {
             ir_miss:
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
+#endif
 
 typedef struct __attribute__((__may_alias__)) {
     int64_t a;
@@ -59842,12 +60336,15 @@ IR_OUTLINED_FN(Cold_Binary_Int_int_binary1_Product) {
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     double v;
 } rop_in_Cold_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN;
 static_assert(sizeof(rop_in_Cold_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN) {
     // Binary.Float_NB_INPLACE_ADD_TTT: the cold region from rop_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN
     int opcode = ROP_HANDLER_Binary_Float_NB_INPLACE_ADD_TTT;
@@ -59889,7 +60386,9 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN) {
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_Done;
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Binary_Float_NB_INPLACE_ADD_TTT) {
             // Binary.Float_NB_INPLACE_ADD_TTT (shared)
             int opcode = ROP_HANDLER_Binary_Float_NB_INPLACE_ADD_TTT;
@@ -59945,13 +60444,17 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN) {
             ir_miss:
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     double v;
 } rop_in_Cold_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN;
 static_assert(sizeof(rop_in_Cold_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN) {
     // Binary.Float_NB_INPLACE_ADD_LTT: the cold region from rop_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN
     int opcode = ROP_HANDLER_Binary_Float_NB_INPLACE_ADD_LTT;
@@ -59999,7 +60502,9 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN) {
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_Done;
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Binary_Float_NB_INPLACE_ADD_LTT) {
             // Binary.Float_NB_INPLACE_ADD_LTT (shared)
             int opcode = ROP_HANDLER_Binary_Float_NB_INPLACE_ADD_LTT;
@@ -60061,6 +60566,7 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN) {
             ir_miss:
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
+#endif
 
 typedef struct __attribute__((__may_alias__)) {
     double v;
@@ -60185,6 +60691,7 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN) {
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(Binary_Float_NB_SUBTRACT_TTT) {
             // Binary.Float_NB_SUBTRACT_TTT (shared)
             int opcode = ROP_HANDLER_Binary_Float_NB_SUBTRACT_TTT;
@@ -60240,13 +60747,17 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN) {
             ir_miss:
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     double v;
 } rop_in_Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN;
 static_assert(sizeof(rop_in_Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN) {
     // Binary.Float_NB_SUBTRACT_LLL: the cold region from rop_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN
     int opcode = ROP_HANDLER_Binary_Float_NB_SUBTRACT_LLL;
@@ -60292,7 +60803,9 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN) {
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_SUBTRACT_LLL_float_result1_Done;
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Binary_Float_NB_SUBTRACT_LLL) {
             // Binary.Float_NB_SUBTRACT_LLL (shared)
             int opcode = ROP_HANDLER_Binary_Float_NB_SUBTRACT_LLL;
@@ -60352,6 +60865,7 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN) {
             ir_miss:
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
+#endif
 
         TARGET(Binary_Float_NB_SUBTRACT) {
             // Binary.Float_NB_SUBTRACT (shared)
@@ -60483,12 +60997,15 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN) {
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     double v;
 } rop_in_Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN;
 static_assert(sizeof(rop_in_Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN) {
     // Binary.Float_NB_MULTIPLY_TLL: the cold region from rop_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN
     int opcode = ROP_HANDLER_Binary_Float_NB_MULTIPLY_TLL;
@@ -60528,7 +61045,9 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN) {
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_MULTIPLY_TLL_float_result1_Done;
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Binary_Float_NB_MULTIPLY_TLL) {
             // Binary.Float_NB_MULTIPLY_TLL (shared)
             int opcode = ROP_HANDLER_Binary_Float_NB_MULTIPLY_TLL;
@@ -60582,7 +61101,9 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN) {
             ir_miss:
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Binary_Float_NB_MULTIPLY_TTT) {
             // Binary.Float_NB_MULTIPLY_TTT (shared)
             int opcode = ROP_HANDLER_Binary_Float_NB_MULTIPLY_TTT;
@@ -60638,13 +61159,17 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN) {
             ir_miss:
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     double v;
 } rop_in_Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN;
 static_assert(sizeof(rop_in_Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN) {
     // Binary.Float_NB_MULTIPLY_TTL: the cold region from rop_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN
     int opcode = ROP_HANDLER_Binary_Float_NB_MULTIPLY_TTL;
@@ -60685,7 +61210,9 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN) {
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_MULTIPLY_TTL_float_result1_Done;
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Binary_Float_NB_MULTIPLY_TTL) {
             // Binary.Float_NB_MULTIPLY_TTL (shared)
             int opcode = ROP_HANDLER_Binary_Float_NB_MULTIPLY_TTL;
@@ -60740,6 +61267,7 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN) {
             ir_miss:
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
+#endif
 
         TARGET(Binary_Float_NB_MULTIPLY) {
             // Binary.Float_NB_MULTIPLY (shared)
@@ -60871,12 +61399,15 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN) {
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     double v;
 } rop_in_Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN;
 static_assert(sizeof(rop_in_Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN) {
     // Binary.Float_NB_TRUE_DIVIDE_TLT: the cold region from rop_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN
     int opcode = ROP_HANDLER_Binary_Float_NB_TRUE_DIVIDE_TLT;
@@ -60919,7 +61450,9 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN) {
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_Done;
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Binary_Float_NB_TRUE_DIVIDE_TLT) {
             // Binary.Float_NB_TRUE_DIVIDE_TLT (shared)
             int opcode = ROP_HANDLER_Binary_Float_NB_TRUE_DIVIDE_TLT;
@@ -60982,6 +61515,7 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN) {
             ir_miss:
                 JUMP_TO_PREDICTED(Binary_Generic);
         }
+#endif
 
         TARGET(Binary_Float_NB_TRUE_DIVIDE) {
             // Binary.Float_NB_TRUE_DIVIDE (shared)
@@ -61940,8 +62474,11 @@ IR_OUTLINED_FN(Cold_Unary_Generic_Overflow) {
             IR_OUTLINE_GOTO(Cold_Unary_Generic_Overflow);
         }
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_AppendText_Text_NB_INPLACE_ADD_Failed);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_AppendText_Text_NB_INPLACE_ADD_Failed) {
     // AppendText.Text_NB_INPLACE_ADD: the cold region from rop_AppendText_Text_NB_INPLACE_ADD_Failed
     int opcode = ROP_HANDLER_AppendText_Text_NB_INPLACE_ADD;
@@ -61979,7 +62516,9 @@ IR_OUTLINED_FN(Cold_AppendText_Text_NB_INPLACE_ADD_Failed) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs2));
     PROCESS_ERROR_AT(RAISE, 11, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(AppendText_Text_NB_INPLACE_ADD) {
             // AppendText.Text_NB_INPLACE_ADD (shared)
             int opcode = ROP_HANDLER_AppendText_Text_NB_INPLACE_ADD;
@@ -62090,6 +62629,7 @@ IR_OUTLINED_FN(Cold_AppendText_Text_NB_INPLACE_ADD_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(AppendText_Generic);
         }
+#endif
 
         TARGET(Length_Size) {
             // Length.Size (shared)
@@ -62276,8 +62816,11 @@ IR_OUTLINED_FN(Cold_PatternClass_Match_Failed) {
             PROCESS_ERROR_AT(RAISE, 157, this_instr);
         }
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Resume_Poll_events_pending1_Pending);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Resume_Poll_events_pending1_Pending) {
     // Resume.Poll: the cold region from rop_Resume_Poll_events_pending1_Pending
     int opcode = ROP_HANDLER_Resume_Poll;
@@ -62308,7 +62851,9 @@ IR_OUTLINED_FN(Cold_Resume_Poll_events_pending1_Pending) {
     }
     PROCESS_ERROR_AT(RAISE, 164, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Resume_Poll) {
             // Resume.Poll (shared)
             int opcode = ROP_HANDLER_Resume_Poll;
@@ -62361,9 +62906,13 @@ IR_OUTLINED_FN(Cold_Resume_Poll_events_pending1_Pending) {
             rop_Resume_Poll_events_pending1_Pending:
             IR_OUTLINE_GOTO(Cold_Resume_Poll_events_pending1_Pending);
         }
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Resume_Warm_events_pending1_Pending);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_Resume_Warm_events_pending1_Pending) {
     // Resume.Warm: the cold region from rop_Resume_Warm_events_pending1_Pending
     int opcode = ROP_HANDLER_Resume_Warm;
@@ -62395,7 +62944,9 @@ IR_OUTLINED_FN(Cold_Resume_Warm_events_pending1_Pending) {
     }
     PROCESS_ERROR_AT(RAISE, 164, this_instr);
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Resume_Warm) {
             // Resume.Warm (split)
             int opcode = ROP_HANDLER_Resume_Warm;
@@ -62449,6 +63000,7 @@ IR_OUTLINED_FN(Cold_Resume_Warm_events_pending1_Pending) {
             rop_Resume_Warm_events_pending1_Pending:
             IR_OUTLINE_GOTO(Cold_Resume_Warm_events_pending1_Pending);
         }
+#endif
 
 IR_OUTLINED_FN(Cold_Resume_Observed_events_pending1_Pending);
 
@@ -63183,6 +63735,7 @@ IR_OUTLINED_FN(Out_Send_Gen_entry) {
             IR_OUTLINE_HOT_GOTO(Out_Send_Gen_entry);
         }
 
+#if !IR_OBSERVING
         TARGET(Send_Virtual) {
             // Send.Virtual (split)
             int opcode = ROP_HANDLER_Send_Virtual;
@@ -63297,7 +63850,9 @@ IR_OUTLINED_FN(Out_Send_Gen_entry) {
             ir_miss:
                 JUMP_TO_PREDICTED(Send_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
         TARGET(Send_AsyncGen) {
             // Send.AsyncGen (split)
             int opcode = ROP_HANDLER_Send_AsyncGen;
@@ -63426,6 +63981,7 @@ IR_OUTLINED_FN(Out_Send_Gen_entry) {
             ir_miss:
                 JUMP_TO_PREDICTED(Send_Generic);
         }
+#endif
 
 IR_OUTLINED_FN(Cold_Send_Observed_Moved);
 
@@ -65055,6 +65611,7 @@ IR_OUTLINED_FN(Cold_Contains_Dict_dict_test_at_origin1_Failed) {
                 JUMP_TO_PREDICTED(Contains_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(TestBranch_Identity_TT) {
             // TestBranch.Identity_TT (inline)
             int opcode = ROP_HANDLER_TestBranch_Identity_TT;
@@ -65120,6 +65677,7 @@ IR_OUTLINED_FN(Cold_Contains_Dict_dict_test_at_origin1_Failed) {
             rop_TestBranch_Identity_TT_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
         }
+#endif
 
         TARGET(TestBranch_Identity) {
             // TestBranch.Identity (inline)
@@ -65250,6 +65808,7 @@ IR_OUTLINED_FN(Cold_Contains_Dict_dict_test_at_origin1_Failed) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(TestBranch_Int_TEST_LE_LL) {
             // TestBranch.Int_TEST_LE_LL (shared)
             int opcode = ROP_HANDLER_TestBranch_Int_TEST_LE_LL;
@@ -65294,6 +65853,7 @@ IR_OUTLINED_FN(Cold_Contains_Dict_dict_test_at_origin1_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(TestBranch_Generic);
         }
+#endif
 
         TARGET(TestBranch_Int_TEST_LE) {
             // TestBranch.Int_TEST_LE (shared)
@@ -65351,6 +65911,7 @@ IR_OUTLINED_FN(Cold_Contains_Dict_dict_test_at_origin1_Failed) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(TestBranch_Int_TEST_EQ_TT) {
             // TestBranch.Int_TEST_EQ_TT (shared)
             int opcode = ROP_HANDLER_TestBranch_Int_TEST_EQ_TT;
@@ -65399,6 +65960,7 @@ IR_OUTLINED_FN(Cold_Contains_Dict_dict_test_at_origin1_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(TestBranch_Generic);
         }
+#endif
 
         TARGET(TestBranch_Int_TEST_EQ) {
             // TestBranch.Int_TEST_EQ (shared)
@@ -65456,6 +66018,7 @@ IR_OUTLINED_FN(Cold_Contains_Dict_dict_test_at_origin1_Failed) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(TestBranch_Int_TEST_NE_LL) {
             // TestBranch.Int_TEST_NE_LL (shared)
             int opcode = ROP_HANDLER_TestBranch_Int_TEST_NE_LL;
@@ -65500,7 +66063,9 @@ IR_OUTLINED_FN(Cold_Contains_Dict_dict_test_at_origin1_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(TestBranch_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
         TARGET(TestBranch_Int_TEST_NE_TT) {
             // TestBranch.Int_TEST_NE_TT (shared)
             int opcode = ROP_HANDLER_TestBranch_Int_TEST_NE_TT;
@@ -65549,7 +66114,9 @@ IR_OUTLINED_FN(Cold_Contains_Dict_dict_test_at_origin1_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(TestBranch_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
         TARGET(TestBranch_Int_TEST_NE_TL) {
             // TestBranch.Int_TEST_NE_TL (shared)
             int opcode = ROP_HANDLER_TestBranch_Int_TEST_NE_TL;
@@ -65596,6 +66163,7 @@ IR_OUTLINED_FN(Cold_Contains_Dict_dict_test_at_origin1_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(TestBranch_Generic);
         }
+#endif
 
         TARGET(TestBranch_Int_TEST_NE) {
             // TestBranch.Int_TEST_NE (shared)
@@ -65653,6 +66221,7 @@ IR_OUTLINED_FN(Cold_Contains_Dict_dict_test_at_origin1_Failed) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(TestBranch_Int_TEST_GT_TL) {
             // TestBranch.Int_TEST_GT_TL (shared)
             int opcode = ROP_HANDLER_TestBranch_Int_TEST_GT_TL;
@@ -65699,7 +66268,9 @@ IR_OUTLINED_FN(Cold_Contains_Dict_dict_test_at_origin1_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(TestBranch_Generic);
         }
+#endif
 
+#if !IR_OBSERVING
         TARGET(TestBranch_Int_TEST_GT_LL) {
             // TestBranch.Int_TEST_GT_LL (shared)
             int opcode = ROP_HANDLER_TestBranch_Int_TEST_GT_LL;
@@ -65744,6 +66315,7 @@ IR_OUTLINED_FN(Cold_Contains_Dict_dict_test_at_origin1_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(TestBranch_Generic);
         }
+#endif
 
         TARGET(TestBranch_Int_TEST_GT) {
             // TestBranch.Int_TEST_GT (shared)
@@ -66457,13 +67029,16 @@ IR_OUTLINED_FN(Cold_Contains_Dict_dict_test_at_origin1_Failed) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
         }
 
+#if !IR_OBSERVING
 typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow a0;
     PyValueBorrow a1;
 } rop_in_Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow;
 static_assert(sizeof(rop_in_Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow);
+#endif
 
+#if !IR_OBSERVING
 IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow) {
     // TestBranch.Set_CONTAINS_TT: the cold region from rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow
     int opcode = ROP_HANDLER_TestBranch_Set_CONTAINS_TT;
@@ -66604,7 +67179,9 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow) {
     rop_TestBranch_Set_CONTAINS_TT_Tail1_Rest2:
     ROP_TAIL_DISPATCH();
 }
+#endif
 
+#if !IR_OBSERVING
         TARGET(TestBranch_Set_CONTAINS_TT) {
             // TestBranch.Set_CONTAINS_TT (shared)
             int opcode = ROP_HANDLER_TestBranch_Set_CONTAINS_TT;
@@ -66854,6 +67431,7 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow) {
             ir_miss:
                 JUMP_TO_PREDICTED(TestBranch_Generic);
         }
+#endif
 
 typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow a0;
@@ -68980,6 +69558,7 @@ IR_OUTLINED_FN(Cold_Truth_Slot_slot_truth_at_origin2_Failed) {
                 JUMP_TO_PREDICTED(Truth_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(BranchTruth_Bool_BRANCH_IF_FALSE_T) {
             // BranchTruth.Bool_BRANCH_IF_FALSE_T (inline)
             int opcode = ROP_HANDLER_BranchTruth_Bool_BRANCH_IF_FALSE_T;
@@ -69019,6 +69598,7 @@ IR_OUTLINED_FN(Cold_Truth_Slot_slot_truth_at_origin2_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
         }
+#endif
 
         TARGET(BranchTruth_Bool_BRANCH_IF_FALSE) {
             // BranchTruth.Bool_BRANCH_IF_FALSE (inline)
@@ -69104,6 +69684,7 @@ IR_OUTLINED_FN(Cold_Truth_Slot_slot_truth_at_origin2_Failed) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(BranchTruth_Int_BRANCH_IF_FALSE_L) {
             // BranchTruth.Int_BRANCH_IF_FALSE_L (inline)
             int opcode = ROP_HANDLER_BranchTruth_Int_BRANCH_IF_FALSE_L;
@@ -69156,6 +69737,7 @@ IR_OUTLINED_FN(Cold_Truth_Slot_slot_truth_at_origin2_Failed) {
             ir_miss:
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
         }
+#endif
 
         TARGET(BranchTruth_Int_BRANCH_IF_FALSE) {
             // BranchTruth.Int_BRANCH_IF_FALSE (inline)
@@ -71107,6 +71689,7 @@ IR_OUTLINED_FN(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin3_Faile
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
         }
 
+#if !IR_OBSERVING
         TARGET(BranchNone_Test_L) {
             // BranchNone.Test_L (inline)
             int opcode = ROP_HANDLER_BranchNone_Test_L;
@@ -71135,6 +71718,7 @@ IR_OUTLINED_FN(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin3_Faile
             rop_BranchNone_Test_L_Fall:
             DISPATCH();
         }
+#endif
 
         TARGET(BranchNone_Test) {
             // BranchNone.Test (inline)
@@ -71623,6 +72207,7 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
             IR_REDIRECT();
         }
 
+#if !IR_OBSERVING
         TARGET(Const_Pool_T) {
             // Const.Pool_T (inline)
             int opcode = ROP_HANDLER_Const_Pool_T;
@@ -71651,6 +72236,7 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
             _PyValue_CheckHome(*home_dst);
             DISPATCH();
         }
+#endif
 
         TARGET(Const_Pool) {
             // Const.Pool (inline)
@@ -71712,6 +72298,7 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
             ROP_TAIL_DISPATCH();
         }
 
+#if !IR_OBSERVING
         TARGET(Const_Common_T) {
             // Const.Common_T (inline)
             int opcode = ROP_HANDLER_Const_Common_T;
@@ -71736,6 +72323,7 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
             _PyValue_CheckHome(*home_dst);
             DISPATCH();
         }
+#endif
 
         TARGET(Const_Common) {
             // Const.Common (inline)
@@ -71767,6 +72355,7 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
             ROP_TAIL_DISPATCH();
         }
 
+#if !IR_OBSERVING
         TARGET(LocalRead_Bound_TL) {
             // LocalRead.Bound_TL (inline)
             int opcode = ROP_HANDLER_LocalRead_Bound_TL;
@@ -71788,6 +72377,7 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
             _PyValue_CheckHome(*home_dst);
             DISPATCH();
         }
+#endif
 
         TARGET(LocalRead_Bound) {
             // LocalRead.Bound (inline)

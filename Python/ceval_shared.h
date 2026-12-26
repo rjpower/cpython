@@ -493,7 +493,7 @@ void _PyEval_SwitchDrop(PyThreadState *tstate, _PyInterpreterFrame *frame);
  * and -1 that a callback raised. */
 Py_NO_INLINE int
 _PyEval_LocationEvents(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                       _PyInstr *site);
+                       _PyInstr *site, uint8_t *observed_io);
 
 Py_NO_INLINE _PyIRErrorResult
 _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,

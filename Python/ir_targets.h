@@ -524,10 +524,10 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
 
 #define IR_OBSERVING_TARGETS(X) \
     X(0, operand_words) \
-    X(1, Add_Int_TLL) \
-    X(2, Add_Int_TTL) \
+    X(1, Add_Int) \
+    X(2, Add_Int) \
     X(3, Add_Int) \
-    X(4, Add_Float_TTT) \
+    X(4, Add_Float) \
     X(5, Add_Float) \
     X(6, Add_Text) \
     X(7, Add_Extended) \
@@ -535,26 +535,26 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(9, Add_Generic) \
     X(10, AttrWrite_Generic) \
     X(11, AttrWrite_Instance) \
-    X(12, AttrWrite_Shape_TT) \
-    X(13, AttrWrite_Shape_LL) \
+    X(12, AttrWrite_Shape) \
+    X(13, AttrWrite_Shape) \
     X(14, AttrWrite_Shape) \
-    X(15, AttrWrite_ShapeAdd_LL) \
+    X(15, AttrWrite_ShapeAdd) \
     X(16, AttrWrite_ShapeAdd) \
     X(17, AttrWrite_Hint) \
-    X(18, AttrWrite_Slot_LT) \
-    X(19, AttrWrite_Slot_TT) \
+    X(18, AttrWrite_Slot) \
+    X(19, AttrWrite_Slot) \
     X(20, AttrWrite_Slot) \
     X(21, SuperAttr_Generic) \
-    X(22, SuperAttr_Builtin) \
+    X(22, SuperAttr_Generic) \
     X(23, SuperAttr_Observed) \
     X(24, SuperAttrExplicit_Generic) \
-    X(25, SuperAttrExplicit_Builtin) \
+    X(25, SuperAttrExplicit_Generic) \
     X(26, SuperAttrExplicit_Observed) \
     X(27, SuperMethod_Generic) \
-    X(28, SuperMethod_Builtin) \
+    X(28, SuperMethod_Generic) \
     X(29, SuperMethod_Observed) \
     X(30, SuperMethodExplicit_Generic) \
-    X(31, SuperMethodExplicit_Builtin) \
+    X(31, SuperMethodExplicit_Generic) \
     X(32, SuperMethodExplicit_Observed) \
     X(33, SpecialLookup_Generic) \
     X(34, Call_Exact) \
@@ -576,31 +576,31 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(50, Call_PyGeneral) \
     X(51, Call_PlanGenerator) \
     X(52, Call_BoundGeneral) \
-    X(53, Call_Type1_LT) \
-    X(54, Call_Type1) \
-    X(55, Call_Str1) \
-    X(56, Call_Tuple1) \
-    X(57, Call_BuiltinClass) \
-    X(58, Call_BuiltinO) \
-    X(59, Call_BuiltinFast_LT) \
-    X(60, Call_BuiltinFast_TT) \
-    X(61, Call_BuiltinFast) \
-    X(62, Call_BuiltinFastKeywords) \
+    X(53, Call_Generic) \
+    X(54, Call_Generic) \
+    X(55, Call_Generic) \
+    X(56, Call_Generic) \
+    X(57, Call_Generic) \
+    X(58, Call_Generic) \
+    X(59, Call_Generic) \
+    X(60, Call_Generic) \
+    X(61, Call_Generic) \
+    X(62, Call_Generic) \
     X(63, Call_Bound1) \
-    X(64, Call_Bound2_TT) \
+    X(64, Call_Bound2) \
     X(65, Call_Bound2) \
     X(66, Call_BoundMethod2) \
-    X(67, Call_DescriptorO) \
-    X(68, Call_DescriptorFast_TT) \
-    X(69, Call_DescriptorFast_LT) \
-    X(70, Call_DescriptorFast) \
-    X(71, Call_DescriptorFastKeywords) \
-    X(72, Call_DescriptorNoargs) \
-    X(73, Call_BuiltinVarargs) \
-    X(74, Call_DescriptorVarargs) \
+    X(67, Call_Generic) \
+    X(68, Call_Generic) \
+    X(69, Call_Generic) \
+    X(70, Call_Generic) \
+    X(71, Call_Generic) \
+    X(72, Call_Generic) \
+    X(73, Call_Generic) \
+    X(74, Call_Generic) \
     X(75, CallKw_Generator) \
     X(76, CallKw_BoundMethod) \
-    X(77, CallKw_NonPy) \
+    X(77, CallKw_Generic) \
     X(78, CallKw_Generic) \
     X(79, CallKw_Observed) \
     X(80, CallEx_Generic) \
@@ -620,7 +620,7 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(94, Build_List) \
     X(95, Build_Set) \
     X(96, Build_Map) \
-    X(97, AddElement_Append_TT) \
+    X(97, AddElement_Append) \
     X(98, AddElement_Append) \
     X(99, AddElement_Add) \
     X(100, AddEntry_Put) \
@@ -629,8 +629,8 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(103, UpdateContainer_Overlay) \
     X(104, MergeKeywords_Merge) \
     X(105, Unpack_Generic) \
-    X(106, Unpack_Tuple) \
-    X(107, Unpack_List) \
+    X(106, Unpack_Generic) \
+    X(107, Unpack_Generic) \
     X(108, UnpackStar_Iterable) \
     X(109, Raise_Throw) \
     X(110, Reraise_Plain) \
@@ -645,34 +645,34 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(119, Intrinsic_StopIteration) \
     X(120, IntrinsicPair_Binary) \
     X(121, IntrinsicPair_Attr) \
-    X(122, GetAttr_Instance_TL) \
+    X(122, GetAttr_Instance) \
     X(123, GetAttr_Instance) \
     X(124, GetAttr_GetSet) \
     X(125, GetAttr_Property) \
     X(126, GetAttr_GetattributeOverridden) \
     X(127, GetAttr_Generic) \
-    X(128, GetAttr_Shape_TL) \
+    X(128, GetAttr_Shape) \
     X(129, GetAttr_Shape) \
-    X(130, GetAttr_PolyInstance_TL) \
+    X(130, GetAttr_PolyInstance) \
     X(131, GetAttr_PolyInstance) \
-    X(132, GetAttr_PolyShape_TL) \
+    X(132, GetAttr_PolyShape) \
     X(133, GetAttr_PolyShape) \
     X(134, GetAttr_Module) \
     X(135, GetAttr_Hint) \
-    X(136, GetAttr_ValueSlot_TL) \
+    X(136, GetAttr_ValueSlot) \
     X(137, GetAttr_ValueSlot) \
     X(138, GetAttr_PointerSlot) \
-    X(139, GetAttr_Class_TT) \
+    X(139, GetAttr_Class) \
     X(140, GetAttr_Class) \
     X(141, GetAttr_NonDescriptorValues) \
     X(142, GetAttr_NonDescriptorNoDict) \
-    X(143, GetMethod_MethodValues_TTL) \
+    X(143, GetMethod_MethodValues) \
     X(144, GetMethod_MethodValues) \
     X(145, GetMethod_Generic) \
     X(146, GetMethod_Module) \
-    X(147, GetMethod_PolyMethod_TTL) \
+    X(147, GetMethod_PolyMethod) \
     X(148, GetMethod_PolyMethod) \
-    X(149, GetMethod_NoDict_TTL) \
+    X(149, GetMethod_NoDict) \
     X(150, GetMethod_NoDict) \
     X(151, GetMethod_LazyDict) \
     X(152, GetMethod_ClassMethod) \
@@ -683,23 +683,23 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(157, SliceRead_Generic) \
     X(158, SliceWrite_Generic) \
     X(159, BuildSlice_Generic) \
-    X(160, GetItem_ListIndex_TLL) \
-    X(161, GetItem_ListIndex_LLL) \
+    X(160, GetItem_ListIndex) \
+    X(161, GetItem_ListIndex) \
     X(162, GetItem_ListIndex) \
-    X(163, GetItem_TupleIndex_TTL) \
-    X(164, GetItem_TupleIndex_TLL) \
+    X(163, GetItem_TupleIndex) \
+    X(164, GetItem_TupleIndex) \
     X(165, GetItem_TupleIndex) \
     X(166, GetItem_Ascii) \
     X(167, GetItem_UnicodeAsciiChar) \
-    X(168, GetItem_ListSlice_TTT) \
-    X(169, GetItem_ListSlice) \
-    X(170, GetItem_Dict_TTL) \
-    X(171, GetItem_Dict_TTT) \
+    X(168, GetItem_Generic) \
+    X(169, GetItem_Generic) \
+    X(170, GetItem_Dict) \
+    X(171, GetItem_Dict) \
     X(172, GetItem_Dict) \
-    X(173, SetItem_ListIndex_TLT) \
-    X(174, SetItem_ListIndex_TTT) \
-    X(175, SetItem_ListIndex) \
-    X(176, SetItem_Dict) \
+    X(173, SetItem_Generic) \
+    X(174, SetItem_Generic) \
+    X(175, SetItem_Generic) \
+    X(176, SetItem_Generic) \
     X(177, IterOpen_Generic) \
     X(178, ForIter_Generic) \
     X(179, IterOpen_Self) \
@@ -713,22 +713,22 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(187, ForIter_List) \
     X(188, ForIter_Tuple) \
     X(189, ForIter_Range) \
-    X(190, ForIter_Indexed) \
+    X(190, ForIter_Generic) \
     X(191, ForIter_Gen) \
     X(192, ForIter_Dict) \
     X(193, ForIter_DictItems) \
     X(194, ForIter_DictValues) \
-    X(195, ForIter_Set) \
-    X(196, ForIter_FrozenSet) \
-    X(197, ForIter_DictItemIter) \
+    X(195, ForIter_Generic) \
+    X(196, ForIter_Generic) \
+    X(197, ForIter_Generic) \
     X(198, ForIter_Slot) \
     X(199, ForIter_Observed) \
     X(200, IterClose_Retire) \
     X(201, IterClose_Observed) \
     X(202, GlobalRead_Generic) \
-    X(203, GlobalRead_Module_T) \
+    X(203, GlobalRead_Module) \
     X(204, GlobalRead_Module) \
-    X(205, GlobalRead_Builtin_T) \
+    X(205, GlobalRead_Builtin) \
     X(206, GlobalRead_Builtin) \
     X(207, NamespaceRead_Name) \
     X(208, NamespaceRead_Locals) \
@@ -742,13 +742,13 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(216, Import_Lazy) \
     X(217, ImportFrom_From) \
     X(218, ImportFrom_FromLast) \
-    X(219, Binary_Int_NB_INPLACE_ADD_LLL) \
+    X(219, Binary_Int_NB_INPLACE_ADD) \
     X(220, Binary_Int_NB_INPLACE_ADD) \
-    X(221, Binary_Int_NB_SUBTRACT_TLL) \
+    X(221, Binary_Int_NB_SUBTRACT) \
     X(222, Binary_Int_NB_SUBTRACT) \
-    X(223, Binary_Int_NB_INPLACE_SUBTRACT_TTL) \
+    X(223, Binary_Int_NB_INPLACE_SUBTRACT) \
     X(224, Binary_Int_NB_INPLACE_SUBTRACT) \
-    X(225, Binary_Int_NB_MULTIPLY_TTT) \
+    X(225, Binary_Int_NB_MULTIPLY) \
     X(226, Binary_Int_NB_MULTIPLY) \
     X(227, Binary_Int_NB_INPLACE_MULTIPLY) \
     X(228, Binary_Int_NB_FLOOR_DIVIDE) \
@@ -759,19 +759,19 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(233, Binary_Int_NB_LSHIFT) \
     X(234, Binary_Int_NB_RSHIFT) \
     X(235, Binary_Int) \
-    X(236, Binary_Float_NB_INPLACE_ADD_TTT) \
-    X(237, Binary_Float_NB_INPLACE_ADD_LTT) \
+    X(236, Binary_Float_NB_INPLACE_ADD) \
+    X(237, Binary_Float_NB_INPLACE_ADD) \
     X(238, Binary_Float_NB_INPLACE_ADD) \
-    X(239, Binary_Float_NB_SUBTRACT_TTT) \
-    X(240, Binary_Float_NB_SUBTRACT_LLL) \
+    X(239, Binary_Float_NB_SUBTRACT) \
+    X(240, Binary_Float_NB_SUBTRACT) \
     X(241, Binary_Float_NB_SUBTRACT) \
     X(242, Binary_Float_NB_INPLACE_SUBTRACT) \
-    X(243, Binary_Float_NB_MULTIPLY_TLL) \
-    X(244, Binary_Float_NB_MULTIPLY_TTT) \
-    X(245, Binary_Float_NB_MULTIPLY_TTL) \
+    X(243, Binary_Float_NB_MULTIPLY) \
+    X(244, Binary_Float_NB_MULTIPLY) \
+    X(245, Binary_Float_NB_MULTIPLY) \
     X(246, Binary_Float_NB_MULTIPLY) \
     X(247, Binary_Float_NB_INPLACE_MULTIPLY) \
-    X(248, Binary_Float_NB_TRUE_DIVIDE_TLT) \
+    X(248, Binary_Float_NB_TRUE_DIVIDE) \
     X(249, Binary_Float_NB_TRUE_DIVIDE) \
     X(250, Binary_Float_NB_INPLACE_TRUE_DIVIDE) \
     X(251, Binary_Float_NB_POWER) \
@@ -781,7 +781,7 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(255, Binary_PyMethod) \
     X(256, Binary_Generic) \
     X(257, Unary_Generic) \
-    X(258, AppendText_Text_NB_INPLACE_ADD) \
+    X(258, AppendText_Generic) \
     X(259, AppendText_Generic) \
     X(260, Length_Size) \
     X(261, Pattern_Flag) \
@@ -801,8 +801,8 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(275, YieldFrom_Observed) \
     X(276, Send_Generic) \
     X(277, Send_Gen) \
-    X(278, Send_Virtual) \
-    X(279, Send_AsyncGen) \
+    X(278, Send_Generic) \
+    X(279, Send_Generic) \
     X(280, Send_Observed) \
     X(281, Compare_Int_LT) \
     X(282, Compare_Int_LE) \
@@ -823,19 +823,19 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(297, Contains_Set) \
     X(298, Contains_Dict) \
     X(299, Contains_Generic) \
-    X(300, TestBranch_Identity_TT) \
+    X(300, TestBranch_Identity) \
     X(301, TestBranch_Identity) \
     X(302, TestBranch_Int_TEST_LT) \
-    X(303, TestBranch_Int_TEST_LE_LL) \
+    X(303, TestBranch_Int_TEST_LE) \
     X(304, TestBranch_Int_TEST_LE) \
-    X(305, TestBranch_Int_TEST_EQ_TT) \
+    X(305, TestBranch_Int_TEST_EQ) \
     X(306, TestBranch_Int_TEST_EQ) \
-    X(307, TestBranch_Int_TEST_NE_LL) \
-    X(308, TestBranch_Int_TEST_NE_TT) \
-    X(309, TestBranch_Int_TEST_NE_TL) \
+    X(307, TestBranch_Int_TEST_NE) \
+    X(308, TestBranch_Int_TEST_NE) \
+    X(309, TestBranch_Int_TEST_NE) \
     X(310, TestBranch_Int_TEST_NE) \
-    X(311, TestBranch_Int_TEST_GT_TL) \
-    X(312, TestBranch_Int_TEST_GT_LL) \
+    X(311, TestBranch_Int_TEST_GT) \
+    X(312, TestBranch_Int_TEST_GT) \
     X(313, TestBranch_Int_TEST_GT) \
     X(314, TestBranch_Int_TEST_GE) \
     X(315, TestBranch_Float_TEST_LT) \
@@ -846,7 +846,7 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(320, TestBranch_Float_TEST_GE) \
     X(321, TestBranch_Str_TEST_EQ) \
     X(322, TestBranch_Str_TEST_NE) \
-    X(323, TestBranch_Set_CONTAINS_TT) \
+    X(323, TestBranch_Set_CONTAINS) \
     X(324, TestBranch_Set_CONTAINS) \
     X(325, TestBranch_Dict_CONTAINS) \
     X(326, TestBranch_Sequence_CONTAINS) \
@@ -868,10 +868,10 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(342, Truth_Plain) \
     X(343, Truth_Slot) \
     X(344, Truth_Generic) \
-    X(345, BranchTruth_Bool_BRANCH_IF_FALSE_T) \
+    X(345, BranchTruth_Bool_BRANCH_IF_FALSE) \
     X(346, BranchTruth_Bool_BRANCH_IF_FALSE) \
     X(347, BranchTruth_Bool_BRANCH_IF_TRUE) \
-    X(348, BranchTruth_Int_BRANCH_IF_FALSE_L) \
+    X(348, BranchTruth_Int_BRANCH_IF_FALSE) \
     X(349, BranchTruth_Int_BRANCH_IF_FALSE) \
     X(350, BranchTruth_Int_BRANCH_IF_TRUE) \
     X(351, BranchTruth_Float_BRANCH_IF_FALSE) \
@@ -895,7 +895,7 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(369, BranchTruth_KeepPlain) \
     X(370, BranchTruth_KeepSlot) \
     X(371, BranchTruth_Generic) \
-    X(372, BranchNone_Test_L) \
+    X(372, BranchNone_Test) \
     X(373, BranchNone_Test) \
     X(374, BranchTruth_Observed) \
     X(375, BranchNone_Observed) \
@@ -904,12 +904,12 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(378, Jump_Poll) \
     X(379, Jump_Warm) \
     X(380, Jump_Observed) \
-    X(381, Const_Pool_T) \
+    X(381, Const_Pool) \
     X(382, Const_Pool) \
     X(383, Const_Small) \
-    X(384, Const_Common_T) \
+    X(384, Const_Common) \
     X(385, Const_Common) \
-    X(386, LocalRead_Bound_TL) \
+    X(386, LocalRead_Bound) \
     X(387, LocalRead_Bound) \
     X(388, LocalRead_Checked) \
     X(389, LocalWrite_Store) \
@@ -1447,4 +1447,363 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(Move_Copy) \
     X(Rotate_Cycle) \
     X(Retire_Close) \
+
+
+#define IR_OBSERVING_TARGET_LAYOUT(X) \
+    X(Add_Int) \
+    X(Add_Float) \
+    X(Add_Text) \
+    X(Add_Extended) \
+    X(Add_PyMethod) \
+    X(AttrWrite_Instance) \
+    X(AttrWrite_Shape) \
+    X(AttrWrite_ShapeAdd) \
+    X(AttrWrite_Hint) \
+    X(AttrWrite_Slot) \
+    X(Call_Exact) \
+    X(Call_BoundExact) \
+    X(Call_PolyExact) \
+    X(Call_Init) \
+    X(Call_Generator) \
+    X(Call_Observed) \
+    X(Return_Ordinary) \
+    X(Return_Empty) \
+    X(Return_Generator) \
+    X(Return_GeneratorEmpty) \
+    X(Return_Observed) \
+    X(Return_External) \
+    X(Call_PyGeneral) \
+    X(Call_PlanGenerator) \
+    X(Call_BoundGeneral) \
+    X(Call_Bound1) \
+    X(Call_Bound2) \
+    X(Call_BoundMethod2) \
+    X(GetAttr_Instance) \
+    X(GetAttr_GetSet) \
+    X(GetAttr_Property) \
+    X(GetAttr_GetattributeOverridden) \
+    X(GetAttr_Shape) \
+    X(GetAttr_PolyInstance) \
+    X(GetAttr_PolyShape) \
+    X(GetAttr_Module) \
+    X(GetAttr_Hint) \
+    X(GetAttr_ValueSlot) \
+    X(GetAttr_PointerSlot) \
+    X(GetAttr_Class) \
+    X(GetAttr_NonDescriptorValues) \
+    X(GetAttr_NonDescriptorNoDict) \
+    X(GetMethod_MethodValues) \
+    X(GetMethod_Module) \
+    X(GetMethod_PolyMethod) \
+    X(GetMethod_NoDict) \
+    X(GetMethod_LazyDict) \
+    X(GetMethod_ClassMethod) \
+    X(GetItem_Getitem) \
+    X(GetItem_ListIndex) \
+    X(GetItem_TupleIndex) \
+    X(GetItem_Ascii) \
+    X(GetItem_UnicodeAsciiChar) \
+    X(GetItem_Dict) \
+    X(ForIter_List) \
+    X(ForIter_Tuple) \
+    X(ForIter_Range) \
+    X(ForIter_Gen) \
+    X(Out_ForIter_Gen_entry) \
+    X(ForIter_Dict) \
+    X(ForIter_DictItems) \
+    X(ForIter_DictValues) \
+    X(ForIter_Slot) \
+    X(ForIter_Observed) \
+    X(GlobalRead_Module) \
+    X(GlobalRead_Builtin) \
+    X(Binary_Int_NB_INPLACE_ADD) \
+    X(Binary_Int_NB_SUBTRACT) \
+    X(Binary_Int_NB_INPLACE_SUBTRACT) \
+    X(Binary_Int_NB_MULTIPLY) \
+    X(Binary_Int_NB_INPLACE_MULTIPLY) \
+    X(Binary_Int_NB_FLOOR_DIVIDE) \
+    X(Binary_Int_NB_REMAINDER) \
+    X(Binary_Int_NB_AND) \
+    X(Binary_Int_NB_OR) \
+    X(Binary_Int_NB_XOR) \
+    X(Binary_Int_NB_LSHIFT) \
+    X(Binary_Int_NB_RSHIFT) \
+    X(Binary_Int) \
+    X(Binary_Float_NB_INPLACE_ADD) \
+    X(Binary_Float_NB_SUBTRACT) \
+    X(Binary_Float_NB_INPLACE_SUBTRACT) \
+    X(Binary_Float_NB_MULTIPLY) \
+    X(Binary_Float_NB_INPLACE_MULTIPLY) \
+    X(Binary_Float_NB_TRUE_DIVIDE) \
+    X(Binary_Float_NB_INPLACE_TRUE_DIVIDE) \
+    X(Binary_Float_NB_POWER) \
+    X(Binary_Float_NB_INPLACE_POWER) \
+    X(Binary_Text) \
+    X(Binary_Extended) \
+    X(Binary_PyMethod) \
+    X(Yield_Ordinary) \
+    X(Out_Yield_Ordinary_entry) \
+    X(Yield_Observed) \
+    X(Send_Gen) \
+    X(Out_Send_Gen_entry) \
+    X(Send_Observed) \
+    X(TestBranch_Identity) \
+    X(TestBranch_Int_TEST_LT) \
+    X(TestBranch_Int_TEST_LE) \
+    X(TestBranch_Int_TEST_EQ) \
+    X(TestBranch_Int_TEST_NE) \
+    X(TestBranch_Int_TEST_GT) \
+    X(TestBranch_Int_TEST_GE) \
+    X(TestBranch_Float_TEST_LT) \
+    X(TestBranch_Float_TEST_LE) \
+    X(TestBranch_Float_TEST_EQ) \
+    X(TestBranch_Float_TEST_NE) \
+    X(TestBranch_Float_TEST_GT) \
+    X(TestBranch_Float_TEST_GE) \
+    X(TestBranch_Str_TEST_EQ) \
+    X(TestBranch_Str_TEST_NE) \
+    X(TestBranch_Set_CONTAINS) \
+    X(TestBranch_Dict_CONTAINS) \
+    X(TestBranch_Sequence_CONTAINS) \
+    X(TestBranch_Observed) \
+    X(BranchTruth_Bool_BRANCH_IF_FALSE) \
+    X(BranchTruth_Bool_BRANCH_IF_TRUE) \
+    X(BranchTruth_Int_BRANCH_IF_FALSE) \
+    X(BranchTruth_Int_BRANCH_IF_TRUE) \
+    X(BranchTruth_Float_BRANCH_IF_FALSE) \
+    X(BranchTruth_Float_BRANCH_IF_TRUE) \
+    X(BranchTruth_List_BRANCH_IF_FALSE) \
+    X(BranchTruth_List_BRANCH_IF_TRUE) \
+    X(BranchTruth_None_BRANCH_IF_FALSE) \
+    X(BranchTruth_None_BRANCH_IF_TRUE) \
+    X(BranchTruth_Str_BRANCH_IF_FALSE) \
+    X(BranchTruth_Str_BRANCH_IF_TRUE) \
+    X(BranchTruth_Plain_BRANCH_IF_FALSE) \
+    X(BranchTruth_Plain_BRANCH_IF_TRUE) \
+    X(BranchTruth_Slot_BRANCH_IF_FALSE) \
+    X(BranchTruth_Slot_BRANCH_IF_TRUE) \
+    X(BranchTruth_KeepBool) \
+    X(BranchTruth_KeepInt) \
+    X(BranchTruth_KeepFloat) \
+    X(BranchTruth_KeepList) \
+    X(BranchTruth_KeepNone) \
+    X(BranchTruth_KeepStr) \
+    X(BranchTruth_KeepPlain) \
+    X(BranchTruth_KeepSlot) \
+    X(BranchTruth_Observed) \
+    X(Jump_Direct) \
+    X(Jump_Trailing) \
+    X(Jump_Poll) \
+    X(Jump_Warm) \
+    X(Jump_Observed) \
+    X(LocalRead_Bound) \
+    X(LocalRead_Checked) \
+    X(LocalWrite_Store) \
+    X(LocalWrite_Restore) \
+    X(Add_Generic) \
+    X(Out_Add_Generic_Framed) \
+    X(AttrWrite_Generic) \
+    X(Out_AttrWrite_Generic_Store) \
+    X(Out_AttrWrite_Generic_Delete) \
+    X(SuperAttr_Generic) \
+    X(SuperAttrExplicit_Generic) \
+    X(SuperMethod_Generic) \
+    X(SuperMethodExplicit_Generic) \
+    X(Call_Generic) \
+    X(Out_Call_Generic_Python) \
+    X(CallKw_Generic) \
+    X(Out_CallKw_Generic_Python) \
+    X(CallEx_Generic) \
+    X(Unpack_Generic) \
+    X(GetAttr_Generic) \
+    X(Out_GetAttr_Generic_Framed) \
+    X(GetMethod_Generic) \
+    X(GetItem_Generic) \
+    X(Out_GetItem_Generic_Framed) \
+    X(SetItem_Generic) \
+    X(IterOpen_Generic) \
+    X(ForIter_Generic) \
+    X(GlobalRead_Generic) \
+    X(Binary_Generic) \
+    X(Out_Binary_Generic_Run) \
+    X(AppendText_Generic) \
+    X(Send_Generic) \
+    X(Compare_Generic) \
+    X(Contains_Generic) \
+    X(TestBranch_Generic) \
+    X(Out_TestBranch_Generic_Run) \
+    X(Truth_Generic) \
+    X(BranchTruth_Generic) \
+    X(SuperAttr_Observed) \
+    X(SuperAttrExplicit_Observed) \
+    X(SuperMethod_Observed) \
+    X(SuperMethodExplicit_Observed) \
+    X(SpecialLookup_Generic) \
+    X(Completion_Call) \
+    X(MaterializeKwargs_Pending) \
+    X(CallKw_Plan) \
+    X(CallKw_Generator) \
+    X(CallKw_BoundMethod) \
+    X(CallKw_Observed) \
+    X(CallEx_Py) \
+    X(CallEx_NonPy) \
+    X(CallEx_Observed) \
+    X(CellMake_Wrap) \
+    X(CellRead_Get) \
+    X(CellMapRead_Lookup) \
+    X(CellStore_Set) \
+    X(CellDelete_Unbind) \
+    X(CleanupThrow_Generic) \
+    X(EndAsyncFor_Generic) \
+    X(EndAsyncFor_Observed) \
+    X(WithExit_Generic) \
+    X(Build_Tuple) \
+    X(Build_List) \
+    X(Build_Set) \
+    X(Build_Map) \
+    X(AddElement_Append) \
+    X(AddElement_Add) \
+    X(AddEntry_Put) \
+    X(UpdateContainer_Extend) \
+    X(UpdateContainer_Union) \
+    X(UpdateContainer_Overlay) \
+    X(MergeKeywords_Merge) \
+    X(UnpackStar_Iterable) \
+    X(Raise_Throw) \
+    X(Reraise_Plain) \
+    X(Reraise_Origin) \
+    X(ExceptEnter_Install) \
+    X(ExceptLeave_Restore) \
+    X(ExceptMatch_Match) \
+    X(ExceptGroupMatch_Split) \
+    X(Function_Make) \
+    X(Intrinsic_Unary) \
+    X(Intrinsic_ImportStar) \
+    X(Intrinsic_StopIteration) \
+    X(IntrinsicPair_Binary) \
+    X(IntrinsicPair_Attr) \
+    X(DelItem_Generic) \
+    X(SliceRead_Generic) \
+    X(SliceWrite_Generic) \
+    X(BuildSlice_Generic) \
+    X(IterOpen_Self) \
+    X(IterOpen_Indexed) \
+    X(IterOpen_Dict) \
+    X(IterOpen_DictItems) \
+    X(IterOpen_DictValues) \
+    X(IterOpen_Set) \
+    X(IterOpen_FrozenSet) \
+    X(IterOpen_GenMethod) \
+    X(IterClose_Retire) \
+    X(IterClose_Observed) \
+    X(NamespaceRead_Name) \
+    X(NamespaceRead_Locals) \
+    X(NamespaceRead_BuildClass) \
+    X(NamespaceReadFrom_Mapping) \
+    X(NamespaceWrite_Name) \
+    X(NamespaceWrite_Global) \
+    X(SetupAnnotations_Setup) \
+    X(Import_Eager) \
+    X(Import_Policy) \
+    X(Import_Lazy) \
+    X(ImportFrom_From) \
+    X(ImportFrom_FromLast) \
+    X(Unary_Generic) \
+    X(Length_Size) \
+    X(Pattern_Flag) \
+    X(PatternClass_Match) \
+    X(PatternKeys_Match) \
+    X(Resume_Observed) \
+    X(Start_Frame) \
+    X(Start_Resume) \
+    X(Awaitable_Await) \
+    X(AsyncIterOpen_Open) \
+    X(AsyncIterNext_Next) \
+    X(YieldFrom_Delegated) \
+    X(Out_YieldFrom_Delegated_entry) \
+    X(YieldFrom_Observed) \
+    X(Compare_Int_LT) \
+    X(Compare_Int_LE) \
+    X(Compare_Int_EQ) \
+    X(Compare_Int_NE) \
+    X(Compare_Int_GT) \
+    X(Compare_Int_GE) \
+    X(Compare_Float_LT) \
+    X(Compare_Float_LE) \
+    X(Compare_Float_EQ) \
+    X(Compare_Float_NE) \
+    X(Compare_Float_GT) \
+    X(Compare_Float_GE) \
+    X(Compare_Str_EQ) \
+    X(Compare_Str_NE) \
+    X(Identity_Test) \
+    X(Contains_Set) \
+    X(Contains_Dict) \
+    X(BuildText_Join) \
+    X(BuildText_Interpolation) \
+    X(BuildText_InterpolationFormat) \
+    X(BuildText_Template) \
+    X(Convert_Text) \
+    X(Format_Simple) \
+    X(FormatSpec_Value) \
+    X(Truth_Bool) \
+    X(Truth_Int) \
+    X(Truth_Float) \
+    X(Truth_List) \
+    X(Truth_None) \
+    X(Truth_Str) \
+    X(Truth_Plain) \
+    X(Truth_Slot) \
+    X(BranchNone_Test) \
+    X(BranchNone_Observed) \
+    X(Const_Pool) \
+    X(Const_Small) \
+    X(Const_Common) \
+    X(SaveLocal_Take) \
+    X(LocalDelete_Checked) \
+    X(Move_Transfer) \
+    X(Move_Copy) \
+    X(Rotate_Cycle) \
+    X(Retire_Close) \
+
+
+#define IR_OBSERVING_COLLAPSED_GENERIC(X) \
+    X(22, ROP_HANDLER_SuperAttr_Generic) \
+    X(25, ROP_HANDLER_SuperAttrExplicit_Generic) \
+    X(28, ROP_HANDLER_SuperMethod_Generic) \
+    X(31, ROP_HANDLER_SuperMethodExplicit_Generic) \
+    X(53, ROP_HANDLER_Call_Generic) \
+    X(54, ROP_HANDLER_Call_Generic) \
+    X(55, ROP_HANDLER_Call_Generic) \
+    X(56, ROP_HANDLER_Call_Generic) \
+    X(57, ROP_HANDLER_Call_Generic) \
+    X(58, ROP_HANDLER_Call_Generic) \
+    X(59, ROP_HANDLER_Call_Generic) \
+    X(60, ROP_HANDLER_Call_Generic) \
+    X(61, ROP_HANDLER_Call_Generic) \
+    X(62, ROP_HANDLER_Call_Generic) \
+    X(67, ROP_HANDLER_Call_Generic) \
+    X(68, ROP_HANDLER_Call_Generic) \
+    X(69, ROP_HANDLER_Call_Generic) \
+    X(70, ROP_HANDLER_Call_Generic) \
+    X(71, ROP_HANDLER_Call_Generic) \
+    X(72, ROP_HANDLER_Call_Generic) \
+    X(73, ROP_HANDLER_Call_Generic) \
+    X(74, ROP_HANDLER_Call_Generic) \
+    X(77, ROP_HANDLER_CallKw_Generic) \
+    X(106, ROP_HANDLER_Unpack_Generic) \
+    X(107, ROP_HANDLER_Unpack_Generic) \
+    X(168, ROP_HANDLER_GetItem_Generic) \
+    X(169, ROP_HANDLER_GetItem_Generic) \
+    X(173, ROP_HANDLER_SetItem_Generic) \
+    X(174, ROP_HANDLER_SetItem_Generic) \
+    X(175, ROP_HANDLER_SetItem_Generic) \
+    X(176, ROP_HANDLER_SetItem_Generic) \
+    X(190, ROP_HANDLER_ForIter_Generic) \
+    X(195, ROP_HANDLER_ForIter_Generic) \
+    X(196, ROP_HANDLER_ForIter_Generic) \
+    X(197, ROP_HANDLER_ForIter_Generic) \
+    X(258, ROP_HANDLER_AppendText_Generic) \
+    X(278, ROP_HANDLER_Send_Generic) \
+    X(279, ROP_HANDLER_Send_Generic) \
 

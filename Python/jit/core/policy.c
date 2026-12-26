@@ -115,22 +115,34 @@ _PyJitPolicy_LowerMode(const PyInterpreterState *interp, const PyCodeObject *co)
     }
 #ifndef Py_GIL_DISABLED
     if (interp != NULL &&
-        interp->ceval.jit_config.jit == _PyJIT_ON &&
         (co->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) == 0 &&
         co->_co_monitoring == NULL &&
         !_PyCode_IsObserved((PyCodeObject *)co) &&
         !has_global_monitors(interp))
     {
-        /* Frozen importlib bootstrap functions are never JIT-compiled under
-         * jit=on: keep them on pinned FAST lowering with zero double-lowering. */
-        if (is_frozen_importlib(co)) {
-            return _PyJIT_LOWER_FAST;
+        if (interp->ceval.jit_config.jit == _PyJIT_ON) {
+            /* Frozen importlib bootstrap functions are never JIT-compiled under
+             * jit=on: keep them on pinned FAST lowering with zero double-lowering. */
+            if (is_frozen_importlib(co)) {
+                return _PyJIT_LOWER_FAST;
+            }
+            /* Cold loop-free CO_OPTIMIZED functions start on FAST and lazily
+             * upgrade to OPT once warm (_PyJIT_OPT_UPGRADE_WARMUP); looping
+             * functions lower directly to OPT so single-call hot loops never run
+             * unoptimized IR. */
+            return _PyJIT_LOWER_FAST_LOOPFREE;
         }
-        /* Cold loop-free CO_OPTIMIZED functions start on FAST and lazily
-         * upgrade to OPT once warm (_PyJIT_OPT_UPGRADE_WARMUP); looping
-         * functions lower directly to OPT so single-call hot loops never run
-         * unoptimized IR. */
-        return _PyJIT_LOWER_FAST_LOOPFREE;
+        if (interp->ceval.jit_config.jit == _PyJIT_OFF) {
+            if (is_frozen_importlib(co)) {
+                return _PyJIT_LOWER_FAST;
+            }
+            /* Under jit=off, apply fast loop-free lowering during module
+             * imports (where cold one-shot helpers dominate) while keeping
+             * direct post-import execution on canonical OPT IR upfront. */
+            if (interp->imports.find_and_load.import_level > 0) {
+                return _PyJIT_LOWER_FAST_LOOPFREE;
+            }
+        }
     }
 #endif
     return _PyJIT_LOWER_OPT;
@@ -2120,6 +2132,25 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
     const _PyJitConfig *cfg = &interp->ceval.jit_config;
     uint64_t pkey = interp->ceval.jit_policy_gen;
     if (cfg->jit == _PyJIT_OFF) {
+        if (co != NULL && (co->co_flags & CO_OPTIMIZED) != 0 &&
+            (exec->jit_lower_flags &
+             (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED |
+              _PyEXEC_F_OPT_UPGRADE)) == _PyEXEC_F_FAST_LOWERED)
+        {
+            if (exec->jit_heat < UINT32_MAX) {
+                ++exec->jit_heat;
+            }
+            if (exec->jit_heat >= _PyJIT_OPT_UPGRADE_WARMUP) {
+                exec->jit_lower_flags |= _PyEXEC_F_OPT_UPGRADE;
+                exec->jit_eff_warmup = UINT32_MAX;
+                exec->jit_policy_gen = pkey;
+            }
+            else {
+                exec->jit_eff_warmup = _PyJIT_OPT_UPGRADE_WARMUP;
+                exec->jit_policy_gen = pkey;
+            }
+            return _PyJIT_DECISION_STAY;
+        }
         if (exec->jit_unit == NULL) {
             exec->jit_eff_warmup = UINT32_MAX;
             exec->jit_policy_gen = pkey;

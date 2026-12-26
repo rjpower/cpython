@@ -629,6 +629,8 @@ typedef struct _PyCodeIR {
     uint32_t nrecords;
     uint32_t nbytes;            // of the allocation
     _PyIRWord *words;
+    /* Optional pre-baked executing words (for static frozen IR), or NULL */
+    const _PyIRWord *exec_words;
     /* The value of each constant slot: an inline scalar or an immortal
      * object, which needs no owner */
     PyValueBorrow *const_values;
@@ -692,6 +694,8 @@ _PyIRScope_IsAmbiguous(const _PyCodeIR *ir, uint32_t word)
 #define _PyIR_CODE_FAST_LOWERED   2
 /* Static read-only IR embedded in the binary (never freed by _PyIR_Free()) */
 #define _PyIR_CODE_STATIC         4
+/* Pre-baked executing words contain a Jump.Warm or Jump.Poll backedge */
+#define _PyIR_CODE_HAS_LOOP       8
 
 struct _PyTraceEntry;
 struct MJCallPatchSite;
@@ -990,6 +994,15 @@ extern void _PyFrozenIR_CodeHash(PyCodeObject *co, uint64_t *h1_out,
                                  uint64_t *h2_out);
 extern const _PyCodeIR *_PyFrozenIR_Lookup(PyInterpreterState *interp,
                                            PyCodeObject *co);
+extern void _PyIR_BakeExecWords(const _PyIRWord *source, uint32_t nwords,
+                                uint32_t nfixed, _PyIRWord *dst,
+                                uint8_t *has_loop_out);
+extern int _PyIR_FoldOneshotFeedback(_PyIRWord *words, uint32_t nwords,
+                                     uint32_t *nfeedback_io, uint32_t *fbinit);
+extern PyObject *_PyIR_AppendPycTrailer(PyCodeObject *root,
+                                        PyObject *marshalled);
+extern void _PyIR_AttachPycTrailer(PyCodeObject *root, const char *buf,
+                                   size_t len);
 
 /* Prove the admitted immutable image of co and build its plan. NULL means no
  * certified site; allocation failure returns -1 with an exception. The caller

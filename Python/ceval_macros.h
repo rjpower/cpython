@@ -558,12 +558,18 @@ do { \
         NEXTOPARG(); \
         PRE_DISPATCH_GOTO(); \
         if (opcode != IR_H_SWITCH && opcode != ROP_HANDLER_Completion_Call) { \
-            if (_PyFrame_Observed(frame, next_instr) | \
-                ((_PyThreadStateImpl *)tstate)->trace_recording) { \
-                JUMP_TO_LABEL(observe_word); \
+            uint8_t ir_obs = _PyFrame_Observed(frame, next_instr); \
+            if (Py_UNLIKELY(ir_obs != 0 || ((_PyThreadStateImpl *)tstate)->trace_recording)) { \
+                if ((ir_obs & (_PyIR_OBSERVE_LINE | _PyIR_OBSERVE_INSTRUCTION)) == 0 && \
+                    !((_PyThreadStateImpl *)tstate)->trace_recording) { \
+                    opcode = _PyIR_ObservingHandler[opcode]; \
+                } \
+                else { \
+                    JUMP_TO_LABEL(observe_word); \
+                } \
             } \
-            if (Py_UNLIKELY(_PyEval_SwitchesLoop(frame, IR_OBSERVING) && \
-                            _PyEval_PrepareLeaveObserving(tstate, frame))) { \
+            else if (Py_UNLIKELY(_PyEval_SwitchesLoop(frame, IR_OBSERVING) && \
+                                 _PyEval_PrepareLeaveObserving(tstate, frame))) { \
                 Py_MUSTTAIL return IR_OTHER_EVALUATOR(tstate, frame, next_instr, ir_word); \
             } \
         } \
@@ -582,11 +588,17 @@ do { \
         NEXTOPARG(); \
         PRE_DISPATCH_GOTO(); \
         if (opcode != IR_H_SWITCH && opcode != ROP_HANDLER_Completion_Call) { \
-            if (_PyFrame_Observed(frame, next_instr)) { \
-                JUMP_TO_LABEL(observe_word); \
+            uint8_t ir_obs = _PyFrame_Observed(frame, next_instr); \
+            if (Py_UNLIKELY(ir_obs != 0)) { \
+                if ((ir_obs & (_PyIR_OBSERVE_LINE | _PyIR_OBSERVE_INSTRUCTION)) == 0) { \
+                    opcode = _PyIR_ObservingHandler[opcode]; \
+                } \
+                else { \
+                    JUMP_TO_LABEL(observe_word); \
+                } \
             } \
-            if (Py_UNLIKELY(_PyEval_SwitchesLoop(frame, IR_OBSERVING) && \
-                            _PyEval_PrepareLeaveObserving(tstate, frame))) { \
+            else if (Py_UNLIKELY(_PyEval_SwitchesLoop(frame, IR_OBSERVING) && \
+                                 _PyEval_PrepareLeaveObserving(tstate, frame))) { \
                 Py_MUSTTAIL return IR_OTHER_EVALUATOR(tstate, frame, next_instr, ir_word); \
             } \
         } \

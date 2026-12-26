@@ -11,6 +11,7 @@
 #include "pycore_code.h"             // _PyCode_New()
 #include "pycore_dict.h"          // PyDict_SetValue()
 #include "pycore_hashtable.h"        // _Py_hashtable_t
+#include "pycore_ir.h"               // _PyIR_AppendPycTrailer()
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_long.h"             // _PyLong_IsZero()
 #include "pycore_long_value.h"    // _PyValue_AsLongAndOverflow()
@@ -2370,6 +2371,15 @@ read_string(const char *str, Py_ssize_t len)
     Py_DECREF(rf.refs);
     if (rf.buf != NULL)
         PyMem_Free(rf.buf);
+    if (!PyValue_IsNull(result) && PyValue_IsObject(result) &&
+        rf.ptr < rf.end)
+    {
+        PyObject *obj = PyValue_AsKnownObjectBorrow(result);
+        if (PyCode_Check(obj)) {
+            _PyIR_AttachPycTrailer((PyCodeObject *)obj, rf.ptr,
+                                   (size_t)(rf.end - rf.ptr));
+        }
+    }
     return result;
 }
 
@@ -2581,6 +2591,11 @@ marshal_dumps_impl(PyObject *module, PyValueBorrow value, int version,
     }
     PyObject *bytes = _PyMarshal_WriteObjectToString(value_obj, version,
                                                      allow_code);
+    if (bytes != NULL && version == Py_MARSHAL_VERSION &&
+        PyCode_Check(value_obj))
+    {
+        bytes = _PyIR_AppendPycTrailer((PyCodeObject *)value_obj, bytes);
+    }
     Py_DECREF(value_obj);
     return _PyValue_FromObjectResult(bytes);
 }
@@ -2618,6 +2633,15 @@ marshal_loads_impl(PyObject *module, Py_buffer *bytes, int allow_code)
         return PyValue_NULL;
     result = read_value(&rf);
     Py_DECREF(rf.refs);
+    if (!PyValue_IsNull(result) && PyValue_IsObject(result) &&
+        rf.ptr < rf.end)
+    {
+        PyObject *obj = PyValue_AsKnownObjectBorrow(result);
+        if (PyCode_Check(obj)) {
+            _PyIR_AttachPycTrailer((PyCodeObject *)obj, rf.ptr,
+                                   (size_t)(rf.end - rf.ptr));
+        }
+    }
     return result;
 }
 

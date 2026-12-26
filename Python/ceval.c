@@ -965,14 +965,15 @@ _PyEval_value_operation_refresh_failed(PyThreadState *tstate,
  * ran before it, which instr_ptr still names. */
 Py_NO_INLINE int
 _PyEval_LocationEvents(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                       _PyInstr *site)
+                       _PyInstr *site, uint8_t *observed_io)
 {
     _PyInstr *prev = frame->instr_ptr;
     frame->instr_ptr = site;
     if (tstate->tracing) {
         return 0;
     }
-    if (_PyFrame_Observed(frame, site) & _PyIR_OBSERVE_LINE) {
+    uint8_t observed = *observed_io;
+    if (observed & _PyIR_OBSERVE_LINE) {
         if (_Py_call_instrumentation_line(tstate, frame, site, prev) < 0) {
             return -1;
         }
@@ -982,12 +983,15 @@ _PyEval_LocationEvents(PyThreadState *tstate, _PyInterpreterFrame *frame,
             frame->return_pc = frame->instr_ptr;
             return 1;
         }
+        observed = _PyFrame_Observed(frame, site);
     }
-    if (_PyFrame_Observed(frame, site) & _PyIR_OBSERVE_INSTRUCTION) {
+    if (observed & _PyIR_OBSERVE_INSTRUCTION) {
         if (_Py_call_instrumentation_instruction(tstate, frame, site) < 0) {
             return -1;
         }
+        observed = _PyFrame_Observed(frame, site);
     }
+    *observed_io = observed;
     return 0;
 }
 

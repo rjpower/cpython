@@ -270,6 +270,7 @@ typedef struct {
     frozen_ir_desc *descs;
     size_t ndescs, adescs;
     _PyIRWord *words;
+    _PyIRWord *exec_words;
     size_t nwords, awords;
     uint32_t *pcmap;
     size_t npcmap, apcmap;
@@ -312,6 +313,7 @@ ir_builder_free(frozen_ir_builder *b)
 {
     free(b->descs);
     free(b->words);
+    free(b->exec_words);
     free(b->pcmap);
     free(b->fbinit);
     free(b->exceptions);
@@ -323,7 +325,8 @@ ir_builder_free(frozen_ir_builder *b)
 }
 
 static int
-ir_builder_add_code(frozen_ir_builder *b, PyCodeObject *co)
+ir_builder_add_code(frozen_ir_builder *b, PyCodeObject *co,
+                    int is_oneshot_candidate)
 {
     uint64_t h1, h2;
     _PyFrozenIR_CodeHash(co, &h1, &h2);
@@ -360,12 +363,30 @@ ir_builder_add_code(frozen_ir_builder *b, PyCodeObject *co)
             return -1;
         }
         assert(ir->nconst == 0);
+        if (is_oneshot_candidate && (co_flags & CO_OPTIMIZED) == 0) {
+            (void)_PyIR_FoldOneshotFeedback(ir->words, ir->nwords,
+                                            &ir->nfeedback, ir->fbinit);
+        }
         size_t rec_bytes = (size_t)ir->nrecords * _PyIR_RECOVERY_RECORD;
         size_t pos_bytes = (size_t)ir->nrecords * _PyIR_POSITION_RECORD;
 
+        size_t old_awords = b->awords;
         if (ir_buf_grow((void **)&b->descs, &b->adescs, b->ndescs + 1, sizeof(*b->descs)) < 0 ||
-            ir_buf_grow((void **)&b->words, &b->awords, b->nwords + ir->nwords, sizeof(*b->words)) < 0 ||
-            ir_buf_grow((void **)&b->pcmap, &b->apcmap, b->npcmap + ir->nwords, sizeof(*b->pcmap)) < 0 ||
+            ir_buf_grow((void **)&b->words, &b->awords, b->nwords + ir->nwords, sizeof(*b->words)) < 0)
+        {
+            _PyIR_Free(ir);
+            return -1;
+        }
+        if (b->awords != old_awords) {
+            _PyIRWord *ew = realloc(b->exec_words, b->awords * sizeof(*b->exec_words));
+            if (ew == NULL) {
+                fprintf(stderr, "out of memory growing frozen IR exec_words buffer\n");
+                _PyIR_Free(ir);
+                return -1;
+            }
+            b->exec_words = ew;
+        }
+        if (ir_buf_grow((void **)&b->pcmap, &b->apcmap, b->npcmap + ir->nwords, sizeof(*b->pcmap)) < 0 ||
             ir_buf_grow((void **)&b->fbinit, &b->afbinit, b->nfbinit + ir->nfeedback, sizeof(*b->fbinit)) < 0 ||
             ir_buf_grow((void **)&b->exceptions, &b->aexceptions, b->nexceptions + ir->nexceptions, 1) < 0 ||
             ir_buf_grow((void **)&b->records, &b->arecords_bytes, b->nrecords_bytes + rec_bytes, 1) < 0 ||
@@ -375,6 +396,12 @@ ir_builder_add_code(frozen_ir_builder *b, PyCodeObject *co)
         {
             _PyIR_Free(ir);
             return -1;
+        }
+
+        uint8_t has_loop = 0;
+        if (ir->nwords > 0) {
+            _PyIR_BakeExecWords(ir->words, ir->nwords, ir->nfixed,
+                                b->exec_words + b->nwords, &has_loop);
         }
 
         frozen_ir_desc *d = &b->descs[b->ndescs++];
@@ -393,7 +420,7 @@ ir_builder_add_code(frozen_ir_builder *b, PyCodeObject *co)
             .nfixed = ir->nfixed,
             .nslots = ir->nslots,
             .first_traceable = ir->first_traceable,
-            .flags = ir->flags,
+            .flags = ir->flags | (has_loop ? _PyIR_CODE_HAS_LOOP : 0u),
             .nfeedback = ir->nfeedback,
             .nexceptions = ir->nexceptions,
             .nrecords = ir->nrecords,
@@ -442,6 +469,7 @@ ir_builder_add_code(frozen_ir_builder *b, PyCodeObject *co)
         _PyIR_Free(ir);
     }
 
+    int child_oneshot = is_oneshot_candidate && ((co_flags & CO_OPTIMIZED) == 0);
     PyObject *consts = co->co_consts;
     Py_ssize_t nc = PyTuple_GET_SIZE(consts);
     for (Py_ssize_t i = 0; i < nc; i++) {
@@ -449,7 +477,7 @@ ir_builder_add_code(frozen_ir_builder *b, PyCodeObject *co)
         if (PyValue_IsObject(item)) {
             PyObject *obj = PyValue_AsKnownObjectBorrow(item);
             if (PyCode_Check(obj)) {
-                if (ir_builder_add_code(b, (PyCodeObject *)obj) < 0) {
+                if (ir_builder_add_code(b, (PyCodeObject *)obj, child_oneshot) < 0) {
                     return -1;
                 }
             }
@@ -618,6 +646,7 @@ write_frozen_ir_header(const char *outpath, const frozen_ir_builder *b)
 
     if (b->nwords == 0) {
         fprintf(f, "static const _PyIRWord frozen_ir_words[1] = {0};\n");
+        fprintf(f, "static const _PyIRWord frozen_ir_exec_words[1] = {0};\n");
     }
     else {
         fprintf(f, "static const _PyIRWord frozen_ir_words[%zu] = {\n", b->nwords);
@@ -626,6 +655,16 @@ write_frozen_ir_header(const char *outpath, const frozen_ir_builder *b)
             fprintf(f, "    ");
             for (size_t j = i; j < end; j++) {
                 fprintf(f, "UINT64_C(0x%" PRIx64 "),", (uint64_t)b->words[j]);
+            }
+            fprintf(f, "\n");
+        }
+        fprintf(f, "};\n");
+        fprintf(f, "static const _PyIRWord frozen_ir_exec_words[%zu] = {\n", b->nwords);
+        for (size_t i = 0; i < b->nwords; i += 4) {
+            size_t end = Py_MIN(i + 4, b->nwords);
+            fprintf(f, "    ");
+            for (size_t j = i; j < end; j++) {
+                fprintf(f, "UINT64_C(0x%" PRIx64 "),", (uint64_t)b->exec_words[j]);
             }
             fprintf(f, "\n");
         }
@@ -739,7 +778,7 @@ run_freeze_ir(const char *outpath, int nspecs, char *specs[])
         if (code == NULL) {
             goto error;
         }
-        int err = ir_builder_add_code(&b, (PyCodeObject *)code);
+        int err = ir_builder_add_code(&b, (PyCodeObject *)code, 1);
         Py_DECREF(code);
         if (err < 0) {
             goto error;

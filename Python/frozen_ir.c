@@ -126,6 +126,7 @@ _PyFrozenIR_Lookup(PyInterpreterState *interp, PyCodeObject *co)
                         .nrecords = d->nrecords,
                         .nbytes = d->nbytes,
                         .words = (_PyIRWord *)(uintptr_t)(frozen_ir_words + d->words_off),
+                        .exec_words = (const _PyIRWord *)(frozen_ir_exec_words + d->words_off),
                         .const_values = NULL,
                         .pcmap = (uint32_t *)(uintptr_t)(frozen_ir_pcmap + d->pcmap_off),
                         .fbinit = (uint32_t *)(uintptr_t)(frozen_ir_fbinit + d->fbinit_off),

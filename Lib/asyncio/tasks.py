@@ -391,10 +391,11 @@ _PyTask = Task
 try:
     import _asyncio
 except ImportError:
-    pass
+    _c_eager_task_factory = None
 else:
     # _CTask is needed for tests.
     Task = _CTask = _asyncio.Task
+    _c_eager_task_factory = getattr(_asyncio, '_eager_task_factory', None)
 
 
 def create_task(coro, **kwargs):
@@ -1066,6 +1067,9 @@ def create_eager_task_factory(custom_task_constructor):
     directly. Instead the  global `eager_task_factory` instance can be
     used. E.g. `loop.set_task_factory(asyncio.eager_task_factory)`.
     """
+
+    if _c_eager_task_factory is not None and custom_task_constructor is _CTask:
+        return _c_eager_task_factory
 
     def factory(loop, coro, *, eager_start=True, **kwargs):
         return custom_task_constructor(

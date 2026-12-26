@@ -2994,8 +2994,69 @@ _PyArg_UnpackKeywords(PyObject *const *args, Py_ssize_t nargs,
         buf[i] = args[i];
     }
 
+    int kwstart = Py_MAX((int)nargs, posonly);
+    if (kwargs == NULL && nkwargs > 0) {
+        /* Fast path: iterate supplied kwnames instead of every absent optional
+         * parameter in kwtuple, avoiding O(absent_optionals * nkwargs)
+         * _PyUnicode_Equal() scans in find_keyword(). */
+        for (i = kwstart; i < maxargs; i++) {
+            buf[i] = NULL;
+        }
+        int fast_ok = 1;
+        Py_ssize_t kstart = kwstart - posonly;
+        Py_ssize_t nkw_params = maxargs - posonly;
+        const PyValue *kwnames_items = _PyTuple_ITEMS(kwnames);
+        for (Py_ssize_t j = 0; j < nkwargs; j++) {
+            PyValueBorrow name_v = PyValue_Borrow(kwnames_items[j]);
+            if (!PyValue_IsObject(name_v)) {
+                fast_ok = 0;
+                break;
+            }
+            PyObject *kwname = PyValue_AsKnownObjectBorrow(name_v);
+            Py_ssize_t k;
+            for (k = kstart; k < nkw_params; k++) {
+                if (kwname == _PyTuple_GET_OBJECT(kwtuple, k)) {
+                    break;
+                }
+            }
+            if (k == nkw_params) {
+                if (!PyUnicode_Check(kwname)) {
+                    fast_ok = 0;
+                    break;
+                }
+                for (k = kstart; k < nkw_params; k++) {
+                    if (_PyUnicode_Equal(kwname, _PyTuple_GET_OBJECT(kwtuple, k))) {
+                        break;
+                    }
+                }
+            }
+            if (k == nkw_params || buf[posonly + k] != NULL) {
+                fast_ok = 0;
+                break;
+            }
+            buf[posonly + k] = kwstack[j];
+        }
+        if (fast_ok) {
+            for (i = kwstart; i < reqlimit; i++) {
+                if (buf[i] == NULL && (i < minpos || i >= maxpos)) {
+                    keyword = _PyTuple_GET_OBJECT(kwtuple, i - posonly);
+                    PyErr_Format(PyExc_TypeError, "%.200s%s missing required "
+                                 "argument '%U' (pos %d)",
+                                 (parser->fname == NULL) ? "function" : parser->fname,
+                                 (parser->fname == NULL) ? "" : "()",
+                                 keyword, i + 1);
+                    return NULL;
+                }
+            }
+            return buf;
+        }
+        for (i = kwstart; i < maxargs; i++) {
+            buf[i] = NULL;
+        }
+    }
+
     /* copy keyword args using kwtuple to drive process */
-    for (i = Py_MAX((int)nargs, posonly); i < maxargs; i++) {
+    for (i = kwstart; i < maxargs; i++) {
         PyObject *current_arg;
         if (nkwargs) {
             keyword = _PyTuple_GET_OBJECT(kwtuple, i - posonly);
@@ -3301,8 +3362,68 @@ _PyArg_UnpackKeywordsValue(const PyValue *args, Py_ssize_t nargs,
         index[i] = i < nargs ? i : -1;
     }
 
+    int kwstart = Py_MAX((int)nargs, posonly);
+    if (nkwargs > 0) {
+        /* Fast path: iterate supplied kwnames instead of every absent optional
+         * parameter in kwtuple, avoiding O(absent_optionals * nkwargs)
+         * _PyUnicode_Equal() scans in find_keyword_index(). */
+        int fast_ok = 1;
+        Py_ssize_t kstart = kwstart - posonly;
+        Py_ssize_t nkw_params = maxargs - posonly;
+        const PyValue *kwnames_items = _PyTuple_ITEMS(kwnames);
+        for (Py_ssize_t j = 0; j < nkwargs; j++) {
+            PyValueBorrow name_v = PyValue_Borrow(kwnames_items[j]);
+            if (!PyValue_IsObject(name_v)) {
+                fast_ok = 0;
+                break;
+            }
+            PyObject *kwname = PyValue_AsKnownObjectBorrow(name_v);
+            Py_ssize_t k;
+            for (k = kstart; k < nkw_params; k++) {
+                if (kwname == _PyTuple_GET_OBJECT(kwtuple, k)) {
+                    break;
+                }
+            }
+            if (k == nkw_params) {
+                if (!PyUnicode_Check(kwname)) {
+                    fast_ok = 0;
+                    break;
+                }
+                for (k = kstart; k < nkw_params; k++) {
+                    if (_PyUnicode_Equal(kwname, _PyTuple_GET_OBJECT(kwtuple, k))) {
+                        break;
+                    }
+                }
+            }
+            if (k == nkw_params || index[posonly + k] >= 0) {
+                fast_ok = 0;
+                break;
+            }
+            index[posonly + k] = kwbase + j;
+        }
+        if (fast_ok) {
+            for (i = kwstart; i < reqlimit; i++) {
+                if (index[i] < 0 && (i < minpos || i >= maxpos)) {
+                    keyword = _PyTuple_GET_OBJECT(kwtuple, i - posonly);
+                    PyErr_Format(PyExc_TypeError, "%.200s%s missing required "
+                                 "argument '%U' (pos %d)",
+                                 (parser->fname == NULL) ? "function" : parser->fname,
+                                 (parser->fname == NULL) ? "" : "()",
+                                 keyword, i + 1);
+                    return 0;
+                }
+            }
+            return 1;
+        }
+        /* Slow path fallback: reset keyword slots so error precedence and
+         * messages match the kwtuple-driven loop identically. */
+        for (i = kwstart; i < maxargs; i++) {
+            index[i] = -1;
+        }
+    }
+
     /* find keyword args using kwtuple to drive process */
-    for (i = Py_MAX((int)nargs, posonly); i < maxargs; i++) {
+    for (i = kwstart; i < maxargs; i++) {
         Py_ssize_t found = -1;
         if (nkwargs) {
             keyword = _PyTuple_GET_OBJECT(kwtuple, i - posonly);

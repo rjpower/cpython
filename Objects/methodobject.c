@@ -420,44 +420,20 @@ meth_get__self__(PyObject *meth, void *closure)
     return _PyValue_AsObjectAt(self, BOX_SITE_FIELD);
 }
 
-static PyObject *
-meth_get__module__(PyObject *self, void *closure)
-{
-    PyCFunctionObject *m = _PyCFunctionObject_CAST(self);
-    PyObject *mod;
-    Py_BEGIN_CRITICAL_SECTION(m);
-    mod = Py_XNewRef(m->m_module);
-    Py_END_CRITICAL_SECTION();
-    if (mod == NULL) {
-        Py_RETURN_NONE;
-    }
-    return mod;
-}
-
-static int
-meth_set__module__(PyObject *self, PyObject *value, void *closure)
-{
-    PyCFunctionObject *m = _PyCFunctionObject_CAST(self);
-    PyObject *oldv;
-    Py_BEGIN_CRITICAL_SECTION(m);
-    if (value != NULL && !_PyObject_GC_IS_TRACKED(m)) {
-        _PyObject_GC_TRACK(m);
-    }
-    oldv = m->m_module;
-    FT_ATOMIC_STORE_PTR_RELEASE(m->m_module, Py_XNewRef(value));
-    Py_END_CRITICAL_SECTION();
-    Py_XDECREF(oldv);
-    return 0;
-}
-
 static PyGetSetDef meth_getsets[] = {
     {"__doc__",  meth_get__doc__,  NULL, NULL},
     {"__name__", meth_get__name__, NULL, NULL},
     {"__qualname__", meth_get__qualname__, NULL, NULL},
     {"__self__", meth_get__self__, NULL, NULL},
     {"__text_signature__", meth_get__text_signature__, NULL, NULL},
-    {"__module__", meth_get__module__, meth_set__module__, NULL},
     {0}
+};
+
+#define OFF(x) offsetof(PyCFunctionObject, x)
+
+static PyMemberDef meth_members[] = {
+    {"__module__",    _Py_T_OBJECT,     OFF(m_module), 0},
+    {NULL}
 };
 
 static PyObject *
@@ -551,7 +527,7 @@ PyTypeObject PyCFunction_Type = {
     0,                                          /* tp_iter */
     0,                                          /* tp_iternext */
     meth_methods,                               /* tp_methods */
-    0,                                          /* tp_members */
+    meth_members,                               /* tp_members */
     meth_getsets,                               /* tp_getset */
     0,                                          /* tp_base */
     0,                                          /* tp_dict */

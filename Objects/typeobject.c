@@ -2771,6 +2771,28 @@ type_check_new_bases(PyTypeObject *type, PyObject *new_bases, PyTypeObject **bes
     return 0;
 }
 
+static void
+type_update_primary_supers_tree(PyTypeObject *type)
+{
+    type_update_primary_supers(type, lookup_tp_mro(type));
+    PyObject *subclasses = lookup_tp_subclasses(type);
+    if (subclasses == NULL) {
+        return;
+    }
+    assert(PyDict_CheckExact(subclasses));
+    Py_ssize_t pos = 0;
+    PyValue ref;
+    while (_PyDict_NextValue((PyDictObject *)subclasses, &pos, NULL, &ref, NULL) > 0) {
+        assert(PyValue_IsObject(ref));
+        PyTypeObject *child = type_from_ref(PyValue_AsKnownObjectBorrow(ref));
+        PyValue_CLOSE(ref);
+        if (child != NULL) {
+            type_update_primary_supers_tree(child);
+            Py_DECREF(child);
+        }
+    }
+}
+
 static int
 type_set_bases_unlocked(PyTypeObject *type, PyObject *new_bases, PyTypeObject *best_base)
 {
@@ -2864,7 +2886,6 @@ type_set_bases_unlocked(PyTypeObject *type, PyObject *new_bases, PyTypeObject *b
         /* Do not rollback if cls has a newer version of MRO.  */
         if (lookup_tp_mro(cls) == new_mro) {
             set_tp_mro(cls, Py_XNewRef(old_mro), 0);
-            type_update_primary_supers(cls, old_mro);
             Py_DECREF(new_mro);
         }
     }
@@ -2881,7 +2902,7 @@ type_set_bases_unlocked(PyTypeObject *type, PyObject *new_bases, PyTypeObject *b
             mro_epoch_advance(type);
         }
         type->tp_base = old_base;
-        type_update_primary_supers(type, lookup_tp_mro(type));
+        type_update_primary_supers_tree(type);
         types_start_world();
         type_lock_allow_release(&pinned);
 
@@ -5623,11 +5644,9 @@ type_new_visit_slots(type_new_ctx *ctx)
         selected = PyTuple_GET_VALUE(ctx->slots, i);
         if (!PyValue_IsObject(selected) ||
                 !PyUnicode_Check(PyValue_AsKnownObjectBorrow(selected))) {
-            char message[256];
-            PyOS_snprintf(message, sizeof(message),
-                          "__slots__ items must be strings, not '%.200s'",
-                          PyValue_TYPE(selected)->tp_name);
-            PyErr_SetString(PyExc_TypeError, message);
+            PyErr_Format(PyExc_TypeError,
+                         "__slots__ items must be strings, not '%.200s'",
+                         PyValue_TYPE(selected)->tp_name);
             goto done;
         }
         PyObject *name = PyValue_AsKnownObjectBorrow(selected);
@@ -6449,10 +6468,9 @@ type_new_get_bases(type_new_ctx *ctx, PyObject **type,
 
     if (winner != ctx->metatype && winner->tp_new != type_new) {
         if (winner->tp_new == NULL) {
-            char message[512];
-            PyOS_snprintf(message, sizeof(message),
-                          "cannot create '%.400s' instances", winner->tp_name);
-            PyErr_SetString(PyExc_TypeError, message);
+            PyErr_Format(PyExc_TypeError,
+                         "cannot create '%.400s' instances",
+                         winner->tp_name);
             goto done;
         }
         delegated = winner->tp_new(winner, ctx->args, ctx->kwds);
@@ -6544,12 +6562,10 @@ type_new(PyTypeObject *metatype, PyObject *args, PyObject *kwds)
             const char *actual = PyValue_IsObject(invalid) &&
                 PyValue_AsKnownObjectBorrow(invalid) == Py_None
                 ? "None" : PyValue_TYPE(invalid)->tp_name;
-            char message[256];
-            PyOS_snprintf(message, sizeof(message),
-                          "type.__new__() argument %d must be %s, not %.50s",
-                          invalid_arg, invalid_arg == 1 ? "str" : "tuple",
-                          actual);
-            PyErr_SetString(PyExc_TypeError, message);
+            PyErr_Format(PyExc_TypeError,
+                         "type.__new__() argument %d must be %s, not %.50s",
+                         invalid_arg, invalid_arg == 1 ? "str" : "tuple",
+                         actual);
         }
         goto done;
     }
@@ -8778,9 +8794,15 @@ type_getattro_slow(PyTypeObject *type, PyObject *name,
             if (PyValue_IsNull(meta_owner)) {
                 meta_owner = PyValue_DUP(meta_attr);
             }
-            result = _PyValue_DescrGet(
-                meta_obj, PyValue_FromObjectBorrow((PyObject *)type),
-                metatype);
+            if (Py_TYPE(meta_obj)->tp_descr_get != NULL) {
+                result = _PyValue_DescrGet(
+                    meta_obj, PyValue_FromObjectBorrow((PyObject *)type),
+                    metatype);
+            }
+            else {
+                result = _PyValue_FromObjectResult(
+                    meta_get(meta_obj, (PyObject *)type, (PyObject *)metatype));
+            }
             goto done;
         }
         result = PyValue_IsNull(meta_owner) ? PyValue_DUP(meta_attr) : meta_owner;

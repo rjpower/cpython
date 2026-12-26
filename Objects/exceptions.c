@@ -376,7 +376,10 @@ _PyErr_SetAttributeErrorInstance(PyThreadState *tstate, PyTypeObject *tp,
         return;
     }
     init_exception_base_fields((PyBaseExceptionObject *)self);
-    self->args = NULL;
+    /* Snapshot the attribute name in self->args while lazy_tp != 0 so direct
+     * mutations to self->name via AttributeError_members cannot alter the
+     * lazily formatted args tuple. */
+    self->args = Py_NewRef(name);
     self->obj = Py_XNewRef(obj);
     self->name = Py_NewRef(name);
     self->lazy_tp = lazy_tp;
@@ -3347,7 +3350,7 @@ attr_error_ensure_args_locked(PyAttributeErrorObject *self)
         PyTypeObject *tp = (PyTypeObject *)(tagged & ~_PY_ATTR_ERR_LAZY_MASK);
         tp_name = tp->tp_name;
     }
-    PyObject *name = self->name;
+    PyObject *name = self->args;
     assert(name != NULL && PyUnicode_Check(name));
     PyObject *msg = PyUnicode_FromFormat(
         "'%.100s' object has no attribute '%U'",
@@ -3551,65 +3554,9 @@ AttributeError_reduce(PyObject *op, PyObject *Py_UNUSED(ignored))
     return return_value;
 }
 
-static PyObject *
-AttributeError_name_get(PyObject *op, void *Py_UNUSED(closure))
-{
-    PyAttributeErrorObject *self = PyAttributeErrorObject_CAST(op);
-    PyObject *res;
-    Py_BEGIN_CRITICAL_SECTION(self);
-    res = self->name ? Py_NewRef(self->name) : Py_NewRef(Py_None);
-    Py_END_CRITICAL_SECTION();
-    return res;
-}
-
-static int
-AttributeError_name_set(PyObject *op, PyObject *value, void *Py_UNUSED(closure))
-{
-    PyAttributeErrorObject *self = PyAttributeErrorObject_CAST(op);
-    int rc = 0;
-    Py_BEGIN_CRITICAL_SECTION(self);
-    if (self->lazy_tp != 0 && attr_error_ensure_args_locked(self) < 0) {
-        rc = -1;
-    }
-    else {
-        Py_XSETREF(self->name, Py_XNewRef(value));
-    }
-    Py_END_CRITICAL_SECTION();
-    return rc;
-}
-
-static PyObject *
-AttributeError_obj_get(PyObject *op, void *Py_UNUSED(closure))
-{
-    PyAttributeErrorObject *self = PyAttributeErrorObject_CAST(op);
-    PyObject *res;
-    Py_BEGIN_CRITICAL_SECTION(self);
-    res = self->obj ? Py_NewRef(self->obj) : Py_NewRef(Py_None);
-    Py_END_CRITICAL_SECTION();
-    return res;
-}
-
-static int
-AttributeError_obj_set(PyObject *op, PyObject *value, void *Py_UNUSED(closure))
-{
-    PyAttributeErrorObject *self = PyAttributeErrorObject_CAST(op);
-    int rc = 0;
-    Py_BEGIN_CRITICAL_SECTION(self);
-    if (self->lazy_tp != 0 && attr_error_ensure_args_locked(self) < 0) {
-        rc = -1;
-    }
-    else {
-        Py_XSETREF(self->obj, Py_XNewRef(value));
-    }
-    Py_END_CRITICAL_SECTION();
-    return rc;
-}
-
-static PyGetSetDef AttributeError_getset[] = {
-    {"name", AttributeError_name_get, AttributeError_name_set,
-     PyDoc_STR("attribute name"), NULL},
-    {"obj", AttributeError_obj_get, AttributeError_obj_set,
-     PyDoc_STR("object"), NULL},
+static PyMemberDef AttributeError_members[] = {
+    {"name", _Py_T_OBJECT, offsetof(PyAttributeErrorObject, name), 0, PyDoc_STR("attribute name")},
+    {"obj", _Py_T_OBJECT, offsetof(PyAttributeErrorObject, obj), 0, PyDoc_STR("object")},
     {NULL}  /* Sentinel */
 };
 
@@ -3621,8 +3568,8 @@ static PyMethodDef AttributeError_methods[] = {
 
 ComplexExtendsExceptionEx(PyExc_Exception, AttributeError,
                           AttributeError, 0,
-                          AttributeError_methods, 0,
-                          AttributeError_getset, AttributeError_str, 0,
+                          AttributeError_methods, AttributeError_members,
+                          0, AttributeError_str, 0,
                           "Attribute not found.",
                           (.tp_vectorcall = _PyValue_VectorcallThunk,
                            .tp_value_vectorcall =

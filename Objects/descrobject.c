@@ -294,8 +294,16 @@ member_set_value(PyObject *self, PyValueBorrow obj, PyValueBorrow value)
         return -1;
     }
     assert(!PyValue_IsInline(obj));
-    return _PyMember_SetOneValue((char *)PyValue_AsKnownObjectBorrow(obj),
-                                 descr->d_member, value);
+    PyObject *target = PyValue_AsKnownObjectBorrow(obj);
+    /* PyCFunction_Type skips GC tracking at creation when cls/module/self are
+     * non-GC; writing __module__ via its member descriptor must track it so
+     * cycles through m_module are collected. */
+    if (Py_IS_TYPE(target, &PyCFunction_Type) &&
+        !PyValue_IsNull(value) && !_PyObject_GC_IS_TRACKED(target))
+    {
+        _PyObject_GC_TRACK(target);
+    }
+    return _PyMember_SetOneValue((char *)target, descr->d_member, value);
 }
 
 _Py_VALUE_THUNK_DESCRSET(member_set, member_set_value)
@@ -844,6 +852,48 @@ exit_scope:
     return _PyValue_FromObjectResult(res);
 }
 
+/* Shared tp_call entry for PyWrapperDescr_Type and _PyMethodWrapper_Type:
+ * routes non-empty kwds directly to wrapperfunc_kwds without forcing string
+ * keys, matching upstream wrapperdescr_raw_call(). */
+static PyObject *
+wrapperdescr_call_with_self(PyObject *callable, PyWrapperDescrObject *descr,
+                            PyValueBorrow self, PyObject *args_tuple,
+                            const PyValue *args, Py_ssize_t argc,
+                            PyObject *kwds)
+{
+    if (kwds == NULL || PyDict_GET_SIZE(kwds) == 0) {
+        PyValue res = wrapperdescr_value_raw_call(
+            descr, self, args, argc, NULL);
+        return _PyValue_THUNK_EXIT(res, BOX_SITE_CALL);
+    }
+    int keywords = (descr->d_base->flags & PyWrapperFlag_KEYWORDS) != 0;
+    if (!keywords) {
+        PyErr_Format(PyExc_TypeError,
+                     "wrapper %s() takes no keyword arguments",
+                     descr->d_base->name);
+        return NULL;
+    }
+    PyThreadState *tstate = _PyThreadState_GET();
+    _PyBorrowMark mark = _PyBorrowScope_Enter(tstate);
+    PyObject *res = NULL;
+    PyObject *obj = _PyValue_AdapterBox(self, BOX_SITE_CALL,
+                                       descr->d_base->wrapper);
+    if (obj != NULL) {
+        PyObject *call_args = args_tuple != NULL
+            ? Py_NewRef(args_tuple)
+            : _PyTuple_FromValueArray(args, argc);
+        if (call_args != NULL) {
+            wrapperfunc_kwds wk = _Py_FUNC_CAST(wrapperfunc_kwds,
+                                                descr->d_base->wrapper);
+            res = (*wk)(obj, call_args, descr->d_wrapped, kwds);
+            Py_DECREF(call_args);
+        }
+        _PyValue_AdapterRelease(self, obj);
+    }
+    _PyBorrowScope_Exit(tstate, mark);
+    return _Py_CheckFunctionResult(tstate, callable, res, NULL);
+}
+
 static PyObject *
 wrapperdescr_call(PyObject *callable, PyObject *args, PyObject *kwds)
 {
@@ -869,36 +919,8 @@ wrapperdescr_call(PyObject *callable, PyObject *args, PyObject *kwds)
                      tp->tp_name);
         return NULL;
     }
-    if (kwds == NULL || PyDict_GET_SIZE(kwds) == 0) {
-        PyValue res = wrapperdescr_value_raw_call(
-            descr, self, _PyTuple_ITEMS(args) + 1, argc - 1, NULL);
-        return _PyValue_THUNK_EXIT(res, BOX_SITE_CALL);
-    }
-    int keywords = (descr->d_base->flags & PyWrapperFlag_KEYWORDS) != 0;
-    if (!keywords) {
-        PyErr_Format(PyExc_TypeError,
-                     "wrapper %s() takes no keyword arguments",
-                     descr->d_base->name);
-        return NULL;
-    }
-    PyThreadState *tstate = _PyThreadState_GET();
-    _PyBorrowMark mark = _PyBorrowScope_Enter(tstate);
-    PyObject *res = NULL;
-    PyObject *obj = _PyValue_AdapterBox(self, BOX_SITE_CALL,
-                                       descr->d_base->wrapper);
-    if (obj != NULL) {
-        PyObject *newargs = _PyTuple_FromValueArray(
-            _PyTuple_ITEMS(args) + 1, argc - 1);
-        if (newargs != NULL) {
-            wrapperfunc_kwds wk = _Py_FUNC_CAST(wrapperfunc_kwds,
-                                                descr->d_base->wrapper);
-            res = (*wk)(obj, newargs, descr->d_wrapped, kwds);
-            Py_DECREF(newargs);
-        }
-        _PyValue_AdapterRelease(self, obj);
-    }
-    _PyBorrowScope_Exit(tstate, mark);
-    return _Py_CheckFunctionResult(tstate, callable, res, NULL);
+    return wrapperdescr_call_with_self(
+        callable, descr, self, NULL, _PyTuple_ITEMS(args) + 1, argc - 1, kwds);
 }
 
 static PyValue
@@ -1904,6 +1926,15 @@ static PyGetSetDef wrapper_getsets[] = {
     {0}
 };
 
+static PyObject *
+wrapper_call(PyObject *callable, PyObject *args, PyObject *kwds)
+{
+    wrapperobject *wp = (wrapperobject *)callable;
+    return wrapperdescr_call_with_self(
+        callable, wp->descr, PyValue_Borrow(wp->self), args,
+        _PyTuple_ITEMS(args), PyTuple_GET_SIZE(args), kwds);
+}
+
 static PyValue
 wrapper_value_call(PyThreadState *tstate, PyObject *callable,
                    const PyValue *args, size_t nargsf, PyObject *kwnames)
@@ -1940,7 +1971,7 @@ PyTypeObject _PyMethodWrapper_Type = {
     0,                                          /* tp_as_sequence */
     0,                                          /* tp_as_mapping */
     wrapper_hash,                               /* tp_hash */
-    _PyValue_TpCallThunk,                       /* tp_call */
+    wrapper_call,                               /* tp_call */
     0,                                          /* tp_str */
     PyObject_GenericGetAttr,                    /* tp_getattro */
     0,                                          /* tp_setattro */
@@ -2043,24 +2074,6 @@ class property(object):
 
 static PyValue property_copy(PyObject *, PyValueBorrow, PyValueBorrow,
                              PyValueBorrow);
-
-static PyValue
-property_member_get(PyValueBorrow self, void *closure)
-{
-    propertyobject *prop = (propertyobject *)PyValue_AsKnownObjectBorrow(self);
-    PyValue field = *(PyValue *)((char *)prop + (uintptr_t)closure);
-    return PyValue_IsNull(field) ? PyValue_None : PyValue_DUP(field);
-}
-
-static int
-property_doc_set(PyValueBorrow self, PyValueBorrow value, void *closure)
-{
-    propertyobject *prop = (propertyobject *)PyValue_AsKnownObjectBorrow(self);
-    PyValue old = prop->prop_doc;
-    prop->prop_doc = PyValue_XDUP(value);
-    PyValue_XCLOSE(old);
-    return 0;
-}
 
 PyDoc_STRVAR(getter_doc,
              "getter($self, object, /)\n"
@@ -2676,12 +2689,11 @@ static PyMemberDef property_members[] = {
     {"fget", _Py_T_VALUE, offsetof(propertyobject, prop_get), Py_READONLY},
     {"fset", _Py_T_VALUE, offsetof(propertyobject, prop_set), Py_READONLY},
     {"fdel", _Py_T_VALUE, offsetof(propertyobject, prop_del), Py_READONLY},
+    {"__doc__", _Py_T_VALUE, offsetof(propertyobject, prop_doc), 0},
     {0}
 };
 
 static PyGetSetDef property_getsetlist[] = {
-    _Py_VALUE_GETSET("__doc__", property_member_get, property_doc_set, NULL,
-                     (void *)offsetof(propertyobject, prop_doc)),
     _Py_VALUE_GETSET("__name__", property_get__name__,
                      property_set__name__, NULL, NULL),
     _Py_VALUE_GETTER("__isabstractmethod__",

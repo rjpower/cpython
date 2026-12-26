@@ -1881,6 +1881,25 @@ dict_tuple_leaf_compact_int(PyValueBorrow v, int64_t *out)
 }
 
 static inline int
+dict_tuple_is_leaf(PyValue v)
+{
+    int64_t iv;
+    if (dict_tuple_leaf_compact_int(PyValue_Borrow(v), &iv)) {
+        return 1;
+    }
+    if (!PyValue_IsObject(v)) {
+        return 0;
+    }
+    PyObject *o = PyValue_AsKnownObjectBorrow(v);
+    if (PyUnicode_CheckExact(o) || o == Py_None) {
+        return 1;
+    }
+    PyTypeObject *tp = Py_TYPE(o);
+    return tp->tp_hash == PyBaseObject_Type.tp_hash &&
+           tp->tp_richcompare == PyBaseObject_Type.tp_richcompare;
+}
+
+static inline int
 dict_tuple_leaf_hash(PyValue v, Py_hash_t *out_hash)
 {
     int64_t iv;
@@ -2162,24 +2181,36 @@ dict_try_get_fast_borrow_tuple(PyDictObject *dict, PyDictKeysObject *keys,
         return PyValue_Borrow(PyValue_NULL);
     }
     const PyValue *items = tup->ob_item;
-    Py_uhash_t acc = _PyTuple_HASH_XXPRIME_5;
-    for (Py_ssize_t j = 0; j < len; j++) {
-        Py_hash_t lane;
-        if (!dict_tuple_leaf_hash(items[j], &lane)) {
-            return PyValue_Borrow(PyValue_NULL);
-        }
-        acc += (Py_uhash_t)lane * _PyTuple_HASH_XXPRIME_2;
-        acc = _PyTuple_HASH_XXROTATE(acc);
-        acc *= _PyTuple_HASH_XXPRIME_1;
-    }
-    acc += (Py_uhash_t)len ^ (_PyTuple_HASH_XXPRIME_5 ^ 3527539UL);
-    if (acc == (Py_uhash_t)-1) {
-        acc = 1546275796;
-    }
-    Py_hash_t hash = (Py_hash_t)acc;
     Py_uhash_t cached = FT_ATOMIC_LOAD_SSIZE_RELAXED(tup->ob_hash);
-    assert(cached == (Py_uhash_t)-1 || (Py_hash_t)cached == hash);
-    if (cached == (Py_uhash_t)-1) {
+    Py_hash_t hash;
+    if (cached != (Py_uhash_t)-1) {
+        /* Always honor a tuple's cached hash (element __class__ mutation can
+         * change future leaf hashes while the cached tuple hash stays fixed),
+         * while still requiring every element to be in the closed leaf set so
+         * dict_tuple_leaf_eq() stays exact. */
+        for (Py_ssize_t j = 0; j < len; j++) {
+            if (!dict_tuple_is_leaf(items[j])) {
+                return PyValue_Borrow(PyValue_NULL);
+            }
+        }
+        hash = (Py_hash_t)cached;
+    }
+    else {
+        Py_uhash_t acc = _PyTuple_HASH_XXPRIME_5;
+        for (Py_ssize_t j = 0; j < len; j++) {
+            Py_hash_t lane;
+            if (!dict_tuple_leaf_hash(items[j], &lane)) {
+                return PyValue_Borrow(PyValue_NULL);
+            }
+            acc += (Py_uhash_t)lane * _PyTuple_HASH_XXPRIME_2;
+            acc = _PyTuple_HASH_XXROTATE(acc);
+            acc *= _PyTuple_HASH_XXPRIME_1;
+        }
+        acc += (Py_uhash_t)len ^ (_PyTuple_HASH_XXPRIME_5 ^ 3527539UL);
+        if (acc == (Py_uhash_t)-1) {
+            acc = 1546275796;
+        }
+        hash = (Py_hash_t)acc;
         FT_ATOMIC_STORE_SSIZE_RELAXED(tup->ob_hash, hash);
     }
 
@@ -3872,6 +3903,16 @@ insertdict_general(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value)
             event = PyValue_IsNull(old_value) ?
                 PyDict_EVENT_ADDED : PyDict_EVENT_MODIFIED;
         }
+        /* Match upstream replace_value(): storing the identical value into a
+         * combined table is a no-op and does not emit PyDict_EVENT_MODIFIED
+         * (split tables still notify, matching _PyDict_InsertSplitValue()). */
+        if (!PyValue_IsNull(old_value) &&
+            !_PyDict_HasSplitTable(mp) &&
+            PyValue_Is(old_value, value))
+        {
+            status = 0;
+            break;
+        }
         if (PyValue_IsNull(old_value)) {
             if (_PyDict_HasSplitTable(mp) && value_is_exact_unicode(key)) {
                 if (ix == DKIX_EMPTY) {
@@ -3916,13 +3957,33 @@ insertdict_general(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value)
             notified = 1;
             /* Keep the first lookup's event even if a type watcher changed
              * the dictionary. Required allocation still precedes notification. */
-            /* Storing the value already present still reports MODIFIED, as
-             * upstream does. */
             if (mp->_ma_watcher_tag & DICT_WATCHER_MASK) {
+                PyDictKeysObject *saved_keys = mp->ma_keys;
+                PyDictValues *saved_values = mp->ma_values;
+                Py_ssize_t saved_nentries = saved_keys->dk_nentries;
+                Py_ssize_t saved_used = mp->ma_used;
                 _PyDict_NotifyEvent(event, mp, key, value);
-                /* Dict watchers can run Python code that mutates the
-                   dictionary, so look the key up again. */
-                continue;
+                /* Only re-lookup if the watcher mutated the dict structure
+                 * (or on split tables, where keys are exact str and never
+                 * invoke __eq__). Skipping redundant re-lookup on unchanged
+                 * combined tables avoids invoking __eq__ twice. */
+                if (_PyDict_HasSplitTable(mp) ||
+                    mp->ma_keys != saved_keys ||
+                    mp->ma_values != saved_values ||
+                    saved_keys->dk_nentries != saved_nentries ||
+                    mp->ma_used != saved_used)
+                {
+                    continue;
+                }
+                if (!PyValue_IsNull(old_value)) {
+                    PyValueBorrow cur = DK_IS_UNICODE(saved_keys)
+                        ? PyValue_Borrow(DK_UNICODE_ENTRIES(saved_keys)[ix].me_value)
+                        : PyValue_Borrow(DK_ENTRIES(saved_keys)[ix].me_value);
+                    if (PyValue_IsNull(cur)) {
+                        continue;
+                    }
+                    old_value = cur;
+                }
             }
         }
         if (!PyValue_IsNull(old_value)) {

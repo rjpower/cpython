@@ -2208,6 +2208,43 @@ lookup_inline_values_attr(PyObject *obj, PyObject *name,
     return _PyObject_TryGetInstanceValue(obj, name, out);
 }
 
+static PyValue adapt_descr_get(descrgetfunc get, PyObject *descr,
+                               PyValueBorrow obj, PyTypeObject *type);
+
+typedef struct {
+    _Py_descrgetvaluefunc value_get;
+    descrgetfunc get;
+} saved_descr_get;
+
+static inline saved_descr_get
+load_descr_get(PyObject *descr)
+{
+    PyTypeObject *dt = Py_TYPE(descr);
+    _Py_descrgetvaluefunc vf = _PyType_VALUE_SLOT(dt, descr_get);
+    if (vf != NULL) {
+        _PyType_CHECK_VALUE_ROW(dt, _Py_VALUE_SLOT_INDEX_descr_get);
+        return (saved_descr_get){.value_get = vf, .get = NULL};
+    }
+    return (saved_descr_get){.value_get = NULL, .get = dt->tp_descr_get};
+}
+
+static inline bool
+saved_descr_get_present(saved_descr_get f)
+{
+    return f.value_get != NULL || f.get != NULL;
+}
+
+static inline PyValue
+call_saved_descr_get(saved_descr_get f, PyObject *descr,
+                     PyValueBorrow obj, PyTypeObject *type)
+{
+    if (f.value_get != NULL) {
+        return f.value_get(descr, obj, (PyObject *)type);
+    }
+    assert(f.get != NULL);
+    return adapt_descr_get(f.get, descr, obj, type);
+}
+
 /* The port of _PyObject_GetMethod(): a method descriptor found on the type
    gives status 1 with the descriptor, to call with obj as self, so that no
    bound method is made; anything else is the attribute, status 0. A
@@ -2291,28 +2328,28 @@ _Py_NO_STACK_PROTECTOR _PyStatusValue
         descr_kind = _Py_TYPECACHE_DESCR_UNKNOWN;
     }
     PyObject *descr = PyValue_ObjectOrNull(descr_value);
-    int has_get;
+    saved_descr_get descr_get = {0};
     bool method_descriptor;
     if (descr_kind == _Py_TYPECACHE_DESCR_NONE) {
-        has_get = 0;
         method_descriptor = false;
     }
     else if (descr_kind == _Py_TYPECACHE_DESCR_FUNC ||
              descr_kind == _Py_TYPECACHE_DESCR_METHOD)
     {
-        has_get = 1;
         method_descriptor = true;
     }
     else {
         PyTypeObject *descr_tp = descr != NULL ? Py_TYPE(descr) : NULL;
-        has_get = descr_tp != NULL && descr_tp->tp_descr_get != NULL;
+        if (descr != NULL) {
+            descr_get = load_descr_get(descr);
+        }
         method_descriptor = descr_tp != NULL &&
             _PyType_HasFeature(descr_tp, Py_TPFLAGS_METHOD_DESCRIPTOR);
-        if (has_get && descr_tp->tp_descr_set != NULL) {
+        if (saved_descr_get_present(descr_get) && descr_tp->tp_descr_set != NULL) {
             if (!descr_get_leaves_descr_unused(descr)) {
                 pin_class_attr(descr_value, &owner, tp, &pinned);
             }
-            r.value = (_PyValue_DescrGet)(descr, v, tp);
+            r.value = call_saved_descr_get(descr_get, descr, v, tp);
             r.status = PyValue_IsNull(r.value) ? -1 : 0;
             goto done;
         }
@@ -2368,7 +2405,7 @@ _Py_NO_STACK_PROTECTOR _PyStatusValue
         r = (_PyStatusValue){1, pinned ? owner : PyValue_XDUP(descr_value)};
         owner = PyValue_NULL;
     }
-    else if (has_get) {
+    else if (saved_descr_get_present(descr_get)) {
         if (Py_IS_TYPE(descr, &PyStaticMethod_Type)) {
             r = (_PyStatusValue){
                 0, PyValue_DUP(PyValue_FromObjectBorrow(_PyStaticMethod_GetFunc(descr)))};
@@ -2377,7 +2414,7 @@ _Py_NO_STACK_PROTECTOR _PyStatusValue
             if (!descr_get_leaves_descr_unused(descr)) {
                 pin_class_attr(descr_value, &owner, tp, &pinned);
             }
-            r.value = (_PyValue_DescrGet)(descr, v, tp);
+            r.value = call_saved_descr_get(descr_get, descr, v, tp);
             r.status = PyValue_IsNull(r.value) ? -1 : 0;
         }
     }
@@ -2484,7 +2521,7 @@ generic_getattr_value_slow(PyValueBorrow v, PyObject *name, PyObject *dict,
     uint8_t descr_kind = _Py_TYPECACHE_DESCR_KIND(cache_hit.inst_kind);
     PyObject *descr = NULL;
     PyValue res = PyValue_NULL;
-    int has_get = 0;
+    saved_descr_get descr_get = {0};
 
     PyValue owner = PyValue_NULL;
     int pinned = 0;
@@ -2501,18 +2538,20 @@ generic_getattr_value_slow(PyValueBorrow v, PyObject *name, PyObject *dict,
     descr = PyValue_ObjectOrNull(descr_value);
 
     if (descr_kind == _Py_TYPECACHE_DESCR_NONE) {
-        has_get = 0;
+        /* Not a descriptor. */
     }
     else if (descr_kind == _Py_TYPECACHE_DESCR_FUNC ||
              descr_kind == _Py_TYPECACHE_DESCR_METHOD)
     {
-        has_get = 1;
+        assert(descr != NULL);
+        descr_get = load_descr_get(descr);
     }
     else if (descr != NULL) {
         PyTypeObject *descr_tp = Py_TYPE(descr);
-        has_get = (descr_kind == _Py_TYPECACHE_DESCR_DATA) ||
-                  (descr_tp->tp_descr_get != NULL);
-        if (has_get && (descr_kind == _Py_TYPECACHE_DESCR_DATA || descr_tp->tp_descr_set != NULL)) {
+        descr_get = load_descr_get(descr);
+        if (saved_descr_get_present(descr_get) &&
+            (descr_kind == _Py_TYPECACHE_DESCR_DATA || descr_tp->tp_descr_set != NULL))
+        {
             // gh-157840: We special-case member descriptors here to avoid
             // allocating an extra AttributeError
             if (suppress && obj != NULL && Py_IS_TYPE(descr, &PyMemberDescr_Type)
@@ -2522,7 +2561,7 @@ generic_getattr_value_slow(PyValueBorrow v, PyObject *name, PyObject *dict,
             if (!descr_get_leaves_descr_unused(descr)) {
                 pin_class_attr(descr_value, &owner, tp, &pinned);
             }
-            res = (_PyValue_DescrGet)(descr, v, tp);
+            res = call_saved_descr_get(descr_get, descr, v, tp);
             if (PyValue_IsNull(res) && suppress &&
                     PyErr_ExceptionMatches(PyExc_AttributeError)) {
                 PyErr_Clear();
@@ -2598,11 +2637,11 @@ generic_getattr_value_slow(PyValueBorrow v, PyObject *name, PyObject *dict,
         }
     }
 
-    if (has_get) {
+    if (saved_descr_get_present(descr_get)) {
         if (!descr_get_leaves_descr_unused(descr)) {
             pin_class_attr(descr_value, &owner, tp, &pinned);
         }
-        res = (_PyValue_DescrGet)(descr, v, tp);
+        res = call_saved_descr_get(descr_get, descr, v, tp);
         if (PyValue_IsNull(res) && suppress &&
                 PyErr_ExceptionMatches(PyExc_AttributeError)) {
             PyErr_Clear();

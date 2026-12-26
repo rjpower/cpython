@@ -1095,6 +1095,7 @@ _PyModule_ClearDict(PyObject *d)
             rc = -1;
             break;
         }
+        int cleared = 0;
         if (!PyValue_Is(value, _PyValue_FromObjectKnown(Py_None)) && PyUnicode_Check(key)) {
             if (PyUnicode_READ_CHAR(key, 0) == '_' &&
                 PyUnicode_READ_CHAR(key, 1) != '_') {
@@ -1109,14 +1110,17 @@ _PyModule_ClearDict(PyObject *d)
                     PyErr_FormatUnraisable("Exception ignored while "
                                            "clearing module dict");
                 }
-                /* Interpreter finalization drains the finalizer queue
-                   (pycore_finalizer_queue.h) after each binding it clears,
-                   where upstream ran the destructors */
-                _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
+                cleared = 1;
             }
         }
         Py_DECREF(key);
         PyValue_CLOSE(value);
+        if (cleared) {
+            /* Close `value` before draining so the binding's own finalizer
+               runs immediately (matching upstream Py_DECREF timing), before
+               the next global is overwritten with None. */
+            _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
+        }
     }
     if (rc < 0) {
         PyErr_FormatUnraisable("Exception ignored while "
@@ -1133,6 +1137,7 @@ _PyModule_ClearDict(PyObject *d)
             rc = -1;
             break;
         }
+        int cleared = 0;
         if (!PyValue_Is(value, _PyValue_FromObjectKnown(Py_None)) && PyUnicode_Check(key)) {
             if (PyUnicode_READ_CHAR(key, 0) != '_' ||
                 !_PyUnicode_EqualToASCIIString(key, "__builtins__"))
@@ -1148,14 +1153,17 @@ _PyModule_ClearDict(PyObject *d)
                     PyErr_FormatUnraisable("Exception ignored while "
                                            "clearing module dict");
                 }
-                /* Interpreter finalization drains the finalizer queue
-                   (pycore_finalizer_queue.h) after each binding it clears,
-                   where upstream ran the destructors */
-                _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
+                cleared = 1;
             }
         }
         Py_DECREF(key);
         PyValue_CLOSE(value);
+        if (cleared) {
+            /* Close `value` before draining so the binding's own finalizer
+               runs immediately (matching upstream Py_DECREF timing), before
+               the next global is overwritten with None. */
+            _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
+        }
     }
     if (rc < 0) {
         PyErr_FormatUnraisable("Exception ignored while "

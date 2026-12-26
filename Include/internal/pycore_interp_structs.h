@@ -1225,6 +1225,15 @@ struct _is {
     struct _Py_dict_state dict_state;
     struct _Py_exc_state exc_state;
     struct _Py_mem_interp_free_queue mem_free_queue;
+    /* Per-interpreter FIFO for OOM-deferred Py_buffer releases
+     * (Objects/memoryobject.c). */
+    struct {
+#ifdef Py_GIL_DISABLED
+        PyMutex mutex;
+#endif
+        void *head;
+        void *tail;
+    } mbuf_raw_deferred;
 #ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
     /* Out-of-line table mapping PyObject* -> PyWeakReference* head for all
      * Py_TPFLAGS_MANAGED_WEAKREF types (Objects/weakrefobject.c). */

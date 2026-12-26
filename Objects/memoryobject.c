@@ -16,6 +16,7 @@
 #include "pycore_long_value.h"    // _PyValue_AsDouble()
 #include "pycore_memoryobject.h"  // _PyManagedBuffer_Type
 #include "pycore_object.h"        // _PyObject_GC_UNTRACK()
+#include "pycore_pystate.h"       // _PyThreadState_GET()
 #include "pycore_pyvalue.h"       // PyValue_PrepareOwned()
 #include "pycore_strhex.h"        // _Py_strhex_with_sep()
 #include "pycore_tuple.h"         // PyTuple_GET_VALUE()
@@ -148,14 +149,13 @@ mbuf_release_queued(PyObject *self, PyObject *Py_UNUSED(unused))
 }
 
 /* OOM fallback when mbuf_alloc() fails under allocator exhaustion: hold a
- * libc-allocated Py_buffer copy so deferred PyBuffer_Release() still runs and
- * never leaks view->obj or leaves ob_exports permanently stuck. */
+ * libc-allocated Py_buffer copy in a per-interpreter FIFO so deferred
+ * PyBuffer_Release() preserves release order and never races across
+ * subinterpreters with OWN_GIL. */
 struct mbuf_raw_deferred {
     struct mbuf_raw_deferred *next;
     Py_buffer view;
 };
-
-static struct mbuf_raw_deferred *mbuf_raw_deferred_head = NULL;
 
 static inline void
 mbuf_fixup_copied_view(Py_buffer *dst, const Py_buffer *src)
@@ -172,11 +172,24 @@ mbuf_fixup_copied_view(Py_buffer *dst, const Py_buffer *src)
 static void
 mbuf_release_raw_deferred(PyObject *Py_UNUSED(a), PyObject *Py_UNUSED(b))
 {
-    struct mbuf_raw_deferred *node = mbuf_raw_deferred_head;
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+#ifdef Py_GIL_DISABLED
+    PyMutex_Lock(&interp->mbuf_raw_deferred.mutex);
+#endif
+    struct mbuf_raw_deferred *node =
+        (struct mbuf_raw_deferred *)interp->mbuf_raw_deferred.head;
+    if (node != NULL) {
+        interp->mbuf_raw_deferred.head = node->next;
+        if (node->next == NULL) {
+            interp->mbuf_raw_deferred.tail = NULL;
+        }
+    }
+#ifdef Py_GIL_DISABLED
+    PyMutex_Unlock(&interp->mbuf_raw_deferred.mutex);
+#endif
     if (node == NULL) {
         return;
     }
-    mbuf_raw_deferred_head = node->next;
     PyBuffer_Release(&node->view);
     free(node);
 }
@@ -196,6 +209,7 @@ _PyBuffer_ReleaseInDealloc(Py_buffer *view)
         PyBuffer_Release(view);
         return;
     }
+    PyThreadState *tstate = _PyThreadState_GET();
     PyObject *exc = PyErr_GetRaisedException();
     _PyManagedBufferObject *mbuf = mbuf_alloc();
     if (mbuf != NULL) {
@@ -207,13 +221,26 @@ _PyBuffer_ReleaseInDealloc(Py_buffer *view)
         struct mbuf_raw_deferred *node = malloc(sizeof(*node));
         if (node != NULL) {
             mbuf_fixup_copied_view(&node->view, view);
-            node->next = mbuf_raw_deferred_head;
-            mbuf_raw_deferred_head = node;
-            _PyFinalizerQueue_PushCall(_PyThreadState_GET(),
+            node->next = NULL;
+            PyInterpreterState *interp = tstate->interp;
+#ifdef Py_GIL_DISABLED
+            PyMutex_Lock(&interp->mbuf_raw_deferred.mutex);
+#endif
+            if (interp->mbuf_raw_deferred.tail == NULL) {
+                interp->mbuf_raw_deferred.head = node;
+            }
+            else {
+                ((struct mbuf_raw_deferred *)interp->mbuf_raw_deferred.tail)->next = node;
+            }
+            interp->mbuf_raw_deferred.tail = node;
+#ifdef Py_GIL_DISABLED
+            PyMutex_Unlock(&interp->mbuf_raw_deferred.mutex);
+#endif
+            _PyFinalizerQueue_PushCall(tstate,
                                        mbuf_release_raw_deferred, NULL, NULL);
         }
         else {
-            _PyErr_NoMemory(_PyThreadState_GET());
+            _PyErr_NoMemory(tstate);
             _PyErr_FormatUnraisableDeferred(
                 "Exception ignored while releasing a buffer of %T", view->obj);
         }

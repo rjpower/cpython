@@ -602,15 +602,15 @@ assert run(3000) == 9000
 def escape(s):
     return s.replace("&", "&amp;")
 
-def measure(seq, x):
-    return len(seq), str(x), list(seq), max(1, 2, 3)
+def measure(seq, x, cls=list):
+    return len(seq), str(x), cls(seq), max(1, 2, 3)
 
 class MyStr(str):
     pass
 
 for i in range(3000):
     assert escape("a&b") == "a&amp;b"
-    assert measure("ab", i) == (2, str(i), ["a", "b"], 3)
+    assert measure("ab", i, list) == (2, str(i), ["a", "b"], 3)
 
 # Subtype receiver must miss the exact d_type fast guard cleanly.
 assert escape(MyStr("x&y")) == "x&amp;y"

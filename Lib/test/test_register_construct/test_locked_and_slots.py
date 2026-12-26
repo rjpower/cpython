@@ -153,7 +153,7 @@ class AllocatorSetsTests(unittest.TestCase):
         c = lowered(program, "Build.Tuple")
         self.assertIn("_PyRop_TupleAlloc(build_tuple1_n)", c)
         # The items move straight into the tuple, from the span's homes
-        self.assertRegex(c, r"_PyEval_rop_take_items\(&span\d+, "
+        self.assertRegex(c, r"_PyRop_TakeItemsFast\(&span\d+, "
                             r"&\(\(PyTupleObject \*\)\(build_tuple1_tv\)\)->ob_item\[0\]\);")
         self.assertIn('"obj.TupleTrack", _PyRop_TupleTrack(build_tuple1_tv));', c)
         self.assertNotIn("for (", c)

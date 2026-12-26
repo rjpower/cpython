@@ -386,7 +386,7 @@ extern obj.AttrMayClaimFrame(%t: Thread, %f: Frame, %o: B, %n: Name)
 // when obj.AttrMayClaimFrame returned true: performs one MRO/cache lookup on
 // the owner's type and either returns the attribute value (status == 0),
 // returns an owned reference to the Python property getter or overridden
-// __getattribute__ function (status > 0, with frame stack space verified and
+// __getattribute__ function (status > 0, with frame depth space verified and
 // finalizer queue empty), or raises (status < 0).
 extern obj.GetAttrOrFrame(%t: Thread, %f: Frame, %o: B, %n: Name)
   cases(value(%z: O), framed(%fn: O), err(%e: Err))

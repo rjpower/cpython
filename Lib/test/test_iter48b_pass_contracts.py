@@ -232,7 +232,7 @@ class TestPassRegistryValidation(unittest.TestCase):
     def test_method_pass_table_contracts_and_compact_zero_dom(self):
         text = METHOD_PASS_C.read_text()
         self.assertIn("mj_validate_pass_registry_once", text)
-        self.assertIn("_PyJitPassRegistry_AssertValid(&spec, compact_mask, MJ_AN_DOM_ALL)", text)
+        self.assertIn("_PyJitPassRegistry_AssertValid(&spec, compact_prof.pass_mask, MJ_AN_DOM_ALL)", text)
 
         m = re.search(
             r"static const MJPassDesc mj_passes\[\]\s*=\s*\{(.*?)\n\};",

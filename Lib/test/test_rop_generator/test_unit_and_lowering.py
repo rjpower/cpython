@@ -571,7 +571,7 @@ class ArmLoweringTests(unittest.TestCase):
         self.assertRegex(text, r"span\d+ = \(_PyRopSpan\)\{frame, this_instr, 0, "
                                r"IR_\w+\(ir_word\), \d, \d\};")
         order = [text.index(mark) for mark in (
-            "IR_PUBLISH_IP();", "_PyRop_PublishItems(&span")]
+            "IR_PUBLISH_IP();", "_PyRop_PublishItemsFast(&span")]
         self.assertEqual(order, sorted(order))
         self.assertNotIn("PyValue_XCLOSE", text)
 

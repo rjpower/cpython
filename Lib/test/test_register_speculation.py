@@ -245,7 +245,8 @@ class LabelTests(unittest.TestCase):
 class LoweringTests(unittest.TestCase):
     def test_cold_edges_are_unlikely(self):
         text = lowered(checked(SPECULATE), "S.Fast")
-        self.assertIn("if (Py_UNLIKELY(!(o))) {\n    JUMP_TO_PREDICTED(S_Generic);", text)
+        self.assertIn("if (Py_UNLIKELY(!(o))) {\n    goto ir_miss;", text)
+        self.assertIn("ir_miss:\n    JUMP_TO_PREDICTED(S_Generic);", text)
         self.assertRegex(text, r'if \(Py_UNLIKELY\(!_PyRop_Extern\(.*"obj\.Probe", PROBE\(')
         self.assertIn("if (Py_UNLIKELY(PyValue_IsNull(", text)
 

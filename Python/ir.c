@@ -1560,6 +1560,62 @@ pyc_ir_encode_const(PyInterpreterState *interp, PyCodeObject *co,
     return -1;
 }
 
+static int
+pyc_ir_append_canonical_words(pyc_ir_writer *w, const _PyIRWord *words,
+                              uint32_t nwords)
+{
+    /* Canonicalize Resume.Warm / Jump.Warm -> Resume.Poll / Jump.Poll so .pyc
+     * trailers are deterministic across PYTHON_JIT modes; pyc_ir_attach_tree()
+     * restores the active interpreter's JIT mode on load. */
+    for (uint32_t i = 0; i < nwords; ) {
+        _PyIRWord cur = words[i];
+        int h = IR_HANDLER(cur);
+        int wlen = _PyIR_WordLength(cur);
+        if (wlen <= 0 || (uint32_t)wlen > nwords - i) {
+            w->error = 1;
+            return -1;
+        }
+        if (h == ROP_HANDLER_Resume_Warm) {
+            cur = (cur & ~(_PyIRWord)IR_HANDLER_MASK) |
+                  (_PyIRWord)ROP_HANDLER_Resume_Poll;
+        }
+        else if (h == ROP_HANDLER_Jump_Warm) {
+            cur = (cur & ~(_PyIRWord)IR_HANDLER_MASK) |
+                  (_PyIRWord)ROP_HANDLER_Jump_Poll;
+        }
+        if (pyc_ir_buf_append(w, &cur, sizeof(cur)) < 0) {
+            return -1;
+        }
+        if (wlen > 1 &&
+            pyc_ir_buf_append(w, &words[i + 1],
+                              (size_t)(wlen - 1) * sizeof(_PyIRWord)) < 0)
+        {
+            return -1;
+        }
+        i += (uint32_t)wlen;
+    }
+    return 0;
+}
+
+static void
+pyc_ir_normalize_jit_words(_PyIRWord *words, uint32_t nwords, int jit_on)
+{
+    int want_resume = jit_on ? ROP_HANDLER_Resume_Warm : ROP_HANDLER_Resume_Poll;
+    int want_jump = jit_on ? ROP_HANDLER_Jump_Warm : ROP_HANDLER_Jump_Poll;
+    for (uint32_t i = 0; i < nwords; ) {
+        _PyIRWord w = words[i];
+        int h = IR_HANDLER(w);
+        int wlen = _PyIR_WordLength(w);
+        if (h == ROP_HANDLER_Resume_Poll || h == ROP_HANDLER_Resume_Warm) {
+            words[i] = (w & ~(_PyIRWord)IR_HANDLER_MASK) | (_PyIRWord)want_resume;
+        }
+        else if (h == ROP_HANDLER_Jump_Poll || h == ROP_HANDLER_Jump_Warm) {
+            words[i] = (w & ~(_PyIRWord)IR_HANDLER_MASK) | (_PyIRWord)want_jump;
+        }
+        i += (uint32_t)(wlen > 0 ? wlen : 1);
+    }
+}
+
 static void
 pyc_ir_write_tree(pyc_ir_writer *w, PyInterpreterState *interp,
                   PyCodeObject *co, int depth)
@@ -1619,8 +1675,7 @@ pyc_ir_write_tree(pyc_ir_writer *w, PyInterpreterState *interp,
     }
 
     if (pyc_ir_buf_append(w, &eh, sizeof(eh)) == 0 && can_emit) {
-        (void)pyc_ir_buf_append(w, ir->words,
-                                (size_t)ir->nwords * sizeof(_PyIRWord));
+        (void)pyc_ir_append_canonical_words(w, ir->words, ir->nwords);
         if (ir->nconst > 0) {
             (void)pyc_ir_buf_append(w, const_descs,
                                     (size_t)ir->nconst * sizeof(pyc_ir_const_desc));
@@ -1744,11 +1799,12 @@ pyc_ir_read_bytes(pyc_ir_reader *r, void *dst, size_t n)
 }
 
 static int
-pyc_ir_validate_words(const _PyIRWord *words, uint32_t nwords)
+pyc_ir_validate_words(const uint8_t *raw_words, uint32_t nwords)
 {
     uint32_t i = 0;
     while (i < nwords) {
-        _PyIRWord w = words[i];
+        _PyIRWord w;
+        memcpy(&w, raw_words + (size_t)i * sizeof(_PyIRWord), sizeof(w));
         int h = IR_HANDLER(w);
         if (h < 0 || h >= IR_NUM_HANDLERS) {
             return -1;
@@ -1822,7 +1878,7 @@ pyc_ir_attach_tree(pyc_ir_reader *r, PyInterpreterState *interp,
                           (eh.const_first + eh.nconst < eh.nfixed)));
             PyValueBorrow const_vals[PYC_IR_MAX_CONST_SLOTS];
             const uint8_t *p = entry_start;
-            const _PyIRWord *src_words = (const _PyIRWord *)p;
+            const uint8_t *src_words = p;
             p += words_bytes;
             if (valid && pyc_ir_validate_words(src_words, eh.nwords) < 0) {
                 valid = 0;
@@ -1899,6 +1955,9 @@ pyc_ir_attach_tree(pyc_ir_reader *r, PyInterpreterState *interp,
                     char *dst = block + PYC_IR_ALIGN8(sizeof(_PyCodeIR));
                     ir->words = (_PyIRWord *)dst;
                     memcpy(dst, entry_start, words_bytes);
+                    int jit_on = (interp != NULL &&
+                                  interp->ceval.jit_config.jit != _PyJIT_OFF);
+                    pyc_ir_normalize_jit_words(ir->words, eh.nwords, jit_on);
                     dst += PYC_IR_ALIGN8(words_bytes);
                     ir->const_values = (PyValueBorrow *)dst;
                     if (eh.nconst > 0) {

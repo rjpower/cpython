@@ -16,6 +16,7 @@ import os
 import py_compile
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -189,22 +190,23 @@ class ObservingEvaluatorTests(unittest.TestCase):
 
 class PycIRPersistenceTests(unittest.TestCase):
     def test_marshal_dump_stream_compatible_and_version_gating(self):
-        """marshal.dump/load stream concatenation continues to work and older
-        marshal versions do not emit the PYIR trailer."""
+        """marshal.dumps/dump stay pure standard marshal (no PYIR trailer) and
+        stream concatenation continues to work."""
         c1 = compile("x = 1 + 2", "<m1>", "exec")
         c2 = compile("def f(a): return a * 3", "<m2>", "exec")
-        raw_old = marshal.dumps(c1, marshal.version - 1)
-        self.assertNotIn(PYIR_MAGIC, raw_old)
+        self.assertNotIn(PYIR_MAGIC, marshal.dumps(c1))
+        self.assertNotIn(PYIR_MAGIC, marshal.dumps(c1, marshal.version - 1))
 
         buf = io.BytesIO()
         marshal.dump(c1, buf)
+        self.assertEqual(buf.getvalue(), marshal.dumps(c1))
         marshal.dump(c2, buf)
         buf.seek(0)
         self.assertEqual(marshal.load(buf), c1)
         self.assertEqual(marshal.load(buf), c2)
 
     def test_dumps_pyc_trailer_roundtrip_and_const_slots(self):
-        """marshal.dumps(code) embeds a schema-validated PYIR trailer and
+        """marshal._dumps_pyc(code) embeds a schema-validated PYIR trailer and
         marshal.loads attaches _PyCodeIR cleanly across nested code objects."""
         src = (
             "GLOBAL_K = 7\n"
@@ -228,10 +230,9 @@ class PycIRPersistenceTests(unittest.TestCase):
             "        return x + self.bias\n"
         )
         code = compile(src, "<pyc_ir_test>", "exec")
-        buf = io.BytesIO()
-        marshal.dump(code, buf)
-        plain = buf.getvalue()
-        with_ir = marshal.dumps(code)
+        plain = marshal.dumps(code)
+        with_ir = marshal._dumps_pyc(code)
+        self.assertNotIn(PYIR_MAGIC, plain)
         self.assertTrue(with_ir.startswith(plain))
         trailer = with_ir[len(plain):]
         self.assertTrue(trailer.startswith(PYIR_MAGIC))
@@ -258,10 +259,8 @@ class PycIRPersistenceTests(unittest.TestCase):
         back silently to runtime RegCFG lowering with identical execution."""
         src = "def f(a, b):\n    return (a + b) * 2 - 1\nresult = f(10, 20)\n"
         code = compile(src, "<corrupt_test>", "exec")
-        buf = io.BytesIO()
-        marshal.dump(code, buf)
-        plain = buf.getvalue()
-        with_ir = marshal.dumps(code)
+        plain = marshal.dumps(code)
+        with_ir = marshal._dumps_pyc(code)
         trailer = bytearray(with_ir[len(plain):])
         self.assertTrue(trailer.startswith(PYIR_MAGIC))
 
@@ -338,6 +337,35 @@ class PycIRPersistenceTests(unittest.TestCase):
             spec.loader.exec_module(mod)
             self.assertEqual(mod.fib(10), 55)
             self.assertEqual(mod.Box(8).get(), 50)
+
+            # Cross-JIT-mode .pyc parity: compile under PYTHON_JIT=off, then
+            # import under PYTHON_JIT=on and verify hot functions still warm up
+            # and JIT-compile (Resume.Poll -> Resume.Warm / Jump.Poll -> Jump.Warm).
+            off_env = os.environ.copy()
+            off_env["PYTHON_JIT"] = "off"
+            off_env["PYTHON_TRACE"] = "off"
+            pyc_off = os.path.join(tmpdir, "sample_iter85_off.pyc")
+            subprocess.run(
+                [sys.executable, "-c",
+                 "import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], doraise=True)",
+                 mod_path, pyc_off],
+                env=off_env, check=True,
+            )
+            on_env = os.environ.copy()
+            on_env["PYTHON_JIT"] = "on"
+            on_env["PYTHON_TRACE"] = "off"
+            res = subprocess.run(
+                [sys.executable, "-c",
+                 "import importlib.util, sys, _testinternalcapi as t; "
+                 "spec = importlib.util.spec_from_file_location('m', sys.argv[1]); "
+                 "m = importlib.util.module_from_spec(spec); "
+                 "spec.loader.exec_module(m); "
+                 "assert sum(m.fib(20) for _ in range(1500)) == 1500 * 6765; "
+                 "assert t.jit_unit(m.fib.__code__) is not None",
+                 pyc_off],
+                env=on_env, capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
         finally:
             shutil.rmtree(tmpdir)
 

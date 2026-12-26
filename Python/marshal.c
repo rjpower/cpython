@@ -2591,13 +2591,19 @@ marshal_dumps_impl(PyObject *module, PyValueBorrow value, int version,
     }
     PyObject *bytes = _PyMarshal_WriteObjectToString(value_obj, version,
                                                      allow_code);
-    if (bytes != NULL && version == Py_MARSHAL_VERSION &&
-        PyCode_Check(value_obj))
-    {
-        bytes = _PyIR_AppendPycTrailer((PyCodeObject *)value_obj, bytes);
-    }
     Py_DECREF(value_obj);
     return _PyValue_FromObjectResult(bytes);
+}
+
+static PyObject *
+marshal_dumps_pyc(PyObject *Py_UNUSED(module), PyObject *value_obj)
+{
+    PyObject *bytes = _PyMarshal_WriteObjectToString(
+        value_obj, Py_MARSHAL_VERSION, 1);
+    if (bytes != NULL && PyCode_Check(value_obj)) {
+        bytes = _PyIR_AppendPycTrailer((PyCodeObject *)value_obj, bytes);
+    }
+    return bytes;
 }
 
 /*[clinic input]
@@ -2650,6 +2656,7 @@ static PyMethodDef marshal_methods[] = {
     MARSHAL_LOAD_METHODDEF
     MARSHAL_DUMPS_METHODDEF
     MARSHAL_LOADS_METHODDEF
+    {"_dumps_pyc", marshal_dumps_pyc, METH_O, NULL},
     {NULL,              NULL}           /* sentinel */
 };
 

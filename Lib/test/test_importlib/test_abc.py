@@ -683,7 +683,7 @@ class SourceLoaderBytecodeTests(SourceLoaderTestHarness):
             # Make sure there's > 1 reference to code_object so that the
             # marshaled representation below matches the cached representation
             l = [code_object]
-            data.extend(marshal.dumps(code_object))
+            data.extend(getattr(marshal, '_dumps_pyc', marshal.dumps)(code_object))
             self.assertEqual(self.loader.written[self.cached], bytes(data))
 
     def test_code_with_everything(self):

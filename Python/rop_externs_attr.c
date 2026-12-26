@@ -9,6 +9,10 @@
  */
 
 #include "ceval_shared.h"
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_Pending()
+#include "pycore_interp.h"          // _PyInterpreterState_CallsHooked()
+#include "pycore_typecache.h"       // _PyTypeCache_LookupResult()
+#include "pycore_value_ops.h"       // _PyValue_GetAttr(), _PyObject_GenericGetAttrValue
 
 /* ---- Python/register_ops/attrs.rop ---- */
 
@@ -422,4 +426,83 @@ _PyAttr_PushFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
     assert(func != NULL);
     return _PyAttr_PushFunction(tstate, frame, owner, func,
                                 getattribute ? name : NULL);
+}
+
+PYJIT_EXTERN(bool)
+(_PyAttr_MayClaimFrame)(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                        PyValueBorrow owner, PyObject *name)
+{
+    return _PyAttr_MayClaimFrame_inline(tstate, frame, owner, name);
+}
+
+/* Unified single-lookup attribute read or Python frame claim for GetAttr.Generic
+ * after _PyAttr_MayClaimFrame() accepted.  Fast-rejects __getattr__-hooked types
+ * and non-property type-cache hits straight to _PyValue_GetAttr() without
+ * invoking _PyAttr_FrameTarget().  When a Python property getter or overridden
+ * __getattribute__ is claimable, returns status 1 with an owned reference to
+ * the function so _PyAttr_PushClaimedFrame() pushes the frame without
+ * performing a second MRO lookup. */
+PYJIT_EXTERN(_PyStatusValue)
+_PyAttr_GetAttrOrFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                       PyValueBorrow owner, PyObject *name)
+{
+    if (!_PyAttr_MayClaimFrame_inline(tstate, frame, owner, name) ||
+        Py_UNLIKELY(_PyFinalizerQueue_Pending(tstate)))
+    {
+        goto fallback_getattr;
+    }
+
+    PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
+    PyTypeObject *type = Py_TYPE(owner_o);
+    getattrofunc slot = type->tp_getattro;
+    if (slot == _Py_slot_tp_getattr_hook) {
+        _PyTypeCacheResult hit = _PyTypeCache_LookupResult(
+            type, &_Py_ID(__getattr__));
+        if (hit.version != 0 && !PyValue_IsNull(hit.value)) {
+            goto fallback_getattr;
+        }
+    }
+    else if (slot != _Py_slot_tp_getattro) {
+        if (_PyType_VALUE_SLOT(type, getattro) != _PyObject_GenericGetAttrValue) {
+            goto fallback_getattr;
+        }
+        _PyTypeCacheResult hit = _PyTypeCache_LookupResult(type, name);
+        if (hit.version != 0 &&
+            !(PyValue_IsObject(hit.value) &&
+              Py_IS_TYPE(PyValue_AsKnownObjectBorrow(hit.value), &PyProperty_Type)))
+        {
+            goto fallback_getattr;
+        }
+    }
+
+    bool getattribute = false;
+    PyObject *func = _PyAttr_FrameTarget(owner_o, name, &getattribute);
+    if (func != NULL &&
+        _PyThreadState_HasStackSpace(
+            tstate, ((PyCodeObject *)((PyFunctionObject *)func)->func_code)->co_framesize))
+    {
+        assert(getattribute ==
+               (((PyCodeObject *)((PyFunctionObject *)func)->func_code)->co_argcount == 2));
+        return (_PyStatusValue){1, PyValue_DUP(PyValue_FromObjectBorrow(func))};
+    }
+
+fallback_getattr:;
+    PyValue val = (_PyValue_GetAttr)(owner, name);
+    return (_PyStatusValue){PyValue_IsNull(val) ? -1 : 0, val};
+}
+
+PYJIT_EXTERN(_PyInterpreterFrame *)
+_PyAttr_PushClaimedFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                         PyValue owner, PyObject *name, PyValue fn_val)
+{
+    PyFunctionObject *func =
+        (PyFunctionObject *)PyValue_AsKnownObjectBorrow(PyValue_Borrow(fn_val));
+    PyCodeObject *code = (PyCodeObject *)func->func_code;
+    assert(code->co_argcount == 1 || code->co_argcount == 2);
+    _PyInterpreterFrame *pushed = _PyFrame_PushUnchecked(tstate, fn_val, frame);
+    pushed->slots[0] = owner;
+    if (code->co_argcount == 2) {
+        pushed->slots[1] = PyValue_DUP(PyValue_FromObjectBorrow(name));
+    }
+    return pushed;
 }

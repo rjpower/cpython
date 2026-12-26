@@ -1830,6 +1830,11 @@ class ArmLowerer:
                                   f"operand {members.operand}:Enum<{members.enum}>")
             table = "_PyRop_Members_" + arm.name.replace(".", "_")
             return f"{table}[{self.operand_value(members.operand)}]"
+        if e.callee == "frame.HasSelf" and isinstance(self.arm, Arm):
+            # Read the register-held head word directly instead of reloading
+            # this_instr[0] from memory via _PyRop_CallHasSelf, so Clang CSEs
+            # it with argument-operand decoding.
+            return "_PyIR_CallHasSelf(ir_word)"
         x = self.program.externs.get(e.callee)
         if x is None or x.c is None:
             raise Unsupported(f"{self.arm.name}: {e.callee} has no C body (pending)")
@@ -1900,10 +1905,19 @@ class ArmLowerer:
         for line in self.lines:
             if line != "":
                 body.append(line)
+        body = self.drop_unused_labels(body)
+        if isinstance(self.arm, Arm):
+            generic = self.generic.get(self.arm.family)
+            if generic is not None:
+                for c in self.cold:
+                    if any("goto ir_miss;" in line for line in c.body):
+                        c.body += ["ir_miss:", f"    JUMP_TO_PREDICTED({generic});"]
+                if any("goto ir_miss;" in line for line in body):
+                    body += ["ir_miss:", f"    JUMP_TO_PREDICTED({generic});"]
         return Lowering(self.arm.name, self.enc.words, self.payload_words(),
                         self.span_words(),
                         self.decls,
-                        self.drop_unused_labels(body),
+                        body,
                         self.cold, self.publish_entry)
 
     def check_cold_complete(self) -> None:
@@ -2212,7 +2226,7 @@ class ArmLowerer:
             self.emit(f"{geometry}.first += (int)({self.expr(first)});")
         self.emit(f"assert({count} <= {geometry}.count);")
         self.emit(f"{geometry}.count = {count};")
-        self.emit(f"_PyEval_rop_take_items(&{geometry}, {dest});")
+        self.emit(f"_PyRop_TakeItemsFast(&{geometry}, {dest});")
 
     def lower_let(self, s: Let) -> None:
         if (s.value.callee == "own.Take" and s.name in self.spent_retire_pairs):
@@ -2306,7 +2320,11 @@ class ArmLowerer:
         generic = self.generic.get(self.arm.family)
         if generic is None:
             return f"ROP_NO_GENERIC({self.arm.family});"
-        return f"JUMP_TO_PREDICTED({generic});"
+        # Consolidate all miss edges onto one local label at the end of the
+        # handler (with IR_NO_COND_TAILCALL inside JUMP_TO_PREDICTED) so Clang
+        # emits compact local branches instead of external conditional
+        # tail-calls that break BOLT -split-functions fallthrough accounting.
+        return "goto ir_miss;"
 
     # Publication
 
@@ -2463,7 +2481,7 @@ class ArmLowerer:
                     own_src = owners[d.subject]
                     consumed_spent.add(d.subject)
                     break
-            self.emit(f"if (Py_UNLIKELY(_PyRop_PublishItems({self.span(target)}, &{value}, {own_src}))) {{")
+            self.emit(f"if (Py_UNLIKELY(_PyRop_PublishItemsFast({self.span(target)}, &{value}, {own_src}))) {{")
             self.emit("    ROP_MARK_DRAINED();")
             self.emit("}")
         for b in s.bindings:
@@ -2501,21 +2519,42 @@ class ArmLowerer:
                 self.close(f"old_{cname(d.subject)}")
 
     def emit_spend_args(self, kept: str) -> None:
-        """The close of an argument vector's temporaries: a call of up to
-        SPEND_ARGS_COUNTS slot operands, which the word counts, closes with the
-        function of its count (_PyRop_SpendArgs<n>), and not at all when every
-        operand is a local; a longer vector takes the loop"""
+        """The close of an argument vector's temporaries: fixed-arity call
+        arms (refined_lists) know their exact operand count is k or k+1
+        (depending on _PyIR_CallHasSelf(ir_word)) and inline the 1..3-arg
+        spend path directly; general call arms inline 1..3 operands and fall
+        back to _PyRop_SpendArgs4 / _PyRop_SpendArgs for wider calls."""
+        if isinstance(self.arm, Arm):
+            ref = refined_lists(self.arm)
+            for name, k in ref.items():
+                if self.is_vector(name) and k in (1, 2):
+                    self.emit("if (_PyIR_CallHasSelf(ir_word)) {")
+                    self.emit(f"    if (Py_UNLIKELY(_PyRop_SpendArgsInline{k + 1}(frame, this_instr, {kept}))) {{")
+                    self.emit("        ROP_MARK_DRAINED();")
+                    self.emit("    }")
+                    self.emit("}")
+                    self.emit("else {")
+                    self.emit(f"    if (Py_UNLIKELY(_PyRop_SpendArgsInline{k}(frame, this_instr, {kept}))) {{")
+                    self.emit("        ROP_MARK_DRAINED();")
+                    self.emit("    }")
+                    self.emit("}")
+                    return
         self.emit("switch (_PyIR_CallSlotOperands(ir_word)) {")
         self.emit("    case 0:")
         self.emit("        break;")
-        for n in range(1, SPEND_ARGS_COUNTS + 1):
-            locals_ = " | ".join(f"IR_F_LOCAL_{'ABCD'[k]}" for k in range(n))
+        for n in range(1, 4):
             self.emit(f"    case {n}:")
-            self.emit(f"        if ((this_instr[1] & ({locals_})) != ({locals_})) {{")
-            self.emit(f"            _PyRop_SpendArgs{n}(frame, this_instr, {kept});")
+            self.emit(f"        if (Py_UNLIKELY(_PyRop_SpendArgsInline{n}(frame, this_instr, {kept}))) {{")
             self.emit("            ROP_MARK_DRAINED();")
             self.emit("        }")
             self.emit("        break;")
+        locals4 = " | ".join(f"IR_F_LOCAL_{'ABCD'[k]}" for k in range(4))
+        self.emit("    case 4:")
+        self.emit(f"        if ((this_instr[1] & ({locals4})) != ({locals4})) {{")
+        self.emit(f"            _PyRop_SpendArgs4(frame, this_instr, {kept});")
+        self.emit("            ROP_MARK_DRAINED();")
+        self.emit("        }")
+        self.emit("        break;")
         self.emit("    default:")
         self.emit(f"        _PyRop_SpendArgs(frame, this_instr, {kept});")
         self.emit("        ROP_MARK_DRAINED();")
@@ -2654,7 +2693,11 @@ class ArmLowerer:
         ways = []
         for i, outcome in enumerate(conv.outcomes):
             edge = edges[outcome.case or cases[i].name]
-            payload = tuple(source_text(src, ret, out) for src in outcome.payload)
+            payload = tuple(
+                f"PyValue_Borrow({ret}.value)"
+                if (src is CSource.value and p.type == HandleType(Handle.B))
+                else source_text(src, ret, out)
+                for src, p in zip(outcome.payload, cases[i].params))
             ways.append((outcome, edge, payload))
         # The way into the next block falls through; else the last way is
         # one that is not cold, and the cold ways take the tests

@@ -2075,3 +2075,12 @@ PYJIT_EXTERN(bool)
 {
     return _PyRop_MathIsInf_inline(x);
 }
+
+/* Cold zero-refcount dealloc + finalizer drain shared by Return.Empty,
+ * inline SpendArgs, and inline Unpack.Tuple fast paths. */
+Py_NO_INLINE _Py_COLD_FUNCTION void
+_PyRop_CloseZeroDraining(PyValue v)
+{
+    _PyValue_RestoreLast(v);
+    _PyValue_XCloseDraining(v);
+}

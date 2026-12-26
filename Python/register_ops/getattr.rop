@@ -368,6 +368,49 @@ extern frame.PushAttrFrame(%t: Thread, %f: Frame, %o: O, %n: Name)
               "function's count; no finalizer or weakref callback is reachable."
               "Writes: as push_property (_PyAttr_PushFrame).");
 
+// Cheap inline pre-filter for GetAttr.Generic: returns false immediately for
+// non-objects, PEP 523 hooks, recursion-budget exhaustion, call hooks, types
+// with _Py_TPATTR_NO_FRAME_TARGET (~95%), and _tp_prop_bloom misses (~4.5%),
+// routing straight to _PyValue_GetAttr without calling _PyAttr_GetAttrOrFrame.
+extern obj.AttrMayClaimFrame(%t: Thread, %f: Frame, %o: B, %n: Name)
+  -> Bool
+  effects(reads)
+  c _PyAttr_MayClaimFrame as bool
+  evidence(
+    review: "pycore_rop_externs_attr.h _PyAttr_MayClaimFrame: checks IsObject, PEP 523,"
+            "recursion budget, call hooks, _tp_attr_flags NO_FRAME_TARGET, and _tp_prop_bloom.",
+    contract: "Pure read of thread, frame, owner type flags/bloom, and name hash; no memory,"
+              "no failure, no Python.");
+
+// Unified single-lookup attribute read or Python frame claim for GetAttr.Generic
+// when obj.AttrMayClaimFrame returned true: performs one MRO/cache lookup on
+// the owner's type and either returns the attribute value (status == 0),
+// returns an owned reference to the Python property getter or overridden
+// __getattribute__ function (status > 0, with frame stack space verified and
+// finalizer queue empty), or raises (status < 0).
+extern obj.GetAttrOrFrame(%t: Thread, %f: Frame, %o: B, %n: Name)
+  cases(value(%z: O), framed(%fn: O), err(%e: Err))
+  effects(runs_python, reads, writes, raises, releases)
+  c _PyAttr_GetAttrOrFrame as status_value
+  evidence(
+    review: "rop_externs_attr.c _PyAttr_GetAttrOrFrame: single lookup unifying"
+            "_PyAttr_FrameTargetPossible + _PyAttr_FrameTarget + _PyValue_GetAttr.",
+    contract: "Borrows owner on every path; never consumes it. status == 0: owned attribute"
+              "value. status > 0: owned exact PyFunctionObject (1-arg property getter or"
+              "2-arg __getattribute__) with verified frame space and empty finalizer queue."
+              "status < 0: exception set.");
+
+extern frame.PushClaimedAttrFrame(%t: Thread, %f: Frame, %o: O, %n: Name, %fn: O)
+  -> NewFrame
+  effects(reads, writes(Frame.*, Thread.*), releases(nodrain))
+  c _PyAttr_PushClaimedFrame as pointer
+  evidence(
+    review: "rop_externs_attr.c _PyAttr_PushClaimedFrame: pushes the already-looked-up"
+            "owned function from obj.GetAttrOrFrame without repeating _PyAttr_FrameTarget.",
+    contract: "Infallible immediately after obj.GetAttrOrFrame returns framed(%fn) with no"
+              "Python run between. Consumes owner and fn (and duplicates name for 2-arg"
+              "__getattribute__) into the new frame.");
+
 arm py.GetAttr.Generic split
   effects(runs_python, reads, writes, raises, releases on (dst), switches_frame)
   feedback(read(entry), write(entry), write(handler))
@@ -379,14 +422,20 @@ arm py.GetAttr.Generic split
   cf.Exit again(%t)
 ^Run:
   %obj_v = frame.Use obj : B
-  %attr_frame_claimable = obj.AttrFrameClaimable %thread, %obj_v, %name : Bool
-  cf.Branch %attr_frame_claimable -> ^Framed, ^Lookup
+  %may_claim = obj.AttrMayClaimFrame %thread, %frame, %obj_v, %name : Bool
+  cf.Branch %may_claim -> ^ClaimOrLookup, ^Lookup
+^ClaimOrLookup:
+  %obj_c = frame.Use obj : B
+  obj.GetAttrOrFrame %thread, %frame, %obj_c, %name ->
+      value ^Result,
+      framed ^Framed,
+      cold err ^Failed
 // The new frame and the switch into the getter: one function, as
 // Call.Generic's Python callee
-^Framed outline:
+^Framed(%fn: O) outline:
   %obj_b = frame.Use obj : B
   %owner = own.Dup %obj_b : O
-  %c = frame.PushAttrFrame %thread, %frame, %owner, %name : NewFrame
+  %c = frame.PushClaimedAttrFrame %thread, %frame, %owner, %name, %fn : NewFrame
   frame.Enter %c resume py.GetAttr.Entered complete py.GetAttr.Returned
 ^Lookup:
   %a0 = frame.Use obj : B

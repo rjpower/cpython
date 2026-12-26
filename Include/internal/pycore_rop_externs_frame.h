@@ -351,6 +351,30 @@ _PyRop_FrameUnobserved_inline(PyThreadState *tstate, _PyInterpreterFrame *dying)
 }
 #define _PyRop_FrameUnobserved(...) _PyRop_FrameUnobserved_inline(__VA_ARGS__)
 
+/* Out-of-line cold dealloc + finalizer drain for a value whose refcount just
+ * hit zero under _PyValue_DropNoDealloc().  Keeps hot slot-retirement loops
+ * (Return.Empty, inline SpendArgs, inline Unpack.Tuple) compact. */
+Py_NO_INLINE _Py_COLD_FUNCTION PyAPI_FUNC(void)
+_PyRop_CloseZeroDraining(PyValue v);
+
+static inline Py_ALWAYS_INLINE void
+_PyRop_CloseDisplaced(PyValue old, bool *drained)
+{
+#ifdef Py_GIL_DISABLED
+    PyValue_XCLOSE(old);
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (Py_UNLIKELY(_PyFinalizerQueue_Pending(tstate))) {
+        _PyFinalizerQueue_Drain(tstate);
+        *drained = true;
+    }
+#else
+    if (Py_UNLIKELY(_PyValue_DropNoDealloc(old))) {
+        _PyRop_CloseZeroDraining(old);
+        *drained = true;
+    }
+#endif
+}
+
 static inline Py_ALWAYS_INLINE void
 _PyRop_ClearRetiringSlotForAssert(PyValue *p)
 {
@@ -366,7 +390,13 @@ _PyRop_CloseRetiringValue(PyValue *p, PyValue v)
 {
     if (!PyValue_IsNull(v)) {
         _PyRop_ClearRetiringSlotForAssert(p);
+#ifdef Py_GIL_DISABLED
         _PyValue_XCloseDraining(v);
+#else
+        if (Py_UNLIKELY(_PyValue_DropNoDealloc(v))) {
+            _PyRop_CloseZeroDraining(v);
+        }
+#endif
     }
 }
 
@@ -421,6 +451,9 @@ _PyRop_RetireFixed_inline(PyThreadState *tstate, _PyInterpreterFrame *dying,
         _PyFrame_ZeroConstSlots(locals + exec->const_first, exec->nconst);
     }
 #endif
+#if defined(__clang__)
+#  pragma clang loop unroll(disable)
+#endif
     for (PyValue *p = consts; p-- > locals; ) {
         _PyRop_CloseRetiringValue(p, *p);
     }
@@ -428,7 +461,14 @@ _PyRop_RetireFixed_inline(PyThreadState *tstate, _PyInterpreterFrame *dying,
         dying->flags &= (uint8_t)~_PyFRAME_F_BORROWED_FUNC;
     }
     else {
+#ifdef Py_GIL_DISABLED
         _PyObject_DecRefDraining((PyObject *)dying->f_funcobj);
+#else
+        PyValue func_v = PyValue_FromNonNumberSteal((PyObject *)dying->f_funcobj);
+        if (Py_UNLIKELY(_PyValue_DropNoDealloc(func_v))) {
+            _PyRop_CloseZeroDraining(func_v);
+        }
+#endif
     }
     _PyThreadState_PopFrame(tstate, dying);
 }

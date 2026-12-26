@@ -76,6 +76,8 @@ _PyEval_PrepareLeaveObserving(PyThreadState *tstate, _PyInterpreterFrame *frame)
 }
 #elif defined(_PY_JIT_SUPPORTED)
 IR_TAIL_FN(jit_rejoin);
+IR_TAIL_FN(jit_switch);
+IR_TAIL_FN(jit_switch_shared);
 #endif
 
 static const _PyIRTailFn ir_tail_table[IR_TARGETS_COUNT] = {
@@ -282,6 +284,48 @@ IR_TAIL_FN(jit_rejoin)
         uint32_t ir_idx = (uint32_t)(next_instr - frame->ir_words);
         if (_PyJitUnit_CanRejoin(ir_exec->jit_unit, ir_idx)) {
             IR_JIT_EXIT_COUNT(_PyJIT_EXIT_REJOIN);
+            Py_MUSTTAIL return ((_PyIRTailFn)ir_entries[ir_idx])(
+                tstate, frame, next_instr, ir_word);
+        }
+    }
+    int opcode;
+    DISPATCH_INTERP();
+}
+
+/* Hand off to compiled method-JIT code after a frame switch (Return, Call,
+ * Yield, Send, close_dispatch, evaluator switch).  Isolates the dynamic
+ * indirect tail jump from hot interpreter handlers so LLVM-BOLT can instrument
+ * and optimize them. */
+IR_TAIL_FN(jit_switch)
+{
+    const _PyCodeExec *ir_exec = (const _PyCodeExec *)frame->ir_words - 1;
+    const void *const *ir_entries = ir_exec->jit_entries;
+    if (ir_entries != NULL && !IR_IS_STATIC_WORD(next_instr) &&
+        (_Py_atomic_load_uint8_relaxed(&frame->flags) & _PyFRAME_F_DISTURBED) == 0 &&
+        !IR_JIT_TRACED()) {
+        uint32_t ir_idx = (uint32_t)(next_instr - frame->ir_words);
+        if (_PyJitUnit_CanRejoin(ir_exec->jit_unit, ir_idx)) {
+            tstate->interp->ceval.jit_handoffs++;
+            Py_MUSTTAIL return ((_PyIRTailFn)ir_entries[ir_idx])(
+                tstate, frame, next_instr, ir_word);
+        }
+    }
+    int opcode;
+    DISPATCH_INTERP();
+}
+
+/* Same as jit_switch for declared shared regions (IR_SHARED_REGION == 1),
+ * counting the transfer as a unit switch rather than a handoff. */
+IR_TAIL_FN(jit_switch_shared)
+{
+    const _PyCodeExec *ir_exec = (const _PyCodeExec *)frame->ir_words - 1;
+    const void *const *ir_entries = ir_exec->jit_entries;
+    if (ir_entries != NULL && !IR_IS_STATIC_WORD(next_instr) &&
+        (_Py_atomic_load_uint8_relaxed(&frame->flags) & _PyFRAME_F_DISTURBED) == 0 &&
+        !IR_JIT_TRACED()) {
+        uint32_t ir_idx = (uint32_t)(next_instr - frame->ir_words);
+        if (_PyJitUnit_CanRejoin(ir_exec->jit_unit, ir_idx)) {
+            IR_JIT_SWITCH_STAT();
             Py_MUSTTAIL return ((_PyIRTailFn)ir_entries[ir_idx])(
                 tstate, frame, next_instr, ir_word);
         }

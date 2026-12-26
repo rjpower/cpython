@@ -23,6 +23,7 @@ extern "C" {
 #include "pycore_frame.h"           // _PyInterpreterFrame
 #include "pycore_function.h"        // PyFunctionObject
 #include "pycore_gc.h"              // _PyObject_GC_IS_TRACKED(), _PyObject_GC_TRACK()
+#include "pycore_interp.h"          // _PyInterpreterState_CallsHooked()
 #include "pycore_interpframe.h"     // _PyFrame_PushUnchecked()
 #include "pycore_ir.h"              // _PyInstr, _PyIR_FbBlock()
 #include "pycore_pyatomic_ft_wrappers.h" // FT_ATOMIC_*
@@ -155,6 +156,45 @@ _PyAttr_FrameClaimable(PyThreadState *tstate, PyValueBorrow owner, PyObject *nam
 PYJIT_EXTERN(_PyInterpreterFrame *)
 _PyAttr_PushFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   PyValue owner, PyObject *name);
+
+PYJIT_EXTERN(bool)
+_PyAttr_MayClaimFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                      PyValueBorrow owner, PyObject *name);
+static inline Py_ALWAYS_INLINE bool
+_PyAttr_MayClaimFrame_inline(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                             PyValueBorrow owner, PyObject *name)
+{
+    if (!_PyRop_IsObject(owner) || IS_PEP523_HOOKED(tstate) ||
+        !_PyRop_RecursionBudget(tstate, frame) ||
+        _PyInterpreterState_CallsHooked(tstate->interp))
+    {
+        return false;
+    }
+    PyTypeObject *type = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
+    uint8_t attr_flags = FT_ATOMIC_LOAD_UINT8(type->_tp_attr_flags);
+    if (attr_flags & _Py_TPATTR_NO_FRAME_TARGET) {
+        return false;
+    }
+    if ((attr_flags & _Py_TPATTR_PROP_BLOOM) && PyUnicode_CheckExact(name)) {
+        Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(name);
+        if (hash != -1 &&
+            (FT_ATOMIC_LOAD_UINT32_RELAXED(type->_tp_prop_bloom) &
+             _PyType_PropBloomBit(hash)) == 0)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+#define _PyAttr_MayClaimFrame(...) _PyAttr_MayClaimFrame_inline(__VA_ARGS__)
+
+PYJIT_EXTERN(_PyStatusValue)
+_PyAttr_GetAttrOrFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                       PyValueBorrow owner, PyObject *name);
+
+PYJIT_EXTERN(_PyInterpreterFrame *)
+_PyAttr_PushClaimedFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                         PyValue owner, PyObject *name, PyValue fn_val);
 
 #ifdef __cplusplus
 }

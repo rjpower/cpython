@@ -1236,6 +1236,12 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_FrameClaimable), 
               "extern obj.AttrFrameClaimable: _PyAttr_FrameClaimable has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PushFrame), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, PyObject *)),
               "extern frame.PushAttrFrame: _PyAttr_PushFrame has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_MayClaimFrame), bool (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, PyObject *)),
+              "extern obj.AttrMayClaimFrame: _PyAttr_MayClaimFrame has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_GetAttrOrFrame), _PyStatusValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, PyObject *)),
+              "extern obj.GetAttrOrFrame: _PyAttr_GetAttrOrFrame has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PushClaimedFrame), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, PyObject *, PyValue)),
+              "extern frame.PushClaimedAttrFrame: _PyAttr_PushClaimedFrame has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PolyShape), bool (*)(_PyInterpreterFrame *, const _PyFbAttr *, PyObject *, _PyAttrRecipe *)),
               "extern fb.PolyShape: _PyAttr_PolyShape has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PolyInstance), bool (*)(_PyInterpreterFrame *, const _PyFbAttr *, PyObject *, _PyAttrRecipe *)),

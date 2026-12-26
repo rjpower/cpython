@@ -59,6 +59,22 @@ CORE_HOT_EXTERNS: frozenset[str] = frozenset(
     }
 )
 
+# Core hot interpreter call/return/send handlers that must be instrumented and
+# placed by BOLT in .text (never stranded in .bolt.org.text due to unanalyzable
+# inline indirect jumps such as IR_JIT_SWITCH()).
+CORE_HOT_IR_HANDLERS: frozenset[str] = frozenset(
+    {
+        "ir_tail_Return_Empty",
+        "ir_tail_Call_Exact",
+        "ir_tail_Call_BoundExact",
+        "ir_tail_Call_PolyExact",
+        "ir_tail_Call_BoundGeneral",
+        "ir_tail_CallEx_Py",
+        "ir_tail_CallEx_NonPy",
+        "ir_tail_Send_AsyncGen",
+    }
+)
+
 _OP_ENTRY_RE = re.compile(
     r"\[_PyJIT_OP_[A-Za-z0-9_]+\]\s*=\s*\{\"([^\"]+)\",\s*[A-Za-z0-9_]+,\s*(\d+),.*?"
     r"\(const void \*\)([A-Za-z_][A-Za-z0-9_]*)"
@@ -109,6 +125,7 @@ class AuditResult:
     placement_counts: dict[str, int] = field(default_factory=dict)
     org_text_symbols: list[tuple[str, ElfFuncSymbol]] = field(default_factory=list)
     core_hot_in_org_text: list[tuple[str, ElfFuncSymbol]] = field(default_factory=list)
+    core_ir_in_org_text: list[tuple[str, ElfFuncSymbol]] = field(default_factory=list)
     sections: dict[str, tuple[int, int]] = field(default_factory=dict)
     is_bolt: bool = False
 
@@ -124,6 +141,8 @@ class AuditResult:
         if not self.linkage_ok():
             return False
         if self.core_hot_in_org_text:
+            return False
+        if self.core_ir_in_org_text:
             return False
         if max_org_text is not None and len(self.org_text_symbols) > max_org_text:
             return False
@@ -280,6 +299,7 @@ def audit_binary(
     symbols: dict[str, list[ElfFuncSymbol]] | None = None,
     strict_test_only: bool = False,
     hot_symbols: frozenset[str] = CORE_HOT_EXTERNS,
+    hot_ir_handlers: frozenset[str] = CORE_HOT_IR_HANDLERS,
 ) -> AuditResult:
     if sections is None or symbols is None:
         sections, symbols = read_elf_info(binary_path)
@@ -331,6 +351,14 @@ def audit_binary(
                 res.org_text_symbols.append((spec.symbol, org_entry))
                 if spec.symbol in hot_symbols:
                     res.core_hot_in_org_text.append((spec.symbol, org_entry))
+
+    if res.is_bolt:
+        for ir_sym in sorted(hot_ir_handlers):
+            entries = symbols.get(ir_sym, [])
+            for e in entries:
+                if e.section == ".bolt.org.text":
+                    res.core_ir_in_org_text.append((ir_sym, e))
+                    break
 
     res.placement_counts = dict(sorted(placement_counts.items()))
     return res
@@ -401,7 +429,8 @@ def format_report(
         lines.append(f"Placement (production externs): {res.placement_counts}")
         lines.append(
             f"In .bolt.org.text: {len(res.org_text_symbols)} total, "
-            f"{len(res.core_hot_in_org_text)} core-hot"
+            f"{len(res.core_hot_in_org_text)} core-hot externs, "
+            f"{len(res.core_ir_in_org_text)} core-hot ir_tail handlers"
         )
 
     if res.missing:
@@ -437,6 +466,14 @@ def format_report(
             f"({len(res.core_hot_in_org_text)}):"
         )
         for sym, e in res.core_hot_in_org_text:
+            lines.append(f"  - {sym:40s} -> {e.name} [{e.bind}] @ 0x{e.addr:x} ({e.size} B)")
+
+    if mode == "bolt" and res.core_ir_in_org_text:
+        lines.append(
+            f"\nFAIL: Core hot ir_tail handlers stranded in .bolt.org.text "
+            f"({len(res.core_ir_in_org_text)}):"
+        )
+        for sym, e in res.core_ir_in_org_text:
             lines.append(f"  - {sym:40s} -> {e.name} [{e.bind}] @ 0x{e.addr:x} ({e.size} B)")
 
     if mode == "bolt" and show_all_org and res.org_text_symbols:
@@ -557,6 +594,7 @@ def main(argv: list[str] | None = None) -> int:
             "placement_counts": res.placement_counts,
             "org_text_count": len(res.org_text_symbols),
             "core_hot_in_org_text": [sym for sym, _ in res.core_hot_in_org_text],
+            "core_ir_in_org_text": [sym for sym, _ in res.core_ir_in_org_text],
         }
         print(json.dumps(payload, indent=2))
     else:

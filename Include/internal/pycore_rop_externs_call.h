@@ -111,6 +111,95 @@ _PyEval_call_vector(PyThreadState *tstate, _PyInterpreterFrame *frame,
 Py_NO_INLINE PyAPI_FUNC(void)
 _PyEval_rop_call_retire_operands(_PyInterpreterFrame *frame, const _PyIRWord *head);
 
+/* Inline 1/2/3-operand temporary argument retirement for hot call handlers
+ * (Call.Bound1/2, Call.DescriptorFast, Call.BuiltinFast, etc.).  Clears every
+ * temporary home before closing any value in reverse order (preserving handler
+ * retirement order) and returns true iff a finalizer drain ran. */
+static inline Py_ALWAYS_INLINE bool
+_PyRop_SpendArgsInline1(_PyInterpreterFrame *frame, const _PyIRWord *head,
+                        const PyValue *kept)
+{
+    _PyIRWord ops = head[1];
+    if (ops & IR_F_LOCAL_A) {
+        return false;
+    }
+    PyValue *h0 = &_PyFrame_Slots(frame)[IR_A(ops)];
+    if (h0 == kept) {
+        return false;
+    }
+    PyValue o0 = _PyFrame_TakeHome(frame, h0);
+    bool drained = false;
+    _PyRop_CloseDisplaced(o0, &drained);
+    return drained;
+}
+
+static inline Py_ALWAYS_INLINE bool
+_PyRop_SpendArgsInline2(_PyInterpreterFrame *frame, const _PyIRWord *head,
+                        const PyValue *kept)
+{
+    _PyIRWord ops = head[1];
+    if ((ops & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+        return false;
+    }
+    PyValue *slots = _PyFrame_Slots(frame);
+    PyValue o0 = PyValue_NULL;
+    PyValue o1 = PyValue_NULL;
+    if (!(ops & IR_F_LOCAL_A)) {
+        PyValue *h0 = &slots[IR_A(ops)];
+        if (h0 != kept) {
+            o0 = _PyFrame_TakeHome(frame, h0);
+        }
+    }
+    if (!(ops & IR_F_LOCAL_B)) {
+        PyValue *h1 = &slots[IR_B(ops)];
+        if (h1 != kept) {
+            o1 = _PyFrame_TakeHome(frame, h1);
+        }
+    }
+    bool drained = false;
+    _PyRop_CloseDisplaced(o1, &drained);
+    _PyRop_CloseDisplaced(o0, &drained);
+    return drained;
+}
+
+static inline Py_ALWAYS_INLINE bool
+_PyRop_SpendArgsInline3(_PyInterpreterFrame *frame, const _PyIRWord *head,
+                        const PyValue *kept)
+{
+    _PyIRWord ops = head[1];
+    const _PyIRWord all_local = IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C;
+    if ((ops & all_local) == all_local) {
+        return false;
+    }
+    PyValue *slots = _PyFrame_Slots(frame);
+    PyValue o0 = PyValue_NULL;
+    PyValue o1 = PyValue_NULL;
+    PyValue o2 = PyValue_NULL;
+    if (!(ops & IR_F_LOCAL_A)) {
+        PyValue *h0 = &slots[IR_A(ops)];
+        if (h0 != kept) {
+            o0 = _PyFrame_TakeHome(frame, h0);
+        }
+    }
+    if (!(ops & IR_F_LOCAL_B)) {
+        PyValue *h1 = &slots[IR_B(ops)];
+        if (h1 != kept) {
+            o1 = _PyFrame_TakeHome(frame, h1);
+        }
+    }
+    if (!(ops & IR_F_LOCAL_C)) {
+        PyValue *h2 = &slots[IR_C(ops)];
+        if (h2 != kept) {
+            o2 = _PyFrame_TakeHome(frame, h2);
+        }
+    }
+    bool drained = false;
+    _PyRop_CloseDisplaced(o2, &drained);
+    _PyRop_CloseDisplaced(o1, &drained);
+    _PyRop_CloseDisplaced(o0, &drained);
+    return drained;
+}
+
 /* Release the callable operand of a call, a temporary that the call owns. */
 static inline void
 call_release_callable(_PyInterpreterFrame *frame, _PyIRWord word)

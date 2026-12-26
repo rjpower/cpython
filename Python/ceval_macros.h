@@ -94,10 +94,21 @@
 /* A routine's dispatch follows a frame switch (a generator's return to its
  * resumer): in the observing evaluator if the resumer needs it, otherwise in
  * the frame's unit if its code has live entries */
+/* Prevent Clang from folding a cold branch + direct musttail call into an
+ * external conditional tail-call (`jcc target`), which prevents LLVM-BOLT
+ * `-split-functions` from propagating fallthrough counts past the branch.
+ * An empty volatile asm emits zero instructions and touches no registers. */
+#if defined(__clang__) || defined(__GNUC__)
+#  define IR_NO_COND_TAILCALL() __asm__ volatile("")
+#else
+#  define IR_NO_COND_TAILCALL() ((void)0)
+#endif
+
 #if !IR_OBSERVING
 #define IR_SWITCH_TO_OBSERVING() \
     do { \
         if (Py_UNLIKELY(_PyEval_SwitchesLoop(frame, 0))) { \
+            IR_NO_COND_TAILCALL(); \
             Py_MUSTTAIL return IR_OTHER_EVALUATOR(tstate, frame, next_instr, ir_word); \
         } \
     } while (0)
@@ -266,9 +277,9 @@
     do { \
         frame = (CALLER); \
         next_instr = (HEAD); \
+        LLTRACE_RESUME_FRAME(); \
         IR_SWITCH_TO_OBSERVING(); \
         IR_JIT_SWITCH(); \
-        LLTRACE_RESUME_FRAME(); \
         IR_DISPATCH_SWITCHED(); \
     } while (0)
 #define ROP_GEN_RETURN(CALLER, V, DYING) \
@@ -459,13 +470,18 @@
 #else
 #  define IR_EXIT(V) return (V)
 #endif
-#define JUMP_TO_LABEL(name) IR_TAIL_GOTO(name)
+#define JUMP_TO_LABEL(name) \
+    do { \
+        IR_NO_COND_TAILCALL(); \
+        IR_TAIL_GOTO(name); \
+    } while (0)
 /* A specialisation deoptimises to its family head, which runs the word
  * again from its start.  The observing evaluator tells a recording that the
  * generic arm runs the word (Python/trace_record.c). */
 #if IR_OBSERVING && _Py_TRACE_RECORDING
 #  define JUMP_TO_PREDICTED(name) \
     do { \
+        IR_NO_COND_TAILCALL(); \
         if (Py_UNLIKELY(((_PyThreadStateImpl *)tstate)->trace_recording)) { \
             _PyTrace_RecordMiss(tstate, frame, this_instr, ROP_HANDLER_##name); \
         } \
@@ -474,6 +490,7 @@
 #else
 #  define JUMP_TO_PREDICTED(name) \
     do { \
+        IR_NO_COND_TAILCALL(); \
         Py_MUSTTAIL return IR_TAIL_ID(name)(tstate, frame, this_instr, ir_word); \
     } while (0)
 #endif
@@ -1100,16 +1117,19 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
             IR_JIT_EVENT_AT((NEXT)); \
         } \
     } while (0)
+/* Route frame-switch JIT handoffs through static tail-call helpers (mirroring
+ * IR_JIT_REJOIN()) rather than inlining dynamic indirect `jmp *%rax` into
+ * Return_Empty / Call_* / Send_* handlers, so LLVM-BOLT can instrument and
+ * optimize those hot handlers instead of stranding them in .bolt.org.text. */
 #define IR_JIT_SWITCH() \
     do { \
-        const _PyCodeExec *ir_exec = (const _PyCodeExec *)frame->ir_words - 1; \
-        const void *const *ir_entries = ir_exec->jit_entries; \
-        if (ir_entries != NULL && !IR_IS_STATIC_WORD(next_instr) && \
-            (_Py_atomic_load_uint8_relaxed(&frame->flags) & _PyFRAME_F_DISTURBED) == 0 && \
-            !IR_JIT_TRACED()) { \
-            uint32_t ir_idx = (uint32_t)(next_instr - frame->ir_words); \
-            if (_PyJitUnit_CanRejoin(ir_exec->jit_unit, ir_idx)) { \
-                IR_JIT_ENTER(ir_entries, next_instr); \
+        if (Py_UNLIKELY(_PyFrame_JitEntries(frame) != NULL)) { \
+            IR_NO_COND_TAILCALL(); \
+            if (IR_SHARED_REGION) { \
+                JUMP_TO_LABEL(jit_switch_shared); \
+            } \
+            else { \
+                JUMP_TO_LABEL(jit_switch); \
             } \
         } \
     } while (0)
@@ -1130,6 +1150,7 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
 #define IR_JIT_REJOIN() \
     do { \
         if (Py_UNLIKELY(_PyFrame_JitEntries(frame) != NULL)) { \
+            IR_NO_COND_TAILCALL(); \
             JUMP_TO_LABEL(jit_rejoin); \
         } \
     } while (0)
@@ -1213,11 +1234,39 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
  * values that the region reads in the activation (IR_OUTLINE_IN).  The
  * region's code is out of the arm, so the arm's hot path holds none of it
  * and keeps no register or frame for it. */
-#define IR_OUTLINED_FN(NAME) IR_TAIL_FN(NAME)
+/* Place cold outlined regions (`Cold_*`) in `.text.ir_cold` on ELF so cold
+ * slow-path bodies stay out of hot `.text.ir_normal` pages, while keeping
+ * declared hot shared regions (`Out_*`) in `IR_TAIL_SECTION`. */
+#if !IR_OBSERVING && defined(__ELF__)
+#  define IR_OUTLINE_HOT_Out_Add_Generic_Framed           ~, IR_TAIL_SECTION
+#  define IR_OUTLINE_HOT_Out_AttrWrite_Generic_Store      ~, IR_TAIL_SECTION
+#  define IR_OUTLINE_HOT_Out_AttrWrite_Generic_Delete     ~, IR_TAIL_SECTION
+#  define IR_OUTLINE_HOT_Out_Call_Generic_Python          ~, IR_TAIL_SECTION
+#  define IR_OUTLINE_HOT_Out_CallKw_Generic_Python        ~, IR_TAIL_SECTION
+#  define IR_OUTLINE_HOT_Out_GetAttr_Generic_Framed       ~, IR_TAIL_SECTION
+#  define IR_OUTLINE_HOT_Out_GetItem_Generic_Framed       ~, IR_TAIL_SECTION
+#  define IR_OUTLINE_HOT_Out_Binary_Generic_Run           ~, IR_TAIL_SECTION
+#  define IR_OUTLINE_HOT_Out_TestBranch_Generic_Run       ~, IR_TAIL_SECTION
+#  define IR_OUTLINE_HOT_Out_ForIter_Gen_entry            ~, IR_TAIL_SECTION
+#  define IR_OUTLINE_HOT_Out_Yield_Ordinary_entry         ~, IR_TAIL_SECTION
+#  define IR_OUTLINE_HOT_Out_YieldFrom_Delegated_entry    ~, IR_TAIL_SECTION
+#  define IR_OUTLINE_HOT_Out_Send_Gen_entry               ~, IR_TAIL_SECTION
+#  define IR_OUTLINE_PICK_2_(A, B, ...) B
+#  define IR_OUTLINE_PICK_(...) IR_OUTLINE_PICK_2_(__VA_ARGS__)
+#  define IR_OUTLINE_SECTION(NAME) \
+       IR_OUTLINE_PICK_(IR_TAIL_CAT(IR_OUTLINE_HOT_, NAME), ".text.ir_cold")
+#  define IR_OUTLINED_FN(NAME) \
+       static Py_NO_INLINE \
+       __attribute__((section(IR_OUTLINE_SECTION(NAME)), IR_TAIL_NO_REORDER, IR_TAIL_NO_PROTECTOR)) \
+       Py_IR_TAIL_CC PyValue IR_TAIL_ID(NAME)(Py_IR_TAIL_PARAMS)
+#else
+#  define IR_OUTLINED_FN(NAME) IR_TAIL_FN(NAME)
+#endif
 /* Set around a declared region's function by the generated cases */
 #define IR_SHARED_REGION 0
 #define IR_OUTLINE_GOTO(NAME) \
     do { \
+        IR_NO_COND_TAILCALL(); \
         Py_MUSTTAIL return IR_TAIL_ID(NAME)(tstate, frame, this_instr, ir_word); \
     } while (0)
 /* A declared region (`outline`) is outlined in the same way. */

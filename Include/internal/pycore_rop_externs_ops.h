@@ -22,6 +22,7 @@ extern "C" {
 #include "pycore_feedback.h"        // _PyFbBinary
 #include "pycore_frame.h"           // _PyInterpreterFrame
 #include "pycore_function.h"        // PyFunctionObject
+#include "pycore_gc.h"              // _PyObject_GC_TRACK(), _PyGC_ValueMayBeTracked()
 #include "pycore_genobject.h"       // PyGenObject, PyGen_Type
 #include "pycore_interpframe.h"     // _PyFrame_PushUnchecked()
 #include "pycore_ir.h"              // _PyInstr
@@ -175,6 +176,159 @@ PyAPI_FUNC(int) _PyRop_ListExtend(PyValueBorrow list, PyValueBorrow it);
 PyAPI_FUNC(int) _PyRop_SetUnion(PyValueBorrow set, PyValueBorrow it);
 PyAPI_FUNC(int) _PyRop_DictOverlay(PyValueBorrow dict, PyValueBorrow update);
 PyAPI_FUNC(int) _PyRop_MergeKeywords(PyValueBorrow fn, PyValueBorrow dict, PyValueBorrow update);
+void _PyEval_rop_take_items(const _PyRopSpan *span, PyValue *vals);
+
+/* Fast inline 2- and 3-element span item take for Build.Tuple (head carries
+ * the first two element slots in C/D with first == 0, nhead == 2, fixed == 0),
+ * avoiding the out-of-line _PyEval_rop_take_items() call on small tuples. */
+static inline Py_ALWAYS_INLINE void
+_PyRop_TakeItemsFast(const _PyRopSpan *span, PyValue *vals)
+{
+    if (span->first == 0 && span->nhead == 2 && span->fixed == 0 &&
+        (span->count == 2 || span->count == 3))
+    {
+        _PyInterpreterFrame *frame = span->frame;
+        int nlocals = _PyCode_IRFixed(_PyFrame_GetCode(frame));
+        PyValue *slots = frame->slots;
+        _PyIRWord w0 = span->head[0];
+        int s0 = (int)IR_C(w0);
+        int s1 = (int)IR_D(w0);
+        PyValue *h0 = &slots[s0];
+        PyValue *h1 = &slots[s1];
+        vals[0] = s0 < nlocals ? PyValue_DUP(PyValue_Borrow(*h0))
+                               : _PyFrame_TakeHome(frame, h0);
+        vals[1] = s1 < nlocals ? PyValue_DUP(PyValue_Borrow(*h1))
+                               : _PyFrame_TakeHome(frame, h1);
+        if (span->count == 3) {
+            int s2 = (int)IR_A(span->head[1]);
+            PyValue *h2 = &slots[s2];
+            vals[2] = s2 < nlocals ? PyValue_DUP(PyValue_Borrow(*h2))
+                                   : _PyFrame_TakeHome(frame, h2);
+        }
+        return;
+    }
+    _PyEval_rop_take_items(span, vals);
+}
+
+/* Inline GC-tracking check for newly constructed 2- and 3-tuples in
+ * Build.Tuple, falling back to canonical _PyRop_TupleTrack() for other sizes. */
+static inline int
+_PyRop_TupleItemTrackedCheck(PyValue v, bool *has_counted)
+{
+    _PyValue_CheckHome(v);
+    assert(!PyValue_IsNull(v));
+#if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    if (_PyValue_OwnsCountNotNull(v)) {
+        *has_counted = true;
+        if (_PyGC_ValueMayBeTracked(PyValue_Borrow(v))) {
+            return 1;
+        }
+    }
+    return 0;
+#else
+    if (_PyGC_ValueMayBeTracked(PyValue_Borrow(v))) {
+        return 1;
+    }
+    *has_counted |= PyValue_RefcountOnObject(v);
+    return 0;
+#endif
+}
+
+static inline Py_ALWAYS_INLINE void
+_PyRop_TupleTrack_inline(PyTupleObject *tuple)
+{
+    Py_ssize_t n = Py_SIZE(tuple);
+    if (n == 2 || n == 3) {
+        PyValue *items = tuple->ob_item;
+        bool has_counted = false;
+        if (_PyRop_TupleItemTrackedCheck(items[0], &has_counted) ||
+            _PyRop_TupleItemTrackedCheck(items[1], &has_counted) ||
+            (n == 3 && _PyRop_TupleItemTrackedCheck(items[2], &has_counted)))
+        {
+            _PyObject_GC_TRACK(tuple);
+            return;
+        }
+        if (!has_counted) {
+            _PyObject_SetNoCountedRefs((PyObject *)tuple);
+        }
+        return;
+    }
+    (_PyRop_TupleTrack)(tuple);
+}
+#define _PyRop_TupleTrack(...) _PyRop_TupleTrack_inline(__VA_ARGS__)
+
+/* Fast inline 2- and 3-element span publish for Unpack.Tuple / Unpack.List /
+ * Unpack.Generic (first == 0, nhead == 1, fixed == 0, hold == NULL).  Handles
+ * both local and temporary sources inline without calling out-of-line
+ * _PyRop_PublishItemsOwned(), stealing items directly from uniquely owned
+ * temporary exact tuples to eliminate redundant DUP+DECREF traffic. */
+static inline Py_ALWAYS_INLINE bool
+_PyRop_PublishItemsFast(const _PyRopSpan *d, _PyRopItems *v, PyValue own_source)
+{
+    assert(v->count == d->count);
+    if (d->first == 0 && d->nhead == 1 && d->fixed == 0 &&
+        PyValue_IsNull(v->hold) && (d->count == 2 || d->count == 3))
+    {
+        const PyValue *items = v->items;
+        PyValue i0, i1;
+        PyValue i2 = PyValue_NULL;
+        bool drained = false;
+        if (!PyValue_IsNull(own_source)) {
+            PyObject *src_o = PyValue_IsObject(PyValue_Borrow(own_source))
+                ? PyValue_AsKnownObjectBorrow(PyValue_Borrow(own_source))
+                : NULL;
+            if (src_o != NULL && PyTuple_CheckExact(src_o) &&
+                items == _PyTuple_ITEMS(src_o) &&
+                _PyObject_IsUniquelyReferenced(src_o))
+            {
+                PyValue *hitems = _PyTuple_ITEMS(src_o);
+                i0 = hitems[0];
+                hitems[0] = PyValue_NULL;
+                i1 = hitems[1];
+                hitems[1] = PyValue_NULL;
+                if (d->count == 3) {
+                    i2 = hitems[2];
+                    hitems[2] = PyValue_NULL;
+                }
+                PyValue_CLOSE(own_source);
+            }
+            else {
+                i0 = PyValue_DUP(PyValue_Borrow(items[0]));
+                i1 = PyValue_DUP(PyValue_Borrow(items[1]));
+                if (d->count == 3) {
+                    i2 = PyValue_DUP(PyValue_Borrow(items[2]));
+                }
+                _PyRop_CloseDisplaced(own_source, &drained);
+            }
+        }
+        else {
+            i0 = PyValue_DUP(PyValue_Borrow(items[0]));
+            i1 = PyValue_DUP(PyValue_Borrow(items[1]));
+            if (d->count == 3) {
+                i2 = PyValue_DUP(PyValue_Borrow(items[2]));
+            }
+        }
+        _PyInterpreterFrame *frame = d->frame;
+        PyValue *slots = frame->slots;
+        _PyIRWord w1 = d->head[1];
+        PyValue *h0 = &slots[IR_D(d->head[0])];
+        PyValue old0 = *h0;
+        _PyFrame_WriteHome(frame, h0, i0);
+        _PyRop_CloseDisplaced(old0, &drained);
+        PyValue *h1 = &slots[IR_A(w1)];
+        PyValue old1 = *h1;
+        _PyFrame_WriteHome(frame, h1, i1);
+        _PyRop_CloseDisplaced(old1, &drained);
+        if (d->count == 3) {
+            PyValue *h2 = &slots[IR_B(w1)];
+            PyValue old2 = *h2;
+            _PyFrame_WriteHome(frame, h2, i2);
+            _PyRop_CloseDisplaced(old2, &drained);
+        }
+        return drained;
+    }
+    return _PyRop_PublishItems(d, v, own_source);
+}
 
 /* items.rop */
 PYJIT_EXTERN(PyValue)

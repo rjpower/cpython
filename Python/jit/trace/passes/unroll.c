@@ -669,6 +669,7 @@ _PyTracePass_Unroll(_PyTracePass *p)
     }
     _PyJitIR_SetOpt(out, _PyJitIR_Opt(ir));
     _PyJitIR_SetPeeled(out, _PyJitIR_IsPeeled(ir));
+    _PyJitIR_SetEnumSyncSlot(out, _PyJitIR_EnumSyncSlot(ir));
     _PyJitRw_SetReplacement(rw, out);
     return 0;
 }

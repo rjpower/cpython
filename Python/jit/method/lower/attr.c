@@ -277,18 +277,19 @@ _PyMethodSpecial_EmitTypeCacheL1Probe(MJMethod *m, uint32_t py_word, MJFramePhas
 int
 _PyMethodSpecial_MetatypeNameHasNoDataDescr(PyTypeObject *mtp, PyObject *name)
 {
-    PyObject *meta_attr = _PyType_LookupRef(mtp, name);
-    if (meta_attr == NULL) {
-        if (PyErr_Occurred()) {
-            PyErr_Clear();
-            return 0;
-        }
+    PyValue meta_val = PyValue_NULL;
+    unsigned int meta_ver = 0;
+    if (_PyType_TryLookupValueNoAlloc(mtp, name, &meta_val, &meta_ver) != 1) {
+        return 0;
+    }
+    if (PyValue_IsNull(meta_val) || !PyValue_IsObject(meta_val)) {
+        PyValue_XCLOSE(meta_val);
         return 1;
     }
-    PyTypeObject *atp = Py_TYPE(meta_attr);
+    PyTypeObject *atp = Py_TYPE(PyValue_AsKnownObjectBorrow(meta_val));
     int ok = _PyJit_TypeHasImmutableBehavior(atp) &&
              (atp->tp_descr_get == NULL || atp->tp_descr_set == NULL);
-    Py_DECREF(meta_attr);
+    PyValue_CLOSE(meta_val);
     return ok;
 }
 

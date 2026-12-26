@@ -639,10 +639,11 @@ keep_non_pair_recycling_elided(const _PyJitIR *ir, const _PyTraceElided *e,
  *      monkey-patching of globals/builtins cannot bypass en_result sync). */
 static int
 enumerate_iter_is_unescaped_temp(const _PyJitIR *in, _PyJitRef en_obj,
-                                 uint32_t step_k)
+                                 uint32_t step_k, int *out_iter_slot)
 {
     JitInsSpan sp = _PyJitIR_Span(in);
-    if (_PyJitIR_NCodes(in) == 0 || _PyJitIR_CodeAt(in, 0) == NULL ||
+    if (!_PyJitIR_IsPeeled(in) ||
+        _PyJitIR_NCodes(in) == 0 || _PyJitIR_CodeAt(in, 0) == NULL ||
         en_obj >= sp.n)
     {
         return 0;
@@ -673,8 +674,18 @@ enumerate_iter_is_unescaped_temp(const _PyJitIR *in, _PyJitRef en_obj,
         return 0;
     }
     for (uint32_t j = 0; j < sp.n; j++) {
-        uint16_t eff = _PyJit_Ops[sp.ins[j].op].effects;
+        uint16_t op = sp.ins[j].op;
+        uint16_t eff = _PyJit_Ops[op].effects;
         if ((eff & (_PyJIT_EFFECT_runs_python | _PyJIT_EFFECT_switches_frame)) != 0) {
+            return 0;
+        }
+        /* Reject container/list mutations so cold-exit restoration of
+         * en->en_result from (en_index - 1, list[it_index - 1]) is exact. */
+        if ((_PyJit_Ops[op].writes_heap & _PyJIT_HEAP_CONTAINERS) != 0 ||
+            (op == _PyJIT_OP_obj_StoreField &&
+             (sp.ins[j].field == _PyJIT_FIELD_List_items ||
+              sp.ins[j].field == _PyJIT_FIELD_List_size)))
+        {
             return 0;
         }
     }
@@ -831,7 +842,13 @@ enumerate_iter_is_unescaped_temp(const _PyJitIR *in, _PyJitRef en_obj,
         if (fam == IR_FAMILY_Jump) {
             /* Single backedge Jump.Poll back to for_w ends the loop body. */
             int32_t target = _PyIR_StaticTarget(words, cur);
-            return target == (int32_t)for_w ? unescaped_kind : 0;
+            if (target == (int32_t)for_w) {
+                if (out_iter_slot != NULL) {
+                    *out_iter_slot = iter_slot;
+                }
+                return unescaped_kind;
+            }
+            return 0;
         }
         if (fam == IR_FAMILY_Call || fam == IR_FAMILY_CallKw ||
             fam == IR_FAMILY_CallEx)
@@ -1085,6 +1102,7 @@ guard_escaped_enumerate_pairs(_PyJitIR **ir, unsigned mask,
     _PyTracePass p;
     int started = 0;
     int synced_en_result = 0;
+    int enum_sync_slot = _PyJitIR_EnumSyncSlot(in);
     _PyJitRef guarded_unescaped_en = _PyJIT_NO_REF;
     for (uint32_t k = 0; k < sp.n; k++) {
         const _PyJitIns *ins = &sp.ins[k];
@@ -1161,15 +1179,22 @@ guard_escaped_enumerate_pairs(_PyJitIR **ir, unsigned mask,
             }
             continue;
         }
-        /* Non-escaping or sunk EnumerateListStep pair: skip en->en_result
-         * sync only when en_obj is a fresh unescaped temporary iterator
-         * created by builtin enumerate. */
-        int unesc = enumerate_iter_is_unescaped_temp(in, en_obj, k);
+        /* Non-escaping or sunk EnumerateListStep pair: defer en->en_result
+         * sync to cold trace exits (_PyTrace_Exit) only when en_obj is a
+         * fresh unescaped temporary iterator created by builtin enumerate
+         * over a list that the trace never mutates. */
+        int iter_slot = -1;
+        int unesc = enumerate_iter_is_unescaped_temp(in, en_obj, k, &iter_slot);
+        if (unesc != 0 && enum_sync_slot >= 0 && enum_sync_slot != iter_slot) {
+            unesc = 0;
+        }
         if (unesc == 1) {
+            enum_sync_slot = iter_slot;
             continue;
         }
         if (unesc == 2) {
             if (guarded_unescaped_en == en_obj) {
+                enum_sync_slot = iter_slot;
                 continue;
             }
             /* Emit a one-time pre-loop PairIdle(en_obj) == 1 guard so later
@@ -1213,6 +1238,7 @@ guard_escaped_enumerate_pairs(_PyJitIR **ir, unsigned mask,
                     return -1;
                 }
                 guarded_unescaped_en = en_obj;
+                enum_sync_slot = iter_slot;
                 continue;
             }
         }
@@ -1244,6 +1270,9 @@ guard_escaped_enumerate_pairs(_PyJitIR **ir, unsigned mask,
         synced_en_result = 1;
     }
     if (!started) {
+        if (enum_sync_slot >= 0) {
+            _PyJitIR_SetEnumSyncSlot(in, enum_sync_slot);
+        }
         return 0;
     }
     JitChange ch = _PyJitRw_Commit(p.rw);
@@ -1252,6 +1281,9 @@ guard_escaped_enumerate_pairs(_PyJitIR **ir, unsigned mask,
         return -1;
     }
     _PyJitIR *out = p.out_ir;
+    if (enum_sync_slot >= 0) {
+        _PyJitIR_SetEnumSyncSlot(out, enum_sync_slot);
+    }
     if (synced_en_result) {
         _PyJitIR_FilterElided(out, keep_non_pair_recycling_elided, NULL);
     }

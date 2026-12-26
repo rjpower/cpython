@@ -278,6 +278,9 @@ bool _mi_heap_memid_is_suitable(mi_heap_t* heap, mi_memid_t memid) {
 }
 
 uintptr_t _mi_heap_random_next(mi_heap_t* heap) {
+  if mi_unlikely(heap == NULL || !mi_heap_is_initialized(heap)) {
+    return _mi_os_random_weak((uintptr_t)&heap);
+  }
   return _mi_random_next(&heap->random);
 }
 

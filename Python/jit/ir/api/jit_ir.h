@@ -881,6 +881,8 @@ PyAPI_FUNC(void) _PyJitIR_SetError(_PyJitIR *ir);
 PyAPI_FUNC(int) _PyJitIR_IsKernel(const _PyJitIR *ir);
 PyAPI_FUNC(int) _PyJitIR_IsPeeled(const _PyJitIR *ir);
 PyAPI_FUNC(void) _PyJitIR_SetPeeled(_PyJitIR *ir, int peeled);
+PyAPI_FUNC(int) _PyJitIR_EnumSyncSlot(const _PyJitIR *ir);
+PyAPI_FUNC(void) _PyJitIR_SetEnumSyncSlot(_PyJitIR *ir, int slot);
 PyAPI_FUNC(void) _PyJitIR_SetUnchecked(_PyJitIR *ir, int unchecked);
 
 PyAPI_FUNC(JitLocTable *) _PyJitIR_LocTab(const _PyJitIR *ir);

@@ -13,14 +13,17 @@
 
 #include "Python.h"
 #include "pycore_ceval.h"           // _PyEvalActivation
+#include "pycore_enumobject.h"      // enumobject
 #include "pycore_finalizer_queue.h" // _PyValue_XCloseDraining()
 #include "pycore_instruments.h"     // _PyIR_ObserveSwitchBranch()
 #include "pycore_interpframe.h"     // _PyFrame_JitEntries()
 #include "pycore_jit.h"
+#include "pycore_list.h"            // _PyListIterObject
 #include "pycore_pyerrors.h"        // _PyErr_GetRaisedException()
 #include "pycore_pystate.h"         // _PyThreadState_GET()
 #include "pycore_rop_rows.h"        // _PyRop_RetireFailedSrcs()
 #include "pycore_tstate.h"          // _PyThreadStateImpl
+#include "pycore_tuple.h"           // _PyTuple_ReplaceTakeValue()
 #include "pycore_value.h"
 #ifdef _PY_JIT_SUPPORTED
 #include "pycore_ceval_jit.h"       // _PyEval_JitDispatch(), _PyEval_JitInterpret(), Py_MUSTTAIL
@@ -236,6 +239,55 @@ run_continuation(PyThreadState *tstate, _PyInterpreterFrame *frame,
     Py_FatalError(r == 1 ? "trace exit: a continuation restarted its word" : why);
 }
 
+/* Restore en->en_result on a cold trace exit when guard_escaped_enumerate_pairs
+ * deferred synchronization for an unescaped temporary enumerate iterator over a
+ * non-mutated list. */
+static void
+sync_unescaped_enumerate_result(const _PyCompiledTrace *trace,
+                                _PyInterpreterFrame *root_frame)
+{
+    int slot = trace->enum_sync_slot;
+    if (slot < 0) {
+        return;
+    }
+    PyValueBorrow en_v = PyValue_Borrow(root_frame->slots[slot]);
+    if (!PyValue_IsObject(en_v)) {
+        return;
+    }
+    PyObject *en_obj = PyValue_AsKnownObjectBorrow(en_v);
+    if (!Py_IS_TYPE(en_obj, &PyEnum_Type)) {
+        return;
+    }
+    enumobject *en = (enumobject *)en_obj;
+    if (en->en_longindex != NULL || en->en_sit == NULL ||
+        !Py_IS_TYPE(en->en_sit, &PyListIter_Type))
+    {
+        return;
+    }
+    _PyListIterObject *li = (_PyListIterObject *)en->en_sit;
+    if (li->it_seq == NULL || li->it_index <= 0 ||
+        li->it_index > PyList_GET_SIZE(li->it_seq))
+    {
+        return;
+    }
+    PyObject *res = en->en_result;
+    if (res == NULL || !PyTuple_CheckExact(res) ||
+        PyTuple_GET_SIZE(res) != 2 || !_PyObject_IsUniquelyReferenced(res))
+    {
+        return;
+    }
+    PyValue v0 = PyValue_FromInt64((int64_t)(en->en_index - 1));
+    if (PyValue_IsNull(v0)) {
+        PyErr_Clear();
+        return;
+    }
+    PyValue v1 = PyValue_DUP(
+        PyValue_Borrow(((PyListObject *)li->it_seq)->ob_item[li->it_index - 1]));
+    _PyTuple_ReplaceTakeValue(res, 0, v0);
+    _PyTuple_ReplaceTakeValue(res, 1, v1);
+    _PyTuple_RecycleAfterFill(res);
+}
+
 const void *
 _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
               _PyCompiledTrace *trace, uint32_t exit, _PyTraceExitState *state)
@@ -317,6 +369,9 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
             }
             frames[home->frame]->slots[home->slot] = val;
         }
+    }
+    if (info->sync_enum && trace->enum_sync_slot >= 0) {
+        sync_unescaped_enumerate_result(trace, frames[0]);
     }
     /* The callers' instr_ptr, return_slot and return_pc are their call
      * words', which the trace's enter stored.  For a post-word close exit

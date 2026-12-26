@@ -82,6 +82,9 @@ struct _PyJitIR {
      * (jit.md 6.8), and the trace counts that pass of the header at its
      * entry */
     int peeled;
+    /* Root-frame slot holding an unescaped temporary enumerate iterator whose
+     * en->en_result sync was deferred to cold trace exits (-1 if none). */
+    int16_t enum_sync_slot;
     /* A build step ran out of memory or past _PyJIT_MAX_INS */
     int error;
     /* Synthetic test-only IR (Modules/_testinternalcapi/trace_backend.c) that

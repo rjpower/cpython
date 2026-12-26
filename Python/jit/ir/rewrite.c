@@ -93,6 +93,7 @@ copy_ir_metadata(_PyJitIR *out, const _PyJitIR *in)
     out->loctab = in->loctab;
     out->opt = in->opt;
     out->peeled = in->peeled;
+    out->enum_sync_slot = in->enum_sync_slot;
     out->unchecked = in->unchecked;
     if (in->ncodes > 0 || in->nlframes > 0 || in->callees != NULL) {
         if (_PyJitIR_CopyFrames(out, in) < 0) {

@@ -2584,6 +2584,22 @@ plan_virtual_iters(MJMethod *m)
                     m->winfo[cand.unpack_w].gate_word = for_w;
                 }
             }
+            /* Suppress inline cold miss_copies inside a virtualized loop body
+             * when the generic fallback may run Python: misses must route
+             * through the viter materialization trampoline so Python code
+             * never observes an unmaterialized virtual iterator. */
+            for (uint32_t u = cand.body_start_w; u < done_w; ) {
+                uint32_t ulen = (uint32_t)_PyIR_WordLength(words[u]);
+                if (ulen == 0) ulen = 1;
+                uint16_t mg = m->winfo[u].miss_generic;
+                if (mg != 0 &&
+                    (_PyIR_FormatOf(mg)->effects &
+                     (_PyIR_PUSHES_FRAME | _PyIR_RUNS_PYTHON)) != 0)
+                {
+                    m->winfo[u].miss_generic = 0;
+                }
+                u += ulen;
+            }
         }
         for_w += flen;
     }

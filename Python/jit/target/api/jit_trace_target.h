@@ -142,6 +142,7 @@ typedef struct {
     uint8_t peeled;             // exit is before trace.Loop (peeled prefix / entry guards)
     uint8_t peeled_dup;         // peeled exit duplicating a steady-state exit at the same word
     uint8_t peel_incomplete;    // peeled exit before the last loop-invariant peel guard
+    uint8_t sync_enum;          // sync unescaped enumerate en->en_result on cold exit
 } _PyTraceExitInfo;
 
 /* The stress state that the code reads: exits' countdown and PRNG, deopt's
@@ -172,6 +173,7 @@ typedef struct _PyCompiledTrace {
     _PyTraceExitInfo *exits;
     uint64_t *consts;       // the bits of its constants (_PyJIT_LOC_CONST)
     uint8_t kernel;         // the frameless test form
+    int16_t enum_sync_slot; // root slot for cold-exit enumerate en_result sync (-1 if none)
     _PyTraceSlot *iterations;
     uint64_t seen_iters;
     uint64_t seen_linked;

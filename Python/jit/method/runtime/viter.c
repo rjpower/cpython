@@ -313,7 +313,22 @@ _PyMethodRuntime_ViterMaterializeAdjZip(PyValueBorrow seq_v, const PyValue *args
         PyValue_FromObjectBorrow((PyObject *)&PyZip_Type), zargs, 2, NULL);
     PyValue_CLOSE(s1);
     PyValue_CLOSE(s0);
-    if (PyValue_IsNull(z) || !is_enum) {
+    if (PyValue_IsNull(z)) {
+        return PyValue_NULL;
+    }
+    int have_prev = (idx > 0 && idx < len);
+    PyValueBorrow prev0 = PyValue_Borrow(PyValue_NULL);
+    PyValueBorrow prev1 = PyValue_Borrow(PyValue_NULL);
+    if (have_prev && PyValue_IsObject(z)) {
+        prev0 = PyList_CheckExact(seq)
+            ? PyValue_Borrow(((PyListObject *)seq)->ob_item[idx - 1])
+            : PyTuple_GET_VALUE(seq, idx - 1);
+        prev1 = PyList_CheckExact(seq)
+            ? PyValue_Borrow(((PyListObject *)seq)->ob_item[idx])
+            : PyTuple_GET_VALUE(seq, idx);
+        _PyZip_RestoreResult(PyValue_AsKnownObjectBorrow(z), prev0, prev1);
+    }
+    if (!is_enum) {
         return z;
     }
     PyValue idx_v = PyValue_FromInt64((int64_t)idx);
@@ -328,6 +343,27 @@ _PyMethodRuntime_ViterMaterializeAdjZip(PyValueBorrow seq_v, const PyValue *args
         PyValue_FromObjectBorrow((PyObject *)&PyEnum_Type), eargs, 2, NULL);
     PyValue_CLOSE(idx_v);
     PyValue_CLOSE(z);
+    if (!PyValue_IsNull(en) && have_prev && PyValue_IsObject(en)) {
+        PyValue prev_idx_v = PyValue_FromInt64((int64_t)(idx - 1));
+        if (PyValue_IsNull(prev_idx_v)) {
+            PyValue_CLOSE(en);
+            return PyValue_NULL;
+        }
+        PyObject *prev_pair = PyTuple_New(2);
+        if (prev_pair == NULL) {
+            PyValue_CLOSE(prev_idx_v);
+            PyValue_CLOSE(en);
+            return PyValue_NULL;
+        }
+        ((PyTupleObject *)prev_pair)->ob_item[0] = PyValue_DUP(prev0);
+        ((PyTupleObject *)prev_pair)->ob_item[1] = PyValue_DUP(prev1);
+        _PyTuple_RecycleAfterFill(prev_pair);
+        mj_viter_set_enum_result(PyValue_AsKnownObjectBorrow(en),
+                                 PyValue_Borrow(prev_idx_v),
+                                 PyValue_FromObjectBorrow(prev_pair));
+        Py_DECREF(prev_pair);
+        PyValue_CLOSE(prev_idx_v);
+    }
     return en;
 }
 

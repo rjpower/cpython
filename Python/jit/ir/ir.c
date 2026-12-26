@@ -155,6 +155,7 @@ _PyJitIR_New(_PyJitZone *zone, int kernel)
     if (ir != NULL) {
         ir->zone = zone;
         ir->kernel = kernel;
+        ir->enum_sync_slot = -1;
     }
     return ir;
 }
@@ -496,6 +497,20 @@ _PyJitIR_SetPeeled(_PyJitIR *ir, int peeled)
 {
     if (ir != NULL) {
         ir->peeled = peeled;
+    }
+}
+
+int
+_PyJitIR_EnumSyncSlot(const _PyJitIR *ir)
+{
+    return ir != NULL ? (int)ir->enum_sync_slot : -1;
+}
+
+void
+_PyJitIR_SetEnumSyncSlot(_PyJitIR *ir, int slot)
+{
+    if (ir != NULL) {
+        ir->enum_sync_slot = (int16_t)slot;
     }
 }
 

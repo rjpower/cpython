@@ -1188,6 +1188,7 @@ mj_dom_transfer_block_ex(MJMethod *m, JitBlockId bid, const MJDomFacts *in_f,
         }
     }
 
+    int epoch_inserted = 0;
     if (rewrite && st.nepoch_checks > 0 && epoch_slot_io != NULL &&
         *epoch_slot_io >= 0)
     {
@@ -1198,6 +1199,7 @@ mj_dom_transfer_block_ex(MJMethod *m, JitBlockId bid, const MJDomFacts *in_f,
             *out_f = (MJDomFacts){0};
             return 0;
         }
+        epoch_inserted = 1;
         ir = _PyMethodCfg_BlockIRMut(m, bid);
         st.ir = ir;
         nins = _PyJitIR_NIns(ir);
@@ -1240,7 +1242,10 @@ mj_dom_transfer_block_ex(MJMethod *m, JitBlockId bid, const MJDomFacts *in_f,
     if (br_out != NULL) {
         br_out->has_true = 0;
         br_out->has_false = 0;
-        if (_PyMethodCfg_TermKind(m, bid) == MJ_TERM_BRANCH) {
+        /* If epoch checks were inserted, instruction indices shifted and nins
+         * grew past st.rf/st.rslot/st.rgen capacity; conservatively leave
+         * branch-edge facts empty instead of indexing stale per-ins arrays. */
+        if (!epoch_inserted && _PyMethodCfg_TermKind(m, bid) == MJ_TERM_BRANCH) {
             _PyJitRef br_cond = _PyMethodCfg_TermBranch(m, bid)->cond;
             JitBlockId s0 = _PyMethodCfg_Succ(m, bid, 0);
             JitBlockId s1 = _PyMethodCfg_Succ(m, bid, 1);

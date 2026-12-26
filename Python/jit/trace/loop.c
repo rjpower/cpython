@@ -291,6 +291,27 @@ emit_entry(compiler *c)
     const carry_level *root = &carry->lv[0];
     for (int slot = 0; slot < c->act.nslots; slot++) {
         if (root->cleared[slot]) {
+            if (slot < _PyCode_IRFixed(c->act.code)) {
+                /* A fixed slot (user local or frame discard slot) may hold a
+                 * live owner on another path reaching the loop header.  Guard
+                 * slot == NULL once before trace.Loop so assuming MEM_ZERO
+                 * and omitting a phi never leaks or clobbers a live value. */
+                _PyJitRef v = _PyTraceState_LoadHome(c, slot, 0, 0, c->lp.start);
+                if (failed(c)) {
+                    _PyJitLoc_Leave(&c->loc, hdr);
+                    return -1;
+                }
+                _PyJitRef zero = konst(c, _PyJIT_REP_WORD, 0);
+                _PyJitRef is_null = emit_pure(c, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+                                              _PyJIT_OWN_NONE, 0, 0,
+                                              (_PyJitRef[]){v, zero}, 2);
+                uint16_t snap = _PyTraceState_Snapshot(c, _PyJIT_SNAP_BEFORE, c->lp.start);
+                emit_guard(c, is_null, snap);
+                if (failed(c)) {
+                    _PyJitLoc_Leave(&c->loc, hdr);
+                    return -1;
+                }
+            }
             /* Not loop-carried: NULL at the header as at the iteration's
              * end, with no phi.  Frame memory holds NULL at trace entry, so
              * seed MEM_ZERO instead of marking the slot dirty eagerly. */

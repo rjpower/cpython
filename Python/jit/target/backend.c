@@ -1192,6 +1192,17 @@ exit_infos(_PyJitCodegen *c, uint32_t peel_inv_end)
     if (alloc_exit_scratch(c, &fbuf, &hbuf, &rbuf) < 0) {
         return -1;
     }
+    uint32_t first_enum_step = UINT32_MAX;
+    if (c->trace->enum_sync_slot >= 0) {
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            if (ir->ins[k].op == _PyJIT_OP_obj_StoreField &&
+                ir->ins[k].field == _PyJIT_FIELD_Enumerate_index)
+            {
+                first_enum_step = k;
+                break;
+            }
+        }
+    }
     exit_slice_set frame_set = {0}, home_set = {0}, rel_set = {0};
     for (int e = 0; e < c->nexits; e++) {
         const _PyJitSnap *s = &ir->snaps[c->exits[e].snap];
@@ -1205,6 +1216,8 @@ exit_infos(_PyJitCodegen *c, uint32_t peel_inv_end)
         x->end = c->exits[e].end;
         x->peeled = (c->loop != UINT32_MAX && c->exits[e].at < c->loop) ? 1 : 0;
         x->peel_incomplete = (x->peeled && c->exits[e].at < peel_inv_end) ? 1 : 0;
+        x->sync_enum = (first_enum_step != UINT32_MAX &&
+                        c->exits[e].at > first_enum_step) ? 1 : 0;
         x->nframes = s->nframes;
         if (s->nframes != 0) {
             fill_exit_frames(c, s, fbuf);
@@ -2055,6 +2068,7 @@ _PyTrace_Compile(const _PyJitIR *ir, PyCodeObject *root, uint32_t anchor)
     t->root = root;
     t->anchor = anchor;
     t->kernel = (uint8_t)ir->kernel;
+    t->enum_sync_slot = (int16_t)_PyJitIR_EnumSyncSlot(ir);
     t->stress = stress;
     t->exits = (_PyTraceExitInfo *)((char *)t + exits_at);
     if (root != NULL) {
@@ -2908,7 +2922,7 @@ _PyTraceCodegen_FastLinkEligible(const _PyCompiledTrace *trace,
                                  int sp_reg)
 {
     if (trace->kernel || trace->stress_state != NULL || info->stub == NULL ||
-        info->fast_link.start != NULL)
+        info->fast_link.start != NULL || info->sync_enum)
     {
         return 0;
     }

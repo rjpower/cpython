@@ -22,7 +22,7 @@ import tempfile
 import unittest
 
 
-PYIR_MAGIC = b"PYIR\x01\x00\x00\x00"
+PYIR_MAGIC = b"PYIR\x02\x00\x00\x00"
 
 
 class ObservingEvaluatorTests(unittest.TestCase):
@@ -283,16 +283,22 @@ class PycIRPersistenceTests(unittest.TestCase):
         struct.pack_into("<I", bad_len_small, 16, 12)
         cases.append(("bad_len_small", plain + bytes(bad_len_small)))
 
-        # 4. Corrupt code hash inside entry 0 (offset 24..39)
-        if len(trailer) > 40:
+        # 4. Corrupt checksum (bytes 24..31)
+        if len(trailer) > 32:
+            bad_ck = bytearray(trailer)
+            bad_ck[24] ^= 0x55
+            cases.append(("bad_checksum", plain + bytes(bad_ck)))
+
+        # 5. Corrupt code hash inside entry 0 (offset 32..47)
+        if len(trailer) > 48:
             bad_chash = bytearray(trailer)
-            bad_chash[24] ^= 0x55
+            bad_chash[32] ^= 0x55
             cases.append(("bad_chash", plain + bytes(bad_chash)))
 
-        # 5. Corrupt nwords to absurd value
-        if len(trailer) > 48:
+        # 6. Corrupt nwords to absurd value (offset 48..51)
+        if len(trailer) > 56:
             bad_nwords = bytearray(trailer)
-            struct.pack_into("<I", bad_nwords, 40, 0x7FFFFFFF)
+            struct.pack_into("<I", bad_nwords, 48, 0x7FFFFFFF)
             cases.append(("bad_nwords", plain + bytes(bad_nwords)))
 
         # 6. Random trailing garbage (not PYIR magic)

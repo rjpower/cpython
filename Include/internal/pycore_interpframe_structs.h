@@ -131,6 +131,11 @@ struct PyAsyncGenASend;
      * root (distinct from ag_running_async so async generators awaiting a  \
      * JIT-compiled @types.coroutine never alias the drain-pinned flag). */ \
     int8_t prefix##_drain_pinned;                                           \
+    /* Set to 1 on an async generator when unelided INTRINSIC_ASYNC_GEN_WRAP \
+     * wrapped the pending yielded value, so async_gen_unwrap_send only     \
+     * unwraps runtime-produced wrappers and preserves user-yielded         \
+     * async_generator_wrapped_value objects verbatim. */                   \
+    int8_t prefix##_yield_wrapped;                                          \
     _PyInterpreterFrame prefix##_iframe;                                    \
 
 struct _PyGenObject {

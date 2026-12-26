@@ -348,6 +348,14 @@ _PyRop_IntrinsicUnary(PyThreadState *tstate, uint32_t id, PyValue x)
     }
     if (id == ROP_INTRINSICID_INTRINSIC_ASYNC_GEN_WRAP) {
         PyObject *res_o = _PyAsyncGenValueWrapperNewValueSteal(tstate, x);
+        if (res_o != NULL && tstate->current_frame != NULL &&
+            tstate->current_frame->owner == FRAME_OWNED_BY_GENERATOR)
+        {
+            PyGenObject *gen = _PyGen_GetGeneratorFromFrame(tstate->current_frame);
+            if (PyAsyncGen_CheckExact((PyObject *)gen)) {
+                gen->gi_yield_wrapped = 1;
+            }
+        }
         return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
     }
     PyValue value = x;
@@ -1437,12 +1445,15 @@ _PyRop_YieldEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyCodeObject *code = _PyFrame_GetCode(frame);
     /* Preserve exact upstream PY_YIELD observability for async generators:
      * wrap direct `yield` values on demand while PY_YIELD monitoring is
-     * active, leaving delegated `await` (`YieldFrom`) values raw. */
+     * active (including when user code yields an already-captured
+     * async_generator_wrapped_value), unless unelided INTRINSIC_ASYNC_GEN_WRAP
+     * already wrapped this yield. Delegated `await` (`YieldFrom`) values stay
+     * raw. */
+    PyGenObject *ygen = (frame->owner == FRAME_OWNED_BY_GENERATOR)
+        ? _PyGen_GetGeneratorFromFrame(frame) : NULL;
     if (Py_UNLIKELY((code->co_flags & CO_ASYNC_GENERATOR) != 0) &&
         _PyIR_HandlerFamily[IR_HANDLER(*site)] == IR_FAMILY_Yield &&
-        !(PyValue_IsObject(event_arg) &&
-          Py_IS_TYPE(PyValue_AsKnownObjectBorrow(event_arg),
-                     &_PyAsyncGenWrappedValue_Type)))
+        (ygen == NULL || !ygen->gi_yield_wrapped))
     {
         wrapped = _PyAsyncGenValueWrapperNewValue(tstate, event_arg);
         if (wrapped == NULL) {

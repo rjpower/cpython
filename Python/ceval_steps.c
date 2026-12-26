@@ -180,6 +180,9 @@ _PyMethodJit_SuspendGenerator(PyThreadState *tstate,
     frame = _PyRop_SuspendFrame(tstate, frame, next_pc, state);
     if (Py_UNLIKELY(asend != NULL && state == FRAME_SUSPENDED)) {
         PyAsyncGenObject *agen = (PyAsyncGenObject *)gen;
+        if (Py_UNLIKELY(agen->ag_yield_wrapped)) {
+            yielded = _PyAsyncGen_UnwrapYieldValue(agen, yielded);
+        }
         FT_ATOMIC_STORE_INT8_RELAXED(asend->ags_state, AWAITABLE_STATE_CLOSED);
         FT_ATOMIC_STORE_INT8_RELEASE(agen->ag_running_async, 0);
         assert(frame == tstate->current_frame &&
@@ -210,6 +213,7 @@ _PyMethodJit_GenReturn(PyThreadState *tstate,
     PyGenObject *gen = _PyGen_GetGeneratorFromFrame(dying);
     PyAsyncGenASend *asend = gen->gi_async_step;
     gen->gi_async_step = NULL;
+    gen->gi_yield_wrapped = 0;
     FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_CLEARED);
     assert(tstate->exc_info == &gen->gi_exc_state);
     tstate->exc_info = gen->gi_exc_state.previous_item;

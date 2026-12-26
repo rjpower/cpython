@@ -124,6 +124,9 @@ IR_ROUTINE(gen_async_yield)
     PyAsyncGenASend *asend = agen->ag_async_step;
     assert(asend != NULL);
     agen->ag_async_step = NULL;
+    if (Py_UNLIKELY(agen->ag_yield_wrapped)) {
+        value = _PyAsyncGen_UnwrapYieldValue(agen, value);
+    }
     frame = _PyRop_SuspendFrame(tstate, yielding, yielding->instr_ptr, FRAME_SUSPENDED);
     FT_ATOMIC_STORE_INT8_RELAXED(asend->ags_state, AWAITABLE_STATE_CLOSED);
     FT_ATOMIC_STORE_INT8_RELEASE(agen->ag_running_async, 0);

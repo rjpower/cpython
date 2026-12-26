@@ -1654,6 +1654,7 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
         PyAsyncGenObject *dying_agen = NULL;
         if (dying_is_gen) {
             PyGenObject *dying_gen = _PyGen_GetGeneratorFromFrame(dying);
+            dying_gen->gi_yield_wrapped = 0;
             if (Py_UNLIKELY(dying_gen->gi_async_step != NULL)) {
                 dying_async_step = dying_gen->gi_async_step;
                 dying_agen = (PyAsyncGenObject *)dying_gen;

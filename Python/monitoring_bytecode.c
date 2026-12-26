@@ -381,12 +381,12 @@ lower_bound_branch(const _PyBcFacts *facts, int32_t start_unit)
 }
 
 static uint32_t
-lower_bound_anchor(const _PyBcFacts *facts, int32_t start_unit)
+lower_bound_anchor_op(const _PyBcFacts *facts, int32_t unit)
 {
     uint32_t lo = 0, hi = facts->nanchors;
     while (lo < hi) {
         uint32_t mid = lo + (hi - lo) / 2;
-        if (facts->anchors[mid].start.unit < start_unit) {
+        if (facts->anchors[mid].op.unit < unit) {
             lo = mid + 1;
         }
         else {
@@ -394,6 +394,50 @@ lower_bound_anchor(const _PyBcFacts *facts, int32_t start_unit)
         }
     }
     return lo;
+}
+
+/* Look up an anchor matching `unit` whether the caller passed its first
+ * EXTENDED_ARG unit (`start`) or its opcode unit (`op`). */
+static const _PyBcAnchor *
+find_anchor_at(const _PyBcFacts *facts, int32_t unit, uint8_t kind)
+{
+    uint32_t idx = lower_bound_anchor_op(facts, unit);
+    if (idx < facts->nanchors) {
+        const _PyBcAnchor *anc = &facts->anchors[idx];
+        if (anc->start.unit <= unit && unit <= anc->op.unit &&
+            anc->kind == kind)
+        {
+            return anc;
+        }
+    }
+    return NULL;
+}
+
+/* Decode the bytecode instruction covering `target_u` (which may be either
+ * a leading EXTENDED_ARG unit or the opcode unit) from unit 0 so inline CACHE
+ * words can never be mistaken for EXTENDED_ARG prefixes. */
+static bool
+decode_inst_covering(const _Py_CODEUNIT *units, int nunits, int target_u,
+                     int *start_u_out, int *op_u_out, int *next_u_out,
+                     int *opcode_out, int *oparg_out)
+{
+    for (int u = 0; u < nunits; ) {
+        int op_u, next_u, oparg;
+        int opcode = decode_inst(units, nunits, u, &op_u, &next_u, &oparg);
+        if (target_u < u) {
+            return false;
+        }
+        if (target_u <= op_u) {
+            *start_u_out = u;
+            *op_u_out = op_u;
+            *next_u_out = next_u;
+            *opcode_out = opcode;
+            *oparg_out = oparg;
+            return true;
+        }
+        u = next_u;
+    }
+    return false;
 }
 
 const _PyBcBranch *
@@ -458,7 +502,14 @@ _PyBc_ResolveBranchInSpan(PyCodeObject *code, const _PyBcFacts *facts,
     }
 
     const _Py_CODEUNIT *units = _PyCode_CODE(code);
-    for (int u = start.unit; u < end_u; ) {
+    int scan_u = start.unit;
+    int cov_start, cov_op, cov_next, cov_opcode, cov_oparg;
+    if (decode_inst_covering(units, nunits, start.unit, &cov_start, &cov_op,
+                             &cov_next, &cov_opcode, &cov_oparg))
+    {
+        scan_u = cov_start;
+    }
+    for (int u = scan_u; u < end_u; ) {
         int op_u, next_u, oparg;
         int opcode = decode_inst(units, nunits, u, &op_u, &next_u, &oparg);
         if (is_send) {
@@ -536,18 +587,15 @@ _PyBc_IsMonitoredJump(PyCodeObject *code, const _PyBcFacts *facts, PyBcPC start)
         return false;
     }
     if (facts != NULL) {
-        uint32_t idx = lower_bound_anchor(facts, start.unit);
-        while (idx < facts->nanchors && facts->anchors[idx].start.unit == start.unit) {
-            if (facts->anchors[idx].kind == _PY_BC_ANCHOR_JUMP) {
-                return true;
-            }
-            idx++;
-        }
-        return false;
+        return find_anchor_at(facts, start.unit, _PY_BC_ANCHOR_JUMP) != NULL;
     }
     const _Py_CODEUNIT *units = _PyCode_CODE(code);
-    int op_u, next_u, oparg;
-    int opcode = decode_inst(units, nunits, start.unit, &op_u, &next_u, &oparg);
+    int start_u, op_u, next_u, opcode, oparg;
+    if (!decode_inst_covering(units, nunits, start.unit, &start_u, &op_u,
+                              &next_u, &opcode, &oparg))
+    {
+        return false;
+    }
     return opcode == JUMP_FORWARD || opcode == JUMP_BACKWARD;
 }
 
@@ -559,20 +607,19 @@ _PyBc_JumpDest(PyCodeObject *code, const _PyBcFacts *facts, PyBcPC start)
         return _PyBc_NO_PC;
     }
     if (facts != NULL) {
-        uint32_t idx = lower_bound_anchor(facts, start.unit);
-        while (idx < facts->nanchors && facts->anchors[idx].start.unit == start.unit) {
-            if (facts->anchors[idx].kind == _PY_BC_ANCHOR_JUMP) {
-                return facts->anchors[idx].target;
-            }
-            idx++;
-        }
-        return _PyBc_NO_PC;
+        const _PyBcAnchor *anc = find_anchor_at(facts, start.unit,
+                                                _PY_BC_ANCHOR_JUMP);
+        return anc != NULL ? anc->target : _PyBc_NO_PC;
     }
     const _Py_CODEUNIT *units = _PyCode_CODE(code);
-    int op_u, next_u, oparg;
-    int opcode = decode_inst(units, nunits, start.unit, &op_u, &next_u, &oparg);
+    int start_u, op_u, next_u, opcode, oparg;
+    if (!decode_inst_covering(units, nunits, start.unit, &start_u, &op_u,
+                              &next_u, &opcode, &oparg))
+    {
+        return _PyBc_NO_PC;
+    }
     _PyBcAnchor anc;
-    if (classify_anchor(nunits, start.unit, op_u, next_u, opcode, oparg, &anc) &&
+    if (classify_anchor(nunits, start_u, op_u, next_u, opcode, oparg, &anc) &&
         anc.kind == _PY_BC_ANCHOR_JUMP)
     {
         return anc.target;
@@ -593,8 +640,8 @@ _PyBc_FindYieldInSpan(PyCodeObject *code, const _PyBcFacts *facts,
         end_u = nunits;
     }
     if (facts != NULL) {
-        for (uint32_t idx = lower_bound_anchor(facts, start.unit);
-             idx < facts->nanchors && facts->anchors[idx].start.unit < end_u;
+        for (uint32_t idx = lower_bound_anchor_op(facts, start.unit);
+             idx < facts->nanchors && facts->anchors[idx].op.unit < end_u;
              idx++)
         {
             if (facts->anchors[idx].kind == _PY_BC_ANCHOR_YIELD_VALUE) {
@@ -604,7 +651,14 @@ _PyBc_FindYieldInSpan(PyCodeObject *code, const _PyBcFacts *facts,
         return _PyBc_NO_PC;
     }
     const _Py_CODEUNIT *units = _PyCode_CODE(code);
-    for (int u = start.unit; u < end_u; ) {
+    int scan_u = start.unit;
+    int cov_start, cov_op, cov_next, cov_opcode, cov_oparg;
+    if (decode_inst_covering(units, nunits, start.unit, &cov_start, &cov_op,
+                             &cov_next, &cov_opcode, &cov_oparg))
+    {
+        scan_u = cov_start;
+    }
+    for (int u = scan_u; u < end_u; ) {
         int op_u, next_u, oparg;
         int opcode = decode_inst(units, nunits, u, &op_u, &next_u, &oparg);
         if (opcode == YIELD_VALUE) {

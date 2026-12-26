@@ -4628,6 +4628,74 @@ mj_verify_ip_published_at(const MJMethod *m, const uint8_t *reach,
     return npred > 0;
 }
 
+/* Check whether a direct_callee fast_call block proves the exact callee's
+ * words pointer via a constant dp->pc or a dominating child Frame.instr_ptr
+ * initialization to core.Const(direct_callee->words) with no dynamic push
+ * helper. */
+static int
+mj_verify_block_proves_direct_callee(const MJMethod *m, const uint8_t *reach,
+                                     uint32_t nb, uint32_t bi,
+                                     int64_t want_words, int depth)
+{
+    const MJBlock *b = &m->cfg->blocks[bi];
+    const _PyJitIR *ir = b->ir;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        if ((ins->op == _PyJIT_OP_frame_InitHdr ||
+             ins->op == _PyJIT_OP_frame_WriteHdr) &&
+            ins->field == _PyJIT_FIELD_Frame_instr_ptr &&
+            ins->nargs == 2)
+        {
+            const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+            if (a[0] < ir->nins && ir->ins[a[0]].op != _PyJIT_OP_core_Frame &&
+                a[1] < ir->nins && ir->ins[a[1]].op == _PyJIT_OP_core_Const &&
+                ir->ins[a[1]].imm == want_words)
+            {
+                return 1;
+            }
+        }
+    }
+    if (b->py_word >= 0 || depth <= 0) {
+        return 0;
+    }
+    int npred = 0;
+    uint32_t sole_pred = 0;
+    for (uint32_t pi = 0; pi < nb; pi++) {
+        if (!reach[pi] || pi == bi) {
+            continue;
+        }
+        const MJBlock *p = &m->cfg->blocks[pi];
+        int is_pred = 0;
+        int nsucc = mj_term_nsucc(m, jit_block_id((int32_t)pi));
+        for (int si = 0; si < nsucc; si++) {
+            if (p->succ[si] == (int32_t)bi) {
+                is_pred = 1;
+                break;
+            }
+        }
+        if (!is_pred) {
+            for (uint32_t gi = 0; gi < p->nguards; gi++) {
+                if (p->guard_targets[gi] == (int32_t)bi) {
+                    is_pred = 1;
+                    break;
+                }
+            }
+        }
+        if (is_pred) {
+            npred++;
+            sole_pred = pi;
+            if (npred > 1) {
+                return 0;
+            }
+        }
+    }
+    if (npred != 1) {
+        return 0;
+    }
+    return mj_verify_block_proves_direct_callee(m, reach, nb, sole_pred,
+                                                want_words, depth - 1);
+}
+
 /* Rule V69 (Pre-Call Publication & Bailout Contract):
  * Every MJ_TERM_EXIT_DISPATCH with fast_call == 1 must:
  *  - enter at word 0 (entry_zero == 1, !leaf_call) with valid MJFastCallPostKind;
@@ -4636,6 +4704,8 @@ mj_verify_ip_published_at(const MJMethod *m, const uint8_t *reach,
  *  - keep bail_return_slot valid (discard slot for INIT/PROPERTY, dst_slot else);
  *  - keep INIT aux_slot == temp fn_slot (self) and direct_ret1 == 0;
  *  - keep PROPERTY aux_slot == UINT16_MAX or IR_B(call_w);
+ *  - when direct_callee != NULL, prove exact callee identity in the IR
+ *    (constant dp->pc or dominating child Frame.instr_ptr == direct_callee->words);
  *  - at MJ_VERIFY_PRE_CODEGEN, have valid ret1_bid/ret2_bid/tail_t2_bid and
  *    OwnerIsNone check on INIT ret1_bid. */
 static void
@@ -4715,6 +4785,25 @@ mj_verify_fast_call_contract_v69(const MJMethod *m, const uint8_t *reach,
 
         /* Verify caller Frame.instr_ptr and Frame.return_pc publication. */
         const _PyJitIR *ir = b->ir;
+        if (dp->direct_callee != NULL) {
+            MJ_VERIFY_CHECK(
+                dp->direct_callee->code != NULL &&
+                dp->direct_callee->code->_co_exec == dp->direct_callee,
+                "B%u (V69): fast_call direct_callee lacks valid live _co_exec",
+                bi);
+            int64_t want_words = (int64_t)(uintptr_t)dp->direct_callee->words;
+            int pc_proves = (dp->pc != _PyJIT_NO_REF &&
+                             dp->pc < ir->nins &&
+                             ir->ins[dp->pc].op == _PyJIT_OP_core_Const &&
+                             ir->ins[dp->pc].imm == want_words);
+            int child_proves = pc_proves ||
+                mj_verify_block_proves_direct_callee(m, reach, nb, bi,
+                                                     want_words, 4);
+            MJ_VERIFY_CHECK(
+                child_proves,
+                "B%u (V69): fast_call direct_callee set without identity-proven callee words in IR",
+                bi);
+        }
         int has_ip = mj_verify_ip_published_at(m, reach, nb, bi, 4);
         int has_ret_pc = 0;
         int ret_pc_is_complete = 0;

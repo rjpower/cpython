@@ -906,6 +906,9 @@ wc_baked_exact_call(const WordCtx *wc)
     const _PyFbCall *cfb = (const _PyFbCall *)fh;
     if (!_PyFunction_IsVersionValid(cfb->func_version) ||
         cfb->callee.exec == NULL ||
+        (cfb->callee.exec->jit_lower_flags &
+         (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
+            _PyEXEC_F_FAST_LOWERED ||
         _PyMethodPlan_ResolveCallExec(wc->m->words, wc->w) != cfb->callee.exec) {
         return NULL;
     }
@@ -4371,9 +4374,16 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
                 dp.dst_slot = dst_slot;
                 dp.aux_slot = UINT16_MAX;
                 dp.bail_return_slot = dst_slot;
-                if (callee_exec != NULL && callee_exec->code != NULL &&
-                    _PyMethodPlan_CodeCanFastEntry(callee_exec)) {
-                    dp.direct_callee = callee_exec->code->_co_exec;
+                /* Only attach direct_callee when the site baked an explicit
+                 * exact-callee guard (wc_baked_exact_call); unguarded mutable
+                 * feedback sites (GetAttr.Property, Call.Init, Call.PolyExact,
+                 * or non-baked Call.Exact) must dispatch dynamically through
+                 * the pushed child frame's exec->jit_fast_entry. */
+                const _PyFbCall *baked = wc_baked_exact_call(wc);
+                if (baked != NULL && baked->callee.exec != NULL &&
+                    baked->callee.exec->code != NULL &&
+                    _PyMethodPlan_CodeCanFastEntry(baked->callee.exec)) {
+                    dp.direct_callee = baked->callee.exec->code->_co_exec;
                 }
                 if (h == ROP_HANDLER_Call_Init) {
                     dp.post_kind = MJ_FC_POST_INIT;

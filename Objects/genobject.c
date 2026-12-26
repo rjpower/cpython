@@ -223,6 +223,7 @@ static void
 gen_clear_frame(PyGenObject *gen)
 {
     assert(FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_CLEARED);
+    gen->gi_yield_wrapped = 0;
     _PyInterpreterFrame *frame = &gen->gi_iframe;
     _PyThreadState_UpdateLastProfiledFrame(_PyThreadState_GET(), frame, frame->previous);
     frame->previous = NULL;
@@ -1446,6 +1447,7 @@ _PyGen_NewCall(PyThreadState *tstate, PyValue function, PyObject *locals,
     gen->gi_async_step = NULL;
     gen->gi_running_async = 0;
     gen->gi_drain_pinned = 0;
+    gen->gi_yield_wrapped = 0;
     if (coro_flags == CO_ASYNC_GENERATOR) {
         gen->gi_hooks_inited = 0;
         gen->gi_closed = 0;
@@ -1570,6 +1572,7 @@ _PyMethodJit_MaterializeCoro(PyThreadState *tstate,
     gen->gi_async_step = NULL;
     gen->gi_running_async = 0;
     gen->gi_drain_pinned = 0;
+    gen->gi_yield_wrapped = 0;
 
     _PyInterpreterFrame *frame = &gen->gi_iframe;
     _PyFrame_InitPushed(frame, caller, func_val, callee_exec);
@@ -1678,6 +1681,7 @@ gen_new_with_qualname(PyTypeObject *type, PyFrameObject *f,
     gen->gi_hooks_inited = 0;
     gen->gi_running_async = 0;
     gen->gi_drain_pinned = 0;
+    gen->gi_yield_wrapped = 0;
     // It has a frame object
     gen->gi_plain = 0;
     if (name != NULL)
@@ -2417,20 +2421,42 @@ static inline int
 
 // Whether the async generator suspended on a direct `yield` rather than a
 // delegated `await` (`FRAME_SUSPENDED_YIELD_FROM`). Read while
-// `ag_running_async == 1` prevents concurrent resume. Also accepts a legacy
-// `_PyAsyncGenWrappedValue` if unfused bytecode produced one.
+// `ag_running_async == 1` prevents concurrent resume. Only treats a wrapped
+// object as an async yield when unelided INTRINSIC_ASYNC_GEN_WRAP set
+// `ag_yield_wrapped` on this generator.
 static inline int
 (async_gen_did_yield)(PyAsyncGenObject *gen, PyValueBorrow value)
 {
     return FT_ATOMIC_LOAD_INT8_RELAXED(gen->ag_frame_state) == FRAME_SUSPENDED ||
-        async_gen_is_wrapped_value(value);
+        (Py_UNLIKELY(gen->ag_yield_wrapped) && async_gen_is_wrapped_value(value));
 }
 #define async_gen_did_yield(GEN, V) \
     (async_gen_did_yield)((GEN), PyValue_Borrow(V))
 
+PyValue
+_PyAsyncGen_UnwrapYieldValue(PyAsyncGenObject *gen, PyValue value)
+{
+    gen->ag_yield_wrapped = 0;
+    if (async_gen_is_wrapped_value(value)) {
+        PyObject *wrapper_obj = PyValue_AsKnownObjectSteal(value);
+        _PyAsyncGenWrappedValue *wrapper = (_PyAsyncGenWrappedValue *)wrapper_obj;
+        assert(!PyValue_IsNull(wrapper->agw_val));
+        if (!Py_UNLIKELY(!_PyObject_IsUniquelyReferenced(wrapper_obj))) {
+            value = wrapper->agw_val;
+            wrapper->agw_val = PyValue_NULL;
+        }
+        else {
+            value = PyValue_DUP(wrapper->agw_val);
+        }
+        _Py_DECREF_SPECIALIZED(wrapper_obj, async_gen_wrapped_val_dealloc);
+    }
+    return value;
+}
+
 static _Py_COLD_FUNCTION Py_NO_INLINE _PyStatusValue
 async_gen_unwrap_send_error(PyAsyncGenObject *gen, _PyStatusValue r)
 {
+    gen->ag_yield_wrapped = 0;
     PyValue_XCLOSE(r.value);
     if (!PyErr_Occurred()) {
         PyErr_SetNone(PyExc_StopAsyncIteration);
@@ -2459,18 +2485,8 @@ async_gen_unwrap_send(PyAsyncGenObject *gen, _PyStatusValue r)
     if (!Py_UNLIKELY(!async_gen_did_yield(gen, r.value))) {
         /* async yield */
         PyValue value = r.value;
-        if (Py_UNLIKELY(async_gen_is_wrapped_value(value))) {
-            PyObject *wrapper_obj = PyValue_AsKnownObjectSteal(value);
-            _PyAsyncGenWrappedValue *wrapper = (_PyAsyncGenWrappedValue *)wrapper_obj;
-            assert(!PyValue_IsNull(wrapper->agw_val));
-            if (!Py_UNLIKELY(!_PyObject_IsUniquelyReferenced(wrapper_obj))) {
-                value = wrapper->agw_val;
-                wrapper->agw_val = PyValue_NULL;
-            }
-            else {
-                value = PyValue_DUP(wrapper->agw_val);
-            }
-            _Py_DECREF_SPECIALIZED(wrapper_obj, async_gen_wrapped_val_dealloc);
+        if (Py_UNLIKELY(gen->ag_yield_wrapped)) {
+            value = _PyAsyncGen_UnwrapYieldValue(gen, value);
         }
         return (_PyStatusValue){PYGEN_RETURN, value};
     }
@@ -2597,6 +2613,7 @@ do_send:
     res = gen_send_value((PyGenObject *)gen, arg);
     if (allow_fast_exhaust && res.status == PYGEN_RETURN) {
         assert(!PyErr_Occurred());
+        gen->ag_yield_wrapped = 0;
         PyValue_XCLOSE(res.value);
         FT_ATOMIC_STORE_INT8_RELAXED(gen->ag_closed, 1);
         FT_ATOMIC_STORE_INT8_RELAXED(o->ags_state, AWAITABLE_STATE_CLOSED);
@@ -3059,11 +3076,14 @@ async_gen_athrow_send_value(PyObject *self, PyValueBorrow arg)
 
         if (retval &&
             (FT_ATOMIC_LOAD_INT8_RELAXED(o->agt_gen->ag_frame_state) == FRAME_SUSPENDED ||
-             _PyAsyncGenWrappedValue_CheckExact(retval)))
+             (Py_UNLIKELY(o->agt_gen->ag_yield_wrapped) &&
+              _PyAsyncGenWrappedValue_CheckExact(retval))))
         {
+            o->agt_gen->ag_yield_wrapped = 0;
             Py_DECREF(retval);
             goto yield_close;
         }
+        o->agt_gen->ag_yield_wrapped = 0;
         r = gen_status_from_object(retval);
     } else {
         retval = _gen_throw((PyGenObject *)gen,
@@ -3110,6 +3130,7 @@ do_send:
     }
 
 yield_close:
+    o->agt_gen->ag_yield_wrapped = 0;
     FT_ATOMIC_STORE_INT8_RELAXED(o->agt_state, AWAITABLE_STATE_CLOSED);
     FT_ATOMIC_STORE_INT8_RELEASE(o->agt_gen->ag_running_async, 0);
     PyErr_SetString(
@@ -3117,6 +3138,7 @@ yield_close:
     return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
 
 check_error:
+    o->agt_gen->ag_yield_wrapped = 0;
     FT_ATOMIC_STORE_INT8_RELAXED(o->agt_state, AWAITABLE_STATE_CLOSED);
     FT_ATOMIC_STORE_INT8_RELEASE(o->agt_gen->ag_running_async, 0);
     if (r.status == PYGEN_ERROR &&
@@ -3197,14 +3219,17 @@ do_throw:
         /* aclose() mode */
         if (retval &&
             (FT_ATOMIC_LOAD_INT8_RELAXED(o->agt_gen->ag_frame_state) == FRAME_SUSPENDED ||
-             _PyAsyncGenWrappedValue_CheckExact(retval)))
+             (Py_UNLIKELY(o->agt_gen->ag_yield_wrapped) &&
+              _PyAsyncGenWrappedValue_CheckExact(retval))))
         {
+            o->agt_gen->ag_yield_wrapped = 0;
             FT_ATOMIC_STORE_INT8_RELAXED(o->agt_state, AWAITABLE_STATE_CLOSED);
             FT_ATOMIC_STORE_INT8_RELEASE(o->agt_gen->ag_running_async, 0);
             Py_DECREF(retval);
             PyErr_SetString(PyExc_RuntimeError, ASYNC_GEN_IGNORED_EXIT_MSG);
             return NULL;
         }
+        o->agt_gen->ag_yield_wrapped = 0;
         if (retval == NULL) {
             FT_ATOMIC_STORE_INT8_RELAXED(o->agt_state, AWAITABLE_STATE_CLOSED);
             FT_ATOMIC_STORE_INT8_RELEASE(o->agt_gen->ag_running_async, 0);

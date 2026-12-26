@@ -699,6 +699,9 @@ mj_classify_getattr_pic_row(PyTypeObject *tp, uint32_t tv, PyObject *name,
                         _PyFunction_IsVersionValid(fver) &&
                         fco->co_ncellvars == 0 &&
                         fexec != NULL &&
+                        (fexec->jit_lower_flags &
+                         (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) !=
+                            _PyEXEC_F_FAST_LOWERED &&
                         (fexec->jit_lower_flags & _PyEXEC_F_OPT_UPGRADE) == 0 &&
                         _PyMethodPlan_CodeCanFastEntry(fexec))
                     {

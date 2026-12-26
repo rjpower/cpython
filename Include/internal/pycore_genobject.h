@@ -125,6 +125,8 @@ extern PyObject *_PyAsyncGenValueWrapperNewValue(PyThreadState *tstate,
                                                  PyValueBorrow val);
 extern PyObject *_PyAsyncGenValueWrapperNewValueSteal(PyThreadState *tstate,
                                                       PyValue val);
+extern PyValue _PyAsyncGen_UnwrapYieldValue(PyAsyncGenObject *agen,
+                                            PyValue val);
 
 /* Cold materialization of a sync-inlined coroutine frame (MJ_MAT_F_SYNC_CORO).
  * Allocates a PyCoroObject from the 2-bucket uncounted freelist, populates its

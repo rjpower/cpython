@@ -9578,7 +9578,8 @@ mj_prepare_code_stream_targets(MJEmitCtx *ec)
                 JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(m, bid));
                 _PyCodeExec *direct_callee = NULL;
                 if (dp.direct_callee != NULL) {
-                    if (_PyMethodPlan_CodeCanFastEntry(dp.direct_callee)) {
+                    if (mj_callee_exec_is_stable(dp.direct_callee) &&
+                        _PyMethodPlan_CodeCanFastEntry(dp.direct_callee)) {
                         direct_callee = dp.direct_callee;
                     }
                 }
@@ -9589,7 +9590,8 @@ mj_prepare_code_stream_targets(MJEmitCtx *ec)
                     uintptr_t waddr = (uintptr_t)sp.ins[dp.pc].imm;
                     if (waddr != 0) {
                         _PyCodeExec *cand = (_PyCodeExec *)waddr - 1;
-                        if (_PyMethodPlan_CodeCanFastEntry(cand)) {
+                        if (mj_callee_exec_is_stable(cand) &&
+                            _PyMethodPlan_CodeCanFastEntry(cand)) {
                             direct_callee = cand;
                         }
                     }

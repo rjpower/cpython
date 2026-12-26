@@ -1465,6 +1465,9 @@ _PyRop_YieldEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
     int err = _Py_call_instrumentation_arg(
         tstate, PY_MONITORING_EVENT_PY_YIELD, frame, site, event_arg);
     if (err) {
+        if (ygen != NULL) {
+            ygen->gi_yield_wrapped = 0;
+        }
         PyObject *exc = PyErr_GetRaisedException();
         Py_XDECREF(wrapped);
         PyValue_CLOSE(val);
@@ -1474,6 +1477,9 @@ _PyRop_YieldEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
     Py_XDECREF(wrapped);
     uint64_t after_gen = frame->frame_obj ? frame->frame_obj->f_lineno_generation : 0;
     if (frame->instr_ptr != site || after_gen != before_gen) {
+        if (ygen != NULL) {
+            ygen->gi_yield_wrapped = 0;
+        }
         PyValue_CLOSE(val);
         frame->return_pc = frame->instr_ptr;
         return (_PyStatusValue){1, PyValue_NULL};

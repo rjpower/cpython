@@ -853,6 +853,22 @@ _PyCode_EndPendingExec(_PyCodeExec *exec)
 #endif
 }
 
+/* Whether exec is a live, non-replaceable execution image whose words, slot
+ * count, and direct-entry metadata are safe to bake into compiled code or
+ * call-site caches (i.e. not an unpinned FAST-lowered image that
+ * _PyCode_TryUpgradeToOpt may still replace). */
+static inline bool
+_PyCodeExec_IsStable(const _PyCodeExec *exec)
+{
+    return exec != NULL &&
+        exec->code != NULL &&
+        exec->code->_co_exec == exec &&
+        exec->words != NULL &&
+        (exec->jit_lower_flags &
+         (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) !=
+            _PyEXEC_F_FAST_LOWERED;
+}
+
 /* Record a compiled <-> interpreted EXIT_SWITCH boundary crossing on an
  * uncompiled _PyCodeExec (hooked from _PyEval_JitDispatchInterp when
  * frame->owner != FRAME_OWNED_BY_INTERPRETER). Saturates at 64 so steady

@@ -1524,8 +1524,7 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
         exec = _PyCode_TryUpgradeToOpt(_PyInterpreterState_GET(), code);
     }
     if (exec == NULL || exec->code != code || (ce != NULL && ce->exec != exec) ||
-        (exec->jit_lower_flags & (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
-            _PyEXEC_F_FAST_LOWERED)
+        !mj_callee_exec_is_stable(exec))
     {
         return 0;
     }

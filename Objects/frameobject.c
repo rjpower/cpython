@@ -1723,6 +1723,24 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         word_starts_line(code, real_current, new_lineno) &&
         _PyIR_HandlerFamily[IR_HANDLER(_PyCode_IRWords(code)[real_current])] != IR_FAMILY_ForIter)
     {
+        PyBcPC id_anchor = _PyBc_FromBytes(_PyCode_WordOffset(code, real_current));
+        bool id_exact = false;
+        if (identity_phase.scope.frame == self->f_frame &&
+            _PyIRBcLoc_HasAnchor(&identity_phase.scope.loc))
+        {
+            id_anchor = (PyBcPC){identity_phase.scope.loc.anchor_bc};
+            id_exact = true;
+        }
+        _PyBcJumpTarget id_target = _PyBc_SelectJumpTarget(
+            code, id_anchor, id_exact, new_lineno,
+            frame_same_ir_word, &real_current);
+        if (id_target.error) {
+            return -1;
+        }
+        if (id_target.stack_too_deep) {
+            PyErr_SetString(PyExc_ValueError, "stack to deep to analyze");
+            return -1;
+        }
         if (self->f_lineno_generation == UINT64_MAX) {
             PyErr_SetString(PyExc_OverflowError, "debugger redirect generation exhausted");
             return -1;
@@ -1875,6 +1893,12 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         if (bc_target.error) {
             _PyFrameJump_AnalysisClear(&analysis);
             _PyFrameJump_PlanClear(&plan);
+            return -1;
+        }
+        if (bc_target.stack_too_deep) {
+            _PyFrameJump_AnalysisClear(&analysis);
+            _PyFrameJump_PlanClear(&plan);
+            PyErr_SetString(PyExc_ValueError, "stack to deep to analyze");
             return -1;
         }
         if (bc_target.accepted) {

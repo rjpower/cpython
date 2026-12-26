@@ -4705,7 +4705,10 @@ mj_verify_block_proves_direct_callee(const MJMethod *m, const uint8_t *reach,
  *  - keep INIT aux_slot == temp fn_slot (self) and direct_ret1 == 0;
  *  - keep PROPERTY aux_slot == UINT16_MAX or IR_B(call_w);
  *  - when direct_callee != NULL, prove exact callee identity in the IR
- *    (constant dp->pc or dominating child Frame.instr_ptr == direct_callee->words);
+ *    (constant dp->pc or dominating child Frame.instr_ptr == direct_callee->words)
+ *    and require a stable (non-unpinned-FAST) live _PyCodeExec;
+ *  - no baked child Frame.instr_ptr = core.Const(callee_exec->words) in any
+ *    reachable block may reference an unstable (unpinned FAST_LOWERED) exec;
  *  - at MJ_VERIFY_PRE_CODEGEN, have valid ret1_bid/ret2_bid/tail_t2_bid and
  *    OwnerIsNone check on INIT ret1_bid. */
 static void
@@ -4722,6 +4725,33 @@ mj_verify_fast_call_contract_v69(const MJMethod *m, const uint8_t *reach,
             continue;
         }
         const MJBlock *b = &m->cfg->blocks[bi];
+        /* Assert no baked child Frame.instr_ptr = Const(callee_exec->words)
+         * references an unstable (e.g. unpinned FAST_LOWERED) _PyCodeExec. */
+        const _PyJitIR *bir = b->ir;
+        for (uint32_t k = 0; k < bir->nins; k++) {
+            const _PyJitIns *ins = &bir->ins[k];
+            if ((ins->op == _PyJIT_OP_frame_InitHdr ||
+                 ins->op == _PyJIT_OP_frame_WriteHdr) &&
+                ins->field == _PyJIT_FIELD_Frame_instr_ptr &&
+                ins->nargs == 2)
+            {
+                const _PyJitRef *a = _PyJitIR_Operands(bir, ins);
+                if (a[0] < bir->nins &&
+                    bir->ins[a[0]].op != _PyJIT_OP_core_Frame &&
+                    a[1] < bir->nins &&
+                    bir->ins[a[1]].op == _PyJIT_OP_core_Const &&
+                    bir->ins[a[1]].imm != 0 &&
+                    bir->ins[a[1]].imm != complete_addr)
+                {
+                    const _PyCodeExec *baked =
+                        ((const _PyCodeExec *)(uintptr_t)bir->ins[a[1]].imm) - 1;
+                    MJ_VERIFY_CHECK(
+                        mj_callee_exec_is_stable(baked),
+                        "B%u (V69): baked child Frame.instr_ptr references unstable _PyCodeExec",
+                        bi);
+                }
+            }
+        }
         if (b->term != MJ_TERM_EXIT_DISPATCH || !b->u.dispatch.fast_call) {
             continue;
         }
@@ -4787,9 +4817,8 @@ mj_verify_fast_call_contract_v69(const MJMethod *m, const uint8_t *reach,
         const _PyJitIR *ir = b->ir;
         if (dp->direct_callee != NULL) {
             MJ_VERIFY_CHECK(
-                dp->direct_callee->code != NULL &&
-                dp->direct_callee->code->_co_exec == dp->direct_callee,
-                "B%u (V69): fast_call direct_callee lacks valid live _co_exec",
+                mj_callee_exec_is_stable(dp->direct_callee),
+                "B%u (V69): fast_call direct_callee lacks valid stable live _co_exec",
                 bi);
             int64_t want_words = (int64_t)(uintptr_t)dp->direct_callee->words;
             int pc_proves = (dp->pc != _PyJIT_NO_REF &&

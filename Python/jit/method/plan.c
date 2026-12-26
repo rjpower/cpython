@@ -2933,21 +2933,24 @@ _PyMethodPlan_ResolveCallExec(const _PyIRWord *words, uint32_t call_w)
     const struct _func_version_cache_item *vslot =
         &interp->func_state.func_version_cache[fver % FUNC_VERSION_CACHE_SIZE];
     PyFunctionObject *live_func = vslot->func;
+    const _PyCodeExec *exec = NULL;
     if (live_func != NULL && live_func->func_version == fver) {
         PyObject *co = live_func->func_code;
-        return (co != NULL && PyCode_Check(co)) ? ((PyCodeObject *)co)->_co_exec : NULL;
+        exec = (co != NULL && PyCode_Check(co)) ? ((PyCodeObject *)co)->_co_exec : NULL;
     }
-    if (vslot->code != NULL && PyCode_Check(vslot->code) &&
-        ((PyCodeObject *)vslot->code)->co_version == fver) {
-        return ((PyCodeObject *)vslot->code)->_co_exec;
+    else if (vslot->code != NULL && PyCode_Check(vslot->code) &&
+             ((PyCodeObject *)vslot->code)->co_version == fver) {
+        exec = ((PyCodeObject *)vslot->code)->_co_exec;
     }
-    int h = IR_HANDLER(words[call_w]);
-    if ((h == ROP_HANDLER_Call_Exact || h == ROP_HANDLER_Call_BoundExact) &&
-        cfb->callee.exec != NULL &&
-        _PyMethodJit_IsLiveExec(interp, cfb->callee.exec)) {
-        return cfb->callee.exec;
+    else {
+        int h = IR_HANDLER(words[call_w]);
+        if ((h == ROP_HANDLER_Call_Exact || h == ROP_HANDLER_Call_BoundExact) &&
+            cfb->callee.exec != NULL &&
+            _PyMethodJit_IsLiveExec(interp, cfb->callee.exec)) {
+            exec = cfb->callee.exec;
+        }
     }
-    return NULL;
+    return mj_callee_exec_is_stable(exec) ? exec : NULL;
 }
 
 int

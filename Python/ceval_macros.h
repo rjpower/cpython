@@ -329,7 +329,24 @@
         } \
         ROP_SUSPEND((V), (SLOT), FRAME_SUSPENDED); \
     } while (0)
-#define ROP_YIELD_FROM(V, SLOT) ROP_SUSPEND((V), (SLOT), FRAME_SUSPENDED_YIELD_FROM)
+#define ROP_YIELD_FROM(V, SLOT) \
+    do { \
+        PyValue rop_yf = (V); \
+        if (Py_UNLIKELY(_PyGen_GetGeneratorFromFrame(frame)->gi_async_step != NULL) && \
+            !PyValue_IsInline(rop_yf) && \
+            Py_IS_TYPE(PyValue_AsKnownObjectBorrow(rop_yf), \
+                       &_PyAsyncGenWrappedValue_Type)) \
+        { \
+            _PyEvalActivation *ir_ag = IR_ACTIVATION(); \
+            ir_ag->gen_value = rop_yf; \
+            DTRACE_FUNCTION_RETURN(); \
+            frame->return_slot = (uint16_t)(SLOT); \
+            frame->instr_ptr = this_instr + 1; \
+            _PyGen_GetGeneratorFromFrame(frame)->gi_yield_wrapped = 1; \
+            JUMP_TO_LABEL(gen_async_yield); \
+        } \
+        ROP_SUSPEND(rop_yf, (SLOT), FRAME_SUSPENDED_YIELD_FROM); \
+    } while (0)
 
 /* Py_MUSTTAIL is defined in Python/ceval_tail.h. */
 #ifndef Py_MUSTTAIL

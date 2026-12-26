@@ -1626,6 +1626,11 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 lltrace_resume_frame(frame);
             }
 #endif
+            /* An exception caught inside an async generator aborts any pending
+             * unelided INTRINSIC_ASYNC_GEN_WRAP before YIELD_VALUE. */
+            if (frame->owner == FRAME_OWNED_BY_GENERATOR) {
+                _PyGen_GetGeneratorFromFrame(frame)->gi_yield_wrapped = 0;
+            }
             /* The finalizers of the values that the handler's entry cleared */
             _PyFinalizerQueue_DrainPending(tstate);
             return (_PyIRErrorResult){next, _PyIR_ERROR_HANDLED};

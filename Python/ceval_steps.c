@@ -178,9 +178,14 @@ _PyMethodJit_SuspendGenerator(PyThreadState *tstate,
     gen->gi_async_step = NULL;
     frame->return_slot = slot;
     frame = _PyRop_SuspendFrame(tstate, frame, next_pc, state);
-    if (Py_UNLIKELY(asend != NULL && state == FRAME_SUSPENDED)) {
+    int is_async_yield = (asend != NULL) &&
+        (state == FRAME_SUSPENDED ||
+         (!PyValue_IsInline(yielded) &&
+          Py_IS_TYPE(PyValue_AsKnownObjectBorrow(yielded),
+                     &_PyAsyncGenWrappedValue_Type)));
+    if (Py_UNLIKELY(is_async_yield)) {
         PyAsyncGenObject *agen = (PyAsyncGenObject *)gen;
-        if (Py_UNLIKELY(agen->ag_yield_wrapped)) {
+        if (Py_UNLIKELY(agen->ag_yield_wrapped || state != FRAME_SUSPENDED)) {
             yielded = _PyAsyncGen_UnwrapYieldValue(agen, yielded);
         }
         FT_ATOMIC_STORE_INT8_RELAXED(asend->ags_state, AWAITABLE_STATE_CLOSED);

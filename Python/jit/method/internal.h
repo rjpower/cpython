@@ -1722,6 +1722,11 @@ extern int _PyMethodPlan_Build(MJMethod *m);
 extern int _PyMethodPlan_EnsureLocalMayWrite(MJMethod *m);
 extern const _PyCodeExec *_PyMethodPlan_ResolveCallExec(const _PyIRWord *words,
                                                         uint32_t call_w);
+static inline bool
+mj_callee_exec_is_stable(const _PyCodeExec *exec)
+{
+    return _PyCodeExec_IsStable(exec);
+}
 extern int _PyMethodPlan_CodeCanFastEntry(const _PyCodeExec *exec);
 extern int _PyMethodPlan_CodeMayFastTuple2(const _PyCodeExec *exec);
 

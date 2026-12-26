@@ -101,11 +101,12 @@ typedef struct _PyBcFacts {
 
 /* Pure bytecode jump-target selection result (stage 1 of frame.f_lineno). */
 typedef struct {
-    bool analyzed;    /* true if bytecode stack model succeeded */
-    bool accepted;    /* true if upstream accepted a target on new_lineno */
-    bool error;       /* true if an exception (e.g. MemoryError) was set */
-    PyBcPC best;      /* chosen target instruction (may be END_FOR) */
-    PyBcPC landing;   /* post-END_FOR/POP_ITER landing unit (or best) */
+    bool analyzed;       /* true if bytecode stack model succeeded */
+    bool accepted;       /* true if upstream accepted a target on new_lineno */
+    bool stack_too_deep; /* true if current stack exceeded max analysis depth */
+    bool error;          /* true if an exception (e.g. MemoryError) was set */
+    PyBcPC best;         /* chosen target instruction (may be END_FOR) */
+    PyBcPC landing;      /* post-END_FOR/POP_ITER landing unit (or best) */
 } _PyBcJumpTarget;
 
 /* Optional caller predicate for walking back across elided leading loads

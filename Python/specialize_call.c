@@ -265,10 +265,7 @@ call_function_facts(_PyFbCall *fb, PyFunctionObject *func, int nargs, bool gener
         _PySpec_FunctionSignature(code) != SIMPLE_SIGNATURE ||
         code->co_argcount != nargs ||
         _PySpec_CodeCreatesGenerator(code) != generator ||
-        code->_co_exec == NULL ||
-        (code->_co_exec->jit_lower_flags &
-         (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
-            _PyEXEC_F_FAST_LOWERED)
+        !_PyCodeExec_IsStable(code->_co_exec))
     {
         return false;
     }
@@ -968,6 +965,7 @@ _PyRop_ClassifyCallEx(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
         Py_ssize_t count = lead +
             PyTuple_GET_SIZE(PyValue_AsKnownObjectBorrow(args));
         if (count <= UINT8_MAX &&
+            _PySpec_PrepareFunctionExec(code) &&
             _PyFunction_IsVersionValid(code->co_version) &&
             _PyBindPlan_Init(&staged.plan, code, (int)count, 0, lead, NULL, 0))
         {

@@ -36,11 +36,11 @@ align_up(size_t value, size_t alignment)
  * past any inline CACHE entries, and writes the full oparg to *oparg_out. */
 static int
 decode_inst(const _Py_CODEUNIT *units, int nunits, int start_u,
-            int *op_u_out, int *next_u_out, int *oparg_out)
+            int *op_u_out, int *next_u_out, uint32_t *oparg_out)
 {
     int u = start_u;
     int opcode = _PyOpcode_Deopt[units[u].op.code];
-    int oparg = 0;
+    uint32_t oparg = 0;
     while (opcode == EXTENDED_ARG && u + 1 < nunits) {
         oparg = (oparg << 8) | units[u].op.arg;
         u++;
@@ -80,23 +80,29 @@ async_for_has_not_taken(const _Py_CODEUNIT *units, int nunits, int src_u)
  * always agree. */
 static bool
 classify_branch(const _Py_CODEUNIT *units, int nunits,
-                int op_u, int next_u, int opcode, int oparg,
+                int op_u, int next_u, int opcode, uint32_t oparg,
                 _PyBcBranch *out)
 {
     switch (opcode) {
         case FOR_ITER: {
-            int dst_u = next_u + oparg;
-            if (dst_u < nunits && _PyOpcode_Deopt[units[dst_u].op.code] == END_FOR) {
+            int64_t dst_u = (int64_t)next_u + (int64_t)oparg;
+            if (dst_u >= 0 && dst_u < (int64_t)nunits &&
+                _PyOpcode_Deopt[units[dst_u].op.code] == END_FOR)
+            {
                 dst_u++;
             }
-            if (dst_u < nunits && _PyOpcode_Deopt[units[dst_u].op.code] == POP_ITER) {
+            if (dst_u >= 0 && dst_u < (int64_t)nunits &&
+                _PyOpcode_Deopt[units[dst_u].op.code] == POP_ITER)
+            {
                 dst_u++;
             }
+            PyBcPC right = (dst_u >= 0 && dst_u <= INT32_MAX)
+                ? (PyBcPC){(int32_t)dst_u} : _PyBc_NO_PC;
             *out = (_PyBcBranch){
                 .inst = {op_u},
                 .src = {op_u},
                 .left = {next_u},
-                .right = {dst_u},
+                .right = right,
                 .has_left = 1,
                 .kind = _PY_BC_BRANCH_FOR_ITER,
             };
@@ -107,27 +113,38 @@ classify_branch(const _Py_CODEUNIT *units, int nunits,
         case POP_JUMP_IF_NONE:
         case POP_JUMP_IF_NOT_NONE: {
             int left_u = next_u;
-            if (left_u < nunits && _PyOpcode_Deopt[units[left_u].op.code] == NOT_TAKEN) {
+            if (left_u >= 0 && left_u < nunits &&
+                _PyOpcode_Deopt[units[left_u].op.code] == NOT_TAKEN)
+            {
                 left_u++;
             }
+            int64_t right_u = (int64_t)next_u + (int64_t)oparg;
+            PyBcPC right = (right_u >= 0 && right_u <= INT32_MAX)
+                ? (PyBcPC){(int32_t)right_u} : _PyBc_NO_PC;
             *out = (_PyBcBranch){
                 .inst = {op_u},
                 .src = {op_u},
                 .left = {left_u},
-                .right = {next_u + oparg},
+                .right = right,
                 .has_left = 1,
                 .kind = _PY_BC_BRANCH_COND,
             };
             return true;
         }
         case END_ASYNC_FOR: {
-            int src_u = next_u - oparg;
+            int64_t src_u = (int64_t)next_u - (int64_t)oparg;
+            PyBcPC src = (src_u >= 0 && src_u <= INT32_MAX)
+                ? (PyBcPC){(int32_t)src_u} : _PyBc_NO_PC;
+            PyBcPC left = (src_u >= 0 && src_u <= (int64_t)INT32_MAX - 2)
+                ? (PyBcPC){(int32_t)(src_u + 2)} : _PyBc_NO_PC;
+            int src_i = (src_u >= 0 && src_u < (int64_t)nunits)
+                ? (int)src_u : -1;
             *out = (_PyBcBranch){
                 .inst = {op_u},
-                .src = {src_u},
-                .left = {src_u + 2},
+                .src = src,
+                .left = left,
                 .right = {next_u},
-                .has_left = async_for_has_not_taken(units, nunits, src_u),
+                .has_left = async_for_has_not_taken(units, nunits, src_i),
                 .kind = _PY_BC_BRANCH_ASYNC_FOR,
             };
             return true;
@@ -139,7 +156,7 @@ classify_branch(const _Py_CODEUNIT *units, int nunits,
 
 static bool
 classify_anchor(int nunits, int start_u, int op_u, int next_u,
-                int opcode, int oparg, _PyBcAnchor *out)
+                int opcode, uint32_t oparg, _PyBcAnchor *out)
 {
     if (opcode == YIELD_VALUE) {
         *out = (_PyBcAnchor){
@@ -150,23 +167,29 @@ classify_anchor(int nunits, int start_u, int op_u, int next_u,
         };
         return true;
     }
-    if (opcode == JUMP_FORWARD && next_u + oparg <= nunits) {
-        *out = (_PyBcAnchor){
-            .start = {start_u},
-            .op = {op_u},
-            .target = {next_u + oparg},
-            .kind = _PY_BC_ANCHOR_JUMP,
-        };
-        return true;
+    if (opcode == JUMP_FORWARD) {
+        int64_t dst_u = (int64_t)next_u + (int64_t)oparg;
+        if (dst_u >= 0 && dst_u <= (int64_t)nunits) {
+            *out = (_PyBcAnchor){
+                .start = {start_u},
+                .op = {op_u},
+                .target = {(int32_t)dst_u},
+                .kind = _PY_BC_ANCHOR_JUMP,
+            };
+            return true;
+        }
     }
-    if (opcode == JUMP_BACKWARD && next_u - oparg >= 0) {
-        *out = (_PyBcAnchor){
-            .start = {start_u},
-            .op = {op_u},
-            .target = {next_u - oparg},
-            .kind = _PY_BC_ANCHOR_JUMP,
-        };
-        return true;
+    if (opcode == JUMP_BACKWARD) {
+        int64_t dst_u = (int64_t)next_u - (int64_t)oparg;
+        if (dst_u >= 0 && dst_u <= (int64_t)nunits) {
+            *out = (_PyBcAnchor){
+                .start = {start_u},
+                .op = {op_u},
+                .target = {(int32_t)dst_u},
+                .kind = _PY_BC_ANCHOR_JUMP,
+            };
+            return true;
+        }
     }
     return false;
 }
@@ -191,7 +214,8 @@ count_code_facts(PyCodeObject *code, uint32_t *nbranches_out,
     uint32_t nanchors = 0;
 
     for (int u = 0; u < nunits; ) {
-        int op_u, next_u, oparg;
+        int op_u, next_u;
+        uint32_t oparg;
         int opcode = decode_inst(units, nunits, u, &op_u, &next_u, &oparg);
         _PyBcBranch br;
         if (classify_branch(units, nunits, op_u, next_u, opcode, oparg, &br)) {
@@ -301,7 +325,8 @@ _PyBc_FactsInitInPlace(PyCodeObject *code, void *buf, size_t buf_size)
     uint32_t bi = 0;
     uint32_t ai = 0;
     for (int u = 0; u < nunits; ) {
-        int op_u, next_u, oparg;
+        int op_u, next_u;
+        uint32_t oparg;
         int opcode = decode_inst(units, nunits, u, &op_u, &next_u, &oparg);
         _PyBcBranch br;
         if (classify_branch(units, nunits, op_u, next_u, opcode, oparg, &br)) {
@@ -351,7 +376,8 @@ _PyBc_NextBranch(PyCodeObject *code, int32_t *cursor_unit, _PyBcBranch *out)
     int nunits = (int)Py_SIZE(code);
     int u = *cursor_unit;
     while (u < nunits) {
-        int op_u, next_u, oparg;
+        int op_u, next_u;
+        uint32_t oparg;
         int opcode = decode_inst(units, nunits, u, &op_u, &next_u, &oparg);
         if (classify_branch(units, nunits, op_u, next_u, opcode, oparg, out)) {
             *cursor_unit = (out->kind == _PY_BC_BRANCH_COND)
@@ -419,10 +445,11 @@ find_anchor_at(const _PyBcFacts *facts, int32_t unit, uint8_t kind)
 static bool
 decode_inst_covering(const _Py_CODEUNIT *units, int nunits, int target_u,
                      int *start_u_out, int *op_u_out, int *next_u_out,
-                     int *opcode_out, int *oparg_out)
+                     int *opcode_out, uint32_t *oparg_out)
 {
     for (int u = 0; u < nunits; ) {
-        int op_u, next_u, oparg;
+        int op_u, next_u;
+        uint32_t oparg;
         int opcode = decode_inst(units, nunits, u, &op_u, &next_u, &oparg);
         if (target_u < u) {
             return false;
@@ -503,26 +530,29 @@ _PyBc_ResolveBranchInSpan(PyCodeObject *code, const _PyBcFacts *facts,
 
     const _Py_CODEUNIT *units = _PyCode_CODE(code);
     int scan_u = start.unit;
-    int cov_start, cov_op, cov_next, cov_opcode, cov_oparg;
+    int cov_start, cov_op, cov_next, cov_opcode;
+    uint32_t cov_oparg;
     if (decode_inst_covering(units, nunits, start.unit, &cov_start, &cov_op,
                              &cov_next, &cov_opcode, &cov_oparg))
     {
         scan_u = cov_start;
     }
     for (int u = scan_u; u < end_u; ) {
-        int op_u, next_u, oparg;
+        int op_u, next_u;
+        uint32_t oparg;
         int opcode = decode_inst(units, nunits, u, &op_u, &next_u, &oparg);
         if (is_send) {
             if (opcode == SEND) {
-                int end_send_u = next_u + oparg;
-                if (end_send_u >= 0 && end_send_u < nunits &&
+                int64_t end_send_u = (int64_t)next_u + (int64_t)oparg;
+                if (end_send_u >= 0 && end_send_u < (int64_t)nunits &&
                     _PyOpcode_Deopt[units[end_send_u].op.code] == END_SEND)
                 {
                     /* SEND's BRANCH_LEFT corresponds to upstream's
                      * INSTRUMENTED_NOT_TAKEN right after END_SEND, so its
                      * reported source is always END_SEND (not a preceding
                      * CLEANUP_THROW). */
-                    int left_u = end_send_u + 1;
+                    int end_send_i = (int)end_send_u;
+                    int left_u = end_send_i + 1;
                     uint8_t has_nt = 0;
                     if (left_u < nunits &&
                         _PyOpcode_Deopt[units[left_u].op.code] == NOT_TAKEN)
@@ -532,7 +562,7 @@ _PyBc_ResolveBranchInSpan(PyCodeObject *code, const _PyBcFacts *facts,
                     }
                     *out = (_PyBcBranch){
                         .inst = {op_u},
-                        .src = {end_send_u},
+                        .src = {end_send_i},
                         .left = {left_u},
                         .right = _PyBc_NO_PC,
                         .has_left = has_nt,
@@ -590,7 +620,8 @@ _PyBc_IsMonitoredJump(PyCodeObject *code, const _PyBcFacts *facts, PyBcPC start)
         return find_anchor_at(facts, start.unit, _PY_BC_ANCHOR_JUMP) != NULL;
     }
     const _Py_CODEUNIT *units = _PyCode_CODE(code);
-    int start_u, op_u, next_u, opcode, oparg;
+    int start_u, op_u, next_u, opcode;
+    uint32_t oparg;
     if (!decode_inst_covering(units, nunits, start.unit, &start_u, &op_u,
                               &next_u, &opcode, &oparg))
     {
@@ -612,7 +643,8 @@ _PyBc_JumpDest(PyCodeObject *code, const _PyBcFacts *facts, PyBcPC start)
         return anc != NULL ? anc->target : _PyBc_NO_PC;
     }
     const _Py_CODEUNIT *units = _PyCode_CODE(code);
-    int start_u, op_u, next_u, opcode, oparg;
+    int start_u, op_u, next_u, opcode;
+    uint32_t oparg;
     if (!decode_inst_covering(units, nunits, start.unit, &start_u, &op_u,
                               &next_u, &opcode, &oparg))
     {
@@ -652,14 +684,16 @@ _PyBc_FindYieldInSpan(PyCodeObject *code, const _PyBcFacts *facts,
     }
     const _Py_CODEUNIT *units = _PyCode_CODE(code);
     int scan_u = start.unit;
-    int cov_start, cov_op, cov_next, cov_opcode, cov_oparg;
+    int cov_start, cov_op, cov_next, cov_opcode;
+    uint32_t cov_oparg;
     if (decode_inst_covering(units, nunits, start.unit, &cov_start, &cov_op,
                              &cov_next, &cov_opcode, &cov_oparg))
     {
         scan_u = cov_start;
     }
     for (int u = scan_u; u < end_u; ) {
-        int op_u, next_u, oparg;
+        int op_u, next_u;
+        uint32_t oparg;
         int opcode = decode_inst(units, nunits, u, &op_u, &next_u, &oparg);
         if (opcode == YIELD_VALUE) {
             return (PyBcPC){op_u};
@@ -819,6 +853,7 @@ _PyBc_SelectJumpTarget(PyCodeObject *code, PyBcPC anchor, bool anchor_exact,
     _PyBcJumpTarget res = {
         .analyzed = false,
         .accepted = false,
+        .stack_too_deep = false,
         .error = false,
         .best = _PyBc_NO_PC,
         .landing = _PyBc_NO_PC,
@@ -862,7 +897,8 @@ _PyBc_SelectJumpTarget(PyCodeObject *code, PyBcPC anchor, bool anchor_exact,
         int inst_start = i;
         prev_inst[inst_start] = last_inst;
         last_inst = inst_start;
-        int op_u, next_i, oparg;
+        int op_u, next_i;
+        uint32_t oparg;
         int opcode = decode_inst(units, bc_len, i, &op_u, &next_i, &oparg);
         if (next_i > bc_len) {
             valid = false;
@@ -876,16 +912,16 @@ _PyBc_SelectJumpTarget(PyCodeObject *code, PyBcPC anchor, bool anchor_exact,
             case SEND:
             case JUMP_FORWARD:
             case FOR_ITER: {
-                int j = next_i + oparg;
-                if (j >= 0 && j < bc_len) {
+                int64_t j = (int64_t)next_i + (int64_t)oparg;
+                if (j >= 0 && j < (int64_t)bc_len) {
                     is_target[j] = 1;
                 }
                 break;
             }
             case JUMP_BACKWARD:
             case JUMP_BACKWARD_NO_INTERRUPT: {
-                int j = next_i - oparg;
-                if (j >= 0 && j < bc_len) {
+                int64_t j = (int64_t)next_i - (int64_t)oparg;
+                if (j >= 0 && j < (int64_t)bc_len) {
                     is_target[j] = 1;
                 }
                 break;
@@ -906,7 +942,7 @@ _PyBc_SelectJumpTarget(PyCodeObject *code, PyBcPC anchor, bool anchor_exact,
             int64_t next_stack = stacks[i];
             _Py_CODEUNIT inst = units[i];
             int opcode = _PyOpcode_Deopt[inst.op.code];
-            int oparg = 0;
+            uint32_t oparg = 0;
             while (opcode == EXTENDED_ARG && i + 1 < bc_len) {
                 oparg = (oparg << 8) | inst.op.arg;
                 i++;
@@ -929,8 +965,8 @@ _PyBc_SelectJumpTarget(PyCodeObject *code, PyBcPC anchor, bool anchor_exact,
                 case POP_JUMP_IF_TRUE:
                 case POP_JUMP_IF_NONE:
                 case POP_JUMP_IF_NOT_NONE: {
-                    int j = next_i + oparg;
-                    if (j < 0 || j >= bc_len) {
+                    int64_t j = (int64_t)next_i + (int64_t)oparg;
+                    if (j < 0 || j >= (int64_t)bc_len) {
                         valid = false;
                         break;
                     }
@@ -940,8 +976,8 @@ _PyBc_SelectJumpTarget(PyCodeObject *code, PyBcPC anchor, bool anchor_exact,
                     break;
                 }
                 case SEND: {
-                    int j = next_i + oparg;
-                    if (j < 0 || j >= bc_len) {
+                    int64_t j = (int64_t)next_i + (int64_t)oparg;
+                    if (j < 0 || j >= (int64_t)bc_len) {
                         valid = false;
                         break;
                     }
@@ -950,8 +986,8 @@ _PyBc_SelectJumpTarget(PyCodeObject *code, PyBcPC anchor, bool anchor_exact,
                     break;
                 }
                 case JUMP_FORWARD: {
-                    int j = next_i + oparg;
-                    if (j < 0 || j >= bc_len) {
+                    int64_t j = (int64_t)next_i + (int64_t)oparg;
+                    if (j < 0 || j >= (int64_t)bc_len) {
                         valid = false;
                         break;
                     }
@@ -960,8 +996,8 @@ _PyBc_SelectJumpTarget(PyCodeObject *code, PyBcPC anchor, bool anchor_exact,
                 }
                 case JUMP_BACKWARD:
                 case JUMP_BACKWARD_NO_INTERRUPT: {
-                    int j = next_i - oparg;
-                    if (j < 0 || j >= bc_len) {
+                    int64_t j = (int64_t)next_i - (int64_t)oparg;
+                    if (j < 0 || j >= (int64_t)bc_len) {
                         valid = false;
                         break;
                     }
@@ -982,8 +1018,8 @@ _PyBc_SelectJumpTarget(PyCodeObject *code, PyBcPC anchor, bool anchor_exact,
                     break;
                 case FOR_ITER: {
                     int64_t target_stack = bc_stack_push(next_stack, BC_STACK_OBJECT);
-                    int j = next_i + oparg;
-                    if (j < 0 || j >= bc_len) {
+                    int64_t j = (int64_t)next_i + (int64_t)oparg;
+                    if (j < 0 || j >= (int64_t)bc_len) {
                         valid = false;
                         break;
                     }
@@ -1027,25 +1063,29 @@ _PyBc_SelectJumpTarget(PyCodeObject *code, PyBcPC anchor, bool anchor_exact,
                     stacks[next_i] = next_stack;
                     break;
                 case SWAP:
-                    if (oparg < 1 || oparg > BC_STACK_MAX_ENTRIES) {
+                    if (oparg < 1 || oparg > (uint32_t)BC_STACK_MAX_ENTRIES) {
                         next_stack = BC_STACK_OVERFLOWED;
                     }
                     else {
-                        next_stack = bc_stack_swap(next_stack, oparg);
+                        next_stack = bc_stack_swap(next_stack, (int)oparg);
                     }
                     stacks[next_i] = next_stack;
                     break;
                 case COPY:
-                    if (oparg < 1 || oparg > BC_STACK_MAX_ENTRIES) {
+                    if (oparg < 1 || oparg > (uint32_t)BC_STACK_MAX_ENTRIES) {
                         next_stack = BC_STACK_OVERFLOWED;
                     }
                     else {
-                        next_stack = bc_stack_push(next_stack, bc_stack_peek(next_stack, oparg));
+                        next_stack = bc_stack_push(next_stack, bc_stack_peek(next_stack, (int)oparg));
                     }
                     stacks[next_i] = next_stack;
                     break;
                 default: {
-                    int delta = PyCompile_OpcodeStackEffect(opcode, oparg);
+                    if (oparg > (uint32_t)INT_MAX) {
+                        valid = false;
+                        break;
+                    }
+                    int delta = PyCompile_OpcodeStackEffect(opcode, (int)oparg);
                     if (delta == PY_INVALID_STACK_EFFECT) {
                         valid = false;
                         break;
@@ -1131,6 +1171,14 @@ _PyBc_SelectJumpTarget(PyCodeObject *code, PyBcPC anchor, bool anchor_exact,
             }
             if (bc_target < bc_len) {
                 res.landing = (PyBcPC){bc_target};
+            }
+        }
+    }
+    else if (valid && stacks[bc_cur] == BC_STACK_OVERFLOWED) {
+        for (int i = 0; i < bc_len; i++) {
+            if (bc_lines[i] == new_lineno) {
+                res.stack_too_deep = true;
+                break;
             }
         }
     }

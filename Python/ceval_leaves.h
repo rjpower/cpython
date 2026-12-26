@@ -204,6 +204,7 @@ _PyRop_SuspendChain(PyThreadState *tstate, _PyInterpreterFrame *frame)
     }
     for (;;) {
         if (frame->owner != FRAME_OWNED_BY_GENERATOR ||
+            _PyGen_GetGeneratorFromFrame(frame)->gi_async_step != NULL ||
             _PyCode_IsObserved(_PyFrame_GetCode(frame)) ||
             _PyFrame_HasLltrace(frame)) {
             return frame;

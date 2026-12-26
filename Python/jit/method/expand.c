@@ -66,15 +66,16 @@ mj_resolve_property_exec(const _PyIRWord *words, uint32_t w)
     const struct _func_version_cache_item *vslot =
         &interp->func_state.func_version_cache[fver % FUNC_VERSION_CACHE_SIZE];
     PyFunctionObject *live_func = vslot->func;
+    _PyCodeExec *exec = NULL;
     if (live_func != NULL && live_func->func_version == fver) {
         PyObject *co = live_func->func_code;
-        return (co != NULL && PyCode_Check(co)) ? ((PyCodeObject *)co)->_co_exec : NULL;
+        exec = (co != NULL && PyCode_Check(co)) ? ((PyCodeObject *)co)->_co_exec : NULL;
     }
-    if (vslot->code != NULL && PyCode_Check(vslot->code) &&
-        ((PyCodeObject *)vslot->code)->co_version == fver) {
-        return ((PyCodeObject *)vslot->code)->_co_exec;
+    else if (vslot->code != NULL && PyCode_Check(vslot->code) &&
+             ((PyCodeObject *)vslot->code)->co_version == fver) {
+        exec = ((PyCodeObject *)vslot->code)->_co_exec;
     }
-    return NULL;
+    return mj_callee_exec_is_stable(exec) ? exec : NULL;
 }
 
 static void
@@ -905,10 +906,7 @@ wc_baked_exact_call(const WordCtx *wc)
     }
     const _PyFbCall *cfb = (const _PyFbCall *)fh;
     if (!_PyFunction_IsVersionValid(cfb->func_version) ||
-        cfb->callee.exec == NULL ||
-        (cfb->callee.exec->jit_lower_flags &
-         (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
-            _PyEXEC_F_FAST_LOWERED ||
+        !mj_callee_exec_is_stable(cfb->callee.exec) ||
         _PyMethodPlan_ResolveCallExec(wc->m->words, wc->w) != cfb->callee.exec) {
         return NULL;
     }
@@ -6312,7 +6310,7 @@ plan_inline_planned_call(MJMethod *m, uint32_t w, int handler,
     PyFunctionObject *live_func =
         (vslot->func != NULL && vslot->func->func_version == fver) ? vslot->func : NULL;
     const _PyCodeExec *callee_exec = _PyMethodPlan_ResolveCallExec(m->words, w);
-    if (callee_exec == NULL || callee_exec->code == NULL ||
+    if (!mj_callee_exec_is_stable(callee_exec) ||
         !_PyMethodPlan_CodeCanFastEntry(callee_exec)) {
         return 0;
     }
@@ -6856,7 +6854,7 @@ try_expand_callex_py(MJMethod *m, uint32_t w, MJBlockEmit *ebb_be)
         return 0;
     }
     const _PyCodeExec *callee_exec = _PyMethodPlan_ResolveCallExec(m->words, w);
-    if (callee_exec == NULL || callee_exec->code == NULL ||
+    if (!mj_callee_exec_is_stable(callee_exec) ||
         !_PyMethodPlan_CodeCanFastEntry(callee_exec)) {
         return 0;
     }

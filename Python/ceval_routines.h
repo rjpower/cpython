@@ -127,7 +127,11 @@ IR_ROUTINE(gen_async_yield)
     if (Py_UNLIKELY(agen->ag_yield_wrapped)) {
         value = _PyAsyncGen_UnwrapYieldValue(agen, value);
     }
-    frame = _PyRop_SuspendFrame(tstate, yielding, yielding->instr_ptr, FRAME_SUSPENDED);
+    int suspend_state =
+        (_PyIR_HandlerFamily[IR_HANDLER(yielding->instr_ptr[-1])] == IR_FAMILY_YieldFrom)
+            ? FRAME_SUSPENDED_YIELD_FROM
+            : FRAME_SUSPENDED;
+    frame = _PyRop_SuspendFrame(tstate, yielding, yielding->instr_ptr, suspend_state);
     FT_ATOMIC_STORE_INT8_RELAXED(asend->ags_state, AWAITABLE_STATE_CLOSED);
     FT_ATOMIC_STORE_INT8_RELEASE(agen->ag_running_async, 0);
     assert(frame == tstate->current_frame);

@@ -256,10 +256,8 @@ validate_poly_callee_exec(PyInterpreterState *interp, uint32_t ver,
         exec = ce->exec;
     }
     if (exec == NULL || exec != ce->exec ||
-        exec->code == NULL || !PyCode_Check(exec->code) ||
-        exec->code->_co_exec != exec || exec->words == NULL ||
-        (exec->jit_lower_flags & (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
-            _PyEXEC_F_FAST_LOWERED)
+        !mj_callee_exec_is_stable(exec) ||
+        !PyCode_Check(exec->code))
     {
         return NULL;
     }
@@ -1125,7 +1123,8 @@ push_init_classify_leaf(const MJInlineSite *site, const MJBlockEmit *be,
         return 0;
     }
     const _PyCodeExec *init_exec = cfb->callee.exec;
-    if (init_exec == NULL || !_PyFunction_IsVersionValid(cfb->func_version)) {
+    if (!mj_callee_exec_is_stable(init_exec) ||
+        !_PyFunction_IsVersionValid(cfb->func_version)) {
         return 0;
     }
     int nslots = (int)cfb->callee.nslots;

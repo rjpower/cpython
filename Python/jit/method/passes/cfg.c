@@ -2599,6 +2599,7 @@ _PyMethodCfg_SetExitDispatch(MJMethod *m, JitBlockId bid,
     b->u.dispatch.frame = frame;
     b->u.dispatch.pc = pc;
     b->u.dispatch.entry_zero = entry_zero;
+    b->u.dispatch.aux_slot = UINT16_MAX;
     b->u.dispatch.ret1_bid = -1;
     b->u.dispatch.ret2_bid = -1;
     b->u.dispatch.tail_t2_bid = -1;

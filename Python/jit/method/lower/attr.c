@@ -10,10 +10,14 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"
+#include "pycore_ceval.h"
 #include "pycore_code.h"
+#include "pycore_descrobject.h"
 #include "pycore_dict.h"
 #include "pycore_feedback.h"
+#include "pycore_function.h"
 #include "pycore_interp_structs.h"
+#include "pycore_interpframe.h"
 #include "pycore_ir.h"
 #include "jit_ir.h"
 #include "pycore_gc.h"
@@ -328,6 +332,7 @@ typedef enum {
     MJ_PIC_METHOD_NODICT,
     MJ_PIC_METHOD_VALUES,
     MJ_PIC_METHOD_INLINE_SLOT,
+    MJ_PIC_PROPERTY,
 } MJAttrPicKind;
 
 typedef struct {
@@ -339,6 +344,10 @@ typedef struct {
     uint8_t after_items;
     int64_t member_offset;
     int64_t class_val;
+    PyFunctionObject *prop_fget;
+    const _PyCodeExec *prop_exec;
+    uint32_t prop_fver;
+    uint16_t prop_nslots;
 } MJAttrPicRow;
 
 typedef struct {
@@ -607,7 +616,7 @@ mj_detect_base_slot(const MJInlineSite *site, const _PyFbHeader *fh,
 
 static int
 mj_classify_getattr_pic_row(PyTypeObject *tp, uint32_t tv, PyObject *name,
-                            MJAttrPicRow *out_row)
+                            int allow_property, MJAttrPicRow *out_row)
 {
     if (!tp_uses_generic_getattro(tp, tv)) {
         return 0;
@@ -659,14 +668,51 @@ mj_classify_getattr_pic_row(PyTypeObject *tp, uint32_t tv, PyObject *name,
     }
     else if (dk == _Py_TYPECACHE_DESCR_DATA &&
              !PyValue_IsNull(r.value) && PyValue_IsObject(r.value)) {
+        PyObject *descr = PyValue_AsKnownObjectBorrow(r.value);
         MJMemberDesc mdesc;
-        if (mj_classify_member_def(tp, PyValue_AsKnownObjectBorrow(r.value),
-                                   0, 1, &mdesc))
-        {
+        if (mj_classify_member_def(tp, descr, 0, 1, &mdesc)) {
             row.kind = mdesc.kind;
             row.member_offset = mdesc.offset;
             row.allow_none = mdesc.allow_none;
             row.after_items = mdesc.after_items;
+        }
+        else if (allow_property &&
+                 _PyType_VALUE_SLOT(tp, getattro) == _PyObject_GenericGetAttrValue &&
+                 Py_IS_TYPE(descr, &PyProperty_Type))
+        {
+            PyValue fget_v = ((_PyPropertyObject *)descr)->prop_get;
+            if (PyValue_IsObject(fget_v)) {
+                PyObject *fget_o = PyValue_AsKnownObjectBorrow(fget_v);
+                if (Py_IS_TYPE(fget_o, &PyFunction_Type)) {
+                    PyFunctionObject *fn = (PyFunctionObject *)fget_o;
+                    uint32_t want_meta = _Py_FUNC_META_EXACT_FAST |
+                                         _Py_FUNC_META_OPTIMIZED | 1u;
+                    uint32_t mask_meta = _Py_FUNC_META_EXACT_FAST |
+                                         _Py_FUNC_META_OPTIMIZED |
+                                         _Py_FUNC_META_ARGCOUNT_MASK;
+                    uint32_t fver = fn->func_version;
+                    PyCodeObject *fco = (PyCodeObject *)fn->func_code;
+                    const _PyCodeExec *fexec = (fco != NULL && PyCode_Check(fco))
+                        ? fco->_co_exec : NULL;
+                    if (fn->func_value_vectorcall != NULL &&
+                        (fn->func_call_meta & mask_meta) == want_meta &&
+                        _PyFunction_IsVersionValid(fver) &&
+                        fco->co_ncellvars == 0 &&
+                        fexec != NULL &&
+                        (fexec->jit_lower_flags & _PyEXEC_F_OPT_UPGRADE) == 0 &&
+                        _PyMethodPlan_CodeCanFastEntry(fexec))
+                    {
+                        int nslots = _PyFrame_NumSlotsForCodeObject(fco);
+                        if (nslots >= 1 && nslots <= 64) {
+                            row.kind = MJ_PIC_PROPERTY;
+                            row.prop_fget = fn;
+                            row.prop_exec = fexec;
+                            row.prop_fver = fver;
+                            row.prop_nslots = (uint16_t)nslots;
+                        }
+                    }
+                }
+            }
         }
     }
     if (row.kind == MJ_PIC_NONE) {
@@ -736,8 +782,23 @@ mj_collect_attr_pic(const MJInlineSite *site, const _PyFbHeader *fh,
             continue;
         }
         if (op_mode == 0) {
+            int allow_prop = 0;
+            if (site->ic == NULL && site->m->tier == MJ_TIER_OPT &&
+                site->words != NULL &&
+                IR_HANDLER(site->words[site->word_idx]) == ROP_HANDLER_GetAttr_Generic)
+            {
+                uint32_t pw = site->py_word;
+                uint32_t wlen = (uint32_t)_PyIR_WordLength(site->m->words[pw]);
+                uint32_t ret_w = pw + wlen;
+                if (ret_w < site->m->nwords && site->m->winfo[ret_w].is_head &&
+                    site->m->winfo[ret_w].lowered &&
+                    site->m->winfo[ret_w].entry_block >= 0)
+                {
+                    allow_prop = 1;
+                }
+            }
             MJAttrPicRow row;
-            if (mj_classify_getattr_pic_row(tp, tv, name, &row)) {
+            if (mj_classify_getattr_pic_row(tp, tv, name, allow_prop, &row)) {
                 out[nrows++] = row;
             }
             continue;
@@ -1591,6 +1652,96 @@ emit_getattr_pic_row(const MJInlineSite *site, MJFramePhase phase,
                                     row->kind, row->member_offset, _PyJIT_NO_REF,
                                     row->allow_none, row->after_items,
                                     ok_bid, ok_pslot, fallback_bid);
+        case MJ_PIC_PROPERTY: {
+            if (_PyMethodJit_KeepalivePin(m, (PyObject *)row->prop_fget) < 0) {
+                return -1;
+            }
+            _PyJitRef tstate = _PyMethodJit_BeThread(rbe);
+            _PyJitRef frame = _PyMethodJit_BeFrame(rbe);
+            _PyJitRef zptr = _PyMethodJit_BeConst(rbe, _PyJIT_REP_PTR, 0);
+            _PyJitRef interp = _PyMethodJit_BeLoadFieldCached(
+                rbe, tstate, JIT_FIELD(Thread_interp), _PyJIT_REP_PTR, -1);
+            _PyJitRef evf = _PyMethodJit_BeLoadAtOff(
+                rbe, interp, (int64_t)offsetof(PyInterpreterState, eval_frame),
+                _PyJIT_REP_PTR);
+            if (be_guard_cmp(rbe, _PyJIT_OP_arith_Eq, evf, zptr, fallback_bid) < 0) {
+                return -1;
+            }
+            _PyJitRef rc_ok = mj_emit_node(
+                rbe, _PyJitB_frame_RecursionClear(tstate), _PyJIT_REP_BOOL);
+            if (_PyMethodJit_BeEmitGuard(rbe, rc_ok, fallback_bid) < 0) {
+                return -1;
+            }
+            _PyJitRef fn_ptr = _PyMethodJit_BeConst(
+                rbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)row->prop_fget);
+            _PyJitRef fver = _PyMethodJit_BeLoadFieldCached(
+                rbe, fn_ptr, JIT_FIELD(Function_version), _PyJIT_REP_I64, -1);
+            if (be_guard_cmp(rbe, _PyJIT_OP_arith_Eq, fver,
+                             _PyMethodJit_BeConst(rbe, _PyJIT_REP_I64,
+                                                  (int64_t)row->prop_fver),
+                             fallback_bid) < 0) {
+                return -1;
+            }
+            _PyJitRef vvc = _PyMethodJit_BeLoadAtOff(
+                rbe, fn_ptr,
+                (int64_t)offsetof(PyFunctionObject, func_value_vectorcall),
+                _PyJIT_REP_PTR);
+            if (be_guard_cmp(rbe, _PyJIT_OP_arith_Ne, vvc, zptr, fallback_bid) < 0) {
+                return -1;
+            }
+            int64_t need_bytes = (int64_t)(offsetof(_PyInterpreterFrame, slots) +
+                                           (size_t)row->prop_nslots * sizeof(PyValue));
+            if (_PyMethodJit_BeEmitFrameSpaceGuard(rbe, tstate, need_bytes,
+                                                   fallback_bid) < 0) {
+                return -1;
+            }
+
+            /* Commit: allocate 1-arg getter frame and enter fast_call. */
+            _PyJitRef child = be_emit_frame_allocate(
+                rbe, tstate, (int)row->prop_nslots, 1, row->prop_exec);
+            _PyJitRef fn_word = _PyMethodJit_BeConst(
+                rbe, _PyJIT_REP_WORD,
+                (int64_t)_PyValue_Word(PyValue_FromObjectBorrow((PyObject *)row->prop_fget)));
+            _PyJitRef fn_owned = _PyMethodJit_BeDup(rbe, fn_word);
+            _PyJitRef code_ref = _PyMethodJit_BeConst(
+                rbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)row->prop_exec->code);
+            _PyJitRef words_ref = _PyMethodJit_BeConst(
+                rbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)row->prop_exec->words);
+            _PyMethodJit_BeInitChildFrameHeader(
+                rbe, child, frame, code_ref, words_ref, fn_owned, 0);
+            _PyJitRef recv_owned = _PyMethodJit_BeDup(
+                rbe, site_load_slot(site, rbe, obj_slot));
+            _PyMethodJit_BeInitField(rbe, child, JIT_FIELD(Frame_slots), 0, recv_owned);
+
+            uint32_t pw = site->py_word;
+            _PyIRWord head = m->words[pw];
+            uint32_t wlen = (uint32_t)_PyIR_WordLength(head);
+            uint16_t discard_slot = (uint16_t)_PyFrame_DiscardSlotForCodeObject(m->code);
+            JitBlockId rbid = jit_block_id(rbe->bid);
+            int use_fast = (m->tier == MJ_TIER_OPT && !_PyMethodCfg_IsCold(m, rbid));
+            _PyMethodJit_BeLinkCalleeFrame(
+                rbe, tstate, frame, child,
+                use_fast ? -1 : (int)discard_slot, IR_COMPLETE_HEAD);
+            _PyMethodJit_BePublishIp(rbe);
+            _PyMethodCfg_SetExitDispatch(m, rbid, child, words_ref, 1);
+            if (use_fast) {
+                MJTermDispatch dp = *_PyMethodCfg_TermDispatch(m, rbid);
+                dp.fast_call = 1;
+                dp.post_kind = MJ_FC_POST_PROPERTY;
+                dp.call_w = pw;
+                dp.ret_w = pw + wlen;
+                dp.dst_slot = (uint16_t)IR_A(head);
+                dp.aux_slot = (head & IR_F_LOCAL_B)
+                    ? UINT16_MAX : (uint16_t)IR_B(head);
+                dp.bail_return_slot = discard_slot;
+                if (row->prop_exec->code != NULL &&
+                    _PyMethodPlan_CodeCanFastEntry(row->prop_exec)) {
+                    dp.direct_callee = row->prop_exec->code->_co_exec;
+                }
+                _PyMethodCfg_UpdateDispatch(m, rbid, &dp);
+            }
+            return m->failed ? -1 : 0;
+        }
         default:
             Py_UNREACHABLE();
     }
@@ -2206,7 +2357,10 @@ mj_pic_rows_same_payload(const MJAttrPicRow *a, const MJAttrPicRow *b)
            a->ix == b->ix &&
            a->allow_none == b->allow_none &&
            a->member_offset == b->member_offset &&
-           a->class_val == b->class_val;
+           a->class_val == b->class_val &&
+           a->prop_fget == b->prop_fget &&
+           a->prop_exec == b->prop_exec &&
+           a->prop_fver == b->prop_fver;
 }
 
 static int
@@ -2875,7 +3029,7 @@ mj_try_classify_mono_member_row(const _PyFbHeader *fh, PyObject *name,
     uint32_t mono_tv = ((const _PyFbAttr *)fh)->type_version;
     PyTypeObject *mono_tp = mono_tv != 0 ? _PyType_LookupByVersion(mono_tv) : NULL;
     if (mono_tp == NULL || mono_tp->tp_version_tag != mono_tv ||
-        !mj_classify_getattr_pic_row(mono_tp, mono_tv, name, out_row))
+        !mj_classify_getattr_pic_row(mono_tp, mono_tv, name, 0, out_row))
     {
         return 0;
     }

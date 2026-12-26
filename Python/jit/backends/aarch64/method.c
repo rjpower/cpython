@@ -2872,7 +2872,7 @@ emit_fast_call_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             a64_b(&c->a, drain1_lbl);
         }
         _PyJitAsm_BindLabel(&c->a, jit_label_from_raw(st->fallback_lbl));
-        emit_store_imm(&c->a, (int64_t)st->dst_slot, MJ_PIN_FRAME,
+        emit_store_imm(&c->a, (int64_t)st->bail_return_slot, MJ_PIN_FRAME,
                        (int32_t)offsetof(_PyInterpreterFrame, return_slot), 2);
         a64_load(&c->a, TAIL_ARG(2), A64_X0,
                  (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
@@ -2904,12 +2904,22 @@ emit_fast_call_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                 a64_patch_fwd(&c->a, not_t1);
             }
         }
-        emit_store_imm(&c->a, (int64_t)st->dst_slot, MJ_PIN_FRAME,
+        emit_store_imm(&c->a, (int64_t)st->bail_return_slot, MJ_PIN_FRAME,
                        (int32_t)offsetof(_PyInterpreterFrame, return_slot), 2);
         a64_b(&c->a, jit_label_from_raw(tramps->tramp_fast_bail));
 
         _PyJitAsm_BindLabel(&c->a, drain1_lbl);
-        if (st->direct_ret1 || st->discard_ret1) {
+        if (st->post_kind == MJ_FC_POST_INIT ||
+            st->post_kind == MJ_FC_POST_PROPERTY)
+        {
+            int32_t off0 = (int32_t)(offsetof(_PyInterpreterFrame, slots) +
+                                     sizeof(PyValue) * (size_t)st->bail_return_slot);
+            a64_store(&c->a, A64_X2, MJ_PIN_FRAME, off0, 8);
+            emit_store_imm(&c->a, (int64_t)st->bail_return_slot, MJ_PIN_FRAME,
+                           (int32_t)offsetof(_PyInterpreterFrame, return_slot), 2);
+            a64_b(&c->a, jit_label_from_raw(tramps->tramp_redirect));
+        }
+        else if (st->direct_ret1 || st->post_kind == MJ_FC_POST_DISCARD) {
             int32_t off0 = (int32_t)(offsetof(_PyInterpreterFrame, slots) +
                                      sizeof(PyValue) * (size_t)st->dst_slot);
             a64_store(&c->a, A64_X2, MJ_PIN_FRAME, off0, 8);
@@ -2917,7 +2927,7 @@ emit_fast_call_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                               ((uint64_t)st->viter_mask << 32);
             a64_mov_imm(&c->a, A64_SCRATCH0, (int64_t)packed);
             a64_bl(&c->a, jit_label_from_raw(tramps->tramp_fast_drain));
-            int32_t tgt_bid = st->discard_ret1
+            int32_t tgt_bid = (st->post_kind == MJ_FC_POST_DISCARD)
                 ? m->word_entries[st->ret_w].entry_block
                 : st->ret1_bid;
             assert(tgt_bid >= 0);
@@ -3170,5 +3180,98 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c,
         }
     }
 }
+
+/* Native C -> fast_entry ABI bridge (declared in pycore_jit_method.h):
+ *   x0 = tstate, x1 = child_frame, x2 = entry_frame,
+ *   x3 = fast_entry, x4 = out_bail, x5 = out_aux.
+ * Pins A64_PIN_TSTATE (x20) = tstate and A64_PIN_FRAME (x21) = entry_frame,
+ * invokes fast_entry(child_frame), and on bailout (x0 == 0) stores
+ * *out_bail = x1 (MJFastBailKind) and *out_aux = x2 (drain_val / trace_entry). */
+#if defined(__APPLE__)
+__asm__(
+    "    .text\n"
+    "    .globl __PyMethodTarget_EnterFastFromC\n"
+    "    .private_extern __PyMethodTarget_EnterFastFromC\n"
+    "    .p2align 2\n"
+    "__PyMethodTarget_EnterFastFromC:\n"
+    "    .cfi_startproc\n"
+    "    stp x29, x30, [sp, #-48]!\n"
+    "    .cfi_def_cfa_offset 48\n"
+    "    .cfi_offset x29, -48\n"
+    "    .cfi_offset x30, -40\n"
+    "    mov x29, sp\n"
+    "    stp x20, x21, [sp, #16]\n"
+    "    .cfi_offset x20, -32\n"
+    "    .cfi_offset x21, -24\n"
+    "    stp x22, x23, [sp, #32]\n"
+    "    .cfi_offset x22, -16\n"
+    "    .cfi_offset x23, -8\n"
+    "    mov x20, x0\n"
+    "    mov x21, x2\n"
+    "    mov x22, x4\n"
+    "    mov x23, x5\n"
+    "    mov x0, x1\n"
+    "    blr x3\n"
+    "    cbnz x0, 1f\n"
+    "    str x1, [x22]\n"
+    "    str x2, [x23]\n"
+    "1:\n"
+    "    ldp x22, x23, [sp, #32]\n"
+    "    ldp x20, x21, [sp, #16]\n"
+    "    ldp x29, x30, [sp], #48\n"
+    "    .cfi_restore x22\n"
+    "    .cfi_restore x23\n"
+    "    .cfi_restore x20\n"
+    "    .cfi_restore x21\n"
+    "    .cfi_restore x29\n"
+    "    .cfi_restore x30\n"
+    "    .cfi_def_cfa_offset 0\n"
+    "    ret\n"
+    "    .cfi_endproc\n");
+#else
+__asm__(
+    "    .text\n"
+    "    .globl _PyMethodTarget_EnterFastFromC\n"
+    "    .hidden _PyMethodTarget_EnterFastFromC\n"
+    "    .type _PyMethodTarget_EnterFastFromC, %function\n"
+    "    .p2align 2\n"
+    "_PyMethodTarget_EnterFastFromC:\n"
+    "    .cfi_startproc\n"
+    "    hint #34\n"
+    "    stp x29, x30, [sp, #-48]!\n"
+    "    .cfi_def_cfa_offset 48\n"
+    "    .cfi_offset x29, -48\n"
+    "    .cfi_offset x30, -40\n"
+    "    mov x29, sp\n"
+    "    stp x20, x21, [sp, #16]\n"
+    "    .cfi_offset x20, -32\n"
+    "    .cfi_offset x21, -24\n"
+    "    stp x22, x23, [sp, #32]\n"
+    "    .cfi_offset x22, -16\n"
+    "    .cfi_offset x23, -8\n"
+    "    mov x20, x0\n"
+    "    mov x21, x2\n"
+    "    mov x22, x4\n"
+    "    mov x23, x5\n"
+    "    mov x0, x1\n"
+    "    blr x3\n"
+    "    cbnz x0, 1f\n"
+    "    str x1, [x22]\n"
+    "    str x2, [x23]\n"
+    "1:\n"
+    "    ldp x22, x23, [sp, #32]\n"
+    "    ldp x20, x21, [sp, #16]\n"
+    "    ldp x29, x30, [sp], #48\n"
+    "    .cfi_restore x22\n"
+    "    .cfi_restore x23\n"
+    "    .cfi_restore x20\n"
+    "    .cfi_restore x21\n"
+    "    .cfi_restore x29\n"
+    "    .cfi_restore x30\n"
+    "    .cfi_def_cfa_offset 0\n"
+    "    ret\n"
+    "    .cfi_endproc\n"
+    "    .size _PyMethodTarget_EnterFastFromC, .-_PyMethodTarget_EnterFastFromC\n");
+#endif
 
 #endif  /* _PY_JIT_SUPPORTED */

@@ -3435,7 +3435,7 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             x64_jmp(&c->a, drain1_lbl);
         }
         _PyJitAsm_BindLabel(&c->a, jit_label_from_raw(st->fallback_lbl));
-        x64_store_imm32(&c->a, (int32_t)st->dst_slot, MJ_PIN_FRAME, NO_INDEX, 1,
+        x64_store_imm32(&c->a, (int32_t)st->bail_return_slot, MJ_PIN_FRAME, NO_INDEX, 1,
                         (int32_t)offsetof(_PyInterpreterFrame, return_slot), 2);
         x64_load(&c->a, TAIL_ARG(2), RDI, NO_INDEX, 1,
                  (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
@@ -3461,12 +3461,23 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                 x64_jcc(&c->a, CC_E, jit_label_from_raw(st->try_fast1_lbl));
             }
         }
-        x64_store_imm32(&c->a, (int32_t)st->dst_slot, MJ_PIN_FRAME, NO_INDEX, 1,
+        x64_store_imm32(&c->a, (int32_t)st->bail_return_slot, MJ_PIN_FRAME, NO_INDEX, 1,
                         (int32_t)offsetof(_PyInterpreterFrame, return_slot), 2);
         x64_jmp(&c->a, jit_label_from_raw(tramps->tramp_fast_bail));
 
         _PyJitAsm_BindLabel(&c->a, drain1_lbl);
-        if (st->direct_ret1 || st->discard_ret1) {
+        if (st->post_kind == MJ_FC_POST_INIT ||
+            st->post_kind == MJ_FC_POST_PROPERTY)
+        {
+            int32_t off0 = (int32_t)(offsetof(_PyInterpreterFrame, slots) +
+                                     sizeof(PyValue) * (size_t)st->bail_return_slot);
+            x64_store(&c->a, R8, MJ_PIN_FRAME, NO_INDEX, 1, off0, 8);
+            x64_store_imm32(&c->a, (int32_t)st->bail_return_slot, MJ_PIN_FRAME,
+                            NO_INDEX, 1,
+                            (int32_t)offsetof(_PyInterpreterFrame, return_slot), 2);
+            x64_jmp(&c->a, jit_label_from_raw(tramps->tramp_redirect));
+        }
+        else if (st->direct_ret1 || st->post_kind == MJ_FC_POST_DISCARD) {
             int32_t off0 = (int32_t)(offsetof(_PyInterpreterFrame, slots) +
                                      sizeof(PyValue) * (size_t)st->dst_slot);
             x64_store(&c->a, R8, MJ_PIN_FRAME, NO_INDEX, 1, off0, 8);
@@ -3479,7 +3490,7 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                 mov_word_idx(&c->a, R10, st->ret_w);
             }
             x64_call_rel32_label(&c->a, jit_label_from_raw(tramps->tramp_fast_drain));
-            int32_t tgt_bid = st->discard_ret1
+            int32_t tgt_bid = (st->post_kind == MJ_FC_POST_DISCARD)
                 ? m->word_entries[st->ret_w].entry_block
                 : st->ret1_bid;
             assert(tgt_bid >= 0);
@@ -3764,5 +3775,54 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         }
     }
 }
+
+/* Native C -> fast_entry ABI bridge (declared in pycore_jit_method.h):
+ *   rdi = tstate, rsi = child_frame, rdx = entry_frame,
+ *   rcx = fast_entry, r8 = out_bail, r9 = out_aux.
+ * Pins X64_PIN_TSTATE (r12) = tstate and X64_PIN_FRAME (r13) = entry_frame,
+ * invokes fast_entry(child_frame), and on bailout (rax == 0) stores
+ * *out_bail = rdx (MJFastBailKind) and *out_aux = r8 (drain_val / trace_entry). */
+__asm__(
+    "    .text\n"
+    "    .globl _PyMethodTarget_EnterFastFromC\n"
+    "    .hidden _PyMethodTarget_EnterFastFromC\n"
+    "    .type _PyMethodTarget_EnterFastFromC, @function\n"
+    "    .p2align 4\n"
+    "_PyMethodTarget_EnterFastFromC:\n"
+    "    .cfi_startproc\n"
+    "    endbr64\n"
+    "    pushq %rbp\n"
+    "    .cfi_def_cfa_offset 16\n"
+    "    .cfi_offset %rbp, -16\n"
+    "    movq %rsp, %rbp\n"
+    "    .cfi_def_cfa_register %rbp\n"
+    "    pushq %r12\n"
+    "    .cfi_offset %r12, -24\n"
+    "    pushq %r13\n"
+    "    .cfi_offset %r13, -32\n"
+    "    pushq %r14\n"
+    "    .cfi_offset %r14, -40\n"
+    "    pushq %r15\n"
+    "    .cfi_offset %r15, -48\n"
+    "    movq %rdi, %r12\n"
+    "    movq %rdx, %r13\n"
+    "    movq %r8, %r14\n"
+    "    movq %r9, %r15\n"
+    "    movq %rsi, %rdi\n"
+    "    callq *%rcx\n"
+    "    testq %rax, %rax\n"
+    "    jnz 1f\n"
+    "    movq %rdx, (%r14)\n"
+    "    movq %r8, (%r15)\n"
+    "1:\n"
+    "    popq %r15\n"
+    "    popq %r14\n"
+    "    popq %r13\n"
+    "    popq %r12\n"
+    "    popq %rbp\n"
+    "    .cfi_def_cfa %rsp, 8\n"
+    "    ret\n"
+    "    .cfi_endproc\n"
+    "    .size _PyMethodTarget_EnterFastFromC, .-_PyMethodTarget_EnterFastFromC\n");
 
 #endif  /* _PY_JIT_SUPPORTED */

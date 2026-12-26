@@ -1688,6 +1688,9 @@ extern _PyJitRef _PyMethodJit_BeLoadHome(MJBlockEmit *be, int slot);
 extern void _PyMethodJit_BeStoreHome(MJBlockEmit *be, int slot, _PyJitRef val);
 extern _PyJitRef _PyMethodJit_BeDup(MJBlockEmit *be, _PyJitRef v);
 extern void _PyMethodJit_BeClose(MJBlockEmit *be, _PyJitRef v);
+extern void _PyMethodJit_BeCloseEx(MJBlockEmit *be, _PyJitRef v, int nodrain);
+extern int _PyMethodLower_TryExpandCallGenericFastPy(MJMethod *m, uint32_t w,
+                                                     MJBlockEmit *ebb_be);
 extern _PyJitRef _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep,
                                             uint16_t field, int64_t imm,
                                             const _PyJitRef *args, int nargs);

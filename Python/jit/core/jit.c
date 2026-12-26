@@ -1037,14 +1037,17 @@ frame_running(PyInterpreterState *interp, const _PyIRWord *words,
 }
 
 /* Whether a thread of interp may still run unit, which is on the dead list
- * or superseded */
+ * or superseded. Checks frame_running for all units (not only superseded
+ * ones) so a retired or invalidated unit with a live native fast_call
+ * ancestor on any thread's frame chain is never unmapped prematurely. */
 static bool
 may_run(PyInterpreterState *interp, const _PyJitUnit *unit,
         const _PyInterpreterFrame *evaluating)
 {
     return in_departure_window(interp) ||
            _PyEval_HasSuspendedActivations(interp) ||
-           (unit->superseded && frame_running(interp, unit->words, evaluating));
+           (unit->words != NULL &&
+            frame_running(interp, unit->words, evaluating));
 }
 
 /* A recompile replaced unit (pycore_jit.h): free it now if no thread can
@@ -1074,7 +1077,9 @@ reclaim(PyInterpreterState *interp, _PyInterpreterFrame *evaluating)
     _PyJitUnit **link = &interp->ceval.jit_dead;
     while (*link != NULL) {
         _PyJitUnit *unit = *link;
-        if (unit->superseded && frame_running(interp, unit->words, evaluating)) {
+        if (unit->words != NULL &&
+            frame_running(interp, unit->words, evaluating))
+        {
             link = &unit->older;
             continue;
         }

@@ -20,6 +20,7 @@
 #include "ir_impl.h"
 #include "jit_log.h"
 #include "pycore_ceval.h"
+#include "pycore_interpframe.h"
 #include "pycore_ir_outcomes.h"
 #include "pycore_jit_memory.h"
 #include "jit_method.h"
@@ -4463,6 +4464,334 @@ mj_verify_observer_fence_v68(const MJMethod *m, const uint8_t *reach,
     PyMem_RawFree(wq);
 }
 
+static int
+mj_verify_is_commit_op(const MJBlock *b, const _PyJitIns *ins)
+{
+    switch (ins->op) {
+        case _PyJIT_OP_frame_PushProperty:
+        case _PyJIT_OP_frame_PushGetattribute:
+        case _PyJIT_OP_call_PushInit:
+        case _PyJIT_OP_call_PushPolyExact:
+        case _PyJIT_OP_call_PushPolyBoundExact:
+            return 1;
+        case _PyJIT_OP_thread_Write:
+            return ins->field == _PyJIT_FIELD_Thread_current_frame &&
+                   b->term == MJ_TERM_EXIT_DISPATCH &&
+                   b->u.dispatch.entry_zero != 0;
+        default:
+            return 0;
+    }
+}
+
+static int32_t
+mj_verify_pic_key_load_idx(const _PyJitIR *ir, _PyJitRef cond)
+{
+    if (cond >= ir->nins) {
+        return -1;
+    }
+    const _PyJitIns *ci = &ir->ins[cond];
+    if ((ci->op != _PyJIT_OP_arith_Eq && ci->op != _PyJIT_OP_arith_Ne) ||
+        ci->nargs != 2) {
+        return -1;
+    }
+    const _PyJitRef *a = _PyJitIR_Operands(ir, ci);
+    for (int i = 0; i < 2; i++) {
+        if (a[i] < ir->nins) {
+            const _PyJitIns *li = &ir->ins[a[i]];
+            if (li->op == _PyJIT_OP_obj_LoadField &&
+                (li->field == _PyJIT_FIELD_Type_version ||
+                 li->field == _PyJIT_FIELD_Function_version ||
+                 li->field == _PyJIT_FIELD_Object_type ||
+                 li->field == _PyJIT_FIELD_DictKeys_version))
+            {
+                return (int32_t)a[i];
+            }
+        }
+    }
+    return -1;
+}
+
+static int
+mj_verify_block_writes_ip(const MJBlock *b)
+{
+    const _PyJitIR *ir = b->ir;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        if ((ins->op == _PyJIT_OP_frame_InitHdr ||
+             ins->op == _PyJIT_OP_frame_WriteHdr) &&
+            ins->field == _PyJIT_FIELD_Frame_instr_ptr &&
+            ins->nargs == 2)
+        {
+            const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+            if (a[0] < ir->nins && ir->ins[a[0]].op == _PyJIT_OP_core_Frame) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static int
+mj_verify_ip_published_at(const MJMethod *m, const uint8_t *reach,
+                          uint32_t nb, uint32_t bi, int depth)
+{
+    const MJBlock *b = &m->cfg->blocks[bi];
+    if (mj_verify_block_writes_ip(b)) {
+        return 1;
+    }
+    if (b->py_word >= 0 || depth <= 0) {
+        return 0;
+    }
+    int npred = 0;
+    for (uint32_t pi = 0; pi < nb; pi++) {
+        if (!reach[pi] || pi == bi) {
+            continue;
+        }
+        const MJBlock *p = &m->cfg->blocks[pi];
+        int is_pred = 0;
+        int nsucc = mj_term_nsucc(m, jit_block_id((int32_t)pi));
+        for (int si = 0; si < nsucc; si++) {
+            if (p->succ[si] == (int32_t)bi) {
+                is_pred = 1;
+                break;
+            }
+        }
+        if (!is_pred) {
+            for (uint32_t gi = 0; gi < p->nguards; gi++) {
+                if (p->guard_targets[gi] == (int32_t)bi) {
+                    is_pred = 1;
+                    break;
+                }
+            }
+        }
+        if (is_pred) {
+            npred++;
+            if (!mj_verify_ip_published_at(m, reach, nb, pi, depth - 1)) {
+                return 0;
+            }
+        }
+    }
+    return npred > 0;
+}
+
+/* Rule V69 (Pre-Call Publication & Bailout Contract):
+ * Every MJ_TERM_EXIT_DISPATCH with fast_call == 1 must:
+ *  - enter at word 0 (entry_zero == 1, !leaf_call) with valid MJFastCallPostKind;
+ *  - publish caller Frame.instr_ptr and Frame.return_pc before the call
+ *    (IR_COMPLETE_HEAD iff MJ_FC_POST_INIT or MJ_FC_POST_PROPERTY);
+ *  - keep bail_return_slot valid (discard slot for INIT/PROPERTY, dst_slot else);
+ *  - keep INIT aux_slot == temp fn_slot (self) and direct_ret1 == 0;
+ *  - keep PROPERTY aux_slot == UINT16_MAX or IR_B(call_w);
+ *  - at MJ_VERIFY_PRE_CODEGEN, have valid ret1_bid/ret2_bid/tail_t2_bid and
+ *    OwnerIsNone check on INIT ret1_bid. */
+static void
+mj_verify_fast_call_contract_v69(const MJMethod *m, const uint8_t *reach,
+                                 uint32_t nb, MJVerifyStage stage,
+                                 const char *detail)
+{
+    int nslots = _PyCode_IR(m->code)->nslots;
+    uint16_t discard_slot = (uint16_t)_PyFrame_DiscardSlotForCodeObject(m->code);
+    int64_t complete_addr = (int64_t)(uintptr_t)IR_COMPLETE_HEAD;
+
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (!reach[bi]) {
+            continue;
+        }
+        const MJBlock *b = &m->cfg->blocks[bi];
+        if (b->term != MJ_TERM_EXIT_DISPATCH || !b->u.dispatch.fast_call) {
+            continue;
+        }
+        const MJTermDispatch *dp = &b->u.dispatch;
+        MJ_VERIFY_CHECK(
+            dp->entry_zero == 1 && !dp->leaf_call,
+            "B%u (V69): fast_call requires entry_zero=1 and leaf_call=0", bi);
+        MJ_VERIFY_CHECK(
+            dp->post_kind <= MJ_FC_POST_PROPERTY,
+            "B%u (V69): invalid MJFastCallPostKind=%u", bi, (unsigned)dp->post_kind);
+        MJ_VERIFY_CHECK(
+            dp->call_w < m->nwords && dp->ret_w < m->nwords,
+            "B%u (V69): fast_call words out of range (call_w=%u ret_w=%u nwords=%u)",
+            bi, dp->call_w, dp->ret_w, m->nwords);
+        MJ_VERIFY_CHECK(
+            (int)dp->dst_slot < nslots,
+            "B%u (V69): fast_call dst_slot=%u >= nslots=%d",
+            bi, (unsigned)dp->dst_slot, nslots);
+
+        int is_complete = (dp->post_kind == MJ_FC_POST_INIT ||
+                           dp->post_kind == MJ_FC_POST_PROPERTY);
+        if (is_complete) {
+            MJ_VERIFY_CHECK(
+                dp->bail_return_slot == discard_slot,
+                "B%u (V69): post_kind=%u requires bail_return_slot=%u, got %u",
+                bi, (unsigned)dp->post_kind, (unsigned)discard_slot,
+                (unsigned)dp->bail_return_slot);
+        }
+        else {
+            MJ_VERIFY_CHECK(
+                dp->bail_return_slot == dp->dst_slot,
+                "B%u (V69): post_kind=%u requires bail_return_slot==dst_slot (%u != %u)",
+                bi, (unsigned)dp->post_kind, (unsigned)dp->bail_return_slot,
+                (unsigned)dp->dst_slot);
+        }
+
+        if (dp->post_kind == MJ_FC_POST_INIT) {
+            _PyIRWord cw = m->words[dp->call_w];
+            MJ_VERIFY_CHECK(
+                (cw & IR_F_LOCAL_B) == 0 &&
+                (int)dp->aux_slot < nslots &&
+                dp->aux_slot == (uint16_t)IR_B(cw) &&
+                dp->direct_ret1 == 0,
+                "B%u (V69): MJ_FC_POST_INIT invalid self aux_slot=%u or direct_ret1=%u",
+                bi, (unsigned)dp->aux_slot, (unsigned)dp->direct_ret1);
+        }
+        else if (dp->post_kind == MJ_FC_POST_PROPERTY) {
+            _PyIRWord cw = m->words[dp->call_w];
+            MJ_VERIFY_CHECK(
+                dp->aux_slot == UINT16_MAX ||
+                ((int)dp->aux_slot < nslots && dp->aux_slot == (uint16_t)IR_B(cw)),
+                "B%u (V69): MJ_FC_POST_PROPERTY invalid recv aux_slot=%u",
+                bi, (unsigned)dp->aux_slot);
+        }
+        else if (dp->post_kind == MJ_FC_POST_UNPACK2) {
+            MJ_VERIFY_CHECK(
+                dp->after_unpack_w < m->nwords &&
+                dp->unpack_slot0 != dp->unpack_slot1,
+                "B%u (V69): MJ_FC_POST_UNPACK2 invalid unpack targets", bi);
+        }
+
+        /* Verify caller Frame.instr_ptr and Frame.return_pc publication. */
+        const _PyJitIR *ir = b->ir;
+        int has_ip = mj_verify_ip_published_at(m, reach, nb, bi, 4);
+        int has_ret_pc = 0;
+        int ret_pc_is_complete = 0;
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            const _PyJitIns *ins = &ir->ins[k];
+            if ((ins->op == _PyJIT_OP_frame_InitHdr ||
+                 ins->op == _PyJIT_OP_frame_WriteHdr) &&
+                ins->field == _PyJIT_FIELD_Frame_return_pc &&
+                ins->nargs == 2)
+            {
+                const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+                if (a[0] < ir->nins && ir->ins[a[0]].op == _PyJIT_OP_core_Frame) {
+                    has_ret_pc = 1;
+                    ret_pc_is_complete = (a[1] < ir->nins &&
+                                          ir->ins[a[1]].op == _PyJIT_OP_core_Const &&
+                                          ir->ins[a[1]].imm == complete_addr);
+                }
+            }
+        }
+        MJ_VERIFY_CHECK(
+            has_ip && has_ret_pc,
+            "B%u (V69): fast_call missing pre-call Frame.instr_ptr=%d or Frame.return_pc=%d publication",
+            bi, has_ip, has_ret_pc);
+        MJ_VERIFY_CHECK(
+            is_complete == ret_pc_is_complete,
+            "B%u (V69): fast_call Frame.return_pc==IR_COMPLETE_HEAD (%d) mismatches post_kind=%u",
+            bi, ret_pc_is_complete, (unsigned)dp->post_kind);
+
+        if (stage == MJ_VERIFY_PRE_CODEGEN && !b->is_cold) {
+            MJ_VERIFY_CHECK(
+                dp->ret1_bid >= 0 && (uint32_t)dp->ret1_bid < nb,
+                "B%u (V69): fast_call missing valid ret1_bid=%d at pre-codegen",
+                bi, dp->ret1_bid);
+            if (dp->post_kind == MJ_FC_POST_INIT) {
+                const MJBlock *rb = &m->cfg->blocks[dp->ret1_bid];
+                int has_none_chk = 0;
+                for (uint32_t k = 0; k < rb->ir->nins; k++) {
+                    if (rb->ir->ins[k].op == _PyJIT_OP_val_OwnerIsNone) {
+                        has_none_chk = 1;
+                        break;
+                    }
+                }
+                MJ_VERIFY_CHECK(
+                    has_none_chk && rb->nguards >= 1,
+                    "B%u (V69): MJ_FC_POST_INIT ret1_bid=B%d lacks OwnerIsNone guard",
+                    bi, dp->ret1_bid);
+            }
+            if (dp->post_kind == MJ_FC_POST_UNPACK2 && dp->ret2_bid >= 0) {
+                MJ_VERIFY_CHECK(
+                    (uint32_t)dp->ret2_bid < nb,
+                    "B%u (V69): MJ_FC_POST_UNPACK2 ret2_bid=%d out of range",
+                    bi, dp->ret2_bid);
+            }
+            if (dp->post_kind == MJ_FC_POST_TAIL_T2 && dp->tail_t2_bid >= 0) {
+                MJ_VERIFY_CHECK(
+                    (uint32_t)dp->tail_t2_bid < nb,
+                    "B%u (V69): MJ_FC_POST_TAIL_T2 tail_t2_bid=%d out of range",
+                    bi, dp->tail_t2_bid);
+            }
+        }
+    }
+}
+
+/* Rule V70 (PIC Guard-Before-Effect & Commit Monotonicity):
+ * 1. Every PIC dispatch header (branch on Type.version / Function.version /
+ *    Object.type / DictKeys.version) must execute zero irreversible call/frame
+ *    commit ops or deallocating closes before the guard branch.
+ * 2. In every reachable block, once an irreversible call-commit op executes
+ *    (frame.Allocate, PushProperty, PushInit, PushPoly*, Thread.current_frame),
+ *    no speculative guard (other than post-commit own.DrainFence) may execute. */
+static void
+mj_verify_pic_guard_before_effect_v70(const MJMethod *m, const uint8_t *reach,
+                                      uint32_t nb, MJVerifyStage stage,
+                                      const char *detail)
+{
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (!reach[bi]) {
+            continue;
+        }
+        const MJBlock *b = &m->cfg->blocks[bi];
+        const _PyJitIR *ir = b->ir;
+        int32_t pic_key_k = -1;
+        if (b->term == MJ_TERM_BRANCH &&
+            b->succ[0] >= 0 && b->succ[1] >= 0 &&
+            m->cfg->blocks[b->succ[0]].py_word == -1 &&
+            m->cfg->blocks[b->succ[1]].py_word == -1)
+        {
+            pic_key_k = mj_verify_pic_key_load_idx(ir, b->u.branch.cond);
+        }
+        int is_pic_hdr = (pic_key_k >= 0);
+        JitLocId pic_loc = (is_pic_hdr && ir->locs != NULL &&
+                            b->u.branch.cond < ir->nins)
+            ? ir->locs[b->u.branch.cond] : JIT_LOC_NONE;
+        int committed = 0;
+        uint32_t commit_k = 0;
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            const _PyJitIns *ins = &ir->ins[k];
+            int in_pic_word = is_pic_hdr &&
+                (pic_loc == JIT_LOC_NONE || ir->locs == NULL ||
+                 ir->locs[k] == pic_loc);
+            if (mj_verify_is_commit_op(b, ins)) {
+                MJ_VERIFY_CHECK(
+                    !in_pic_word,
+                    "B%u %%%u (V70): PIC guard header executes commit op %s before dispatch",
+                    bi, k, _PyJit_Ops[ins->op].name);
+                if (!committed) {
+                    committed = 1;
+                    commit_k = k;
+                }
+            }
+            if (in_pic_word &&
+                ins->op == _PyJIT_OP_own_Close &&
+                _PyJitClose_MayInvokeDealloc(ins))
+            {
+                MJ_VERIFY_CHECK(
+                    0,
+                    "B%u %%%u (V70): PIC guard header executes deallocating own.Close before dispatch",
+                    bi, k);
+            }
+            if (committed && ins->snap != _PyJIT_NO_SNAP &&
+                ins->op != _PyJIT_OP_own_DrainFence)
+            {
+                MJ_VERIFY_CHECK(
+                    0,
+                    "B%u %%%u (V70): speculative guard %s after irreversible commit %%%u",
+                    bi, k, _PyJit_Ops[ins->op].name, commit_k);
+            }
+        }
+    }
+}
+
 static void
 mj_verify_run_dataflow_checks(const MJMethod *m, MJVerifyLeafCache *lc,
                               const uint8_t *reach, uint32_t nb,
@@ -4835,6 +5164,8 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
     mj_verify_mat_borrowed_params(m, reach, nb, stage, detail);
 
     mj_verify_must_raise(m, reach, nb, stage, detail);
+    mj_verify_fast_call_contract_v69(m, reach, nb, stage, detail);
+    mj_verify_pic_guard_before_effect_v70(m, reach, nb, stage, detail);
 
     mj_verify_run_dataflow_checks(m, &leaf_cache, reach, nb,
                                   has_lease, has_nodrain_close,

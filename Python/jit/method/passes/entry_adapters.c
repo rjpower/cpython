@@ -87,7 +87,7 @@ mj_dom_collect_fc_edges(MJMethod *m, const MJDomTree *dt,
         int is_cold = _PyMethodCfg_IsCold(m, bid);
         if (!is_cold && _PyMethodCfg_TermKind(m, bid) == MJ_TERM_EXIT_DISPATCH) {
             const MJTermDispatch *disp = _PyMethodCfg_TermDispatch(m, bid);
-            if (disp->fast_call && !disp->tail_tuple2) {
+            if (disp->fast_call && disp->post_kind != MJ_FC_POST_TAIL_T2) {
                 count++;
                 any_cand = 1;
             }
@@ -153,7 +153,7 @@ mj_dom_collect_fc_edges(MJMethod *m, const MJDomTree *dt,
         int is_cold = _PyMethodCfg_IsCold(m, bid);
         if (!is_cold && _PyMethodCfg_TermKind(m, bid) == MJ_TERM_EXIT_DISPATCH) {
             const MJTermDispatch *disp = _PyMethodCfg_TermDispatch(m, bid);
-            if (disp->fast_call && !disp->tail_tuple2) {
+            if (disp->fast_call && disp->post_kind != MJ_FC_POST_TAIL_T2) {
                 uint32_t rw = disp->ret_w;
                 if (rw == 0 || rw >= m->nwords || !m->winfo[rw].is_head ||
                     !m->winfo[rw].lowered) {

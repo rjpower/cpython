@@ -9,6 +9,7 @@
 #include "pycore_freelist.h"
 #include "pycore_gc.h"
 #include "pycore_global_objects.h"
+#include "pycore_jit_method.h"
 #include "pycore_methodobject.h"
 #include "pycore_tuple.h"
 #include "pycore_weakref.h"
@@ -3113,10 +3114,74 @@ ir_call_jit_entry(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return entry_fn(tstate, frame, next_instr, 0);
 }
 
+static inline int
+eval_can_enter_fast_from_c(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                           const void **out_fast_entry)
+{
+    if (frame->depth >= MJ_FAST_CALL_MAX_DEPTH) {
+        return 0;
+    }
+    const _PyCodeExec *exec = (const _PyCodeExec *)frame->ir_words - 1;
+    const void *fe = exec->jit_fast_entry;
+    if (fe == NULL) {
+        return 0;
+    }
+    int stack_probe;
+    uintptr_t here = (uintptr_t)&stack_probe;
+    uintptr_t limit = ((_PyThreadStateImpl *)tstate)->c_stack_soft_limit;
+#if _Py_STACK_GROWS_DOWN
+    if (here <= limit || (here - limit) < 65536u) {
+        return 0;
+    }
+#else
+    if (here >= limit || (limit - here) < 65536u) {
+        return 0;
+    }
+#endif
+    *out_fast_entry = fe;
+    return 1;
+}
+
+static Py_NO_INLINE PyValue
+eval_fast_bail_from_c(PyThreadState *tstate, _PyInterpreterFrame *entry_frame,
+                      uint64_t bail_kind, uint64_t bail_aux)
+{
+    if (bail_kind == MJ_BAIL_FAST_DRAIN_1) {
+        assert(tstate->current_frame == entry_frame);
+        tstate->current_frame = entry_frame->previous;
+        if (_Py_eval_breaker_bit_is_set(tstate, _PY_FINALIZERS_PENDING_BIT)) {
+            _PyFinalizerQueue_Drain(tstate);
+        }
+        return (PyValue){bail_aux};
+    }
+    _PyInterpreterFrame *cur = tstate->current_frame;
+    _PyInstr *next_instr = cur->instr_ptr;
+    switch (bail_kind) {
+        case MJ_BAIL_RAISE:
+            return _PyEval_JitProcessError(tstate, cur, next_instr, 0);
+        case MJ_BAIL_DISPATCH:
+            return _PyEval_JitDispatch(tstate, cur, next_instr, 0);
+        case MJ_BAIL_REDIRECT:
+            return _PyEval_JitInterpret(tstate, cur, cur->return_pc, 0);
+        case MJ_BAIL_OBSERVE:
+            return _PyEval_EnterObserving(tstate, cur, cur->return_pc, 0);
+        case MJ_BAIL_TRACE:
+            return ((_PyIRTailFn)(uintptr_t)bail_aux)(tstate, cur, next_instr, 0);
+        case MJ_BAIL_MISS:
+            return _PyEval_JitMiss(tstate, cur, next_instr, *next_instr);
+        case MJ_BAIL_DIVERTED:
+            return _PyEval_JitDiverted(tstate, cur, next_instr, *next_instr);
+        default:
+            return _PyEval_JitInterpret(tstate, cur, next_instr, *next_instr);
+    }
+}
+
 /* Direct C->JIT entry for _PyEval_VectorValue when the target code has a live
  * compiled Start.Frame entry at word 0: sets up the unified activation scope
  * without bouncing through _PyEval_EvalFrameLoop -> ir_evaluate ->
- * ir_tail_start_frame (eliminating the rejoin_bits chase). */
+ * ir_tail_start_frame (eliminating the rejoin_bits chase). When fast_entry is
+ * available, enters natively via _PyMethodTarget_EnterFastFromC so normal
+ * returns never hit _PyEval_JitDispatchInterp or Return.External. */
 static Py_NO_INLINE CALL_NO_STACK_PROTECTOR PyValue
 eval_vector_jit_direct(PyThreadState *tstate, _PyInterpreterFrame *frame,
                        _PyIRTailFn entry_fn)
@@ -3145,7 +3210,24 @@ eval_vector_jit_direct(PyThreadState *tstate, _PyInterpreterFrame *frame,
         _PyFrame_RelinquishCodeIfUnchanged(frame);
     }
 
-    PyValue result = ir_call_jit_entry(tstate, frame, frame->instr_ptr, entry_fn);
+    const void *fast_entry;
+    PyValue result;
+    if (eval_can_enter_fast_from_c(tstate, frame, &fast_entry)) {
+        uint64_t bail_kind = 0, bail_aux = 0;
+        result = _PyMethodTarget_EnterFastFromC(
+            tstate, frame, &entry->frame, fast_entry, &bail_kind, &bail_aux);
+        if (!Py_UNLIKELY(PyValue_IsNull(result))) {
+            assert(tstate->current_frame == &entry->frame);
+            tstate->current_frame = entry->frame.previous;
+        }
+        else {
+            result = eval_fast_bail_from_c(tstate, &entry->frame,
+                                           bail_kind, bail_aux);
+        }
+    }
+    else {
+        result = ir_call_jit_entry(tstate, frame, frame->instr_ptr, entry_fn);
+    }
 
     _PyEval_ScopeLeave(&act_state);
     return result;
@@ -4179,8 +4261,26 @@ unary_cb_try_jit_direct(PyThreadState *tstate, UnaryCallback *cb,
         borrow->in_call = 0;
     }
     cb->act_state.activation.observing = 0;
-    PyValue result = ir_call_jit_entry(
-        tstate, frame, frame->instr_ptr, (_PyIRTailFn)entry0);
+    const void *fast_entry;
+    PyValue result;
+    if (eval_can_enter_fast_from_c(tstate, frame, &fast_entry)) {
+        uint64_t bail_kind = 0, bail_aux = 0;
+        _PyInterpreterFrame *entry_frame = &cb->act_state.activation.entry.frame;
+        result = _PyMethodTarget_EnterFastFromC(
+            tstate, frame, entry_frame, fast_entry, &bail_kind, &bail_aux);
+        if (!Py_UNLIKELY(PyValue_IsNull(result))) {
+            assert(tstate->current_frame == entry_frame);
+            tstate->current_frame = entry_frame->previous;
+        }
+        else {
+            result = eval_fast_bail_from_c(tstate, entry_frame,
+                                           bail_kind, bail_aux);
+        }
+    }
+    else {
+        result = ir_call_jit_entry(
+            tstate, frame, frame->instr_ptr, (_PyIRTailFn)entry0);
+    }
     assert(tstate_impl->eval_activation == &cb->act_state.activation);
     assert(tstate_impl->trace_activation != &cb->act_state.activation);
     assert(tstate->current_frame == cb->act_state.activation.entry.frame.previous);

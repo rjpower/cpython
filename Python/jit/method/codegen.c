@@ -3378,6 +3378,137 @@ mj_split_retire_close_tail(MJMethod *m, int32_t ret_bid, uint32_t ret_w,
     return tbid.v;
 }
 
+static int32_t
+mj_build_fast_call_ret_init(MJMethod *m, const MJTermDispatch *dp,
+                            JitBlockId rbid, int nfixed,
+                            int16_t *fc_s0, uint64_t *tpl_used,
+                            int *tpl_mask_ready)
+{
+    if (*fc_s0 < 0) {
+        int16_t s = mj_alloc_codegen_tpl_slot(m, tpl_used, tpl_mask_ready);
+        if (s < 0) {
+            return -1;
+        }
+        *fc_s0 = s;
+    }
+    JitBlockId r1bid = _PyMethodCfg_AddBlock(m, -1, 0);
+    JitBlockId bad_bid = _PyMethodCfg_AddBlock(m, -1, 1);
+    if (!jit_block_is_valid(r1bid) || !jit_block_is_valid(bad_bid)) {
+        return -1;
+    }
+    uint32_t call_w = dp->call_w;
+    uint32_t ret_w = dp->ret_w;
+    uint16_t dst_slot = dp->dst_slot;
+    uint16_t fn_slot = dp->aux_slot;
+    int dst_is_temp = ((int)dst_slot >= nfixed &&
+                       (m->words[call_w] & IR_F_LOCAL_A) == 0);
+
+    MJBlockEmit ebe;
+    _PyMethodJit_BeInit(&ebe, m, bad_bid.v, call_w, MJ_FRAME_IP_PUBLISHED, NULL);
+    _PyJitRef bad_rv = _PyMethodJit_BeLoadTpl(
+        &ebe, jit_tpl_slot((uint16_t)(*fc_s0)), _PyJIT_REP_WORD);
+    _PyJitRef ea[1] = {bad_rv};
+    (void)_PyMethodJit_BeEmitOp(&ebe, _PyJIT_OP_call_InitResultError,
+                                _PyJIT_REP_NONE, 0, 0, ea, 1);
+    _PyMethodCfg_SetExitRaise(m, bad_bid, call_w, ROP_POINT_Call_InitFailed, 0);
+
+    MJBlockEmit rbe;
+    _PyMethodJit_BeInit(&rbe, m, r1bid.v, call_w, MJ_FRAME_IP_PUBLISHED, NULL);
+    _PyJitRef rv = _PyMethodJit_BeLoadTpl(
+        &rbe, jit_tpl_slot((uint16_t)(*fc_s0)), _PyJIT_REP_WORD);
+    _PyJitRef is_none = _PyMethodJit_BeEmitUnary(
+        &rbe, _PyJIT_OP_val_OwnerIsNone, _PyJIT_REP_BOOL, rv);
+    if (_PyMethodJit_BeEmitGuard(&rbe, is_none, bad_bid.v) < 0) {
+        return -1;
+    }
+    int need_drain = 0;
+    if (dst_slot != fn_slot) {
+        _PyJitRef inst = _PyMethodJit_BeLoadHome(&rbe, fn_slot);
+        _PyMethodJit_BeStoreHome(
+            &rbe, fn_slot, _PyMethodJit_BeConst(&rbe, _PyJIT_REP_WORD, 0));
+        if (dst_is_temp) {
+            _PyMethodJit_BeStoreHome(&rbe, dst_slot, inst);
+        }
+        else {
+            _PyJitRef old = _PyMethodJit_BeLoadHome(&rbe, dst_slot);
+            _PyMethodJit_BeStoreHome(&rbe, dst_slot, inst);
+            _PyMethodJit_BeCloseEx(&rbe, old, 1);
+            need_drain = 1;
+        }
+    }
+    if (m->failed) {
+        return -1;
+    }
+    _PyMethodCfg_SetJump(m, r1bid, rbid);
+    if (need_drain) {
+        _PyMethodCfg_SetFastDrainAfter(m, r1bid, 1);
+        _PyMethodCfg_SetTermLoc(m, r1bid, mj_make_drain_loc(m, call_w, ret_w));
+    }
+    return r1bid.v;
+}
+
+static int32_t
+mj_build_fast_call_ret_property(MJMethod *m, const MJTermDispatch *dp,
+                                JitBlockId rbid, int nfixed,
+                                int16_t *fc_s0, uint64_t *tpl_used,
+                                int *tpl_mask_ready, uint8_t *out_direct_ret1)
+{
+    uint32_t call_w = dp->call_w;
+    uint32_t ret_w = dp->ret_w;
+    uint16_t dst_slot = dp->dst_slot;
+    uint16_t recv_slot = dp->aux_slot;
+    int dst_is_temp = ((int)dst_slot >= nfixed &&
+                       (m->words[call_w] & IR_F_LOCAL_A) == 0);
+    if (recv_slot == UINT16_MAX && dst_is_temp) {
+        *out_direct_ret1 = 1;
+        return rbid.v;
+    }
+    *out_direct_ret1 = 0;
+    if (*fc_s0 < 0) {
+        int16_t s = mj_alloc_codegen_tpl_slot(m, tpl_used, tpl_mask_ready);
+        if (s < 0) {
+            return -1;
+        }
+        *fc_s0 = s;
+    }
+    JitBlockId r1bid = _PyMethodCfg_AddBlock(m, -1, 0);
+    if (!jit_block_is_valid(r1bid)) {
+        return -1;
+    }
+    MJBlockEmit rbe;
+    _PyMethodJit_BeInit(&rbe, m, r1bid.v, call_w, MJ_FRAME_IP_PUBLISHED, NULL);
+    _PyJitRef rv = _PyMethodJit_BeLoadTpl(
+        &rbe, jit_tpl_slot((uint16_t)(*fc_s0)), _PyJIT_REP_WORD);
+    if (recv_slot == dst_slot) {
+        _PyJitRef old = _PyMethodJit_BeLoadHome(&rbe, dst_slot);
+        _PyMethodJit_BeStoreHome(&rbe, dst_slot, rv);
+        _PyMethodJit_BeCloseEx(&rbe, old, 1);
+    }
+    else {
+        if (recv_slot != UINT16_MAX) {
+            _PyJitRef to = _PyMethodJit_BeLoadHome(&rbe, recv_slot);
+            _PyMethodJit_BeStoreHome(
+                &rbe, recv_slot, _PyMethodJit_BeConst(&rbe, _PyJIT_REP_WORD, 0));
+            _PyMethodJit_BeCloseEx(&rbe, to, 1);
+        }
+        if (dst_is_temp) {
+            _PyMethodJit_BeStoreHome(&rbe, dst_slot, rv);
+        }
+        else {
+            _PyJitRef old = _PyMethodJit_BeLoadHome(&rbe, dst_slot);
+            _PyMethodJit_BeStoreHome(&rbe, dst_slot, rv);
+            _PyMethodJit_BeCloseEx(&rbe, old, 1);
+        }
+    }
+    if (m->failed) {
+        return -1;
+    }
+    _PyMethodCfg_SetJump(m, r1bid, rbid);
+    _PyMethodCfg_SetFastDrainAfter(m, r1bid, 1);
+    _PyMethodCfg_SetTermLoc(m, r1bid, mj_make_drain_loc(m, call_w, ret_w));
+    return r1bid.v;
+}
+
 static int
 mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
                            int16_t *fc_s0, int16_t *fc_s1,
@@ -3388,7 +3519,8 @@ mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
     uint32_t call_w = dp.call_w;
     uint32_t ret_w = dp.ret_w;
     uint16_t dst_slot = dp.dst_slot;
-    uint8_t has_u2 = dp.has_unpack2;
+    uint8_t post_kind = dp.post_kind;
+    uint8_t has_u2 = (post_kind == MJ_FC_POST_UNPACK2) ? 1 : 0;
     uint32_t after_w = dp.after_unpack_w;
     uint16_t u_s0 = dp.unpack_slot0;
     uint16_t u_s1 = dp.unpack_slot1;
@@ -3401,6 +3533,39 @@ mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
     }
     JitBlockId rbid = jit_block_id(ret_bid);
     int nfixed = _PyCode_IRFixed(m->code);
+
+    if (post_kind == MJ_FC_POST_INIT) {
+        int32_t ret1_bid = mj_build_fast_call_ret_init(
+            m, &dp, rbid, nfixed, fc_s0, tpl_used, tpl_mask_ready);
+        if (ret1_bid < 0) {
+            return -1;
+        }
+        dp.direct_ret1 = 0;
+        dp.direct_ret2 = 0;
+        dp.ret1_bid = ret1_bid;
+        dp.ret2_bid = -1;
+        dp.ret_tpl0 = *fc_s0;
+        dp.ret_tpl1 = -1;
+        _PyMethodCfg_UpdateDispatch(m, bid, &dp);
+        return 0;
+    }
+    if (post_kind == MJ_FC_POST_PROPERTY) {
+        uint8_t direct_ret1 = 0;
+        int32_t ret1_bid = mj_build_fast_call_ret_property(
+            m, &dp, rbid, nfixed, fc_s0, tpl_used, tpl_mask_ready, &direct_ret1);
+        if (ret1_bid < 0) {
+            return -1;
+        }
+        dp.direct_ret1 = direct_ret1;
+        dp.direct_ret2 = 0;
+        dp.ret1_bid = ret1_bid;
+        dp.ret2_bid = -1;
+        dp.ret_tpl0 = direct_ret1 ? -1 : *fc_s0;
+        dp.ret_tpl1 = -1;
+        _PyMethodCfg_UpdateDispatch(m, bid, &dp);
+        return 0;
+    }
+
     uint8_t direct_ret1 = ((int)dst_slot >= nfixed &&
                            (m->words[call_w] & IR_F_LOCAL_A) == 0) ? 1 : 0;
     int32_t ret1_bid;
@@ -3412,7 +3577,7 @@ mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
     uint32_t rc_k_close = 0;
     int rc_has_tail = 0;
     int can_discard_ret = 0;
-    if (direct_ret1 && !has_u2 && !dp.tail_tuple2 &&
+    if (direct_ret1 && post_kind == MJ_FC_POST_NORMAL &&
         ret_w < m->nwords &&
         ret_bid == m->winfo[ret_w].entry_block &&
         m->winfo[ret_w].handler == ROP_HANDLER_Retire_Close &&
@@ -3579,9 +3744,14 @@ mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
         }
     }
 
-    dp.has_unpack2 = has_u2;
+    if (can_discard_ret) {
+        post_kind = MJ_FC_POST_DISCARD;
+    }
+    else if (post_kind == MJ_FC_POST_UNPACK2 && !has_u2) {
+        post_kind = MJ_FC_POST_NORMAL;
+    }
+    dp.post_kind = post_kind;
     dp.direct_ret1 = direct_ret1;
-    dp.discard_ret1 = (uint8_t)can_discard_ret;
     dp.direct_ret2 = direct_ret2;
     dp.ret1_bid = ret1_bid;
     dp.ret2_bid = ret2_bid;
@@ -3781,7 +3951,7 @@ mj_lower_fast_calls_and_tuple2(MJMethod *m)
             continue;
         }
         MJTermDispatch dp = *_PyMethodCfg_TermDispatch(m, bid);
-        if (dp.fast_call && dp.tail_tuple2 && dp.direct_ret1) {
+        if (dp.fast_call && dp.post_kind == MJ_FC_POST_TAIL_T2 && dp.direct_ret1) {
             uint32_t cw = dp.call_w;
             uint32_t rw = dp.ret_w;
             int32_t tail_bid = _PyMethodJit_EmitTuple2FastReturn(
@@ -4560,7 +4730,7 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
                         }
                     }
                     else if (dp->fast_call) {
-                        if (dp->tail_tuple2 && dp->tail_t2_bid >= 0 &&
+                        if (dp->post_kind == MJ_FC_POST_TAIL_T2 && dp->tail_t2_bid >= 0 &&
                             !_PyMethodCfg_IsCold(m, jit_block_id(dp->tail_t2_bid)) &&
                             !placed[dp->tail_t2_bid]) {
                             nxt = dp->tail_t2_bid;
@@ -9304,9 +9474,14 @@ mj_prepare_code_stream_targets(MJEmitCtx *ec)
             if (dp.fast_call && dp.ret1_bid >= 0) {
                 JitInsSpan sp = _PyJitIR_Span(_PyMethodCfg_BlockIR(m, bid));
                 _PyCodeExec *direct_callee = NULL;
-                if (dp.pc != _PyJIT_NO_REF &&
-                    dp.pc < sp.n &&
-                    sp.ins[dp.pc].op == _PyJIT_OP_core_Const)
+                if (dp.direct_callee != NULL) {
+                    if (_PyMethodPlan_CodeCanFastEntry(dp.direct_callee)) {
+                        direct_callee = dp.direct_callee;
+                    }
+                }
+                else if (dp.pc != _PyJIT_NO_REF &&
+                         dp.pc < sp.n &&
+                         sp.ins[dp.pc].op == _PyJIT_OP_core_Const)
                 {
                     uintptr_t waddr = (uintptr_t)sp.ins[dp.pc].imm;
                     if (waddr != 0) {

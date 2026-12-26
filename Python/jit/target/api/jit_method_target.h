@@ -37,8 +37,6 @@ extern "C" {
 
 /* Maximum cases on a multi-way CASES terminator (all .rop ops have <= 3) */
 #define MJ_MAX_CASES 3
-/* Maximum native C-stack depth for fast_entry calls (64 * 512 = 32 KiB < 64 KiB headroom) */
-#define MJ_FAST_CALL_MAX_DEPTH 64
 /* Speculative frameless register-arg leaf_entry limits used by backend lowering */
 #define MJ_LEAF_MAX_ARGS   4
 #define MJ_LEAF_MAX_DEPTH  64
@@ -79,23 +77,6 @@ typedef struct {
     uint8_t pinned_is_mut[MJ_MAX_PINNED_LOCALS];
     uint8_t pin_owned_mask;
 } MJRegBudgetPlan;
-
-/* Cold bailout codes returned when a fast_entry callee exits abnormally */
-typedef enum {
-    MJ_BAIL_NONE         = 0,
-    MJ_BAIL_INTERPRET    = 1,
-    MJ_BAIL_MISS         = 2,
-    MJ_BAIL_DIVERTED     = 3,
-    MJ_BAIL_RAISE        = 4,
-    MJ_BAIL_DISPATCH     = 5,
-    MJ_BAIL_REDIRECT     = 6,
-    MJ_BAIL_OBSERVE      = 7,
-    MJ_BAIL_FALLBACK     = 8,
-    MJ_BAIL_TRY_FAST1    = 9,
-    MJ_BAIL_FAST_DRAIN_1 = 10,
-    MJ_BAIL_FAST_DRAIN_2 = 11,
-    MJ_BAIL_TRACE        = 12,
-} MJFastBailKind;
 
 /* Kind of monomorphic direct-call patch site */
 typedef enum {
@@ -216,6 +197,16 @@ typedef struct {
     uint8_t use_frame_ip;
 } MJTermExitRaise;
 
+/* Strong-typed post-return contract for native fast_call dispatch sites. */
+typedef enum {
+    MJ_FC_POST_NORMAL   = 0, /* store RAX/X0 to dst_slot (direct temp or close-old-local) */
+    MJ_FC_POST_DISCARD  = 1, /* RAX/X0 flows straight to own.Close (Retire.Close fusion) */
+    MJ_FC_POST_UNPACK2  = 2, /* (RAX,RDX)/(X0,X1) unpack directly to unpack_slot0/1 */
+    MJ_FC_POST_TAIL_T2  = 3, /* forward (RAX,RDX)/(X0,X1) to caller's fast_mode==2 ret */
+    MJ_FC_POST_INIT     = 4, /* guard RAX/X0 == None; move instance aux_slot -> dst_slot */
+    MJ_FC_POST_PROPERTY = 5, /* retire non-local receiver aux_slot; publish RAX/X0 -> dst_slot */
+} MJFastCallPostKind;
+
 typedef struct {
     _PyJitRef frame;
     _PyJitRef pc;          // _PyJIT_NO_REF => load frame->instr_ptr
@@ -226,15 +217,15 @@ typedef struct {
     uint8_t leaf_is_bound; // 1 => arg0 in pc (receiver), rest from leaf_arg_slots
     uint8_t leaf_is_self;  // 1 => callee_exec == m->exec
     uint8_t leaf_direct_ret; // 1 => store RAX directly to temp dst_slot
-    uint8_t has_unpack2;   // 1 => followed by 2-element Unpack of dst_slot
+    uint8_t post_kind;     // MJFastCallPostKind
     uint8_t direct_ret1;   // 1 => store RAX directly to temp dst_slot
-    uint8_t discard_ret1;  // 1 => ret1_bid discards RAX; drain1_lbl resumes at ret_w
     uint8_t direct_ret2;   // 1 => store RAX/RDX directly to temp unpack slots
-    uint8_t tail_tuple2;   // 1 => followed by Return.Empty of dst_slot (fast_mode==2 fwd)
     uint32_t call_w;
     uint32_t ret_w;
     uint32_t after_unpack_w;
     uint16_t dst_slot;
+    uint16_t aux_slot;         // INIT: fn_slot (self); PROPERTY: non-local recv_slot or UINT16_MAX
+    uint16_t bail_return_slot; // return_slot written on bail/fallback (discard_slot for INIT/PROPERTY)
     uint16_t unpack_slot0;
     uint16_t unpack_slot1;
     uint16_t leaf_arg_slots[MJ_LEAF_MAX_ARGS];
@@ -407,8 +398,9 @@ typedef struct {
     _PyCodeExec *direct_callee;
     uint32_t ret_w;
     uint16_t dst_slot;
+    uint16_t bail_return_slot;
+    uint8_t post_kind;
     uint8_t direct_ret1;
-    uint8_t discard_ret1;
     uint8_t viter_mask;
     int32_t ret1_bid;
     int16_t ret_tpl0;
@@ -547,10 +539,17 @@ _PyMethodTarget_PlanFastCall(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         return -1;
     }
     tramps->fast_stubs = (MJFastCallStub *)items;
-    int has_tail_t2 = b->u.dispatch.tail_tuple2 &&
+    int has_tail_t2 = b->u.dispatch.post_kind == MJ_FC_POST_TAIL_T2 &&
                       b->u.dispatch.tail_t2_bid >= 0 && m->has_fast_tuple2;
-    int has_u2 = !has_tail_t2 && b->u.dispatch.has_unpack2 &&
+    int has_u2 = !has_tail_t2 &&
+                 b->u.dispatch.post_kind == MJ_FC_POST_UNPACK2 &&
                  b->u.dispatch.ret2_bid >= 0;
+    uint8_t post_kind = b->u.dispatch.post_kind;
+    int is_complete_post = (post_kind == MJ_FC_POST_INIT ||
+                            post_kind == MJ_FC_POST_PROPERTY);
+    uint16_t bail_ret_slot = is_complete_post
+        ? b->u.dispatch.bail_return_slot
+        : b->u.dispatch.dst_slot;
     _PyCodeExec *direct_callee = b->u.dispatch.direct_callee;
     int fallback_lbl = _PyJitAsm_NewLabel(&c->a).id;
     int bail_lbl = _PyJitAsm_NewLabel(&c->a).id;
@@ -582,14 +581,18 @@ _PyMethodTarget_PlanFastCall(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         .direct_callee = direct_callee,
         .ret_w = b->u.dispatch.ret_w,
         .dst_slot = b->u.dispatch.dst_slot,
+        .bail_return_slot = bail_ret_slot,
+        .post_kind = post_kind,
         .direct_ret1 = b->u.dispatch.direct_ret1,
-        .discard_ret1 = b->u.dispatch.discard_ret1,
         .viter_mask = vm,
         .ret1_bid = b->u.dispatch.ret1_bid,
         .ret_tpl0 = b->u.dispatch.ret_tpl0,
     };
     tramps->used |= MJ_TRAMP_DISPATCH | MJ_TRAMP_FAST_BAIL |
                     MJ_TRAMP_FAST_DRAIN | MJ_TRAMP_INTERPRET;
+    if (is_complete_post) {
+        tramps->used |= MJ_TRAMP_REDIRECT;
+    }
     if (vm != 0u) {
         tramps->used |= MJ_TRAMP_RAISE;
     }

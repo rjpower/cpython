@@ -147,6 +147,40 @@ mbuf_release_queued(PyObject *self, PyObject *Py_UNUSED(unused))
     mbuf_release((_PyManagedBufferObject *)self);
 }
 
+/* OOM fallback when mbuf_alloc() fails under allocator exhaustion: hold a
+ * libc-allocated Py_buffer copy so deferred PyBuffer_Release() still runs and
+ * never leaks view->obj or leaves ob_exports permanently stuck. */
+struct mbuf_raw_deferred {
+    struct mbuf_raw_deferred *next;
+    Py_buffer view;
+};
+
+static struct mbuf_raw_deferred *mbuf_raw_deferred_head = NULL;
+
+static inline void
+mbuf_fixup_copied_view(Py_buffer *dst, const Py_buffer *src)
+{
+    *dst = *src;
+    if (src->shape == &src->len) {
+        dst->shape = &dst->len;
+    }
+    if (src->strides == &src->itemsize) {
+        dst->strides = &dst->itemsize;
+    }
+}
+
+static void
+mbuf_release_raw_deferred(PyObject *Py_UNUSED(a), PyObject *Py_UNUSED(b))
+{
+    struct mbuf_raw_deferred *node = mbuf_raw_deferred_head;
+    if (node == NULL) {
+        return;
+    }
+    mbuf_raw_deferred_head = node->next;
+    PyBuffer_Release(&node->view);
+    free(node);
+}
+
 /* Steals the reference to self */
 static void
 mbuf_queue_release(PyObject *self)
@@ -164,13 +198,25 @@ _PyBuffer_ReleaseInDealloc(Py_buffer *view)
     }
     PyObject *exc = PyErr_GetRaisedException();
     _PyManagedBufferObject *mbuf = mbuf_alloc();
-    if (mbuf == NULL) {
-        _PyErr_FormatUnraisableDeferred(
-            "Exception ignored while releasing a buffer of %T", view->obj);
+    if (mbuf != NULL) {
+        mbuf_fixup_copied_view(&mbuf->master, view);
+        mbuf_queue_release((PyObject *)mbuf);
     }
     else {
-        mbuf->master = *view;
-        mbuf_queue_release((PyObject *)mbuf);
+        PyErr_Clear();
+        struct mbuf_raw_deferred *node = malloc(sizeof(*node));
+        if (node != NULL) {
+            mbuf_fixup_copied_view(&node->view, view);
+            node->next = mbuf_raw_deferred_head;
+            mbuf_raw_deferred_head = node;
+            _PyFinalizerQueue_PushCall(_PyThreadState_GET(),
+                                       mbuf_release_raw_deferred, NULL, NULL);
+        }
+        else {
+            _PyErr_NoMemory(_PyThreadState_GET());
+            _PyErr_FormatUnraisableDeferred(
+                "Exception ignored while releasing a buffer of %T", view->obj);
+        }
     }
     view->obj = NULL;
     PyErr_SetRaisedException(exc);

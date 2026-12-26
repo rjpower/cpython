@@ -844,6 +844,63 @@ exit_scope:
     return _PyValue_FromObjectResult(res);
 }
 
+static PyObject *
+wrapperdescr_call(PyObject *callable, PyObject *args, PyObject *kwds)
+{
+    PyWrapperDescrObject *descr = (PyWrapperDescrObject *)callable;
+    Py_ssize_t argc = PyTuple_GET_SIZE(args);
+    if (argc < 1) {
+        PyErr_Format(PyExc_TypeError,
+                     "descriptor '%V' of '%.100s' "
+                     "object needs an argument",
+                     descr_name((PyDescrObject *)descr), "?",
+                     PyDescr_TYPE(descr)->tp_name);
+        return NULL;
+    }
+    PyValueBorrow self = PyTuple_GET_VALUE(args, 0);
+    PyTypeObject *tp = PyValue_TYPE(self);
+    if (!PyType_IsSubtype(tp, PyDescr_TYPE(descr))) {
+        PyErr_Format(PyExc_TypeError,
+                     "descriptor '%V' "
+                     "requires a '%.100s' object "
+                     "but received a '%.100s'",
+                     descr_name((PyDescrObject *)descr), "?",
+                     PyDescr_TYPE(descr)->tp_name,
+                     tp->tp_name);
+        return NULL;
+    }
+    if (kwds == NULL || PyDict_GET_SIZE(kwds) == 0) {
+        PyValue res = wrapperdescr_value_raw_call(
+            descr, self, _PyTuple_ITEMS(args) + 1, argc - 1, NULL);
+        return _PyValue_THUNK_EXIT(res, BOX_SITE_CALL);
+    }
+    int keywords = (descr->d_base->flags & PyWrapperFlag_KEYWORDS) != 0;
+    if (!keywords) {
+        PyErr_Format(PyExc_TypeError,
+                     "wrapper %s() takes no keyword arguments",
+                     descr->d_base->name);
+        return NULL;
+    }
+    PyThreadState *tstate = _PyThreadState_GET();
+    _PyBorrowMark mark = _PyBorrowScope_Enter(tstate);
+    PyObject *res = NULL;
+    PyObject *obj = _PyValue_AdapterBox(self, BOX_SITE_CALL,
+                                       descr->d_base->wrapper);
+    if (obj != NULL) {
+        PyObject *newargs = _PyTuple_FromValueArray(
+            _PyTuple_ITEMS(args) + 1, argc - 1);
+        if (newargs != NULL) {
+            wrapperfunc_kwds wk = _Py_FUNC_CAST(wrapperfunc_kwds,
+                                                descr->d_base->wrapper);
+            res = (*wk)(obj, newargs, descr->d_wrapped, kwds);
+            Py_DECREF(newargs);
+        }
+        _PyValue_AdapterRelease(self, obj);
+    }
+    _PyBorrowScope_Exit(tstate, mark);
+    return _Py_CheckFunctionResult(tstate, callable, res, NULL);
+}
+
 static PyValue
 wrapperdescr_value_call(PyThreadState *tstate, PyObject *callable,
                         const PyValue *args, size_t nargsf, PyObject *kwnames)
@@ -1208,7 +1265,7 @@ PyTypeObject PyWrapperDescr_Type = {
     0,                                          /* tp_as_sequence */
     0,                                          /* tp_as_mapping */
     0,                                          /* tp_hash */
-    _PyValue_TpCallThunk,                       /* tp_call */
+    wrapperdescr_call,                          /* tp_call */
     0,                                          /* tp_str */
     PyObject_GenericGetAttr,                    /* tp_getattro */
     0,                                          /* tp_setattro */
@@ -1996,15 +2053,6 @@ property_member_get(PyValueBorrow self, void *closure)
 }
 
 static int
-property_member_readonly_set(PyValueBorrow Py_UNUSED(self),
-                             PyValueBorrow Py_UNUSED(value),
-                             void *Py_UNUSED(closure))
-{
-    PyErr_SetString(PyExc_AttributeError, "readonly attribute");
-    return -1;
-}
-
-static int
 property_doc_set(PyValueBorrow self, PyValueBorrow value, void *closure)
 {
     propertyobject *prop = (propertyobject *)PyValue_AsKnownObjectBorrow(self);
@@ -2624,16 +2672,14 @@ error:
     return PyValue_NULL;
 }
 
+static PyMemberDef property_members[] = {
+    {"fget", _Py_T_VALUE, offsetof(propertyobject, prop_get), Py_READONLY},
+    {"fset", _Py_T_VALUE, offsetof(propertyobject, prop_set), Py_READONLY},
+    {"fdel", _Py_T_VALUE, offsetof(propertyobject, prop_del), Py_READONLY},
+    {0}
+};
+
 static PyGetSetDef property_getsetlist[] = {
-    _Py_VALUE_GETSET("fget", property_member_get,
-                     property_member_readonly_set, NULL,
-                     (void *)offsetof(propertyobject, prop_get)),
-    _Py_VALUE_GETSET("fset", property_member_get,
-                     property_member_readonly_set, NULL,
-                     (void *)offsetof(propertyobject, prop_set)),
-    _Py_VALUE_GETSET("fdel", property_member_get,
-                     property_member_readonly_set, NULL,
-                     (void *)offsetof(propertyobject, prop_del)),
     _Py_VALUE_GETSET("__doc__", property_member_get, property_doc_set, NULL,
                      (void *)offsetof(propertyobject, prop_doc)),
     _Py_VALUE_GETSET("__name__", property_get__name__,
@@ -2746,7 +2792,7 @@ PyTypeObject PyProperty_Type = {
     0,                                          /* tp_iter */
     0,                                          /* tp_iternext */
     property_methods,                           /* tp_methods */
-    0,                                          /* tp_members */
+    property_members,                           /* tp_members */
     property_getsetlist,                        /* tp_getset */
     0,                                          /* tp_base */
     0,                                          /* tp_dict */

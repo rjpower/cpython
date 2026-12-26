@@ -670,6 +670,34 @@ _PyObject_Call_Prepend(PyThreadState *tstate, PyObject *callable,
             NULL);
     }
     else {
+        PyTypeObject *tp = Py_TYPE(callable);
+        int has_vc = (PyVectorcall_Function(callable) != NULL);
+        if (!has_vc &&
+            (tp->tp_flags & Py_TPFLAGS_HAVE_VECTORCALL) &&
+            tp->tp_value_vectorcall_offset != 0)
+        {
+            _Py_vectorcallvaluefunc vf = NULL;
+            _PyValue_ASSERT_INSTANCE(callable);
+            memcpy(&vf, (char *)callable + tp->tp_value_vectorcall_offset,
+                   sizeof(vf));
+            has_vc = (vf != NULL);
+        }
+        if (!has_vc) {
+            /* Match _PyObject_VectorcallDictTstate: non-vectorcall callables
+             * route directly to tp_call with the original kwargs dict without
+             * unpacking non-str keys. */
+            PyObject *argstuple = _PyTuple_FromValueArray(window, count + 1);
+            if (buf != small) {
+                PyMem_Free(buf);
+            }
+            if (argstuple == NULL) {
+                return NULL;
+            }
+            PyObject *obj_res = _PyObject_Call(tstate, callable, argstuple,
+                                               kwargs);
+            Py_DECREF(argstuple);
+            return obj_res;
+        }
         PyObject *kwnames;
         PyValue *kwwindow = _PyValue_StackUnpackDict(tstate, window, count + 1,
                                                      kwargs, &kwnames);
@@ -1654,7 +1682,8 @@ PyValue
         }
         if (kwargs != NULL && PyDict_GET_SIZE(kwargs) != 0 &&
             !value_call_has_vectorcall(c) &&
-            _PyType_IsGenericCallPair(Py_TYPE(c)) &&
+            (_PyType_IsGenericCallPair(Py_TYPE(c)) ||
+             Py_TYPE(c)->tp_call != _PyValue_TpCallThunk) &&
             kwargs_have_non_unicode_key(kwargs)) {
             if (_Py_EnterRecursiveCallTstate(tstate,
                                              " while calling a Python object")) {

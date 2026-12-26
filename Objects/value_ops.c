@@ -148,7 +148,7 @@ int
     if (repr == NULL) {
         return -1;
     }
-    int result = PyUnicodeWriter_WriteStr(writer, repr);
+    int result = _PyUnicodeWriter_WriteStr((_PyUnicodeWriter *)writer, repr);
     Py_DECREF(repr);
     return result;
 }

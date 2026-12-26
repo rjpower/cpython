@@ -573,18 +573,23 @@ void *
 _PyObject_MallocWithTypeHooked(PyTypeObject *tp, size_t size)
 {
     _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)_PyThreadState_GET();
-    if (tstate == NULL || tstate->mimalloc.current_object_heap == NULL) {
+    if (tstate == NULL) {
         return PyObject_Malloc(size);
     }
-    struct _mimalloc_thread_state *m = &tstate->mimalloc;
-    mi_heap_t *target = _PyObject_GetAllocationHeap(tstate, tp);
+    _PyThreadStateImpl *owner = tstate->base.interp->mimalloc.owner_tstate;
+    if (owner == NULL || owner->mimalloc.current_object_heap == NULL) {
+        return PyObject_Malloc(size);
+    }
+    struct _mimalloc_thread_state *m = &owner->mimalloc;
+    mi_heap_t *target = _PyObject_GetAllocationHeap(owner, tp);
+    mi_heap_t *saved_obj = m->current_object_heap;
     mi_heap_t *saved_tss = _Py_tss_object_heap;
     m->current_object_heap = target;
     if (saved_tss != NULL) {
         _Py_tss_object_heap = target;
     }
     void *mem = PyObject_Malloc(size);
-    m->current_object_heap = &m->heaps[_Py_MIMALLOC_HEAP_OBJECT];
+    m->current_object_heap = saved_obj;
     _Py_tss_object_heap = saved_tss;
     return mem;
 }
@@ -674,8 +679,19 @@ _PyObject_MiRealloc(void *ctx, void *ptr, size_t nbytes)
     return newp;
 #else
     mi_heap_t *heap = _PyObject_MiHeap();
+    mi_heap_t *heaps = _Py_tss_mi_heaps;
+    if (ptr != NULL && heaps != NULL &&
+        heap == &heaps[_Py_MIMALLOC_HEAP_OBJECT])
+    {
+        /* Preserve the source GC heap tag when _PyObject_ReallocWithType()
+         * runs on a non-owner worker thread whose tstate->mimalloc is
+         * uninitialized and delegates directly to PyObject_Realloc(). */
+        uint8_t tag = _mi_ptr_page(ptr)->heap_tag;
+        if (tag >= _Py_MIMALLOC_HEAP_GC && tag < _Py_MIMALLOC_HEAP_COUNT) {
+            heap = &heaps[tag];
+        }
+    }
     if (Py_UNLIKELY(py_mi_should_stagger_large(nbytes))) {
-        mi_heap_t *heaps = _Py_tss_mi_heaps;
         if (heaps != NULL && heap == &heaps[_Py_MIMALLOC_HEAP_OBJECT]) {
             return py_mi_heap_realloc_large_staggered(
                 &heaps[_Py_MIMALLOC_HEAP_MEM], ptr, nbytes);
@@ -752,8 +768,10 @@ void* _PyObject_Realloc(void *ctx, void *ptr, size_t size);
 #elif defined(WITH_MIMALLOC)
 // The tracing collector needs every object in a mimalloc heap, where it can
 // enumerate the objects and resolve an address to its block, so mimalloc
-// is the default.  pymalloc can still be selected at runtime.
-#  define PYRAW_ALLOC MIMALLOC_RAWALLOC
+// is the default for mem and obj domains.  The GIL-free raw domain stays on
+// libc malloc (matching pymalloc) so raw allocations never touch mimalloc's
+// thread-local default heap while attached threads share an interpreter tid.
+#  define PYRAW_ALLOC MALLOC_ALLOC
 #  define PYMEM_ALLOC MIMALLOC_ALLOC
 #  define PYOBJ_ALLOC MIMALLOC_OBJALLOC
 #elif defined(WITH_PYMALLOC)
@@ -1178,7 +1196,11 @@ set_up_allocators_unlocked(PyMemAllocatorName allocator)
     case PYMEM_ALLOCATOR_MIMALLOC:
     case PYMEM_ALLOCATOR_MIMALLOC_DEBUG:
     {
+#  ifdef Py_GIL_DISABLED
         PyMemAllocatorEx malloc_alloc = MIMALLOC_RAWALLOC;
+#  else
+        PyMemAllocatorEx malloc_alloc = MALLOC_ALLOC;
+#  endif
         set_allocator_unlocked(PYMEM_DOMAIN_RAW, &malloc_alloc);
 
         PyMemAllocatorEx pymalloc = MIMALLOC_ALLOC;
@@ -1248,7 +1270,11 @@ get_current_allocator_name_unlocked(void)
 #ifdef WITH_MIMALLOC
     PyMemAllocatorEx mimalloc = MIMALLOC_ALLOC;
     PyMemAllocatorEx mimalloc_obj = MIMALLOC_OBJALLOC;
+#  ifdef Py_GIL_DISABLED
     PyMemAllocatorEx mimalloc_raw = MIMALLOC_RAWALLOC;
+#  else
+    PyMemAllocatorEx mimalloc_raw = MALLOC_ALLOC;
+#  endif
 #endif
 
     if (pymemallocator_eq(&_PyMem_Raw, &malloc_alloc) &&
@@ -2232,6 +2258,9 @@ get_mimalloc_allocated_blocks(PyInterpreterState *interp)
     size_t allocated_blocks = 0;
     _Py_FOR_EACH_TSTATE_UNLOCKED(interp, t) {
         _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)t;
+        if (!_Py_atomic_load_int(&tstate->mimalloc.initialized)) {
+            continue;
+        }
         for (int i = 0; i < _Py_MIMALLOC_HEAP_COUNT; i++) {
             mi_heap_t *heap = &tstate->mimalloc.heaps[i];
             mi_heap_visit_blocks(heap, false, &count_blocks, &allocated_blocks);

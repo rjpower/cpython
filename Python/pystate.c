@@ -93,6 +93,15 @@ _Py_thread_local PyInterpreterState *_Py_tss_interp = NULL;
 #if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED)
 _Py_thread_local mi_heap_t *_Py_tss_object_heap = NULL;
 _Py_thread_local mi_heap_t *_Py_tss_mi_heaps = NULL;
+_Py_thread_local uintptr_t _Py_tss_mi_tid = 0;
+
+uintptr_t
+_Py_MimallocThreadIdFunc(void)
+{
+    return _Py_MimallocThreadId();
+}
+
+static void tstate_mimalloc_bind_owner(PyThreadState *tstate);
 #endif
 
 static inline PyThreadState *
@@ -109,15 +118,24 @@ current_fast_set(_PyRuntimeState *Py_UNUSED(runtime), PyThreadState *tstate)
     assert(tstate->interp != NULL);
     _Py_tss_interp = tstate->interp;
 #if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED)
-    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
-    mi_heap_t *obj_heap = tstate_impl->mimalloc.current_object_heap;
-    if (obj_heap != NULL && obj_heap->thread_id == _mi_prim_thread_id()) {
-        _Py_tss_object_heap = obj_heap;
-        _Py_tss_mi_heaps = &tstate_impl->mimalloc.heaps[0];
+    PyInterpreterState *interp = tstate->interp;
+    _PyThreadStateImpl *owner = interp->mimalloc.owner_tstate;
+    if (owner == NULL && tstate->_status.bound &&
+        !tstate->_status.cleared && !tstate->_status.finalizing &&
+        interp->mimalloc.subproc != NULL)
+    {
+        tstate_mimalloc_bind_owner(tstate);
+        return;
+    }
+    if (owner != NULL && owner->mimalloc.current_object_heap != NULL) {
+        _Py_tss_mi_tid = (uintptr_t)interp;
+        _Py_tss_object_heap = owner->mimalloc.current_object_heap;
+        _Py_tss_mi_heaps = &owner->mimalloc.heaps[0];
     }
     else {
         _Py_tss_object_heap = NULL;
         _Py_tss_mi_heaps = NULL;
+        _Py_tss_mi_tid = 0;
     }
 #endif
 }
@@ -130,6 +148,7 @@ current_fast_clear(_PyRuntimeState *Py_UNUSED(runtime))
 #if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED)
     _Py_tss_object_heap = NULL;
     _Py_tss_mi_heaps = NULL;
+    _Py_tss_mi_tid = 0;
 #endif
 }
 
@@ -603,6 +622,9 @@ init_interpreter(PyInterpreterState *interp,
     if (interp->mimalloc.subproc == NULL) {
         return _PyStatus_NO_MEMORY();
     }
+#ifndef Py_GIL_DISABLED
+    interp->mimalloc.owner_tstate = NULL;
+#endif
 #endif
 
     llist_init(&interp->mem_free_queue.head);
@@ -3305,10 +3327,48 @@ _PyThreadState_HangThread(PyThreadState *tstate)
 /* mimalloc support */
 /********************/
 
+#if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED)
+static void
+tstate_mimalloc_bind_owner(PyThreadState *tstate)
+{
+    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+    PyInterpreterState *interp = tstate->interp;
+    struct _mimalloc_thread_state *mts = &tstate_impl->mimalloc;
+
+    assert(interp->mimalloc.owner_tstate == NULL);
+    assert(interp->mimalloc.subproc != NULL);
+
+    uintptr_t saved_tid = _Py_tss_mi_tid;
+    _Py_tss_mi_tid = (uintptr_t)interp;
+
+    mi_tld_t *tld = &mts->tld;
+    _mi_tld_init(tld, &mts->heaps[_Py_MIMALLOC_HEAP_MEM]);
+    llist_init(&mts->page_list);
+    tld->segments.subproc = interp->mimalloc.subproc;
+
+    for (uint8_t i = 0; i < _Py_MIMALLOC_HEAP_COUNT; i++) {
+        _mi_heap_init(&mts->heaps[i], tld, _mi_arena_id_none(), false, i);
+    }
+
+    mts->current_object_heap = &mts->heaps[_Py_MIMALLOC_HEAP_OBJECT];
+    _Py_atomic_store_int(&mts->initialized, 1);
+    interp->mimalloc.owner_tstate = tstate_impl;
+
+    if (tstate == current_fast_get()) {
+        _Py_tss_object_heap = mts->current_object_heap;
+        _Py_tss_mi_heaps = &mts->heaps[0];
+    }
+    else {
+        _Py_tss_mi_tid = saved_tid;
+    }
+}
+#endif
+
 static void
 tstate_mimalloc_bind(PyThreadState *tstate)
 {
 #ifdef WITH_MIMALLOC
+#  ifdef Py_GIL_DISABLED
     struct _mimalloc_thread_state *mts = &((_PyThreadStateImpl*)tstate)->mimalloc;
 
     // Initialize the mimalloc thread state. This must be called from the
@@ -3324,7 +3384,6 @@ tstate_mimalloc_bind(PyThreadState *tstate)
     assert(tstate->interp->mimalloc.subproc != NULL);
     tld->segments.subproc = tstate->interp->mimalloc.subproc;
 
-#ifdef Py_GIL_DISABLED
     // Don't fill in the first N bytes up to ob_type in debug builds. We may
     // access ob_tid and the refcount fields in the dict and list lock-less
     // accesses, so they must remain valid for a while after deallocation.
@@ -3339,38 +3398,44 @@ tstate_mimalloc_bind(PyThreadState *tstate)
         [_Py_MIMALLOC_HEAP_GC_PRE] = base_offset + 2 * sizeof(PyObject *),
         [_Py_MIMALLOC_HEAP_GC_PRE8] = base_offset + sizeof(PyObject *),
     };
-#endif
 
     // Initialize each heap
     for (uint8_t i = 0; i < _Py_MIMALLOC_HEAP_COUNT; i++) {
         _mi_heap_init(&mts->heaps[i], tld, _mi_arena_id_none(), false, i);
-#ifdef Py_GIL_DISABLED
         mts->heaps[i].debug_offset = (uint8_t)debug_offsets[i];
-#endif
     }
 
-#ifdef Py_GIL_DISABLED
     // Heaps that store Python objects should use QSBR to delay freeing
     // mimalloc pages while there may be concurrent lock-free readers.
     mts->heaps[_Py_MIMALLOC_HEAP_OBJECT].page_use_qsbr = true;
     mts->heaps[_Py_MIMALLOC_HEAP_GC].page_use_qsbr = true;
     mts->heaps[_Py_MIMALLOC_HEAP_GC_PRE].page_use_qsbr = true;
     mts->heaps[_Py_MIMALLOC_HEAP_GC_PRE8].page_use_qsbr = true;
-#endif
 
     // By default, object allocations use _Py_MIMALLOC_HEAP_OBJECT.
     // _PyObject_GC_New() and similar functions temporarily override this to
     // use one of the GC heaps.
     mts->current_object_heap = &mts->heaps[_Py_MIMALLOC_HEAP_OBJECT];
 
-#ifndef Py_GIL_DISABLED
-    if (tstate == current_fast_get()) {
-        _Py_tss_object_heap = mts->current_object_heap;
-        _Py_tss_mi_heaps = &mts->heaps[0];
-    }
-#endif
-
     _Py_atomic_store_int(&mts->initialized, 1);
+#  else
+    // Under the GIL, worker threads calling bind_tstate() before taking the
+    // GIL do not allocate per-thread mimalloc heaps; current_fast_set() binds
+    // them to interp->mimalloc.owner_tstate once the GIL is acquired.
+    if (tstate != current_fast_get()) {
+        return;
+    }
+    PyInterpreterState *interp = tstate->interp;
+    if (interp->mimalloc.owner_tstate == NULL) {
+        tstate_mimalloc_bind_owner(tstate);
+    }
+    else {
+        struct _mimalloc_thread_state *om = &interp->mimalloc.owner_tstate->mimalloc;
+        _Py_tss_mi_tid = (uintptr_t)interp;
+        _Py_tss_object_heap = om->current_object_heap;
+        _Py_tss_mi_heaps = &om->heaps[0];
+    }
+#  endif
 #endif
 }
 
@@ -3384,12 +3449,7 @@ _PyThreadState_ClearMimallocHeaps(PyThreadState *tstate)
     }
 
     _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
-#ifndef Py_GIL_DISABLED
-    if (tstate == current_fast_get()) {
-        _Py_tss_object_heap = NULL;
-        _Py_tss_mi_heaps = NULL;
-    }
-#endif
+#  ifdef Py_GIL_DISABLED
     for (Py_ssize_t i = 0; i < _Py_MIMALLOC_HEAP_COUNT; i++) {
         // Abandon all segments in use by this thread. This pushes them to
         // a shared pool to later be reclaimed by other threads. It's important
@@ -3397,6 +3457,42 @@ _PyThreadState_ClearMimallocHeaps(PyThreadState *tstate)
         // remain visible to the GC.
         _mi_heap_collect_abandon(&tstate_impl->mimalloc.heaps[i]);
     }
+#  else
+    PyInterpreterState *interp = tstate->interp;
+    if (interp->mimalloc.owner_tstate != tstate_impl) {
+        if (tstate == current_fast_get()) {
+            _Py_tss_object_heap = NULL;
+            _Py_tss_mi_heaps = NULL;
+            _Py_tss_mi_tid = 0;
+        }
+        return;
+    }
+    uintptr_t saved_tid = _Py_tss_mi_tid;
+    int clear_tss = (tstate == current_fast_get() ||
+                     _Py_tss_mi_heaps == &tstate_impl->mimalloc.heaps[0]);
+    _Py_tss_mi_tid = (uintptr_t)interp;
+    for (Py_ssize_t i = 0; i < _Py_MIMALLOC_HEAP_COUNT; i++) {
+        _mi_heap_collect_abandon(&tstate_impl->mimalloc.heaps[i]);
+    }
+    _Py_atomic_store_int(&tstate_impl->mimalloc.initialized, 0);
+    tstate_impl->mimalloc.current_object_heap = NULL;
+    interp->mimalloc.owner_tstate = NULL;
+    if (clear_tss) {
+        _Py_tss_object_heap = NULL;
+        _Py_tss_mi_heaps = NULL;
+        _Py_tss_mi_tid = 0;
+    }
+    else {
+        _Py_tss_mi_tid = saved_tid;
+    }
+    PyThreadState *cur = current_fast_get();
+    if (cur != NULL && cur != tstate && cur->interp == interp &&
+        cur->_status.bound && !cur->_status.cleared &&
+        !cur->_status.finalizing && interp->mimalloc.subproc != NULL)
+    {
+        tstate_mimalloc_bind_owner(cur);
+    }
+#  endif
 #endif
 }
 

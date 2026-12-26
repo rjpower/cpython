@@ -2162,6 +2162,29 @@ type_compute_attr_flags(PyTypeObject *type)
     FT_ATOMIC_STORE_UINT8_RELEASE(type->_tp_attr_flags, flags);
 }
 
+static uint8_t
+type_get_attr_flags(PyTypeObject *tp)
+{
+    uint8_t flags = FT_ATOMIC_LOAD_UINT8(tp->_tp_attr_flags);
+    if ((flags & _Py_TPATTR_VALID) != 0) {
+        return flags;
+    }
+    if (!_PyType_HasFeature(tp, Py_TPFLAGS_READY)) {
+        return 0;
+    }
+    if (tp->tp_version_tag != 0) {
+        BEGIN_TYPE_LOCK();
+        flags = FT_ATOMIC_LOAD_UINT8_RELAXED(tp->_tp_attr_flags);
+        if ((flags & _Py_TPATTR_VALID) == 0 && tp->tp_version_tag != 0) {
+            type_compute_attr_flags(tp);
+            flags = FT_ATOMIC_LOAD_UINT8_RELAXED(tp->_tp_attr_flags);
+        }
+        END_TYPE_LOCK();
+        return flags;
+    }
+    return 0;
+}
+
 static int
 assign_version_tag(PyInterpreterState *interp, PyTypeObject *type)
 {
@@ -10249,7 +10272,7 @@ static PyGetSetDef object_getsets[] = {
 int
 _PyType_HasObjectClass(PyTypeObject *tp)
 {
-    if (!Py_UNLIKELY((FT_ATOMIC_LOAD_UINT8(tp->_tp_attr_flags) &
+    if (!Py_UNLIKELY((type_get_attr_flags(tp) &
                       _Py_TPATTR_OBJECT_CLASS) == 0))
     {
         return 1;
@@ -10275,7 +10298,7 @@ _PyType_HasObjectClass(PyTypeObject *tp)
 int
 _PyType_HasPlainInstanceCheck(PyTypeObject *meta)
 {
-    if (!Py_UNLIKELY((FT_ATOMIC_LOAD_UINT8(meta->_tp_attr_flags) &
+    if (!Py_UNLIKELY((type_get_attr_flags(meta) &
                       _Py_TPATTR_PLAIN_INSTANCECHECK) == 0))
     {
         return 1;
@@ -11925,17 +11948,46 @@ enum {
     VALUE_WRAPPER_DESCRSET,
 };
 
+enum {
+    VALUE_SLOT_SUB_TYPE = 0,
+    VALUE_SLOT_SUB_ASYNC = 1,
+    VALUE_SLOT_SUB_NUMBER = 2,
+    VALUE_SLOT_SUB_MAPPING = 3,
+    VALUE_SLOT_SUB_SEQUENCE = 4,
+};
+
 typedef struct {
     const char *name;
     int object_offset;          // of the object slot, as in slotdefs
     int value_offset;           // of the value field in PyTypeObject
     int wrapper;                // VALUE_WRAPPER_*
+    uint8_t subtable;           // VALUE_SLOT_SUB_*
+    uint16_t sub_offset;        // offset within the subtable struct
 } value_slot_row;
+
+#define VALUE_SLOT_SUBTABLE(OFF) \
+    ((OFF) >= offsetof(PyHeapTypeObject, as_sequence) ? VALUE_SLOT_SUB_SEQUENCE : \
+     (OFF) >= offsetof(PyHeapTypeObject, as_mapping) ? VALUE_SLOT_SUB_MAPPING : \
+     (OFF) >= offsetof(PyHeapTypeObject, as_number) ? VALUE_SLOT_SUB_NUMBER : \
+     (OFF) >= offsetof(PyHeapTypeObject, as_async) ? VALUE_SLOT_SUB_ASYNC : \
+     VALUE_SLOT_SUB_TYPE)
+
+#define VALUE_SLOT_SUBOFFSET(OFF) \
+    ((uint16_t)((OFF) >= offsetof(PyHeapTypeObject, as_sequence) ? \
+        ((OFF) - offsetof(PyHeapTypeObject, as_sequence)) : \
+     (OFF) >= offsetof(PyHeapTypeObject, as_mapping) ? \
+        ((OFF) - offsetof(PyHeapTypeObject, as_mapping)) : \
+     (OFF) >= offsetof(PyHeapTypeObject, as_number) ? \
+        ((OFF) - offsetof(PyHeapTypeObject, as_number)) : \
+     (OFF) >= offsetof(PyHeapTypeObject, as_async) ? \
+        ((OFF) - offsetof(PyHeapTypeObject, as_async)) : (OFF)))
 
 static const value_slot_row value_slot_rows[] = {
 #define VALUE_SLOT_ROW(FIELD, PATH, KIND, WRAPPER) \
     {#FIELD, offsetof(PyHeapTypeObject, PATH), \
-     offsetof(PyTypeObject, tp_value.FIELD), VALUE_WRAPPER_##WRAPPER},
+     offsetof(PyTypeObject, tp_value.FIELD), VALUE_WRAPPER_##WRAPPER, \
+     VALUE_SLOT_SUBTABLE(offsetof(PyHeapTypeObject, PATH)), \
+     VALUE_SLOT_SUBOFFSET(offsetof(PyHeapTypeObject, PATH))},
     _Py_VALUE_SLOT_TABLE(VALUE_SLOT_ROW)
 #undef VALUE_SLOT_ROW
 };
@@ -12039,6 +12091,35 @@ mro_type_at(PyObject *mro, Py_ssize_t i)
     return PyType_Check(base) ? (PyTypeObject *)base : NULL;
 }
 
+// Bitmask of value-slot rows present in _PyValueSlot_Pairs[].
+static uint64_t value_slot_pair_mask_cache = 0;
+
+static inline uint64_t
+get_value_slot_pair_mask(void)
+{
+    uint64_t mask = _Py_atomic_load_uint64_relaxed(&value_slot_pair_mask_cache);
+    if (Py_UNLIKELY(mask == 0)) {
+        for (size_t i = 0; i < _PyValueSlot_PairCount; i++) {
+            mask |= (uint64_t)1 << _PyValueSlot_Pairs[i].row;
+        }
+        _Py_atomic_store_uint64_relaxed(&value_slot_pair_mask_cache, mask);
+    }
+    return mask;
+}
+
+static inline const char *
+value_slot_subtable_ptr(PyTypeObject *type, uint8_t subtable)
+{
+    switch (subtable) {
+    case VALUE_SLOT_SUB_TYPE:     return (const char *)type;
+    case VALUE_SLOT_SUB_ASYNC:    return (const char *)type->tp_as_async;
+    case VALUE_SLOT_SUB_NUMBER:   return (const char *)type->tp_as_number;
+    case VALUE_SLOT_SUB_MAPPING:  return (const char *)type->tp_as_mapping;
+    case VALUE_SLOT_SUB_SEQUENCE: return (const char *)type->tp_as_sequence;
+    default:                      Py_UNREACHABLE();
+    }
+}
+
 /* Inherit the value slots, once the object slots are final (section 4.4).
    A value field that is set already is the type's own definition. A field
    that is 0 takes the pair table's value side for its object slot, if the
@@ -12051,26 +12132,53 @@ type_ready_inherit_value(PyTypeObject *type)
     static_assert(_Py_VALUE_SLOT_COUNT <= 64, "the own mask has 64 bits");
     PyObject *mro = lookup_tp_mro(type);
     Py_ssize_t n = PyTuple_GET_SIZE(mro);
+    uint64_t pair_mask = get_value_slot_pair_mask();
+    const char *subtables[5] = {
+        (const char *)type,
+        (const char *)type->tp_as_async,
+        (const char *)type->tp_as_number,
+        (const char *)type->tp_as_mapping,
+        (const char *)type->tp_as_sequence,
+    };
+
+    /* Cache MRO type pointers on stack for the common small-MRO case. */
+    PyTypeObject *mro_stack[16];
+    Py_ssize_t n_cached = (n <= 16) ? n : 16;
+    for (Py_ssize_t i = 1; i < n_cached; i++) {
+        mro_stack[i] = mro_type_at(mro, i);
+    }
+
     uint64_t own = 0;
     for (int row = 0; row < _Py_VALUE_SLOT_COUNT; row++) {
-        _Py_valuefunc *field = value_slot_field(type, row);
+        const value_slot_row *r = &value_slot_rows[row];
+        _Py_valuefunc *field = (_Py_valuefunc *)((char *)type + r->value_offset);
         if (*field != NULL) {
             own |= (uint64_t)1 << row;
             continue;
         }
-        void *object = value_slot_object(type, row);
+        const char *sub = subtables[r->subtable];
+        if (sub == NULL) {
+            continue;
+        }
+        void *object = *(void *const *)(sub + r->sub_offset);
         if (object == NULL) {
             continue;
         }
-        _Py_valuefunc value = value_slot_pair_side(row, object);
-        if (value != NULL) {
-            *field = value;
-            continue;
+        if ((pair_mask & ((uint64_t)1 << row)) != 0) {
+            _Py_valuefunc value = value_slot_pair_side(row, object);
+            if (value != NULL) {
+                *field = value;
+                continue;
+            }
         }
         for (Py_ssize_t i = 1; i < n; i++) {
-            PyTypeObject *base = mro_type_at(mro, i);
-            if (base != NULL && value_slot_object(base, row) == object) {
-                *field = *value_slot_field(base, row);
+            PyTypeObject *base = (i < n_cached) ? mro_stack[i] : mro_type_at(mro, i);
+            if (base == NULL) {
+                continue;
+            }
+            const char *bsub = value_slot_subtable_ptr(base, r->subtable);
+            if (bsub != NULL && *(void *const *)(bsub + r->sub_offset) == object) {
+                *field = *(_Py_valuefunc *)((char *)base + r->value_offset);
                 break;
             }
         }
@@ -12497,13 +12605,6 @@ type_ready(PyTypeObject *type, int initial, int add_subclasses)
     }
 
     stop_readying(type);
-
-    if (initial && add_subclasses &&
-        type->tp_version_tag != 0 &&
-        (type->tp_flags & Py_TPFLAGS_IMMUTABLETYPE))
-    {
-        type_compute_attr_flags(type);
-    }
 
     assert(_PyType_CheckConsistency(type));
     return 0;
@@ -14868,8 +14969,7 @@ _Py_slot_tp_getattr_hook_value(PyValueBorrow self_value, PyObject *name)
     /* Fast path: when _Py_TPATTR_GENERIC_GETATTRO is cached on tp, we already
        know __getattribute__ is object.__getattribute__, so skip the second
        type-cache lookup for __getattribute__. */
-    if ((FT_ATOMIC_LOAD_UINT8(tp->_tp_attr_flags) &
-         _Py_TPATTR_GENERIC_GETATTRO) != 0)
+    if ((type_get_attr_flags(tp) & _Py_TPATTR_GENERIC_GETATTRO) != 0)
     {
         _PyStatusValue found =
             _PyObject_GenericLookupAttrValue(self_value, name, NULL);

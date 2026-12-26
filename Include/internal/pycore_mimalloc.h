@@ -15,7 +15,6 @@ typedef enum {
     _Py_MIMALLOC_HEAP_GC = 2,       // GC objects without pre-header
     _Py_MIMALLOC_HEAP_GC_PRE = 3,   // GC objects with 16B pre-header
     _Py_MIMALLOC_HEAP_GC_PRE8 = 4,  // GC objects with 8B pre-header (pure-Python managed dict)
-    _Py_MIMALLOC_HEAP_NOSCAN = 5,   // _PyMem_NoScanMalloc(): no references
     _Py_MIMALLOC_HEAP_COUNT
 } _Py_mimalloc_heap_id;
 
@@ -24,6 +23,33 @@ typedef enum {
 #ifdef WITH_MIMALLOC
 #  ifdef Py_GIL_DISABLED
 #    define MI_PRIM_THREAD_ID   _Py_ThreadId
+#  else
+#    ifdef __cplusplus
+extern "C" {
+#    endif
+#    ifndef Py_BUILD_CORE_MODULE
+extern _Py_thread_local uintptr_t _Py_tss_mi_tid;
+static inline uintptr_t
+_Py_MimallocThreadId(void)
+{
+    uintptr_t tid = _Py_tss_mi_tid;
+    if (tid != 0) {
+        return tid;
+    }
+    return (uintptr_t)&_Py_tss_mi_tid & ~(uintptr_t)3u;
+}
+#    else
+PyAPI_FUNC(uintptr_t) _Py_MimallocThreadIdFunc(void);
+static inline uintptr_t
+_Py_MimallocThreadId(void)
+{
+    return _Py_MimallocThreadIdFunc();
+}
+#    endif
+#    ifdef __cplusplus
+}
+#    endif
+#    define MI_PRIM_THREAD_ID   _Py_MimallocThreadId
 #  endif
 // Both collectors visit the blocks of exited threads' abandoned segments:
 // the free-threaded one, and the tracing verifier (Python/gc_verify.c).
@@ -72,6 +98,12 @@ struct _mimalloc_interp_state {
     // threads of the same interpreter can claim and reuse them, and so that
     // the GC can visit them.
     mi_subproc_t *subproc;
+#ifndef Py_GIL_DISABLED
+    // Under the GIL, a single bound thread state owns the interpreter's
+    // active mimalloc heaps; all GIL-holding threads share it via TLS and
+    // _Py_tss_mi_tid without initializing or abandoning per-thread heaps.
+    struct _PyThreadStateImpl *owner_tstate;
+#endif
 };
 
 struct _mimalloc_thread_state {

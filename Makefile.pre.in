@@ -161,6 +161,14 @@ JIT_TRACE_CFLAGS=	-I$(srcdir)/Python/jit/trace $(JIT_CORE_API_INC) $(JIT_IR_API_
 JIT_BACKEND_CFLAGS=	-I$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH) -I$(srcdir)/Python/jit/core -I$(srcdir)/Python/jit/ir $(JIT_CORE_API_INC) $(JIT_IR_API_INC) $(JIT_TARGET_API_INC)
 MODULE__TESTINTERNALCAPI_CFLAGS=$(JIT_CORE_API_INC) $(JIT_IR_API_INC) $(JIT_TARGET_API_INC) $(JIT_TRACE_API_INC)
 
+# Pure compile-time JIT TUs place code into .pyjit_cc (outside .text) so
+# startup and hot runtime execution stay packed in the primary 2 MiB .text
+# hugepage. Clang uses #pragma clang section (works with LTO); non-LTO GCC
+# ELF objects rename .text -> .pyjit_cc via objcopy when available.
+JIT_CC_SECTION_HDR=	Python/jit/.pyjit_cc_section.h
+JIT_CC_SECTION_CFLAGS=	-include $(JIT_CC_SECTION_HDR)
+JIT_CC_POST_COMPILE=	@case "$$(readelf -SW $@ 2>/dev/null)" in *".pyjit_cc"*|*".gnu.lto_"*) ;; *".text "*) objcopy --rename-section .text=.pyjit_cc $@ 2>/dev/null || true ;; esac
+
 
 # Machine-dependent subdirectories
 MACHDEP=	@MACHDEP@
@@ -3614,6 +3622,11 @@ Python/regcfg/verify.o: $(srcdir)/Python/regcfg/verify.c
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(REGCFG_CFLAGS) -o $@ $<
 
+# Generated section pragma header for compile-time-only JIT TUs
+$(JIT_CC_SECTION_HDR):
+	@$(MKDIR_P) $(@D)
+	@printf '#if defined(__clang__) && !defined(__APPLE__)\n#pragma clang section text=".pyjit_cc"\n#endif\n' > $@
+
 # JIT Core infrastructure & top-level Tier-1/Tier-2 coordinator
 Python/jit/core/jit.o: $(srcdir)/Python/jit/core/jit.c \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
@@ -3622,9 +3635,10 @@ Python/jit/core/jit.o: $(srcdir)/Python/jit/core/jit.c \
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_DISPATCH_CFLAGS) -o $@ $<
 Python/jit/core/asm.o: $(srcdir)/Python/jit/core/asm.c \
-		$(srcdir)/Python/jit/core/asm_impl.h $(JIT_CORE_API_HEADERS)
+		$(srcdir)/Python/jit/core/asm_impl.h $(JIT_CORE_API_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 Python/jit/core/config.o: $(srcdir)/Python/jit/core/config.c $(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TRACE_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) $(JIT_IR_API_INC) $(JIT_TRACE_API_INC) -o $@ $<
@@ -3647,9 +3661,10 @@ Python/jit/core/unwind.o: $(srcdir)/Python/jit/core/unwind.c \
 		$(JIT_CORE_API_HEADERS) $(srcdir)/Python/jit/core/platform.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) -o $@ $<
-Python/jit/core/zone.o: $(srcdir)/Python/jit/core/zone.c $(JIT_CORE_API_HEADERS)
+Python/jit/core/zone.o: $(srcdir)/Python/jit/core/zone.c $(JIT_CORE_API_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 
 # JIT IR (core/api + ir/api + generated only)
 JIT_IR_IMPL_HEADERS= \
@@ -3658,51 +3673,60 @@ JIT_IR_IMPL_HEADERS= \
 Python/jit/ir/ir.o: $(srcdir)/Python/jit/ir/ir.c \
 		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
-		$(srcdir)/Python/jit/generated/generated_jit_ops.c.h
+		$(srcdir)/Python/jit/generated/generated_jit_ops.c.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 Python/jit/ir/loc.o: $(srcdir)/Python/jit/ir/loc.c \
 		$(srcdir)/Python/jit/ir/loc_impl.h \
-		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 Python/jit/ir/rewrite.o: $(srcdir)/Python/jit/ir/rewrite.c \
 		$(JIT_IR_IMPL_HEADERS) \
-		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 Python/jit/ir/analysis.o: $(srcdir)/Python/jit/ir/analysis.c \
 		$(JIT_IR_IMPL_HEADERS) \
-		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 Python/jit/ir/facts.o: $(srcdir)/Python/jit/ir/facts.c \
 		$(JIT_IR_IMPL_HEADERS) \
 		$(srcdir)/Python/jit/ir/facts_impl.h \
-		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 Python/jit/ir/simplify.o: $(srcdir)/Python/jit/ir/simplify.c \
 		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
-		$(srcdir)/Python/jit/generated/generated_jit_patterns.c.h
+		$(srcdir)/Python/jit/generated/generated_jit_patterns.c.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 Python/jit/ir/intrinsics.o: $(srcdir)/Python/jit/ir/intrinsics.c \
 		$(JIT_IR_IMPL_HEADERS) \
 		$(srcdir)/Python/jit/ir/intrinsics.def \
-		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 Python/jit/ir/intrinsic_emit.o: $(srcdir)/Python/jit/ir/intrinsic_emit.c \
-		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 Python/jit/ir/verify.o: $(srcdir)/Python/jit/ir/verify.c \
 		$(JIT_IR_IMPL_HEADERS) \
-		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TEMPLATE_HEADERS)
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TEMPLATE_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 
 # JIT Target (core/api + ir/api + target/api + generated only; no method/ or trace/)
 Python/jit/target/abi.o: $(srcdir)/Python/jit/target/abi.c \
@@ -3711,29 +3735,33 @@ Python/jit/target/abi.o: $(srcdir)/Python/jit/target/abi.c \
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<
 Python/jit/target/alloc.o: $(srcdir)/Python/jit/target/alloc.c \
 		$(JIT_IR_IMPL_HEADERS) \
-		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TARGET_API_HEADERS)
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TARGET_API_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 Python/jit/target/annot.o: $(srcdir)/Python/jit/target/annot.c \
 		$(JIT_IR_IMPL_HEADERS) \
-		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TARGET_API_HEADERS)
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TARGET_API_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 Python/jit/target/backend.o: $(srcdir)/Python/jit/target/backend.c \
 		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS) \
 		$(JIT_METHOD_TARGET_HEADERS) \
-		$(srcdir)/Python/jit/generated/generated_jit_machine.c.h
+		$(srcdir)/Python/jit/generated/generated_jit_machine.c.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 Python/jit/target/lower_plan.o: $(srcdir)/Python/jit/target/lower_plan.c \
 		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS) \
-		$(JIT_METHOD_TARGET_HEADERS)
+		$(JIT_METHOD_TARGET_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 
 # JIT Backends (arch-private + core/api + ir/api + target/api ONLY;
 # compile-time blocked from method/internal.h, trace/internal.h, and Python/*.h)
@@ -3743,9 +3771,10 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.o: \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.h \
 		$(srcdir)/Python/jit/core/asm_impl.h \
 		$(JIT_IR_IMPL_HEADERS) \
-		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TARGET_API_HEADERS)
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TARGET_API_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_BACKEND_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_BACKEND_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 Python/jit/backends/$(JIT_BACKEND_ARCH)/unwind.o: \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/unwind.c
 	@$(MKDIR_P) $(@D)
@@ -3757,9 +3786,10 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/method.o: \
 		$(srcdir)/Python/jit/core/asm_impl.h \
 		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
-		$(JIT_TARGET_API_HEADERS) $(JIT_METHOD_TARGET_HEADERS)
+		$(JIT_TARGET_API_HEADERS) $(JIT_METHOD_TARGET_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_BACKEND_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_BACKEND_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 Python/jit/backends/$(JIT_BACKEND_ARCH)/trace.o: \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/trace.c \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/asm.h \
@@ -3767,9 +3797,10 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/trace.o: \
 		$(srcdir)/Python/jit/core/asm_impl.h \
 		$(JIT_IR_IMPL_HEADERS) \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
-		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS)
+		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_BACKEND_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_BACKEND_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 Python/jit/backends/$(JIT_BACKEND_ARCH)/lower.o: \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/lower.c \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/asm.h \
@@ -3779,9 +3810,10 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/lower.o: \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS) \
 		$(srcdir)/Python/jit/generated/generated_jit_x64.c.h \
-		$(srcdir)/Python/jit/generated/generated_jit_aarch64.c.h
+		$(srcdir)/Python/jit/generated/generated_jit_aarch64.c.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_BACKEND_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_BACKEND_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 
 # Method JIT (method/*.h + core/api + ir/api + target/api + method/api ONLY;
 # compile-time blocked from ALL trace/**, ALL backends/**, and Python/*.h)
@@ -3801,141 +3833,184 @@ JIT_METHOD_LOWER_HEADERS= \
 Python/jit/method/jit.o: $(srcdir)/Python/jit/method/jit.c $(JIT_METHOD_BASE_DEPS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/plan.o: $(srcdir)/Python/jit/method/plan.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS)
+Python/jit/method/plan.o: $(srcdir)/Python/jit/method/plan.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/ebb.o: $(srcdir)/Python/jit/method/ebb.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/ebb.o: $(srcdir)/Python/jit/method/ebb.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/lower/dispatch.o: $(srcdir)/Python/jit/method/lower/dispatch.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS) $(srcdir)/Python/jit/method/lower/handlers.def $(srcdir)/Python/jit/method/lower/operations.def
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/lower/dispatch.o: $(srcdir)/Python/jit/method/lower/dispatch.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS) $(srcdir)/Python/jit/method/lower/handlers.def $(srcdir)/Python/jit/method/lower/operations.def $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/lower/alloc.o: $(srcdir)/Python/jit/method/lower/alloc.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/lower/alloc.o: $(srcdir)/Python/jit/method/lower/alloc.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/lower/attr.o: $(srcdir)/Python/jit/method/lower/attr.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/lower/attr.o: $(srcdir)/Python/jit/method/lower/attr.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/lower/dict.o: $(srcdir)/Python/jit/method/lower/dict.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/lower/dict.o: $(srcdir)/Python/jit/method/lower/dict.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/lower/set.o: $(srcdir)/Python/jit/method/lower/set.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/lower/set.o: $(srcdir)/Python/jit/method/lower/set.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/lower/iter.o: $(srcdir)/Python/jit/method/lower/iter.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/lower/iter.o: $(srcdir)/Python/jit/method/lower/iter.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/lower/viter.o: $(srcdir)/Python/jit/method/lower/viter.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/lower/viter.o: $(srcdir)/Python/jit/method/lower/viter.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/lower/buffer.o: $(srcdir)/Python/jit/method/lower/buffer.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/lower/buffer.o: $(srcdir)/Python/jit/method/lower/buffer.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/lower/calls.o: $(srcdir)/Python/jit/method/lower/calls.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/lower/calls.o: $(srcdir)/Python/jit/method/lower/calls.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/lower/generators.o: $(srcdir)/Python/jit/method/lower/generators.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/lower/generators.o: $(srcdir)/Python/jit/method/lower/generators.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/lower/numeric.o: $(srcdir)/Python/jit/method/lower/numeric.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/lower/numeric.o: $(srcdir)/Python/jit/method/lower/numeric.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/lower/intrinsics.o: $(srcdir)/Python/jit/method/lower/intrinsics.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/lower/intrinsics.o: $(srcdir)/Python/jit/method/lower/intrinsics.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/lower/unpack.o: $(srcdir)/Python/jit/method/lower/unpack.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/lower/unpack.o: $(srcdir)/Python/jit/method/lower/unpack.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 Python/jit/method/runtime/unpack.o: $(srcdir)/Python/jit/method/runtime/unpack.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/runtime/viter.o: $(srcdir)/Python/jit/method/runtime/viter.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/tpl_analyze.o: $(srcdir)/Python/jit/method/tpl_analyze.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h
+Python/jit/method/tpl_analyze.o: $(srcdir)/Python/jit/method/tpl_analyze.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/expand.o: $(srcdir)/Python/jit/method/expand.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/expand.o: $(srcdir)/Python/jit/method/expand.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/inline_plan.o: $(srcdir)/Python/jit/method/inline_plan.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/inline.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/inline_plan.o: $(srcdir)/Python/jit/method/inline_plan.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/inline.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/inline_vframe.o: $(srcdir)/Python/jit/method/inline_vframe.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/inline.h $(JIT_METHOD_LOWER_HEADERS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/inline_vframe.o: $(srcdir)/Python/jit/method/inline_vframe.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/inline.h $(JIT_METHOD_LOWER_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/inline_call.o: $(srcdir)/Python/jit/method/inline_call.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/inline.h $(srcdir)/Python/jit/method/retire.h $(JIT_METHOD_LOWER_HEADERS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/inline_call.o: $(srcdir)/Python/jit/method/inline_call.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/inline.h $(srcdir)/Python/jit/method/retire.h $(JIT_METHOD_LOWER_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/snap.o: $(srcdir)/Python/jit/method/snap.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/snap.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/snap.o: $(srcdir)/Python/jit/method/snap.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/snap.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/codegen.o: $(srcdir)/Python/jit/method/codegen.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/retire.h $(srcdir)/Python/jit/method/snap.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/codegen.o: $(srcdir)/Python/jit/method/codegen.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/retire.h $(srcdir)/Python/jit/method/snap.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/pass.o: $(srcdir)/Python/jit/method/passes/pass.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/pass_impl.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/pass.o: $(srcdir)/Python/jit/method/passes/pass.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/pass_impl.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/cfg.o: $(srcdir)/Python/jit/method/passes/cfg.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/cfg_impl.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/cfg.o: $(srcdir)/Python/jit/method/passes/cfg.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/cfg_impl.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/effects.o: $(srcdir)/Python/jit/method/passes/effects.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/effects.o: $(srcdir)/Python/jit/method/passes/effects.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/dom.o: $(srcdir)/Python/jit/method/passes/dom.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/cfg_impl.h $(srcdir)/Python/jit/method/pass_impl.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/dom.o: $(srcdir)/Python/jit/method/passes/dom.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/cfg_impl.h $(srcdir)/Python/jit/method/pass_impl.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/dom_facts.o: $(srcdir)/Python/jit/method/passes/dom_facts.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/dom_facts.o: $(srcdir)/Python/jit/method/passes/dom_facts.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/dom_proofs.o: $(srcdir)/Python/jit/method/passes/dom_proofs.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/dom_proofs.o: $(srcdir)/Python/jit/method/passes/dom_proofs.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/dom_transfer.o: $(srcdir)/Python/jit/method/passes/dom_transfer.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/dom_transfer.o: $(srcdir)/Python/jit/method/passes/dom_transfer.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/entry_adapters.o: $(srcdir)/Python/jit/method/passes/entry_adapters.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/entry_adapters.o: $(srcdir)/Python/jit/method/passes/entry_adapters.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/retire_inline.o: $(srcdir)/Python/jit/method/passes/retire_inline.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/retire_inline.o: $(srcdir)/Python/jit/method/passes/retire_inline.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/dom_opt.o: $(srcdir)/Python/jit/method/passes/dom_opt.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/dom_opt.o: $(srcdir)/Python/jit/method/passes/dom_opt.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/licm.o: $(srcdir)/Python/jit/method/passes/licm.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/licm.o: $(srcdir)/Python/jit/method/passes/licm.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/rc.o: $(srcdir)/Python/jit/method/passes/rc.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/rc.o: $(srcdir)/Python/jit/method/passes/rc.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/fwd_slots.o: $(srcdir)/Python/jit/method/passes/fwd_slots.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/fwd_slots.o: $(srcdir)/Python/jit/method/passes/fwd_slots.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/late_cleanup.o: $(srcdir)/Python/jit/method/passes/late_cleanup.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/late_cleanup.o: $(srcdir)/Python/jit/method/passes/late_cleanup.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/known_zero.o: $(srcdir)/Python/jit/method/passes/known_zero.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/known_zero.o: $(srcdir)/Python/jit/method/passes/known_zero.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/sink_copies.o: $(srcdir)/Python/jit/method/passes/sink_copies.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/sink_copies.o: $(srcdir)/Python/jit/method/passes/sink_copies.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/mask_fusion.o: $(srcdir)/Python/jit/method/passes/mask_fusion.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/mask_fusion.o: $(srcdir)/Python/jit/method/passes/mask_fusion.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/foriter_idx.o: $(srcdir)/Python/jit/method/passes/foriter_idx.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/foriter_idx.o: $(srcdir)/Python/jit/method/passes/foriter_idx.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/switch.o: $(srcdir)/Python/jit/method/passes/switch.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/switch.o: $(srcdir)/Python/jit/method/passes/switch.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/pea.o: $(srcdir)/Python/jit/method/passes/pea.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/opt.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/pea.o: $(srcdir)/Python/jit/method/passes/pea.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/opt.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/verify.o: $(srcdir)/Python/jit/method/passes/verify.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/snap.h $(srcdir)/Python/jit/method/cfg_impl.h $(JIT_IR_IMPL_HEADERS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/method/passes/verify.o: $(srcdir)/Python/jit/method/passes/verify.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/snap.h $(srcdir)/Python/jit/method/cfg_impl.h $(JIT_IR_IMPL_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -I$(srcdir)/Python/jit/ir -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -I$(srcdir)/Python/jit/ir $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 
 # Trace JIT (trace/*.h + core/api + ir/api + target/api + trace/api ONLY;
 # compile-time blocked from ALL method/**, ALL backends/**, and Python/*.h)
@@ -3974,63 +4049,82 @@ Python/jit/trace/exit.o: $(srcdir)/Python/jit/trace/exit.c $(JIT_TRACE_BASE_DEPS
 Python/jit/trace/eval.o: $(srcdir)/Python/jit/trace/eval.c $(JIT_TRACE_BASE_DEPS) $(JIT_TEMPLATE_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/carry.o: $(srcdir)/Python/jit/trace/carry.c $(JIT_TRACE_BUILD_DEPS)
+Python/jit/trace/carry.o: $(srcdir)/Python/jit/trace/carry.c $(JIT_TRACE_BUILD_DEPS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/expand.o: $(srcdir)/Python/jit/trace/expand.c $(JIT_TRACE_BUILD_DEPS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/trace/expand.o: $(srcdir)/Python/jit/trace/expand.c $(JIT_TRACE_BUILD_DEPS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/expand_calls.o: $(srcdir)/Python/jit/trace/expand_calls.c $(JIT_TRACE_BUILD_DEPS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/trace/expand_calls.o: $(srcdir)/Python/jit/trace/expand_calls.c $(JIT_TRACE_BUILD_DEPS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/expand_spans.o: $(srcdir)/Python/jit/trace/expand_spans.c $(JIT_TRACE_BUILD_DEPS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/trace/expand_spans.o: $(srcdir)/Python/jit/trace/expand_spans.c $(JIT_TRACE_BUILD_DEPS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/loop.o: $(srcdir)/Python/jit/trace/loop.c $(JIT_TRACE_BUILD_DEPS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/trace/loop.o: $(srcdir)/Python/jit/trace/loop.c $(JIT_TRACE_BUILD_DEPS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/reduce.o: $(srcdir)/Python/jit/trace/reduce.c $(JIT_TRACE_BUILD_DEPS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/trace/reduce.o: $(srcdir)/Python/jit/trace/reduce.c $(JIT_TRACE_BUILD_DEPS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/state.o: $(srcdir)/Python/jit/trace/state.c $(JIT_TRACE_BUILD_DEPS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/trace/state.o: $(srcdir)/Python/jit/trace/state.c $(JIT_TRACE_BUILD_DEPS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/passes/analysis.o: $(srcdir)/Python/jit/trace/passes/analysis.c $(JIT_TRACE_BASE_DEPS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/trace/passes/analysis.o: $(srcdir)/Python/jit/trace/passes/analysis.c $(JIT_TRACE_BASE_DEPS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/passes/dce.o: $(srcdir)/Python/jit/trace/passes/dce.c $(JIT_TRACE_BASE_DEPS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/trace/passes/dce.o: $(srcdir)/Python/jit/trace/passes/dce.c $(JIT_TRACE_BASE_DEPS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/passes/fold.o: $(srcdir)/Python/jit/trace/passes/fold.c $(JIT_TRACE_BASE_DEPS) $(srcdir)/Python/jit/generated/generated_jit_rules.c.h $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/trace/passes/fold.o: $(srcdir)/Python/jit/trace/passes/fold.c $(JIT_TRACE_BASE_DEPS) $(srcdir)/Python/jit/generated/generated_jit_rules.c.h $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/passes/mem.o: $(srcdir)/Python/jit/trace/passes/mem.c $(JIT_TRACE_BASE_DEPS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/trace/passes/mem.o: $(srcdir)/Python/jit/trace/passes/mem.c $(JIT_TRACE_BASE_DEPS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/passes/nan.o: $(srcdir)/Python/jit/trace/passes/nan.c $(JIT_TRACE_BASE_DEPS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/trace/passes/nan.o: $(srcdir)/Python/jit/trace/passes/nan.c $(JIT_TRACE_BASE_DEPS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/passes/pass.o: $(srcdir)/Python/jit/trace/passes/pass.c $(JIT_TRACE_BASE_DEPS) $(srcdir)/Python/jit/trace/pass_impl.h
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/trace/passes/pass.o: $(srcdir)/Python/jit/trace/passes/pass.c $(JIT_TRACE_BASE_DEPS) $(srcdir)/Python/jit/trace/pass_impl.h $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/passes/rc.o: $(srcdir)/Python/jit/trace/passes/rc.c $(JIT_TRACE_BASE_DEPS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/trace/passes/rc.o: $(srcdir)/Python/jit/trace/passes/rc.c $(JIT_TRACE_BASE_DEPS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/passes/share.o: $(srcdir)/Python/jit/trace/passes/share.c $(JIT_TRACE_BASE_DEPS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/trace/passes/share.o: $(srcdir)/Python/jit/trace/passes/share.c $(JIT_TRACE_BASE_DEPS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/passes/sink.o: $(srcdir)/Python/jit/trace/passes/sink.c $(JIT_TRACE_BASE_DEPS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/trace/passes/sink.o: $(srcdir)/Python/jit/trace/passes/sink.c $(JIT_TRACE_BASE_DEPS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/passes/unroll.o: $(srcdir)/Python/jit/trace/passes/unroll.c $(JIT_TRACE_BASE_DEPS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/trace/passes/unroll.o: $(srcdir)/Python/jit/trace/passes/unroll.c $(JIT_TRACE_BASE_DEPS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/passes/vframe.o: $(srcdir)/Python/jit/trace/passes/vframe.c $(JIT_TRACE_BUILD_DEPS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/trace/passes/vframe.o: $(srcdir)/Python/jit/trace/passes/vframe.c $(JIT_TRACE_BUILD_DEPS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/passes/verify.o: $(srcdir)/Python/jit/trace/passes/verify.c $(JIT_TRACE_BASE_DEPS) $(JIT_IR_IMPL_HEADERS)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
+Python/jit/trace/passes/verify.o: $(srcdir)/Python/jit/trace/passes/verify.c $(JIT_TRACE_BASE_DEPS) $(JIT_IR_IMPL_HEADERS) $(JIT_CC_SECTION_HDR)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -I$(srcdir)/Python/jit/ir -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -I$(srcdir)/Python/jit/ir $(JIT_CC_SECTION_CFLAGS) -o $@ $<
+	$(JIT_CC_POST_COMPILE)
 
 # Run reindent on the library
 .PHONY: reindent
@@ -4143,6 +4237,7 @@ clean: clean-profile
 .PHONY: clobber
 clobber: clean
 	-rm -f $(BUILDPYTHON) $(LIBRARY) $(LDLIBRARY) $(DLLLIBRARY) \
+		$(JIT_CC_SECTION_HDR) \
 		tags TAGS \
 		config.cache config.log pyconfig.h Modules/config.c
 	-rm -rf build platform

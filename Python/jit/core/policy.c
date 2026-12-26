@@ -365,7 +365,16 @@ typedef struct {
     JitCompileInvestment exec_costs[JIT_POLICY_EXEC_COST_SLOTS];
 } JitBudget;
 
-static JitBudget jit_policy_spend[JIT_POLICY_MAX_INTERPS];
+typedef struct {
+    int64_t    interp_id;
+    uint8_t    in_use;
+    PyTime_t   budget_start_ns;
+    JitBudget *budget;
+} JitBudgetSlot;
+
+/* Lazily heap-allocated per-interpreter spend ledgers (avoids 609 KiB of
+ * static BSS and a 39 KiB eager memset during interpreter startup). */
+static JitBudgetSlot jit_policy_spend[JIT_POLICY_MAX_INTERPS];
 
 static inline void
 policy_anchor_budget_clock(JitBudget *s)
@@ -378,22 +387,21 @@ policy_anchor_budget_clock(JitBudget *s)
     }
 }
 
-static JitBudget *
-policy_spend_find(const PyInterpreterState *interp, int create)
+static JitBudgetSlot *
+policy_slot_find(const PyInterpreterState *interp, int create)
 {
     if (interp == NULL) {
         return NULL;
     }
     int64_t id = interp->id;
     if (id == 0) {
-        JitBudget *s0 = &jit_policy_spend[0];
-        if (!s0->in_use && create) {
-            memset(s0, 0, sizeof(*s0));
-            s0->interp_id = 0;
-            s0->in_use = 1;
-            policy_anchor_budget_clock(s0);
+        JitBudgetSlot *slot0 = &jit_policy_spend[0];
+        if (!slot0->in_use && create) {
+            slot0->interp_id = 0;
+            slot0->in_use = 1;
+            slot0->budget_start_ns = 0;
         }
-        return s0->in_use ? s0 : NULL;
+        return slot0->in_use ? slot0 : NULL;
     }
     int free_idx = -1;
     for (int i = 1; i < JIT_POLICY_MAX_INTERPS; i++) {
@@ -409,12 +417,35 @@ policy_spend_find(const PyInterpreterState *interp, int create)
     if (!create || free_idx < 0) {
         return NULL;
     }
-    JitBudget *s = &jit_policy_spend[free_idx];
-    memset(s, 0, sizeof(*s));
-    s->interp_id = id;
-    s->in_use = 1;
-    policy_anchor_budget_clock(s);
-    return s;
+    JitBudgetSlot *slot = &jit_policy_spend[free_idx];
+    slot->interp_id = id;
+    slot->in_use = 1;
+    slot->budget_start_ns = 0;
+    return slot;
+}
+
+static JitBudget *
+policy_spend_find(const PyInterpreterState *interp, int create)
+{
+    JitBudgetSlot *slot = policy_slot_find(interp, create);
+    if (slot == NULL) {
+        return NULL;
+    }
+    if (slot->budget == NULL) {
+        if (!create) {
+            return NULL;
+        }
+        JitBudget *s = (JitBudget *)PyMem_RawCalloc(1, sizeof(JitBudget));
+        if (s == NULL) {
+            return NULL;
+        }
+        s->interp_id = slot->interp_id;
+        s->in_use = 1;
+        s->budget_start_ns = slot->budget_start_ns;
+        policy_anchor_budget_clock(s);
+        slot->budget = s;
+    }
+    return slot->budget;
 }
 
 static inline size_t
@@ -554,22 +585,34 @@ policy_exec_compile_cap(const PyInterpreterState *interp,
 void
 _PyJitPolicy_InitInterpreter(const PyInterpreterState *interp)
 {
-    JitBudget *s = policy_spend_find(interp, 1);
-    if (s != NULL) {
-        int64_t id = s->interp_id;
-        memset(s, 0, sizeof(*s));
-        s->interp_id = id;
-        s->in_use = 1;
-        policy_anchor_budget_clock(s);
+    JitBudgetSlot *slot = policy_slot_find(interp, 1);
+    if (slot != NULL) {
+        PyTime_t now_ns = 0;
+        if (PyTime_MonotonicRaw(&now_ns) != 0 || now_ns <= 0) {
+            now_ns = 0;
+        }
+        slot->budget_start_ns = now_ns;
+        if (slot->budget != NULL) {
+            /* Keep startup allocation-free; free any stale budget from a
+             * recycled interpreter id so it reallocates lazily on first compile. */
+            PyMem_RawFree(slot->budget);
+            slot->budget = NULL;
+        }
     }
 }
 
 void
 _PyJitPolicy_FiniInterpreter(const PyInterpreterState *interp)
 {
-    JitBudget *s = policy_spend_find(interp, 0);
-    if (s != NULL) {
-        memset(s, 0, sizeof(*s));
+    JitBudgetSlot *slot = policy_slot_find(interp, 0);
+    if (slot != NULL) {
+        if (slot->budget != NULL) {
+            PyMem_RawFree(slot->budget);
+            slot->budget = NULL;
+        }
+        slot->in_use = 0;
+        slot->budget_start_ns = 0;
+        slot->interp_id = 0;
     }
 }
 

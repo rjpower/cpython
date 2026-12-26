@@ -394,9 +394,9 @@ asyncio.run(check_kwdefaults())
 # 2. Mutate __closure__[0].cell_contents in place.
 called = []
 orig_cell = asyncio.eager_task_factory.__closure__[0].cell_contents
-def custom_c(loop, coro, *, eager_start=True, **kwargs):
+def custom_c(coro, *, loop=None, eager_start=True, **kwargs):
     called.append(eager_start)
-    return orig_cell(loop, coro, eager_start=eager_start, **kwargs)
+    return orig_cell(coro, loop=loop, eager_start=eager_start, **kwargs)
 
 async def check_closure():
     loop = asyncio.get_running_loop()
@@ -414,10 +414,11 @@ assert called == [True], called
 # 3. Mutate __code__ in place.
 orig_code = asyncio.eager_task_factory.__code__
 def _make_alt():
-    _c_factory = None
+    custom_task_constructor = None
     def alt_factory(loop, coro, *, eager_start=True, **kwargs):
         loop._iter88_code_called = getattr(loop, "_iter88_code_called", 0) + 1
-        return _c_factory(loop, coro, eager_start=False, **kwargs)
+        return custom_task_constructor(
+            coro, loop=loop, eager_start=False, **kwargs)
     return alt_factory
 alt_factory = _make_alt()
 
@@ -533,36 +534,11 @@ finally:
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout.strip(), "OK")
 
-    def test_spoofed_register_eager_task_factory_ignored(self):
-        """User calls to _asyncio._register_eager_task_factory must be ignored."""
-        code = """
-import _asyncio
-import asyncio
-
-called = []
-def fake_factory(loop, coro, *, eager_start=True, **kwargs):
-    called.append(True)
-    return asyncio.Task(coro, loop=loop, eager_start=False, **kwargs)
-
-_asyncio._register_eager_task_factory(fake_factory)
-
-async def child():
-    return 5
-
-async def main():
-    loop = asyncio.get_running_loop()
-    loop.set_task_factory(fake_factory)
-    t = loop.create_task(child())
-    assert not t.done()
-    assert await t == 5
-
-asyncio.run(main())
-assert len(called) >= 1 and all(called), called
-print("OK")
-"""
-        proc = _run_subprocess(code)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(proc.stdout.strip(), "OK")
+    def test_no_eager_task_factory_c_bypass_helpers(self):
+        """Eager task factory must execute its real Python frame without C bypasses."""
+        self.assertFalse(hasattr(_asyncio, "_register_eager_task_factory"))
+        self.assertFalse(hasattr(_asyncio, "_call_eager_task_factory"))
+        self.assertFalse(hasattr(_asyncio, "_eager_task_factory"))
 
 
 if __name__ == "__main__":

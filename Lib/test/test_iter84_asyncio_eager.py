@@ -40,12 +40,9 @@ class Iter84AsyncioEagerTests(unittest.TestCase):
             ["loop", "coro", "eager_start", "kwargs"],
         )
         self.assertIs(sig.parameters["eager_start"].default, True)
-        csig = inspect.signature(_asyncio._eager_task_factory)
-        self.assertEqual(
-            list(csig.parameters.keys()),
-            ["loop", "coro", "name", "context", "eager_start"],
-        )
-        self.assertIs(csig.parameters["eager_start"].default, True)
+        self.assertFalse(hasattr(_asyncio, "_eager_task_factory"))
+        self.assertFalse(hasattr(_asyncio, "_call_eager_task_factory"))
+        self.assertFalse(hasattr(_asyncio, "_register_eager_task_factory"))
 
     def test_create_eager_task_factory_custom_subclass_forwards_kwargs(self):
         seen = []
@@ -56,7 +53,7 @@ class Iter84AsyncioEagerTests(unittest.TestCase):
                 super().__init__(coro, **kwargs)
 
         factory = asyncio.create_eager_task_factory(CustomTask)
-        self.assertIsNot(factory, _asyncio._eager_task_factory)
+        self.assertIsNot(factory, asyncio.eager_task_factory)
         self.loop.set_task_factory(factory)
 
         async def child():
@@ -134,7 +131,7 @@ class Iter84AsyncioEagerTests(unittest.TestCase):
         c = noop()
         try:
             with self.assertRaises(TypeError):
-                _asyncio._eager_task_factory(
+                asyncio.eager_task_factory(
                     self.loop, c, eager_start=_BadBool(), bogus=1
                 )
         finally:
@@ -159,7 +156,7 @@ class Iter84AsyncioEagerTests(unittest.TestCase):
         c = noop()
         try:
             with self.assertRaises(TypeError):
-                _asyncio._eager_task_factory(self.loop, c, loop=self.loop)
+                asyncio.eager_task_factory(self.loop, c, loop=self.loop)
         finally:
             c.close()
 
@@ -167,7 +164,7 @@ class Iter84AsyncioEagerTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             asyncio.Task()
         with self.assertRaises(TypeError):
-            _asyncio._eager_task_factory(self.loop)
+            asyncio.eager_task_factory(self.loop)
 
         # Bad bool raises when all keyword names are valid.
         c = noop()
@@ -186,14 +183,14 @@ class Iter84AsyncioEagerTests(unittest.TestCase):
             return var.get()
 
         async def main():
-            t1 = _asyncio._eager_task_factory(
+            t1 = asyncio.eager_task_factory(
                 loop=self.loop, coro=read_var(), name="kw-call", context=ctx
             )
             self.assertTrue(t1.done())
             self.assertEqual(t1.get_name(), "kw-call")
             self.assertEqual(await t1, 99)
 
-            t2 = _asyncio._eager_task_factory(
+            t2 = asyncio.eager_task_factory(
                 self.loop,
                 read_var(),
                 **{

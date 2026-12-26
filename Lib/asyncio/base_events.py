@@ -52,17 +52,6 @@ from . import transports
 from . import trsock
 from .log import logger
 
-try:
-    import _asyncio as _c_asyncio
-except ImportError:
-    _c_call_eager_task_factory = None
-else:
-    _c_call_eager_task_factory = getattr(
-        _c_asyncio, '_call_eager_task_factory', None)
-    del _c_asyncio
-
-_std_eager_task_factory = tasks.eager_task_factory
-
 
 __all__ = 'BaseEventLoop','Server',
 
@@ -481,16 +470,14 @@ class BaseEventLoop(events.AbstractEventLoop):
         """
         self._check_closed()
         if self._task_factory is not None:
-            if (self._task_factory is _std_eager_task_factory
-                    and _c_call_eager_task_factory is not None):
-                if not kwargs:
-                    return _c_call_eager_task_factory(
-                        self._task_factory, self, coro)
-                return _c_call_eager_task_factory(
-                    self._task_factory, self, coro, **kwargs)
+            if not kwargs:
+                return self._task_factory(self, coro)
             return self._task_factory(self, coro, **kwargs)
 
-        task = tasks.Task(coro, loop=self, **kwargs)
+        if not kwargs:
+            task = tasks.Task(coro, loop=self)
+        else:
+            task = tasks.Task(coro, loop=self, **kwargs)
         if task._source_traceback:
             del task._source_traceback[-1]
         try:

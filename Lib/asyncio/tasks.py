@@ -391,11 +391,10 @@ _PyTask = Task
 try:
     import _asyncio
 except ImportError:
-    _c_eager_task_factory = None
+    pass
 else:
     # _CTask is needed for tests.
     Task = _CTask = _asyncio.Task
-    _c_eager_task_factory = getattr(_asyncio, '_eager_task_factory', None)
 
 
 def create_task(coro, **kwargs):
@@ -404,6 +403,8 @@ def create_task(coro, **kwargs):
     Return a Task object.
     """
     loop = events.get_running_loop()
+    if not kwargs:
+        return loop.create_task(coro)
     return loop.create_task(coro, **kwargs)
 
 
@@ -1068,18 +1069,10 @@ def create_eager_task_factory(custom_task_constructor):
     used. E.g. `loop.set_task_factory(asyncio.eager_task_factory)`.
     """
 
-    if _c_eager_task_factory is not None and custom_task_constructor is _CTask:
-        _c_factory = _c_eager_task_factory
-
-        def factory(loop, coro, *, eager_start=True, **kwargs):
-            if not kwargs:
-                return _c_factory(loop, coro, eager_start=eager_start)
-            return _c_factory(
-                loop, coro, eager_start=eager_start, **kwargs)
-
-        return factory
-
     def factory(loop, coro, *, eager_start=True, **kwargs):
+        if not kwargs:
+            return custom_task_constructor(
+                coro, loop=loop, eager_start=eager_start)
         return custom_task_constructor(
             coro, loop=loop, eager_start=eager_start, **kwargs)
 
@@ -1087,12 +1080,6 @@ def create_eager_task_factory(custom_task_constructor):
 
 
 eager_task_factory = create_eager_task_factory(Task)
-if _c_eager_task_factory is not None and Task is _CTask:
-    _register_eager_task_factory = getattr(
-        _asyncio, '_register_eager_task_factory', None)
-    if _register_eager_task_factory is not None:
-        _register_eager_task_factory(eager_task_factory)
-    del _register_eager_task_factory
 
 
 # Collectively these two sets hold references to the complete set of active

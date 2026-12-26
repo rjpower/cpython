@@ -206,6 +206,25 @@ class TestIter98R42ObjectsFixes(unittest.TestCase):
         self.assertEqual(leaked, [])
         self.assertEqual(gc.get_referents(bytearray(b"hello world")), [])
 
+    def test_bytearray_gc_verify_clean(self):
+        try:
+            import _testinternalcapi
+        except ImportError:
+            self.skipTest("requires _testinternalcapi")
+        if not hasattr(_testinternalcapi, "gc_verify"):
+            self.skipTest("requires _testinternalcapi.gc_verify")
+
+        class B(bytearray):
+            pass
+
+        b = bytearray(b"hello")
+        sub = B(b"hello subclass")
+        holes = _testinternalcapi.gc_verify()
+        if holes is not None:
+            self.assertEqual(holes, [])
+        self.assertEqual(b, b"hello")
+        self.assertEqual(sub, b"hello subclass")
+
     def test_bases_rollback_restores_subclass_primary_depth(self):
         fail = False
 

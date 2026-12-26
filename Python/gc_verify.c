@@ -813,6 +813,11 @@ _PyGC_TraceTraverse(PyObject *op, visitproc visit, void *arg)
             return err;
         }
     }
+    if (PyByteArray_Check(op)) {
+        /* bytearray has no tp_traverse (it cannot form reference cycles),
+           but its backing buffer is a bytes object that tracing must mark. */
+        Py_VISIT(((PyByteArrayObject *)op)->ob_bytes_object);
+    }
     if (tp->tp_traverse != NULL) {
         return tp->tp_traverse(op, visit, arg);
     }

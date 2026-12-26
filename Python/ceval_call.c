@@ -230,6 +230,11 @@ _PyEval_gen_prologue_run(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *
          * them: iter() of the outermost iterable runs here, at creation, as
          * the language requires, and the code takes any iterable as its
          * argument.  Its errors are those of the call. */
+        if (Py_UNLIKELY(_Py_EnterRecursiveCallTstate(
+                tstate, " while creating a generator")))
+        {
+            return -1;
+        }
         PyValue *stack = frame->slots + exec->nfixed;
         if (IR_HANDLER(exec->words[opener]) == ROP_HANDLER_AsyncIterOpen_Open) {
             // The register instruction reads the argument itself
@@ -247,6 +252,7 @@ _PyEval_gen_prologue_run(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *
             stack[0] = opened.value;
             stack[1] = opened.status == 1 ? PyValue_TagIndex(0) : PyValue_NULL;
         }
+        _Py_LeaveRecursiveCallTstate(tstate);
         if (PyValue_IsNull(stack[0])) {
             return -1;
         }
@@ -271,11 +277,13 @@ _PyRop_NewIterGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (gen == NULL) {
         return PyValue_NULL;
     }
+    _PyObject_GC_UNTRACK(gen);
     gen->gi_iframe.slots[0] = PyValue_DUP(iterable);
     if (gen_prologue(tstate, gen, (PyCodeObject *)func->func_code) < 0) {
         _PyGen_DiscardCall(gen);
         return PyValue_NULL;
     }
+    _PyObject_GC_TRACK(gen);
     return PyValue_FromObjectSteal((PyObject *)gen);
 }
 
@@ -1085,6 +1093,10 @@ eval_new_generator(PyThreadState *tstate, PyValue func, PyObject *locals,
         bound_close_arguments(NULL, args, argcount, kwnames);
         return NULL;
     }
+    /* Keep the generator untracked until argument binding and prologue
+     * succeed so gc.get_objects() during keyword matching or genexp iter()
+     * cannot observe a half-bound generator. */
+    _PyObject_GC_UNTRACK(gen);
     if (initialize_locals(tstate, func_obj, code, gen->gi_iframe.slots, args,
                           argcount, kwnames))
     {
@@ -1095,6 +1107,7 @@ eval_new_generator(PyThreadState *tstate, PyValue func, PyObject *locals,
         _PyGen_DiscardCall(gen);
         return NULL;
     }
+    _PyObject_GC_TRACK(gen);
     return gen;
 }
 

@@ -1257,15 +1257,47 @@ value_as_ssize_t(PyValueBorrow arg, Py_ssize_t *result)
     return 0;
 }
 
+static PyObject *
+scanner_call_core(PyObject *self, PyObject *pystr, Py_ssize_t idx)
+{
+    Py_ssize_t next_idx = -1;
+    if (!PyUnicode_Check(pystr)) {
+        PyErr_Format(PyExc_TypeError,
+                     "first argument must be a string, not %.80s",
+                     Py_TYPE(pystr)->tp_name);
+        return NULL;
+    }
+
+    PyObject *memo = PyDict_New();
+    if (memo == NULL) {
+        return NULL;
+    }
+    PyValue rval = scan_once_unicode(PyScannerObject_CAST(self),
+                                     memo, pystr, idx, &next_idx);
+    Py_DECREF(memo);
+    if (PyValue_IsNull(rval))
+        return NULL;
+    return _build_rval_index_tuple(rval, next_idx);
+}
+
+static PyObject *
+scanner_tp_call(PyObject *self, PyObject *args, PyObject *kwds)
+{
+    PyObject *pystr;
+    Py_ssize_t idx;
+    static char *kwlist[] = {"string", "idx", NULL};
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "On:scan_once", kwlist,
+                                     &pystr, &idx))
+        return NULL;
+    return scanner_call_core(self, pystr, idx);
+}
+
 static PyValue
 scanner_call(PyThreadState *tstate, PyObject *self, const PyValue *args,
              size_t nargsf, PyObject *kwnames)
 {
     /* Python callable interface to scan_once_{str,unicode} */
-    PyObject *pystr;
-    PyValue rval;
     Py_ssize_t idx;
-    Py_ssize_t next_idx = -1;
     static const char * const _keywords[] = {"string", "idx", NULL};
     static _PyArg_Parser _parser = {
         .keywords = _keywords,
@@ -1282,25 +1314,14 @@ scanner_call(PyThreadState *tstate, PyObject *self, const PyValue *args,
         return PyValue_NULL;
     }
 
-    if (!PyValue_IsObject(str_value)
-        || !PyUnicode_Check(PyValue_AsKnownObjectBorrow(str_value))) {
+    if (!PyValue_IsObject(str_value)) {
         PyErr_Format(PyExc_TypeError,
                      "first argument must be a string, not %.80s",
                      PyValue_TYPE(str_value)->tp_name);
         return PyValue_NULL;
     }
-    pystr = PyValue_AsKnownObjectBorrow(str_value);
-
-    PyObject *memo = PyDict_New();
-    if (memo == NULL) {
-        return PyValue_NULL;
-    }
-    rval = scan_once_unicode(PyScannerObject_CAST(self),
-                             memo, pystr, idx, &next_idx);
-    Py_DECREF(memo);
-    if (PyValue_IsNull(rval))
-        return PyValue_NULL;
-    return _PyValue_FromObjectResult(_build_rval_index_tuple(rval, next_idx));
+    return _PyValue_FromObjectResult(
+        scanner_call_core(self, PyValue_AsKnownObjectBorrow(str_value), idx));
 }
 
 static PyObject *
@@ -1359,7 +1380,7 @@ PyDoc_STRVAR(scanner_doc, "JSON scanner object");
 static PyType_Slot PyScannerType_slots[] = {
     {Py_tp_doc, (void *)scanner_doc},
     {Py_tp_dealloc, scanner_dealloc},
-    {Py_tp_call, _PyValue_TpCallThunk},
+    {Py_tp_call, scanner_tp_call},
     {_Py_value_call, scanner_call},
     {Py_tp_traverse, scanner_traverse},
     {Py_tp_clear, scanner_clear},
@@ -1526,6 +1547,53 @@ write_newline_indent(PyUnicodeWriter *writer,
 }
 
 
+static PyObject *
+encoder_call_core(PyObject *op, PyValueBorrow obj, Py_ssize_t indent_level)
+{
+    PyEncoderObject *self = PyEncoderObject_CAST(op);
+
+    PyUnicodeWriter *writer = PyUnicodeWriter_Create(0);
+    if (writer == NULL) {
+        return NULL;
+    }
+
+    PyObject *indent_cache = NULL;
+    if (self->indent != Py_None) {
+        indent_cache = create_indent_cache(self, indent_level);
+        if (indent_cache == NULL) {
+            PyUnicodeWriter_Discard(writer);
+            return NULL;
+        }
+    }
+    indent_level = 0;
+    if (encoder_listencode_obj(self, writer, obj, indent_level, indent_cache)) {
+        PyUnicodeWriter_Discard(writer);
+        Py_XDECREF(indent_cache);
+        return NULL;
+    }
+    Py_XDECREF(indent_cache);
+
+    PyObject *str = PyUnicodeWriter_Finish(writer);
+    if (str == NULL) {
+        return NULL;
+    }
+    PyObject *result = _PyTuple_PackValues(1, (PyValueBorrow[]){PyValue_FromObjectBorrow(str)});
+    Py_DECREF(str);
+    return result;
+}
+
+static PyObject *
+encoder_tp_call(PyObject *op, PyObject *args, PyObject *kwds)
+{
+    static char *kwlist[] = {"obj", "_current_indent_level", NULL};
+    PyObject *obj;
+    Py_ssize_t indent_level;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "On:_iterencode", kwlist,
+                                     &obj, &indent_level))
+        return NULL;
+    return encoder_call_core(op, PyValue_FromObjectBorrow(obj), indent_level);
+}
+
 static PyValue
 encoder_call(PyThreadState *tstate, PyObject *op, const PyValue *args,
              size_t nargsf, PyObject *kwnames)
@@ -1548,36 +1616,7 @@ encoder_call(PyThreadState *tstate, PyObject *op, const PyValue *args,
     if (value_as_ssize_t(PyValue_Borrow(args[_idx[1]]), &indent_level) < 0) {
         return PyValue_NULL;
     }
-    PyEncoderObject *self = PyEncoderObject_CAST(op);
-
-    PyUnicodeWriter *writer = PyUnicodeWriter_Create(0);
-    if (writer == NULL) {
-        return PyValue_NULL;
-    }
-
-    PyObject *indent_cache = NULL;
-    if (self->indent != Py_None) {
-        indent_cache = create_indent_cache(self, indent_level);
-        if (indent_cache == NULL) {
-            PyUnicodeWriter_Discard(writer);
-            return PyValue_NULL;
-        }
-    }
-    indent_level = 0;
-    if (encoder_listencode_obj(self, writer, obj, indent_level, indent_cache)) {
-        PyUnicodeWriter_Discard(writer);
-        Py_XDECREF(indent_cache);
-        return PyValue_NULL;
-    }
-    Py_XDECREF(indent_cache);
-
-    PyObject *str = PyUnicodeWriter_Finish(writer);
-    if (str == NULL) {
-        return PyValue_NULL;
-    }
-    PyObject *result = _PyTuple_PackValues(1, (PyValueBorrow[]){PyValue_FromObjectBorrow(str)});
-    Py_DECREF(str);
-    return _PyValue_FromObjectResult(result);
+    return _PyValue_FromObjectResult(encoder_call_core(op, obj, indent_level));
 }
 
 static PyObject *
@@ -2302,7 +2341,7 @@ PyDoc_STRVAR(encoder_doc, "Encoder(markers, default, encoder, indent, key_separa
 static PyType_Slot PyEncoderType_slots[] = {
     {Py_tp_doc, (void *)encoder_doc},
     {Py_tp_dealloc, encoder_dealloc},
-    {Py_tp_call, _PyValue_TpCallThunk},
+    {Py_tp_call, encoder_tp_call},
     {_Py_value_call, encoder_call},
     {Py_tp_traverse, encoder_traverse},
     {Py_tp_clear, encoder_clear},

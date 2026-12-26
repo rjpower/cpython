@@ -1922,7 +1922,7 @@ delete_garbage_vec(PyThreadState *tstate, GCState *gcstate,
                 gc_set_gen_bits(op, next_gen_bits);
             }
         }
-        else if (Py_REFCNT(op) > 1) {
+        else {
             inquiry clear = Py_TYPE(op)->tp_clear;
             if (clear != NULL) {
                 (void)clear(op);

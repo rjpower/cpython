@@ -7978,6 +7978,9 @@ load_build(PickleState *st, UnpicklerObject *self)
             if (err < 0)
                 goto error;
         }
+        if (rc < 0) {
+            goto error;
+        }
     }
 
     if (0) {

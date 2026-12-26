@@ -68573,7 +68573,6 @@ IR_OUTLINED_FN(Cold_BuildText_Interpolation_Failed) {
             PyValue z;
             assert(IR_B(ir_word) == 3);
             assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 1)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 1)))), &PyUnicode_Type));
-            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 2)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 2)))), &PyUnicode_Type));
             v = PyValue_Borrow((*home_value));
             s = PyValue_Borrow((*home_text));
             f = PyValue_Borrow((*home_format));

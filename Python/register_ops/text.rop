@@ -103,7 +103,7 @@ arm py.BuildText.Interpolation(parts: [value: Src, text: Src<str>]) shared selec
   cf.Exit next
 }
 
-arm py.BuildText.InterpolationFormat(parts: [value: Src, text: Src<str>, format: Src<str>]) shared select(interpolation_format)
+arm py.BuildText.InterpolationFormat(parts: [value: Src, text: Src<str>, format: Src]) shared select(interpolation_format)
   effects(writes, allocates, raises, releases on (dst), runs_python)
   feedback()
   exits(next, raise)

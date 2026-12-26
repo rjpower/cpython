@@ -72,7 +72,9 @@ class OrderTests(TestCase):
         self.assertEqual(log, ["del", "callback"])
         self.assertIsNone(r())
 
-    def test_generator_finalize_precedes_callback(self):
+    def test_generator_callback_precedes_finalize(self):
+        # Generators clear weakrefs before calling their finalizer (matching
+        # upstream gen_dealloc), so weakref callbacks queue before close().
         log = []
 
         def gen():
@@ -85,7 +87,7 @@ class OrderTests(TestCase):
         next(g)
         r = weakref.ref(g, lambda ref: log.append("callback"))
         del g
-        self.assertEqual(log, ["close", "callback"])
+        self.assertEqual(log, ["callback", "close"])
         self.assertIsNone(r())
 
     def test_finalizer_adds_entries(self):

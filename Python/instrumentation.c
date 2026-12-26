@@ -1276,26 +1276,49 @@ typedef struct {
     uint8_t tools;
 } PendingCallDisable;
 
-#define PENDING_CALL_DISABLE_CAP 64
+#define PENDING_CALL_DISABLE_INLINE_CAP 64
 
 static _Py_thread_local struct {
-    PendingCallDisable entries[PENDING_CALL_DISABLE_CAP];
+    PendingCallDisable inline_entries[PENDING_CALL_DISABLE_INLINE_CAP];
+    PendingCallDisable *heap_entries;
     int count;
+    int cap;
 } pending_call_disables;
+
+static inline PendingCallDisable *
+pending_call_disable_data(void)
+{
+    return pending_call_disables.heap_entries != NULL
+        ? pending_call_disables.heap_entries
+        : pending_call_disables.inline_entries;
+}
+
+static inline void
+pending_call_disable_maybe_shrink(void)
+{
+    if (pending_call_disables.count == 0 &&
+        pending_call_disables.heap_entries != NULL)
+    {
+        PyMem_RawFree(pending_call_disables.heap_entries);
+        pending_call_disables.heap_entries = NULL;
+        pending_call_disables.cap = 0;
+    }
+}
 
 static void
 pending_call_disable_clear(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
+    PendingCallDisable *entries = pending_call_disable_data();
     for (int i = 0; i < pending_call_disables.count; ) {
-        PendingCallDisable *e = &pending_call_disables.entries[i];
+        PendingCallDisable *e = &entries[i];
         if (e->tstate == tstate && e->frame == frame) {
-            pending_call_disables.entries[i] =
-                pending_call_disables.entries[--pending_call_disables.count];
+            entries[i] = entries[--pending_call_disables.count];
         }
         else {
             i++;
         }
     }
+    pending_call_disable_maybe_shrink();
 }
 
 static bool
@@ -1314,25 +1337,53 @@ pending_call_disable_record(PyThreadState *tstate, _PyInterpreterFrame *frame,
                             _PyInstr *instr, uint8_t tools)
 {
     pending_call_disable_clear(tstate, frame);
-    if (pending_call_disables.count == PENDING_CALL_DISABLE_CAP) {
+    int cap = pending_call_disables.heap_entries != NULL
+        ? pending_call_disables.cap
+        : PENDING_CALL_DISABLE_INLINE_CAP;
+    if (pending_call_disables.count == cap) {
+        PendingCallDisable *entries = pending_call_disable_data();
         for (int i = 0; i < pending_call_disables.count; ) {
-            PendingCallDisable *e = &pending_call_disables.entries[i];
+            PendingCallDisable *e = &entries[i];
             if (e->tstate == tstate && !frame_on_tstate_chain(tstate, e->frame)) {
-                pending_call_disables.entries[i] =
-                    pending_call_disables.entries[--pending_call_disables.count];
+                entries[i] = entries[--pending_call_disables.count];
             }
             else {
                 i++;
             }
         }
     }
-    if (pending_call_disables.count == PENDING_CALL_DISABLE_CAP) {
-        memmove(&pending_call_disables.entries[0],
-                &pending_call_disables.entries[1],
-                (PENDING_CALL_DISABLE_CAP - 1) * sizeof(PendingCallDisable));
-        pending_call_disables.count = PENDING_CALL_DISABLE_CAP - 1;
+    if (pending_call_disables.count == cap) {
+        int new_cap = cap <= INT_MAX / 2 ? cap * 2 : 0;
+        PendingCallDisable *grown = NULL;
+        if (new_cap > cap &&
+            (size_t)new_cap <= SIZE_MAX / sizeof(PendingCallDisable))
+        {
+            if (pending_call_disables.heap_entries == NULL) {
+                grown = PyMem_RawMalloc((size_t)new_cap * sizeof(PendingCallDisable));
+                if (grown != NULL) {
+                    memcpy(grown, pending_call_disables.inline_entries,
+                           (size_t)pending_call_disables.count * sizeof(PendingCallDisable));
+                }
+            }
+            else {
+                grown = PyMem_RawRealloc(
+                    pending_call_disables.heap_entries,
+                    (size_t)new_cap * sizeof(PendingCallDisable));
+            }
+        }
+        if (grown != NULL) {
+            pending_call_disables.heap_entries = grown;
+            pending_call_disables.cap = new_cap;
+        }
+        else {
+            PendingCallDisable *entries = pending_call_disable_data();
+            memmove(&entries[0], &entries[1],
+                    (size_t)(cap - 1) * sizeof(PendingCallDisable));
+            pending_call_disables.count = cap - 1;
+        }
     }
-    pending_call_disables.entries[pending_call_disables.count++] =
+    PendingCallDisable *entries = pending_call_disable_data();
+    entries[pending_call_disables.count++] =
         (PendingCallDisable){tstate, frame, instr, tools};
 }
 
@@ -1340,12 +1391,13 @@ static uint8_t
 pending_call_disable_take(PyThreadState *tstate, _PyInterpreterFrame *frame,
                           _PyInstr *instr)
 {
+    PendingCallDisable *entries = pending_call_disable_data();
     for (int i = 0; i < pending_call_disables.count; i++) {
-        PendingCallDisable *e = &pending_call_disables.entries[i];
+        PendingCallDisable *e = &entries[i];
         if (e->tstate == tstate && e->frame == frame && e->instr == instr) {
             uint8_t tools = e->tools;
-            pending_call_disables.entries[i] =
-                pending_call_disables.entries[--pending_call_disables.count];
+            entries[i] = entries[--pending_call_disables.count];
+            pending_call_disable_maybe_shrink();
             return tools;
         }
     }
@@ -2183,11 +2235,19 @@ _PyIR_ObserveStopIteration(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     ObserverRedirectState before = observer_redirect_begin(frame);
     assert(before.instruction == site);
-    if (_PyGen_SetStopIterationValue(
-            PyValue_IsNone(value) ? PyValue_Borrow(PyValue_NULL) : value) < 0) {
-        observer_redirect_end(frame, before);
-        return -1;
+    PyObject *val;
+    if (PyValue_IsNull(value) || PyValue_IsNone(value)) {
+        val = Py_NewRef(Py_None);
     }
+    else {
+        val = _PyValue_AsObjectAt(value, BOX_SITE_CALL);
+        if (val == NULL) {
+            observer_redirect_end(frame, before);
+            return -1;
+        }
+    }
+    _PyErr_SetObject(tstate, PyExc_StopIteration, val);
+    Py_DECREF(val);
     PyObject *exc = _PyErr_GetRaisedException(tstate);
     if (exc == NULL) {
         PyErr_SetString(PyExc_SystemError, "missing completion exception");

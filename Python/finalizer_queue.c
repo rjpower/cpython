@@ -480,44 +480,48 @@ _PyFinalizerQueue_Drain(PyThreadState *tstate)
     if (q->count != 0) {
         PyObject *exc = _PyErr_GetRaisedException(tstate);
         Py_ssize_t start = q->floor;
-        Py_ssize_t i = start;
         _PyFinalizerRunning running;
-        for (;;) {
-            if (i < q->length) {
-                /* Copied out: a push may move the array.  The entry stays
-                 * in it while it runs, for the tracing verifier, and is
-                 * emptied when its references are gone. */
-                _PyFinalizerEntry e = q->items[i];
-                q->items[i].state = _PyFinalizer_RUNNING;
-                q->floor = q->length;
-                q->count = 0;
-                run_entry(tstate, &e);
-                q->items[i].a = NULL;
-                q->items[i].b = NULL;
-                q->items[i].state = _PyFinalizer_DONE;
-                i++;
+        do {
+            Py_ssize_t i = start;
+            for (;;) {
+                if (i < q->length) {
+                    /* Copied out: a push may move the array.  The entry stays
+                     * in it while it runs, for the tracing verifier, and is
+                     * emptied when its references are gone. */
+                    _PyFinalizerEntry e = q->items[i];
+                    q->items[i].state = _PyFinalizer_RUNNING;
+                    q->floor = q->length;
+                    q->count = 0;
+                    run_entry(tstate, &e);
+                    q->items[i].a = NULL;
+                    q->items[i].b = NULL;
+                    q->items[i].state = _PyFinalizer_DONE;
+                    i++;
+                }
+                else if (take_set_aside(q, &running.entry)) {
+                    /* A reserved or spilled entry runs from the C stack, where
+                     * the tracing verifier finds it */
+                    running.outer = q->running;
+                    q->running = &running;
+                    q->floor = q->length;
+                    q->count = 0;
+                    run_entry(tstate, &running.entry);
+                    q->running = running.outer;
+                }
+                else {
+                    break;
+                }
             }
-            else if (take_set_aside(q, &running.entry)) {
-                /* A reserved or spilled entry runs from the C stack, where
-                 * the tracing verifier finds it */
-                running.outer = q->running;
-                q->running = &running;
-                q->floor = q->length;
-                q->count = 0;
-                run_entry(tstate, &running.entry);
-                q->running = running.outer;
-            }
-            else {
-                break;
-            }
-        }
-        q->length = start;
-        q->floor = start;
-        q->count = 0;
-        report_lost(q);
+            q->length = start;
+            q->floor = start;
+            q->count = 0;
+            report_lost(q);
+        } while (q->count != 0);
         _PyErr_SetRaisedException(tstate, exc);
     }
-    _Py_unset_eval_breaker_bit(tstate, _PY_FINALIZERS_PENDING_BIT);
+    if (q->count == 0) {
+        _Py_unset_eval_breaker_bit(tstate, _PY_FINALIZERS_PENDING_BIT);
+    }
     _Py_RestoreDepthSoft(tstate);
 }
 

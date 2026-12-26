@@ -2029,9 +2029,19 @@ _PyRop_RetireFailedArgs(_PyInterpreterFrame *frame, PyValue *fn,
 }
 
 PYJIT_EXTERN(bool)
+_PyRop_IsWeakBoundMethod(_PyInterpreterFrame *frame, PyValueBorrow fn,
+                         const _PyIRWord *head)
+{
+    return _PyRop_IsWeakBoundMethod_inline(frame, fn, head);
+}
+
+PYJIT_EXTERN(bool)
 _PyRop_PythonTarget(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValueBorrow fn, const _PyIRWord *head)
 {
+    if (_PyRop_IsWeakBoundMethod_inline(frame, fn, head)) {
+        return false;
+    }
     PyValue receiver;
     PyValueBorrow callable = call_expand_method(fn, rop_call_self_state(frame, head),
                                                 &receiver);
@@ -2157,14 +2167,6 @@ _PyRop_RetireFailedHeldEx(_PyInterpreterFrame *frame, PyValue *fn, PyValue fo,
                           PyValue ko, const _PyIRWord *head)
 {
     PyValue_XCLOSE(ko);
-    PyValue_XCLOSE(fo);
-    _PyRop_RetireFailedArgs(frame, fn, head);
-}
-
-PYJIT_EXTERN(void)
-_PyRop_RetireFailedHeld(_PyInterpreterFrame *frame, PyValue *fn, PyValue fo,
-                        const _PyIRWord *head)
-{
     PyValue_XCLOSE(fo);
     _PyRop_RetireFailedArgs(frame, fn, head);
 }

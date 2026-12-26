@@ -783,12 +783,13 @@ policy_work_budget_allows(const PyInterpreterState *interp,
         return 1;
     }
     /* Loop-first priority: small and medium active-loop kernels amortize
-     * compilation within a single invocation and always compile eagerly.
-     * Very large cold loops (>= 384 est blocks) past initial startup still
+     * compilation within a single invocation and always compile eagerly
+     * (aligned with estimate_warmup_mult()'s 450-block active-loop ceiling).
+     * Very large cold loops (> 450 est blocks) past initial startup still
      * respect the deterministic work budget / self-payback gate so cold
      * short processes (e.g. 2to3) do not burn 8-11 ms on one-shot mega-loops. */
     if (has_active_loop &&
-        (est_blocks < 384u ||
+        (est_blocks <= 450u ||
          (interp != NULL && interp->ceval.jit_compiles < 6ULL)))
     {
         return 1;

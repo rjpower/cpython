@@ -574,14 +574,16 @@ viter_emit_slice_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl,
                      done_bid) < 0) {
         return -1;
     }
-    /* Always snapshot a non-empty mutable list into an immutable tuple: even
-     * when refcnt == 1 and the body has no direct reference to seq1_slot,
-     * __del__ (from body closes or overwriting the loop target), GC callbacks,
-     * or signal handlers can mutate the list through f_locals or gc.get_objects.
-     * Immutable tuples and compact ASCII strings still take zero-copy bounds_bid. */
+    /* Always snapshot a non-empty mutable list into a fresh list slice (or
+     * None when empty): even when refcnt == 1 and the body has no direct
+     * reference to seq1_slot, __del__, GC callbacks, or signal handlers can
+     * mutate the original list through f_locals or gc.get_objects, and using
+     * a list preserves exact gc.get_referrers() / list_iterator parity with
+     * upstream.  Immutable tuples and compact ASCII strings still take
+     * zero-copy paths. */
     _PyMethodCfg_SetJump(be.m, jit_block_id(be.bid), jit_block_id(snap_bid));
 
-    /* Snapshot shared list slice into a single tuple (0 allocs if empty). */
+    /* Snapshot list slice into a fresh list (returns None with 0 allocs if empty). */
     _PyMethodJit_BeInit(&be, m, snap_bid, w, MJ_FRAME_LIVE, NULL);
     _PyMethodJit_BePublishIp(&be);
     _PyJitRef s_start_w = mj_emit_node(
@@ -612,11 +614,9 @@ viter_emit_slice_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl,
 
     _PyMethodJit_BeInit(&be, m, snap_ok_bid, w, MJ_FRAME_LIVE, NULL);
     _PyJitRef snap_v = mj_load_tpl(&be, JIT_TPL_SLOT(snap_tpl), _PyJIT_REP_WORD);
-    _PyJitRef snap_o = mj_emit_node(&be, _PyJitB_val_AsObject(snap_v), _PyJIT_REP_PTR);
-    _PyJitRef snap_sz = _PyMethodJit_BeLoadFieldCached(
-        &be, snap_o, JIT_FIELD(Tuple_size), _PyJIT_REP_SIZE, -1);
-    if (be_guard_cmp(&be, _PyJIT_OP_arith_Ne, snap_sz,
-                     _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, 0),
+    if (be_guard_cmp(&be, _PyJIT_OP_arith_Ne, snap_v,
+                     _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD,
+                                          (int64_t)_PyValue_Word(PyValue_None)),
                      done_bid) < 0) {
         return -1;
     }
@@ -928,13 +928,56 @@ viter_emit_materialize_tramp(MJMethod *m, int vid, const MJVirtualIterLoop *vl,
 
     /* Call the appropriate materializer via _PyJIT_OP_call_CValue2 / 3. */
     _PyMethodJit_BeInit(&be, m, call_bid, exit_w, MJ_FRAME_LIVE, NULL);
-    _PyMethodJit_BePublishIp(&be);
     _PyJitRef cur2 = _PyMethodJit_BeLoadHome(&be, vl->cur_slot);
     _PyJitRef raw2 = mj_emit_node(&be, _PyJitB_val_UntagIndex(cur2), _PyJIT_REP_I64);
     _PyJitRef idx = mj_emit_node(
                         &be,
                         _PyJitB_arith_And(raw2, _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, MJ_VITER_IDX_MASK)),
                         _PyJIT_REP_I64);
+    if (vl->kind == MJ_VITER_SLICE) {
+        /* When LEN2_BIT is set, it_slot already holds the exact sliced list or
+         * tuple; strip the virtual cursor tag bits to hand off an indexed
+         * cursor directly (matching IterOpen & upstream CPython with zero
+         * iterator allocation). */
+        int32_t unsliced_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
+        int32_t sliced_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
+        if (unsliced_bid < 0 || sliced_bid < 0) {
+            return -1;
+        }
+        _PyMethodCfg_SetViterMatId(m, jit_block_id(unsliced_bid), (int8_t)vid);
+        _PyMethodCfg_SetViterMatId(m, jit_block_id(sliced_bid), (int8_t)vid);
+        _PyJitRef l2 = mj_emit_node(
+            &be,
+            _PyJitB_arith_And(raw2, _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, MJ_VITER_LEN2_BIT)),
+            _PyJIT_REP_I64);
+        _PyJitRef is_sl = mj_emit_node(
+            &be,
+            _PyJitB_arith_Ne(l2, _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 0)),
+            _PyJIT_REP_BOOL);
+        _PyMethodCfg_SetBranch(m, jit_block_id(be.bid), is_sl,
+                               jit_block_id(sliced_bid),
+                               jit_block_id(unsliced_bid));
+
+        _PyMethodJit_BeInit(&be, m, sliced_bid, exit_w, MJ_FRAME_LIVE, NULL);
+        _PyJitRef scur = _PyMethodJit_BeLoadHome(&be, vl->cur_slot);
+        _PyJitRef sraw = mj_emit_node(&be, _PyJitB_val_UntagIndex(scur), _PyJIT_REP_I64);
+        _PyJitRef sidx = mj_emit_node(
+            &be,
+            _PyJitB_arith_And(sraw, _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, MJ_VITER_IDX_MASK)),
+            _PyJIT_REP_I64);
+        _PyJitRef plain_cur = mj_emit_node(&be, _PyJitB_val_TagIndex(sidx), _PyJIT_REP_WORD);
+        _PyMethodJit_BeStoreHome(&be, vl->cur_slot, plain_cur);
+        _PyMethodCfg_SetJump(m, jit_block_id(be.bid), jit_block_id(target_exit_bid));
+
+        _PyMethodJit_BeInit(&be, m, unsliced_bid, exit_w, MJ_FRAME_LIVE, NULL);
+        cur2 = _PyMethodJit_BeLoadHome(&be, vl->cur_slot);
+        raw2 = mj_emit_node(&be, _PyJitB_val_UntagIndex(cur2), _PyJIT_REP_I64);
+        idx = mj_emit_node(
+            &be,
+            _PyJitB_arith_And(raw2, _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, MJ_VITER_IDX_MASK)),
+            _PyJIT_REP_I64);
+    }
+    _PyMethodJit_BePublishIp(&be);
     _PyJitRef idx_w = mj_emit_node(&be, _PyJitB_val_FromInlineInt(idx), _PyJIT_REP_WORD);
     _PyJitRef seq_w = _PyMethodJit_BeLoadHome(&be, vl->it_slot);
 
@@ -1395,9 +1438,9 @@ viter_emit_slice_header(MJMethod *m, const MJVirtualIterLoop *vl, const MJViterH
     _PyJitRef li = mj_load_tpl(&be, JIT_TPL_SLOT(hc->idx_tpl), _PyJIT_REP_I64);
     _PyJitRef lsz = _PyMethodJit_BeLoadFieldCached(
         &be, lo, JIT_FIELD(List_size), _PyJIT_REP_SIZE, -1);
-    _PyJitRef lstop = vl->slice_open_stop
-        ? lsz : viter_emit_clamp_bound(&be, lsz, vl->const_stop);
-    if (be_guard_cmp(&be, _PyJIT_OP_arith_LtU, li, lstop, hc->exhaust_bid) < 0) {
+    /* A list in it_slot is always a pre-sliced snapshot (LEN2_BIT set), so
+     * its stop bound is lsz directly. */
+    if (be_guard_cmp(&be, _PyJIT_OP_arith_LtU, li, lsz, hc->exhaust_bid) < 0) {
         return -1;
     }
     mj_store_tpl(

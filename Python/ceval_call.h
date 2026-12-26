@@ -437,23 +437,6 @@ typedef struct {
  * leaves the operands that the call did not move in their homes, which the
  * unwinder clears. */
 
-/* The first argument that a CALL event reports, as a view: the receiver or
- * the self operand, else the first argument.  NULL if the call has none. */
-static inline PyValue
-call_first_argument(const PyValue *slots, const _PyIRWord *head,
-                    PyValue receiver, int keywords)
-{
-    if (!PyValue_IsNull(receiver)) {
-        return receiver;
-    }
-    _PyIRWord word = *head;
-    int skip = call_skipped_operands(slots, head, word);
-    if ((int)IR_C(word) - keywords <= skip) {
-        return PyValue_NULL;
-    }
-    return slots[_PyIR_CallOperand(head, skip)];
-}
-
 _Py_COLD_FUNCTION int
 _PyEval_call_monitor(PyThreadState *tstate, _PyInterpreterFrame *frame,
              _PyInstr *head, PyValueBorrow callable, PyValue first);
@@ -725,10 +708,9 @@ call_bind_core(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     call_commit(tstate, frame, head, target);
     if (lead && tuple == NULL) {
-        /* Temporary bound methods with weakrefs are already released in
-         * _PyRop_PushPython before reading func_code (leaving the home NULL);
-         * release any remaining weakref-free method operand now that the
-         * child owns strong references to im_func and im_self. */
+        /* Temporary bound methods with weakrefs take the snapshot path before
+         * reaching call_bind_core; release the weakref-free method operand now
+         * that the child owns strong references to im_func and im_self. */
         call_release_callable(frame, word);
     }
     return (_PyCallResult){0, target};

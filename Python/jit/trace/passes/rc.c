@@ -194,7 +194,6 @@ ins_moves_frame_homes(const _PyJitIns *ins)
            ins->op == _PyJIT_OP_own_ReleaseCallable ||
            ins->op == _PyJIT_OP_own_RetireSources ||
            ins->op == _PyJIT_OP_own_RetireFailedArgs ||
-           ins->op == _PyJIT_OP_own_RetireFailedHeld ||
            ins->op == _PyJIT_OP_own_RetireFailedHeldEx ||
            ins->op == _PyJIT_OP_own_RetireFailedOperand ||
            ins->op == _PyJIT_OP_own_RetireFailedCall ||
@@ -262,7 +261,8 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *move
             /* A frame retirement, call-home binder, or own.ReleaseCallable in
              * between can close or move an owned frame-slot keeper without
              * naming its SSA value directly. */
-            if (moves[to] != moves[from] ||
+            uint32_t move_start = v < from ? v : from;
+            if (moves[to] != moves[move_start] ||
                 (loop != UINT32_MAX && v < loop && to >= loop &&
                  moves[sp.n] != moves[loop])) {
                 return 0;

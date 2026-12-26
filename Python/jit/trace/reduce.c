@@ -627,6 +627,20 @@ _PyTraceReduce_Residual(compiler *c, _PyTraceReduceTarget target)
     if (failed(c) || _PyTraceExpand_GuardWith(c, is_py, 0, 0) < 0) {
         return -1;
     }
+    _PyJitRef wk_args[3] = {
+        c->act.frame,
+        fn_v,
+        pt_args[3],
+    };
+    if (_PyTraceState_BeforeCall(c, _PyJIT_OP_call_IsWeakBoundMethod, wk_args, 3) < 0) {
+        return -1;
+    }
+    wk_args[0] = c->act.frame;
+    _PyJitRef is_wk = emit(c, _PyJIT_OP_call_IsWeakBoundMethod, _PyJIT_REP_BOOL, 0,
+                           _PyJIT_NO_REF, _PyJIT_NO_SNAP, 0, 0, wk_args, 3);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, is_wk, 0, 0) < 0) {
+        return -1;
+    }
     c->w.residual_native_witness_plus1 = (uint32_t)is_py + 1u;
     return _PyTraceExpand_From(c, target.block);
 }

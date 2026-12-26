@@ -755,8 +755,9 @@ _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
             nargs, word);
     }
     else if (!self_present && PyMethod_Check(callable)) {
-        PyObject *func = ((PyMethodObject *)callable)->im_func;
-        if (PyFunction_Check(func)) {
+        PyMethodObject *method = (PyMethodObject *)callable;
+        PyObject *func = method->im_func;
+        if (method->im_weakreflist == NULL && PyFunction_Check(func)) {
             if (call_classify_function(&staged, (PyFunctionObject *)func, nargs + 1, false)) {
                 // The receiver leads; the operands follow the NULL self slot
                 call_record_operands(&staged, nargs, self_slot, 0);
@@ -824,8 +825,9 @@ _PyRop_ClassifyCallLogged(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
     if (self_present || !PyMethod_Check(callable)) {
         return LOGGED_CASE_OTHER;
     }
-    PyObject *func = ((PyMethodObject *)callable)->im_func;
-    if (PyFunction_Check(func) &&
+    PyMethodObject *method = (PyMethodObject *)callable;
+    PyObject *func = method->im_func;
+    if (method->im_weakreflist == NULL && PyFunction_Check(func) &&
         call_function_facts(fb, (PyFunctionObject *)func, nargs + 1, false)) {
         call_record_operands(fb, nargs, self_slot, 0);
         return LOGGED_CASE_BOUND_EXACT;
@@ -888,9 +890,11 @@ _PyRop_ClassifyCallKw(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
             ? CALLKW_CASE_OTHER : CALLKW_CASE_NONPY;
     }
     else if (PyMethod_Check(callable)) {
-        PyObject *func = ((PyMethodObject *)callable)->im_func;
-        // A generator function takes the vectorcall (python_target)
-        if (PyFunction_Check(func) &&
+        PyMethodObject *method = (PyMethodObject *)callable;
+        PyObject *func = method->im_func;
+        // A generator function or weakly-referenced bound method takes CallKw.Generic
+        if (method->im_weakreflist == NULL &&
+            PyFunction_Check(func) &&
             !_PySpec_CodeCreatesGenerator(
                 (PyCodeObject *)((PyFunctionObject *)func)->func_code) &&
             callkw_admits_function(&staged, (PyFunctionObject *)func))

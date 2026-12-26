@@ -247,6 +247,7 @@ _PyTraceState_Begin(compiler *c)
     c->fs->lv[0].call_entry = -1;
     c->fs->lv[0].python = 0;
     c->fs->nflush = 0;
+    c->fs->nretired = 0;
     c->fs->recursion_left = _PyJIT_NO_REF;
     c->fs->push_frame = _PyJIT_NO_REF;
     for (int i = 0; i < c->act.nslots; i++) {

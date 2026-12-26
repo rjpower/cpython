@@ -46,7 +46,6 @@ ins_sets_v67_drain_pending(JitInsSpan sp, uint32_t k)
     switch (ins->op) {
         case _PyJIT_OP_obj_JoinText:
         case _PyJIT_OP_own_RetireFailedArgs:
-        case _PyJIT_OP_own_RetireFailedHeld:
         case _PyJIT_OP_own_RetireFailedHeldEx:
         case _PyJIT_OP_own_RetireFailedOperand:
         case _PyJIT_OP_own_RetireFailedCall:

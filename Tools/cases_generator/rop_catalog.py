@@ -818,11 +818,12 @@ __all__ = [n for n in dir() if not n.startswith("_")]
 #   leaves take the callable as a value (`%fn: B`).
 RETIRING_EXTERNS = frozenset({
     "own.RetireFailedCall", "own.RetireFailedOperand", "own.RetireFailedArgs",
-    "own.RetireFailedHeld", "own.RetireFailedHeldEx", "own.RetireSources",
+    "own.RetireFailedHeldEx", "own.RetireSources",
 })
 HOME_PERMUTATIONS = frozenset({"frame.RotateHomes"})
 CALLEE_TAKERS = frozenset({
     "own.ReleaseCallable", "call.NewGenerator", "call.PushPython",
-    "call.PushPythonHeld", "call.PushPythonEx", "call.PushPlan", "call.PlanGenerator",
+    "call.CallWeakMethod", "call.PrepareObserved",
+    "call.PushPythonEx", "call.PushPlan", "call.PlanGenerator",
 })
 HOME_HANDLES = frozenset({Handle.Src, Handle.Dst, Handle.Local, Handle.Cell, Handle.Free})

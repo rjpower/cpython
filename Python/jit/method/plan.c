@@ -2263,29 +2263,34 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
     {
         return 0;
     }
-    /* For enumerate(zip(seq[:-1], seq[1:])), lz->result alternates by
-     * iteration parity only when the pair target (dst1_slot) is never
-     * overwritten or retained past the current iteration.  If dst1_slot is
-     * a temporary immediately consumed by an Unpack at body_start_w (as in
-     * `for i, (x, y) in enumerate(zip(...)):`), the pair never escapes and
-     * later reuses of that temp slot hold unrelated expressions. */
-    int enum_adj_pair_unpacked = 0;
-    if (cand->kind == MJ_VITER_ENUM_ADJ_ZIP && cand->dst1_slot >= nfixed) {
-        uint16_t b0h = m->winfo[cand->body_start_w].handler;
-        if (_PyIR_HandlerFamily[b0h] == IR_FAMILY_Unpack &&
-            (int)IR_B(words[cand->body_start_w]) == cand->dst1_slot &&
-            (words[cand->body_start_w] & IR_F_LOCAL_B) == 0)
-        {
-            int n_out = (int)IR_A(words[cand->body_start_w]);
-            enum_adj_pair_unpacked = 1;
-            for (int j = 0; j < n_out; j++) {
-                if (_PyIR_SpanElement(&words[cand->body_start_w], b0h, j) ==
-                    cand->dst1_slot)
-                {
-                    enum_adj_pair_unpacked = 0;
-                    break;
+    /* For enumerate(zip(seq[:-1], seq[1:])), require the pair target
+     * (dst1_slot) to be a loop-private temporary immediately consumed by an
+     * Unpack(2) at body_start_w (`for i, (x, y) in enumerate(zip(...)):`).
+     * Non-unpacked `for i, pair in enumerate(zip(...)):` exposes the pair
+     * tuple (which can be retained via `pair[slice(None)]` or `f_locals`,
+     * altering CPython's `lz->result` recycling parity). */
+    if (cand->kind == MJ_VITER_ENUM_ADJ_ZIP) {
+        int enum_adj_pair_unpacked = 0;
+        if (cand->dst1_slot >= nfixed) {
+            uint16_t b0h = m->winfo[cand->body_start_w].handler;
+            if (_PyIR_HandlerFamily[b0h] == IR_FAMILY_Unpack &&
+                (int)IR_A(words[cand->body_start_w]) == 2 &&
+                (int)IR_B(words[cand->body_start_w]) == cand->dst1_slot &&
+                (words[cand->body_start_w] & IR_F_LOCAL_B) == 0)
+            {
+                enum_adj_pair_unpacked = 1;
+                for (int j = 0; j < 2; j++) {
+                    if (_PyIR_SpanElement(&words[cand->body_start_w], b0h, j) ==
+                        cand->dst1_slot)
+                    {
+                        enum_adj_pair_unpacked = 0;
+                        break;
+                    }
                 }
             }
+        }
+        if (!enum_adj_pair_unpacked) {
+            return 0;
         }
     }
     for (uint32_t u = cand->body_start_w; u < done_w; ) {
@@ -2344,35 +2349,6 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
             viter_word_touches_slot(words, u, uh, cand->dst1_slot, 0))
         {
             return 0;
-        }
-        if (cand->kind == MJ_VITER_ENUM_ADJ_ZIP && !enum_adj_pair_unpacked &&
-            cand->dst1_slot >= 0)
-        {
-            unsigned int acc = _PyIR_HomeAccessAt(&words[u], (int)uh, cand->dst1_slot);
-            if (acc != IR_ACCESS_NONE) {
-                int fam = _PyIR_HandlerFamily[uh];
-                int ok_use = 0;
-                if (fam == IR_FAMILY_GetItem) {
-                    ok_use = ((acc & IR_ACCESS_WRITE) == 0 &&
-                              (int)IR_B(words[u]) == cand->dst1_slot &&
-                              (int)IR_C(words[u]) != cand->dst1_slot);
-                }
-                else if (fam == IR_FAMILY_Unpack &&
-                         (int)IR_B(words[u]) == cand->dst1_slot)
-                {
-                    int n_out = (int)IR_A(words[u]);
-                    ok_use = 1;
-                    for (int j = 0; j < n_out; j++) {
-                        if (_PyIR_SpanElement(&words[u], uh, j) == cand->dst1_slot) {
-                            ok_use = 0;
-                            break;
-                        }
-                    }
-                }
-                if (!ok_use) {
-                    return 0;
-                }
-            }
         }
         u += ulen;
     }

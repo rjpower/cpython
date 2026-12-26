@@ -79,15 +79,11 @@ _PyMethodRuntime_ViterPrepareAdjZip(PyValueBorrow seq_v, const PyValue *args,
             return PyValue_None;
         }
     }
-    PyObject *tup = PyTuple_New(n);
-    if (tup == NULL) {
+    PyObject *copy = PyList_GetSlice(seq, 0, n);
+    if (copy == NULL) {
         return PyValue_NULL;
     }
-    PyValue *dst = ((PyTupleObject *)tup)->ob_item;
-    for (Py_ssize_t i = 0; i < n; i++) {
-        dst[i] = PyValue_DUP(PyValue_Borrow(src[i]));
-    }
-    return PyValue_FromObjectSteal(tup);
+    return PyValue_FromObjectSteal(copy);
 }
 
 /* Populate a freshly-created enumerate object's internal recycled result pair
@@ -147,13 +143,9 @@ mj_viter_advance_seq_iter(PyValueBorrow seq_v, Py_ssize_t idx)
     }
     if (Py_IS_TYPE(it, &PyRangeIter_Type)) {
         _PyRangeIterObject *ri = (_PyRangeIterObject *)it;
-        if (idx >= ri->len) {
-            ri->len = 0;
-        }
-        else {
-            ri->start += (long)idx * ri->step;
-            ri->len -= (long)idx;
-        }
+        long adv = (idx >= ri->len) ? ri->len : (long)idx;
+        ri->start += adv * ri->step;
+        ri->len -= adv;
         return it;
     }
     for (Py_ssize_t i = 0; i < idx; i++) {
@@ -290,10 +282,25 @@ _PyMethodRuntime_ViterMaterializeAdjZip(PyValueBorrow seq_v, const PyValue *args
         ? PyList_GET_SIZE(seq) : PyTuple_GET_SIZE(seq);
     PyValue s0, s1;
     if (idx + 1 >= len) {
-        s0 = PyValue_DUP(PyValue_FromObjectBorrow(
-            (PyObject *)&_Py_SINGLETON(tuple_empty)));
-        s1 = PyValue_DUP(PyValue_FromObjectBorrow(
-            (PyObject *)&_Py_SINGLETON(tuple_empty)));
+        if (PyList_CheckExact(seq)) {
+            PyObject *e0 = PyList_New(0);
+            if (e0 == NULL) {
+                return PyValue_NULL;
+            }
+            PyObject *e1 = PyList_New(0);
+            if (e1 == NULL) {
+                Py_DECREF(e0);
+                return PyValue_NULL;
+            }
+            s0 = PyValue_FromObjectSteal(e0);
+            s1 = PyValue_FromObjectSteal(e1);
+        }
+        else {
+            s0 = PyValue_DUP(PyValue_FromObjectBorrow(
+                (PyObject *)&_Py_SINGLETON(tuple_empty)));
+            s1 = PyValue_DUP(PyValue_FromObjectBorrow(
+                (PyObject *)&_Py_SINGLETON(tuple_empty)));
+        }
     }
     else {
         s0 = _PyValue_SequenceGetSlice(seq_v, idx, len - 1);
@@ -426,16 +433,14 @@ _PyMethodRuntime_ViterSnapshotListSlice(PyValueBorrow seq_v, const PyValue *args
         en = len;
     }
     Py_ssize_t n = (en > st) ? (en - st) : 0;
-    PyObject *tup = PyTuple_New(n);
-    if (tup == NULL) {
+    if (n == 0) {
+        return PyValue_None;
+    }
+    PyObject *copy = PyList_GetSlice((PyObject *)lst, st, en);
+    if (copy == NULL) {
         return PyValue_NULL;
     }
-    PyValue *src = lst->ob_item + st;
-    PyValue *dst = ((PyTupleObject *)tup)->ob_item;
-    for (Py_ssize_t i = 0; i < n; i++) {
-        dst[i] = PyValue_DUP(PyValue_Borrow(src[i]));
-    }
-    return PyValue_FromObjectSteal(tup);
+    return PyValue_FromObjectSteal(copy);
 }
 
 PyValue
@@ -549,6 +554,13 @@ _PyMethodRuntime_MaterializeViter(PyValue *slots, const MJViterDesc *vl)
         mat = _PyMethodRuntime_ViterMaterializeAdjZip(seq_v, args, 2, NULL);
     }
     else {
+        if ((raw & MJ_VITER_LEN2_BIT) != 0) {
+            /* Already holds the exact sliced list/tuple in it_slot; strip the
+             * virtual tag bits so ForIter resumes indexed cursor iteration
+             * without allocating a spurious list_iterator/tuple_iterator. */
+            slots[vl->cur_slot] = PyValue_TagIndex((Py_ssize_t)idx);
+            return 0;
+        }
         PyValue args[3];
         _PyValue_WindowPut(&args[0], PyValue_Borrow(PyValue_FromInlineInt(raw)));
         _PyValue_WindowPut(&args[1], PyValue_Borrow(PyValue_FromInlineInt(vl->const_stop)));

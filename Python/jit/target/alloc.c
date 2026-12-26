@@ -1525,9 +1525,27 @@ _PyJitAlloc_ParallelMove(_PyJitCodegen *c, _PyJitMove *m, int n)
         if (done) {
             continue;
         }
-        /* A cycle: park the first move's destination in scratch */
+        /* A cycle: park the first move's destination in scratch.  The value
+         * being preserved is the old contents of `parked` (read by whichever
+         * move has src == parked), which may have a different register class
+         * than m[0] when a spill slot is reused across GPR and FPR values. */
         _PyJitLoc parked = m[0].dst;
-        int cls = m[0].cls;
+        int cls;
+        if (parked.where == _PyJIT_LOC_FPR) {
+            cls = _PyJIT_FPR;
+        }
+        else if (parked.where == _PyJIT_LOC_GPR) {
+            cls = _PyJIT_GPR;
+        }
+        else {
+            cls = _PyJIT_FPR;
+            for (int j = 0; j < n; j++) {
+                if (_PyJitLoc_Equal(m[j].src, parked) && m[j].cls == _PyJIT_GPR) {
+                    cls = _PyJIT_GPR;
+                    break;
+                }
+            }
+        }
         _PyJitLoc scratch = _PyJitLoc_Reg(cls, _PyJitTarget_Regs[cls].cycle);
         _PyJitTarget_Move(c, scratch, parked, cls);
         for (int j = 0; j < n; j++) {

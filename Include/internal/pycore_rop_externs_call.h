@@ -385,6 +385,29 @@ call_is_python_function(PyThreadState *tstate, PyValueBorrow callable)
         ((PyFunctionObject *)object)->vectorcall == _PyFunction_Vectorcall;
 }
 
+static inline Py_ALWAYS_INLINE bool
+_PyRop_IsWeakBoundMethod_inline(_PyInterpreterFrame *frame, PyValueBorrow fn,
+                                const _PyIRWord *head)
+{
+    _PyIRWord word = head[0];
+    if ((word & IR_F_LOCAL_B) != 0 || IR_IS_EX_WORD(word) ||
+        !_PyRop_IsObject(fn)) {
+        return false;
+    }
+    PyObject *obj = _PyValue_AsKnownObjectBorrowPointer(fn);
+    if (!Py_IS_TYPE(obj, &PyMethod_Type)) {
+        return false;
+    }
+    if (((PyMethodObject *)obj)->im_weakreflist == NULL) {
+        return false;
+    }
+    return rop_call_self_state(frame, head) == 0;
+}
+
+PYJIT_EXTERN(bool)
+_PyRop_IsWeakBoundMethod(_PyInterpreterFrame *frame, PyValueBorrow fn,
+                         const _PyIRWord *head);
+
 PYJIT_EXTERN(bool)
 _PyRop_PythonTarget(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValueBorrow fn, const _PyIRWord *head);
@@ -618,10 +641,6 @@ PYJIT_EXTERN(void)
 _PyRop_RetireFailedHeldEx(_PyInterpreterFrame *frame, PyValue *fn, PyValue fo,
                           PyValue ko, const _PyIRWord *head);
 
-PYJIT_EXTERN(void)
-_PyRop_RetireFailedHeld(_PyInterpreterFrame *frame, PyValue *fn, PyValue fo,
-                        const _PyIRWord *head);
-
 /* External call-protocol leaf prototypes (defined in Python/ceval_call.c) */
 Py_NO_INLINE PyAPI_FUNC(_PyInterpreterFrame *)
 _PyRop_PushInit(PyThreadState *tstate, _PyInterpreterFrame *frame,
@@ -632,9 +651,20 @@ _PyRop_PushPython(PyThreadState *tstate, _PyInterpreterFrame *frame,
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   PyValueBorrow fn, const _PyIRWord *head);
-Py_NO_INLINE PyAPI_FUNC(int)
-_PyRop_CallEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 _PyInstr *site, PyValueBorrow fn, const _PyIRWord *head);
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_CallWeakMethod(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                      PyValue *fn, const _PyIRWord *head);
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_PrepareObserved(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                       _PyInstr *site, PyValue *fn, const _PyIRWord *head);
+PyAPI_FUNC(bool)
+_PyRop_PythonTargetSnap(PyThreadState *tstate, PyValue snap);
+Py_NO_INLINE PyAPI_FUNC(_PyInterpreterFrame *)
+_PyRop_PushPythonSnap(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                      _PyInstr *site, PyValue snap);
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_CallNativeObservedSnap(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                              _PyInstr *site, PyValue snap);
 PyAPI_FUNC(PyValue)
 _PyRop_StarTuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
                  PyValueBorrow fn, const _PyIRWord *head);
@@ -655,12 +685,6 @@ _PyRop_CallNativeObservedEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
 PyAPI_FUNC(bool)
 _PyRop_PythonTargetHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,
                         PyValue fo, const _PyIRWord *head);
-PyAPI_FUNC(_PyInterpreterFrame *)
-_PyRop_PushPythonHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                      PyValue *fn, PyValue fo, const _PyIRWord *head);
-PyAPI_FUNC(PyValue)
-_PyRop_CallNativeObservedHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                              _PyInstr *site, PyValue fo, const _PyIRWord *head);
 PyAPI_FUNC(PyValue)
 _PyRop_HoldKwargs(_PyInterpreterFrame *frame, const _PyIRWord *head);
 Py_NO_INLINE PyAPI_FUNC(_PyInterpreterFrame *)

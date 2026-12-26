@@ -625,16 +625,22 @@ check_witness_identity(const pass_check *pc, uint32_t k, const _PyTraceDep *dep)
         case _PyJIT_OP_call_Native:
         case _PyJIT_OP_call_NativeExDirect:
         case _PyJIT_OP_call_NativeEx:
-        case _PyJIT_OP_call_NativeObservedHeld:
-        case _PyJIT_OP_call_NativeObservedEx: {
-            int fn_idx = (ins->op == _PyJIT_OP_call_NativeObservedHeld ||
-                          ins->op == _PyJIT_OP_call_NativeObservedEx) ? 3 : 2;
+        case _PyJIT_OP_call_NativeObservedEx:
+        case _PyJIT_OP_call_NativeObservedSnap: {
+            int fn_idx = (ins->op == _PyJIT_OP_call_NativeObservedEx ||
+                          ins->op == _PyJIT_OP_call_NativeObservedSnap) ? 3 : 2;
             if (ins->nargs <= fn_idx) {
                 return fail(pc->msg, pc->size,
                             "%%%u: %s lacks callable operand for witness",
                             k, _PyJit_Ops[ins->op].name);
             }
             _PyJitRef fn_root = _PyTraceRoots_Word(&pc->roots, args[fn_idx]);
+            if (w->op == _PyJIT_OP_call_PythonTargetSnap && !dep->want &&
+                w->nargs >= 2 &&
+                _PyTraceRoots_Word(&pc->roots, wargs[1]) == fn_root)
+            {
+                return 0;
+            }
             if (w->op == _PyJIT_OP_call_PythonTarget && !dep->want &&
                 w->nargs >= 3 && wargs[1] == args[1] &&
                 _PyTraceRoots_Word(&pc->roots, wargs[2]) == fn_root)

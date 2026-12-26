@@ -488,22 +488,6 @@ _PyRop_PythonTargetHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return _PyRop_PythonTarget(tstate, frame, PyValue_Borrow(fo), head);
 }
 
-_PyInterpreterFrame *
-_PyRop_PushPythonHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                      PyValue *fn, PyValue fo, const _PyIRWord *head)
-{
-    if (!(head[0] & IR_F_LOCAL_B)) {
-        /* A temporary callable home cannot be mutated by call.Event; drop
-         * the monitoring hold first so _PyRop_PushPython can release a
-         * temporary bound method with weakrefs before reading func_code. */
-        PyValue_XCLOSE(fo);
-        return _PyRop_PushPython(tstate, frame, fn, head);
-    }
-    _PyInterpreterFrame *child = _PyRop_PushPython(tstate, frame, &fo, head);
-    PyValue_XCLOSE(fo);
-    return child;
-}
-
 bool
 _PyRop_KwargsPending(_PyInterpreterFrame *frame)
 {

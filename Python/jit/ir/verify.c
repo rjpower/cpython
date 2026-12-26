@@ -836,7 +836,6 @@ ins_sets_drain_pending(const _PyJitIR *ir, const _PyJitIns *ins)
     switch (ins->op) {
         case _PyJIT_OP_obj_JoinText:
         case _PyJIT_OP_own_RetireFailedArgs:
-        case _PyJIT_OP_own_RetireFailedHeld:
         case _PyJIT_OP_own_RetireFailedHeldEx:
         case _PyJIT_OP_own_RetireFailedOperand:
         case _PyJIT_OP_own_RetireFailedCall:

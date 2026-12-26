@@ -1044,8 +1044,18 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RetireFailedArgs),
               "extern own.RetireFailedArgs: _PyRop_RetireFailedArgs has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_EndPoll), int (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *)),
               "extern frame.EndPoll: _PyRop_EndPoll has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallEvent), int (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, const _PyIRWord *)),
-              "extern call.Event: _PyRop_CallEvent has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IsWeakBoundMethod), bool (*)(_PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.IsWeakBoundMethod: _PyRop_IsWeakBoundMethod has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallWeakMethod), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *)),
+              "extern call.CallWeakMethod: _PyRop_CallWeakMethod has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PrepareObserved), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValue *, const _PyIRWord *)),
+              "extern call.PrepareObserved: _PyRop_PrepareObserved has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PythonTargetSnap), bool (*)(PyThreadState *, PyValue)),
+              "extern call.PythonTargetSnap: _PyRop_PythonTargetSnap has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushPythonSnap), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValue)),
+              "extern call.PushPythonSnap: _PyRop_PushPythonSnap has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallNativeObservedSnap), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValue)),
+              "extern call.NativeObservedSnap: _PyRop_CallNativeObservedSnap has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ReturnEvent), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValue)),
               "extern frame.ReturnEvent: _PyRop_ReturnEvent has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_GeneratorFrame), bool (*)(_PyInterpreterFrame *)),
@@ -1090,12 +1100,6 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LeaveActivation), 
               "extern frame.LeaveActivation: _PyRop_LeaveActivation has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PythonTargetHeld), bool (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, const _PyIRWord *)),
               "extern call.PythonTargetHeld: _PyRop_PythonTargetHeld has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushPythonHeld), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue *, PyValue, const _PyIRWord *)),
-              "extern call.PushPythonHeld: _PyRop_PushPythonHeld has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallNativeObservedHeld), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValue, const _PyIRWord *)),
-              "extern call.NativeObservedHeld: _PyRop_CallNativeObservedHeld has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RetireFailedHeld), void (*)(_PyInterpreterFrame *, PyValue *, PyValue, const _PyIRWord *)),
-              "extern own.RetireFailedHeld: _PyRop_RetireFailedHeld has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_HoldKwargs), PyValue (*)(_PyInterpreterFrame *, const _PyIRWord *)),
               "extern call.HoldKwargs: _PyRop_HoldKwargs has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RetireFailedHeldEx), void (*)(_PyInterpreterFrame *, PyValue *, PyValue, PyValue, const _PyIRWord *)),

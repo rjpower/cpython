@@ -3375,33 +3375,178 @@ _PyJitB_frame_EndPoll(_PyJitRef t, _PyJitRef f, _PyJitRef to, int64_t ncase)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_EndPoll, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 3}, .args = {t, f, to}};
 }
 
-typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef at; _PyJitRef fn; _PyJitRef a; int64_t ncase; } _PyJitV_call_Event;
-static inline _PyJitV_call_Event
-_PyJitV_call_Event_from(const _PyJitIns *ins, const _PyJitRef *x)
+typedef struct { _PyJitRef f; _PyJitRef fn; _PyJitRef a; } _PyJitV_call_IsWeakBoundMethod;
+static inline _PyJitV_call_IsWeakBoundMethod
+_PyJitV_call_IsWeakBoundMethod_from(const _PyJitIns *ins, const _PyJitRef *x)
 {
-    _PyJitView_Check(ins, _PyJIT_OP_call_Event, 5, 5);
-    return (_PyJitV_call_Event){x[0], x[1], x[2], x[3], x[4], ins->imm};
+    _PyJitView_Check(ins, _PyJIT_OP_call_IsWeakBoundMethod, 3, 3);
+    return (_PyJitV_call_IsWeakBoundMethod){x[0], x[1], x[2]};
 }
-static inline _PyJitV_call_Event
-_PyJitV_call_Event_sp(JitInsSpan sp, uint32_t k)
+static inline _PyJitV_call_IsWeakBoundMethod
+_PyJitV_call_IsWeakBoundMethod_sp(JitInsSpan sp, uint32_t k)
 {
     const _PyJitIns *ins = &sp.ins[k];
-    return _PyJitV_call_Event_from(ins, &sp.operands[ins->args]);
+    return _PyJitV_call_IsWeakBoundMethod_from(ins, &sp.operands[ins->args]);
 }
-static inline _PyJitV_call_Event
-_PyJitV_call_Event_in(const _PyJitIR *ir, const _PyJitIns *ins)
+static inline _PyJitV_call_IsWeakBoundMethod
+_PyJitV_call_IsWeakBoundMethod_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_call_Event_from(ins, _PyJitIR_Operands(ir, ins));
+    return _PyJitV_call_IsWeakBoundMethod_from(ins, _PyJitIR_Operands(ir, ins));
 }
-static inline _PyJitV_call_Event
-_PyJitV_call_Event_of(const _PyJitIR *ir, uint32_t k)
+static inline _PyJitV_call_IsWeakBoundMethod
+_PyJitV_call_IsWeakBoundMethod_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_call_Event_sp(_PyJitIR_Span(ir), k);
+    return _PyJitV_call_IsWeakBoundMethod_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
-_PyJitB_call_Event(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef fn, _PyJitRef a, int64_t ncase)
+_PyJitB_call_IsWeakBoundMethod(_PyJitRef f, _PyJitRef fn, _PyJitRef a)
 {
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_Event, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 5}, .args = {t, f, at, fn, a}};
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_IsWeakBoundMethod, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 3}, .args = {f, fn, a}};
+}
+
+typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef fn; _PyJitRef a; int64_t ncase; } _PyJitV_call_CallWeakMethod;
+static inline _PyJitV_call_CallWeakMethod
+_PyJitV_call_CallWeakMethod_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_call_CallWeakMethod, 4, 4);
+    return (_PyJitV_call_CallWeakMethod){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyJitV_call_CallWeakMethod
+_PyJitV_call_CallWeakMethod_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_CallWeakMethod_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_CallWeakMethod
+_PyJitV_call_CallWeakMethod_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_call_CallWeakMethod_from(ins, _PyJitIR_Operands(ir, ins));
+}
+static inline _PyJitV_call_CallWeakMethod
+_PyJitV_call_CallWeakMethod_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_call_CallWeakMethod_sp(_PyJitIR_Span(ir), k);
+}
+static inline _PyJitNode
+_PyJitB_call_CallWeakMethod(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_CallWeakMethod, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, fn, a}};
+}
+
+typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef at; _PyJitRef fn; _PyJitRef a; int64_t ncase; } _PyJitV_call_PrepareObserved;
+static inline _PyJitV_call_PrepareObserved
+_PyJitV_call_PrepareObserved_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_call_PrepareObserved, 5, 5);
+    return (_PyJitV_call_PrepareObserved){x[0], x[1], x[2], x[3], x[4], ins->imm};
+}
+static inline _PyJitV_call_PrepareObserved
+_PyJitV_call_PrepareObserved_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_PrepareObserved_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_PrepareObserved
+_PyJitV_call_PrepareObserved_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_call_PrepareObserved_from(ins, _PyJitIR_Operands(ir, ins));
+}
+static inline _PyJitV_call_PrepareObserved
+_PyJitV_call_PrepareObserved_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_call_PrepareObserved_sp(_PyJitIR_Span(ir), k);
+}
+static inline _PyJitNode
+_PyJitB_call_PrepareObserved(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef fn, _PyJitRef a, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_PrepareObserved, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 5}, .args = {t, f, at, fn, a}};
+}
+
+typedef struct { _PyJitRef t; _PyJitRef snap; int64_t ncase; } _PyJitV_call_PythonTargetSnap;
+static inline _PyJitV_call_PythonTargetSnap
+_PyJitV_call_PythonTargetSnap_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_call_PythonTargetSnap, 2, 2);
+    return (_PyJitV_call_PythonTargetSnap){x[0], x[1], ins->imm};
+}
+static inline _PyJitV_call_PythonTargetSnap
+_PyJitV_call_PythonTargetSnap_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_PythonTargetSnap_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_PythonTargetSnap
+_PyJitV_call_PythonTargetSnap_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_call_PythonTargetSnap_from(ins, _PyJitIR_Operands(ir, ins));
+}
+static inline _PyJitV_call_PythonTargetSnap
+_PyJitV_call_PythonTargetSnap_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_call_PythonTargetSnap_sp(_PyJitIR_Span(ir), k);
+}
+static inline _PyJitNode
+_PyJitB_call_PythonTargetSnap(_PyJitRef t, _PyJitRef snap, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_PythonTargetSnap, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 2}, .args = {t, snap}};
+}
+
+typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef at; _PyJitRef snap; int64_t ncase; } _PyJitV_call_PushPythonSnap;
+static inline _PyJitV_call_PushPythonSnap
+_PyJitV_call_PushPythonSnap_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_call_PushPythonSnap, 4, 4);
+    return (_PyJitV_call_PushPythonSnap){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyJitV_call_PushPythonSnap
+_PyJitV_call_PushPythonSnap_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_PushPythonSnap_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_PushPythonSnap
+_PyJitV_call_PushPythonSnap_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_call_PushPythonSnap_from(ins, _PyJitIR_Operands(ir, ins));
+}
+static inline _PyJitV_call_PushPythonSnap
+_PyJitV_call_PushPythonSnap_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_call_PushPythonSnap_sp(_PyJitIR_Span(ir), k);
+}
+static inline _PyJitNode
+_PyJitB_call_PushPythonSnap(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef snap, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_PushPythonSnap, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, at, snap}};
+}
+
+typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef at; _PyJitRef snap; int64_t ncase; } _PyJitV_call_NativeObservedSnap;
+static inline _PyJitV_call_NativeObservedSnap
+_PyJitV_call_NativeObservedSnap_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_call_NativeObservedSnap, 4, 4);
+    return (_PyJitV_call_NativeObservedSnap){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyJitV_call_NativeObservedSnap
+_PyJitV_call_NativeObservedSnap_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_NativeObservedSnap_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_NativeObservedSnap
+_PyJitV_call_NativeObservedSnap_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_call_NativeObservedSnap_from(ins, _PyJitIR_Operands(ir, ins));
+}
+static inline _PyJitV_call_NativeObservedSnap
+_PyJitV_call_NativeObservedSnap_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_call_NativeObservedSnap_sp(_PyJitIR_Span(ir), k);
+}
+static inline _PyJitNode
+_PyJitB_call_NativeObservedSnap(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef snap, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_NativeObservedSnap, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, at, snap}};
 }
 
 typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef at; _PyJitRef v; int64_t ncase; } _PyJitV_frame_ReturnEvent;
@@ -4116,93 +4261,6 @@ static inline _PyJitNode
 _PyJitB_call_PythonTargetHeld(_PyJitRef t, _PyJitRef f, _PyJitRef fo, _PyJitRef a, int64_t ncase)
 {
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_PythonTargetHeld, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, fo, a}};
-}
-
-typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef fn; _PyJitRef fo; _PyJitRef a; int64_t ncase; } _PyJitV_call_PushPythonHeld;
-static inline _PyJitV_call_PushPythonHeld
-_PyJitV_call_PushPythonHeld_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_call_PushPythonHeld, 5, 5);
-    return (_PyJitV_call_PushPythonHeld){x[0], x[1], x[2], x[3], x[4], ins->imm};
-}
-static inline _PyJitV_call_PushPythonHeld
-_PyJitV_call_PushPythonHeld_sp(JitInsSpan sp, uint32_t k)
-{
-    const _PyJitIns *ins = &sp.ins[k];
-    return _PyJitV_call_PushPythonHeld_from(ins, &sp.operands[ins->args]);
-}
-static inline _PyJitV_call_PushPythonHeld
-_PyJitV_call_PushPythonHeld_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_call_PushPythonHeld_from(ins, _PyJitIR_Operands(ir, ins));
-}
-static inline _PyJitV_call_PushPythonHeld
-_PyJitV_call_PushPythonHeld_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_call_PushPythonHeld_sp(_PyJitIR_Span(ir), k);
-}
-static inline _PyJitNode
-_PyJitB_call_PushPythonHeld(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef fo, _PyJitRef a, int64_t ncase)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_PushPythonHeld, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 5}, .args = {t, f, fn, fo, a}};
-}
-
-typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef at; _PyJitRef fo; _PyJitRef a; int64_t ncase; } _PyJitV_call_NativeObservedHeld;
-static inline _PyJitV_call_NativeObservedHeld
-_PyJitV_call_NativeObservedHeld_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_call_NativeObservedHeld, 5, 5);
-    return (_PyJitV_call_NativeObservedHeld){x[0], x[1], x[2], x[3], x[4], ins->imm};
-}
-static inline _PyJitV_call_NativeObservedHeld
-_PyJitV_call_NativeObservedHeld_sp(JitInsSpan sp, uint32_t k)
-{
-    const _PyJitIns *ins = &sp.ins[k];
-    return _PyJitV_call_NativeObservedHeld_from(ins, &sp.operands[ins->args]);
-}
-static inline _PyJitV_call_NativeObservedHeld
-_PyJitV_call_NativeObservedHeld_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_call_NativeObservedHeld_from(ins, _PyJitIR_Operands(ir, ins));
-}
-static inline _PyJitV_call_NativeObservedHeld
-_PyJitV_call_NativeObservedHeld_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_call_NativeObservedHeld_sp(_PyJitIR_Span(ir), k);
-}
-static inline _PyJitNode
-_PyJitB_call_NativeObservedHeld(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef fo, _PyJitRef a, int64_t ncase)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_NativeObservedHeld, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 5}, .args = {t, f, at, fo, a}};
-}
-
-typedef struct { _PyJitRef f; _PyJitRef fn; _PyJitRef fo; _PyJitRef a; } _PyJitV_own_RetireFailedHeld;
-static inline _PyJitV_own_RetireFailedHeld
-_PyJitV_own_RetireFailedHeld_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_own_RetireFailedHeld, 4, 4);
-    return (_PyJitV_own_RetireFailedHeld){x[0], x[1], x[2], x[3]};
-}
-static inline _PyJitV_own_RetireFailedHeld
-_PyJitV_own_RetireFailedHeld_sp(JitInsSpan sp, uint32_t k)
-{
-    const _PyJitIns *ins = &sp.ins[k];
-    return _PyJitV_own_RetireFailedHeld_from(ins, &sp.operands[ins->args]);
-}
-static inline _PyJitV_own_RetireFailedHeld
-_PyJitV_own_RetireFailedHeld_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_own_RetireFailedHeld_from(ins, _PyJitIR_Operands(ir, ins));
-}
-static inline _PyJitV_own_RetireFailedHeld
-_PyJitV_own_RetireFailedHeld_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_own_RetireFailedHeld_sp(_PyJitIR_Span(ir), k);
-}
-static inline _PyJitNode
-_PyJitB_own_RetireFailedHeld(_PyJitRef f, _PyJitRef fn, _PyJitRef fo, _PyJitRef a)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_own_RetireFailedHeld, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 4}, .args = {f, fn, fo, a}};
 }
 
 typedef struct { _PyJitRef f; _PyJitRef a; } _PyJitV_call_HoldKwargs;

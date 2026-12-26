@@ -725,10 +725,10 @@ call_bind_core(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     call_commit(tstate, frame, head, target);
     if (lead && tuple == NULL) {
-        /* The method operand has kept the function and the receiver alive;
-         * releasing it can run a weakref callback or a finalizer, with the
-         * caller current and the child not started.  A tuple call's caller
-         * releases its operands. */
+        /* Temporary bound methods with weakrefs are already released in
+         * _PyRop_PushPython before reading func_code (leaving the home NULL);
+         * release any remaining weakref-free method operand now that the
+         * child owns strong references to im_func and im_self. */
         call_release_callable(frame, word);
     }
     return (_PyCallResult){0, target};

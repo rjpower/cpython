@@ -1829,7 +1829,7 @@ extern call.PythonTargetHeld(%t: Thread, %f: Frame, %fo: O, a: Args)
 
 extern call.PushPythonHeld(%t: Thread, %f: Frame, fn: Src, %fo: O, a: Args)
   cases(entered(%c: NewFrame), err(%e: Err))
-  effects(reads, writes(Frame.*, Thread.*, BindPlan.*, Code.*), allocates, raises)
+  effects(runs_python, reads, writes(Frame.*, Thread.*, BindPlan.*, Code.*), allocates, raises)
   spends(fn, a)
   call_homes(transfer)
   c _PyRop_PushPythonHeld as pointer_or_raised

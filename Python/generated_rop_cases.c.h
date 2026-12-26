@@ -22751,7 +22751,8 @@ IR_OUTLINED_FN(Cold_Call_Observed_events_pending1_Pending) {
                 goto rop_Call_Observed_Native;
             }
             pfo = rfo;
-            ret2 = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPythonHeld", _PyRop_PushPythonHeld(tstate, frame, home_fn, pfo, this_instr));
+            ret2 = _PyRop_Extern(0, "call.PushPythonHeld", _PyRop_PushPythonHeld(tstate, frame, home_fn, pfo, this_instr));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 == NULL)) {
                 goto rop_Call_Observed_Failed;
             }
@@ -41992,7 +41993,8 @@ IR_OUTLINED_FN(Cold_CallKw_Observed_events_pending1_Pending) {
                 goto rop_CallKw_Observed_Native;
             }
             pfo = rfo;
-            ret2 = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPythonHeld", _PyRop_PushPythonHeld(tstate, frame, home_fn, pfo, this_instr));
+            ret2 = _PyRop_Extern(0, "call.PushPythonHeld", _PyRop_PushPythonHeld(tstate, frame, home_fn, pfo, this_instr));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 == NULL)) {
                 goto rop_CallKw_Observed_Failed;
             }

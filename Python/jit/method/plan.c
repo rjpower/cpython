@@ -2021,8 +2021,10 @@ viter_match_prologue(MJMethod *m, const uint32_t *prev_head,
         }
     }
 
-    /* Pattern C: zip(seq[:-1], seq[1:]) */
-    if (cand->kind == MJ_VITER_NONE &&
+    /* Pattern C: zip(seq[:-1], seq[1:]) with Unpack(2) (non-unpack zip
+     * retains the yielded pair across zip_next(), so lz->result recycling
+     * depends on iteration parity and whether the body retains the pair). */
+    if (cand->kind == MJ_VITER_NONE && cand->has_unpack2 &&
         viter_is_call_noself(m->winfo[p1].handler, words[p1], open_src, 2, 2))
     {
         int zip_fn_slot = (int)IR_B(words[p1]);
@@ -2261,6 +2263,31 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
     {
         return 0;
     }
+    /* For enumerate(zip(seq[:-1], seq[1:])), lz->result alternates by
+     * iteration parity only when the pair target (dst1_slot) is never
+     * overwritten or retained past the current iteration.  If dst1_slot is
+     * a temporary immediately consumed by an Unpack at body_start_w (as in
+     * `for i, (x, y) in enumerate(zip(...)):`), the pair never escapes and
+     * later reuses of that temp slot hold unrelated expressions. */
+    int enum_adj_pair_unpacked = 0;
+    if (cand->kind == MJ_VITER_ENUM_ADJ_ZIP && cand->dst1_slot >= nfixed) {
+        uint16_t b0h = m->winfo[cand->body_start_w].handler;
+        if (_PyIR_HandlerFamily[b0h] == IR_FAMILY_Unpack &&
+            (int)IR_B(words[cand->body_start_w]) == cand->dst1_slot &&
+            (words[cand->body_start_w] & IR_F_LOCAL_B) == 0)
+        {
+            int n_out = (int)IR_A(words[cand->body_start_w]);
+            enum_adj_pair_unpacked = 1;
+            for (int j = 0; j < n_out; j++) {
+                if (_PyIR_SpanElement(&words[cand->body_start_w], b0h, j) ==
+                    cand->dst1_slot)
+                {
+                    enum_adj_pair_unpacked = 0;
+                    break;
+                }
+            }
+        }
+    }
     for (uint32_t u = cand->body_start_w; u < done_w; ) {
         uint32_t ulen = (uint32_t)_PyIR_WordLength(words[u]);
         if (ulen == 0) ulen = 1;
@@ -2318,10 +2345,43 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
         {
             return 0;
         }
+        if (cand->kind == MJ_VITER_ENUM_ADJ_ZIP && !enum_adj_pair_unpacked &&
+            cand->dst1_slot >= 0)
+        {
+            unsigned int acc = _PyIR_HomeAccessAt(&words[u], (int)uh, cand->dst1_slot);
+            if (acc != IR_ACCESS_NONE) {
+                int fam = _PyIR_HandlerFamily[uh];
+                int ok_use = 0;
+                if (fam == IR_FAMILY_GetItem) {
+                    ok_use = ((acc & IR_ACCESS_WRITE) == 0 &&
+                              (int)IR_B(words[u]) == cand->dst1_slot &&
+                              (int)IR_C(words[u]) != cand->dst1_slot);
+                }
+                else if (fam == IR_FAMILY_Unpack &&
+                         (int)IR_B(words[u]) == cand->dst1_slot)
+                {
+                    int n_out = (int)IR_A(words[u]);
+                    ok_use = 1;
+                    for (int j = 0; j < n_out; j++) {
+                        if (_PyIR_SpanElement(&words[u], uh, j) == cand->dst1_slot) {
+                            ok_use = 0;
+                            break;
+                        }
+                    }
+                }
+                if (!ok_use) {
+                    return 0;
+                }
+            }
+        }
         u += ulen;
     }
     if (cand->has_unpack2) {
-        if (cand->kind == MJ_VITER_ZIP2 && cand->dst0_slot == cand->dst1_slot) {
+        if ((cand->kind == MJ_VITER_ZIP2 ||
+             cand->kind == MJ_VITER_ADJ_ZIP ||
+             cand->kind == MJ_VITER_ENUM_ADJ_ZIP) &&
+            cand->dst0_slot == cand->dst1_slot)
+        {
             return 0;
         }
         if (cand->seq2_slot >= 0 && !cand->owns_seq2_capture &&

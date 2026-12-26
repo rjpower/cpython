@@ -2503,6 +2503,26 @@ _PyRop_PushPython(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyValueBorrow callable = call_expand_method(PyValue_Borrow(*fn), rop_call_self_state(frame, head),
                                           &receiver);
     int lead = !PyValue_IsNull(receiver);
+    PyValue held_func = PyValue_NULL;
+    PyValue held_recv = PyValue_NULL;
+    if (Py_UNLIKELY(lead && !(word & IR_F_LOCAL_B))) {
+        PyMethodObject *method =
+            (PyMethodObject *)PyValue_AsKnownObjectBorrow(*fn);
+        if (Py_UNLIKELY(method->im_weakreflist != NULL)) {
+            /* Match upstream _MAYBE_EXPAND_METHOD: release a temporary bound
+             * method with weakrefs BEFORE reading func->func_code or pushing
+             * the child frame so weakref callbacks that mutate func.__code__
+             * (or defaults) take effect on this call. */
+            held_func = PyValue_DUP(callable);
+            held_recv = PyValue_DUP(receiver);
+            callable = PyValue_Borrow(held_func);
+            receiver = held_recv;
+            PyValue *home = &_PyFrame_Slots(frame)[IR_B(word)];
+            PyValue owner = *home;
+            *home = PyValue_NULL;
+            _PyValue_XCloseDraining(owner);
+        }
+    }
     int skip = call_skipped_operands(_PyFrame_Slots(frame), head, word);
     PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
     PyCodeObject *callee_code = (PyCodeObject *)func->func_code;
@@ -2529,8 +2549,18 @@ _PyRop_PushPython(PyThreadState *tstate, _PyInterpreterFrame *frame,
                                   keywords);
     }
     if (pushed.status < 0) {
+        if (!PyValue_IsNull(held_func)) {
+            PyObject *exc = _PyErr_GetRaisedException(tstate);
+            _PyValue_XCloseDraining(held_recv);
+            _PyValue_XCloseDraining(held_func);
+            _PyErr_SetRaisedException(tstate, exc);
+        }
         _PyEval_rop_call_retire_operands(frame, head);
         return NULL;
+    }
+    if (!PyValue_IsNull(held_func)) {
+        PyValue_XCLOSE(held_recv);
+        PyValue_XCLOSE(held_func);
     }
     assert(pushed.child != NULL);
     return pushed.child;

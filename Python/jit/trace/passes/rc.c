@@ -185,14 +185,31 @@ const_holds(const _PyTracePass *p, uint32_t from, uint32_t to)
     return 1;
 }
 
+static inline int
+ins_moves_frame_homes(const _PyJitIns *ins)
+{
+    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+    return info->dead_frame != 0 ||
+           _PyJitOp_TransfersCallHomes(ins->op) ||
+           ins->op == _PyJIT_OP_own_ReleaseCallable ||
+           ins->op == _PyJIT_OP_own_RetireSources ||
+           ins->op == _PyJIT_OP_own_RetireFailedArgs ||
+           ins->op == _PyJIT_OP_own_RetireFailedHeld ||
+           ins->op == _PyJIT_OP_own_RetireFailedHeldEx ||
+           ins->op == _PyJIT_OP_own_RetireFailedOperand ||
+           ins->op == _PyJIT_OP_own_RetireFailedCall ||
+           ins->op == _PyJIT_OP_frame_RotateHomes;
+}
+
 /* Whether the borrow v stays alive and unwritten from its definition to
  * instruction to: each link of its keeper chain is a load of a field that
  * nothing may write in between, and the chain ends at the root frame, an
  * unretired pushed frame (new_frame), a kernel's argument, an uncounted
- * value, or an owner that nothing takes in between */
+ * value, or an owner that nothing takes or moves in between */
 static int
-borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *retired_at,
-             const owned_slot_map *owned_slots, _PyJitRef v, uint32_t from, uint32_t to)
+borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *moves,
+             const uint32_t *retired_at, const owned_slot_map *owned_slots,
+             _PyJitRef v, uint32_t from, uint32_t to)
 {
     /* RC borrow proofs depend on skip_home_keepers=1 (not _PyTracePass_Writes()'s
      * skip_home_keepers=0 table), paired with owned_slots for taken frame slots. */
@@ -242,11 +259,22 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *reti
                 v = resolved;
                 continue;
             }
+            /* A frame retirement, call-home binder, or own.ReleaseCallable in
+             * between can close or move an owned frame-slot keeper without
+             * naming its SSA value directly. */
+            if (moves[to] != moves[from] ||
+                (loop != UINT32_MAX && v < loop && to >= loop &&
+                 moves[sp.n] != moves[loop])) {
+                return 0;
+            }
             _PyTraceUsesOf it;
             _PyTraceUseOf u;
             _PyTracePass_UsesOf(p, &it, v);
             while (_PyTracePass_NextUse(&it, &u)) {
-                if (u.takes && u.ins > v && u.ins < to) {
+                if (u.takes && u.ins > v &&
+                    (u.ins < to ||
+                     (loop != UINT32_MAX && v < loop && to >= loop &&
+                      u.ins >= loop))) {
                     return 0;
                 }
             }
@@ -338,7 +366,7 @@ cancel_pair(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *moves
     if (src->own == _PyJIT_OWN_OWNED && moves[close] != moves[dup]) {
         return 0;
     }
-    if (!borrow_holds(p, writes, retired_at, owned_slots, s, dup, close)) {
+    if (!borrow_holds(p, writes, moves, retired_at, owned_slots, s, dup, close)) {
         return 0;
     }
     _PyJitRw_Erase(rw, dup);
@@ -396,7 +424,7 @@ cancel_uncounted_dup(_PyTracePass *p, const _PyJitFacts *facts,
     if (src->own == _PyJIT_OWN_OWNED && moves[last_use] != moves[dup]) {
         return 0;
     }
-    if (!borrow_holds(p, writes, retired_at, owned_slots, s, dup, last_use)) {
+    if (!borrow_holds(p, writes, moves, retired_at, owned_slots, s, dup, last_use)) {
         return 0;
     }
     _PyJitRw_Erase(rw, dup);
@@ -471,7 +499,7 @@ _PyTracePass_Refcount(_PyTracePass *p)
         const _PyJitIns *ins = &sp.ins[k];
         const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
         moves[k] = nmoves;
-        nmoves += info->dead_frame || _PyJitOp_TransfersCallHomes(ins->op);
+        nmoves += ins_moves_frame_homes(ins);
         if (info->dead_frame) {
             _PyJitRef f = _PyJitSpan_Operands(sp, ins)[info->dead_frame - 1];
             if (f < sp.n && retired_at[f] == UINT32_MAX) {
@@ -479,6 +507,7 @@ _PyTracePass_Refcount(_PyTracePass *p)
             }
         }
     }
+    moves[sp.n] = nmoves;
     /* Walk forward so chained own.Dup(own.Dup(x)) cancels outside-in; repeat
      * once if any pair cancelled so newly erased own.Close instructions can
      * unblock enclosing trace.Const-keeper pairs. */

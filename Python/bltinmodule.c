@@ -3738,7 +3738,7 @@ zip_traverse(PyObject *self, visitproc visit, void *arg)
     return 0;
 }
 
-void
+PyObject *
 _PyZip_RestoreResult(PyObject *zip_obj, PyValueBorrow v0, PyValueBorrow v1)
 {
     assert(Py_IS_TYPE(zip_obj, &PyZip_Type));
@@ -3747,11 +3747,12 @@ _PyZip_RestoreResult(PyObject *zip_obj, PyValueBorrow v0, PyValueBorrow v1)
     if (res == NULL || !PyTuple_CheckExact(res) ||
         PyTuple_GET_SIZE(res) != 2 || !_PyObject_IsUniquelyReferenced(res))
     {
-        return;
+        return NULL;
     }
     _PyTuple_ReplaceTakeValue(res, 0, PyValue_DUP(v0));
     _PyTuple_ReplaceTakeValue(res, 1, PyValue_DUP(v1));
     _PyTuple_RecycleAfterFill(res);
+    return res;
 }
 
 #ifndef Py_GIL_DISABLED

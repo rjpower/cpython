@@ -321,10 +321,10 @@ class CallRoleTests(unittest.TestCase):
         active = True
         result = invoke(payload)
         self.assertEqual(len(callbacks), 1)
-        # The method operand is released after the call bound the function
-        # and the receiver, with the callee's frame current and not started:
-        # the callback that replaces the code runs too late to change it
-        self.assertIs(result, payload)
+        # Match upstream _MAYBE_EXPAND_METHOD: releasing the temporary bound
+        # method runs its weakref callback before func->func_code is read, so
+        # replacing __code__ in the callback takes effect on this call.
+        self.assertEqual(result, (owner, payload))
 
     def specialized(self, function):
         "the specialized name of function's one call word"

@@ -118,23 +118,43 @@ mem_write_between(pass_check *pc, const _PyJitMemAccess *ma, uint32_t x,
     return _PyTraceWrites_MemBetween(&pc->writes, ma, x, from, to, loop, NULL);
 }
 
+static int
+owner(const _PyJitIR *ir, _PyJitRef v)
+{
+    return ir->ins[v].rep == _PyJIT_REP_WORD && ir->ins[v].own == _PyJIT_OWN_OWNED;
+}
+
 /* A use of v at instruction k: an interior borrow must not have been
- * overwritten */
+ * overwritten, and no owned keeper along its keeper chain may have been
+ * closed by a frame retirement or own.ReleaseCallable before k. */
 static int
 check_borrow(pass_check *pc, _PyJitRef v, uint32_t k)
 {
+    const _PyJitIR *ir = pc->ir;
+    _PyJitRef orig = v;
+    const _PyJitIns *orig_ins = &ir->ins[orig];
+    int orig_borrowed = orig_ins->rep == _PyJIT_REP_WORD &&
+                        orig_ins->own == _PyJIT_OWN_BORROWED;
     v = _PyTraceRoots_Source(&pc->roots, v);
-    const _PyJitIns *ins = &pc->ir->ins[v];
+    const _PyJitIns *ins = &ir->ins[v];
     _PyJitMemAccess ma;
-    if (!_PyJitIR_MemAccess(pc->ir, v, &ma) || ma.role != _PyJIT_MEM_LOAD ||
-        ins->rep != _PyJIT_REP_WORD || ins->own != _PyJIT_OWN_BORROWED) {
+    if (!_PyJitIR_MemAccess(ir, v, &ma) || ma.role != _PyJIT_MEM_LOAD) {
+        return 0;
+    }
+    int load_borrowed = (ins->rep == _PyJIT_REP_WORD && ins->own == _PyJIT_OWN_BORROWED) ||
+                        (orig_borrowed && ins->rep == _PyJIT_REP_PTR);
+    if (!load_borrowed) {
         return 0;
     }
     uint32_t w = mem_write_between(pc, &ma, v, v, k, pc->loop);
     if (w != UINT32_MAX) {
         /* A borrowed load proven uncounted (None, bool, inline int/float,
          * immortal) before the overwriting write cannot become dangling. */
-        uint32_t u = _PyJitFacts_UncountedFrom(pc->facts, v);
+        uint32_t u = _PyJitFacts_UncountedFrom(pc->facts, orig);
+        uint32_t uv = _PyJitFacts_UncountedFrom(pc->facts, v);
+        if (uv < u) {
+            u = uv;
+        }
         if (u <= w &&
             (pc->loop == UINT32_MAX || v >= pc->loop || k < pc->loop || u <= pc->loop)) {
             return 0;
@@ -145,13 +165,47 @@ check_borrow(pass_check *pc, _PyJitRef v, uint32_t k)
                     "%%%u: the borrow %%%u of %s is used after %%%u writes it",
                     k, v, name, w);
     }
+    _PyJitRef cur = ma.base;
+    for (int depth = 0; depth < 16 && cur < pc->n; depth++) {
+        const _PyJitIns *ci = &ir->ins[cur];
+        if (ci->op == _PyJIT_OP_val_AsObject) {
+            cur = _PyJitV_val_AsObject_in(ir, ci).v;
+            continue;
+        }
+        if (ci->op == _PyJIT_OP_val_FromObject) {
+            cur = _PyJitV_val_FromObject_in(ir, ci).o;
+            continue;
+        }
+        if (ci->op == _PyJIT_OP_obj_AddressAt) {
+            cur = _PyJitV_obj_AddressAt_in(ir, ci).obj;
+            continue;
+        }
+        if (owner(ir, cur)) {
+            if (pc->spent_by[cur]) {
+                uint32_t closed_at = pc->spent_by[cur] - 1;
+                uint32_t u = _PyJitFacts_UncountedFrom(pc->facts, orig);
+                uint32_t uv = _PyJitFacts_UncountedFrom(pc->facts, v);
+                if (uv < u) {
+                    u = uv;
+                }
+                if (!(u <= closed_at &&
+                      (pc->loop == UINT32_MAX || v >= pc->loop || k < pc->loop ||
+                       u <= pc->loop))) {
+                    return fail(pc->msg, pc->size,
+                                "%%%u: the borrow %%%u outlives its keeper %%%u, "
+                                "which %%%u closed",
+                                k, orig, cur, closed_at);
+                }
+            }
+            break;
+        }
+        _PyJitMemAccess cma;
+        if (!_PyJitIR_MemAccess(ir, cur, &cma) || cma.role != _PyJIT_MEM_LOAD) {
+            break;
+        }
+        cur = cma.base;
+    }
     return 0;
-}
-
-static int
-owner(const _PyJitIR *ir, _PyJitRef v)
-{
-    return ir->ins[v].rep == _PyJIT_REP_WORD && ir->ins[v].own == _PyJIT_OWN_OWNED;
 }
 
 /* The home whose count owner v is, by key, if v is an owned load of a

@@ -113,6 +113,29 @@ mj_edge_target_label(const MJCodegenBlock *cg_blocks, const MJCarry *carries,
     return cg_blocks[dst_bid].label;
 }
 
+static int
+mj_target_label(_PyJitCodegen *c, const MJCodegenBlock *cg_blocks,
+                const MJCarry *carries, int *exit_labels, uint32_t nexits,
+                int32_t src_bid, int8_t pred_case,
+                MJTarget dst, int *out_is_carry)
+{
+    if (mj_target_is_exit(dst)) {
+        uint32_t eid = mj_target_exit(dst).v;
+        assert(exit_labels != NULL && eid < nexits);
+        if (exit_labels[eid] < 0) {
+            exit_labels[eid] = _PyJitAsm_Label(&c->a);
+        }
+        if (out_is_carry != NULL) {
+            *out_is_carry = 0;
+        }
+        return exit_labels[eid];
+    }
+    int dummy = 0;
+    return mj_edge_target_label(cg_blocks, carries, src_bid, pred_case,
+                                mj_target_block(dst).v,
+                                out_is_carry != NULL ? out_is_carry : &dummy);
+}
+
 static const MJCarryEdge *
 mj_find_carry_edge(const MJCarry *cy, int32_t pred, int8_t pred_case)
 {
@@ -909,6 +932,7 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m,
                       const _PyJitMethodEmit *me, JitBlockId bid,
                       const MJCodegenBlock *cg_blocks,
                       const BlockAlloc *ballocs, const MJCarry *carries,
+                      int *exit_labels, uint32_t nexits,
                       MJTrampolines *tramps, int32_t next_bid,
                       uint8_t cur_dirty)
 {
@@ -1003,7 +1027,8 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m,
     int case_is_carry[MJ_MAX_CASES];
     uint8_t case_flush[MJ_MAX_CASES];
     for (int ci = 0; ci < cs->ncases; ci++) {
-        succ[ci] = _PyMethodCfg_Succ(m, bid, ci).v;
+        MJTarget stgt = _PyMethodCfg_SuccTarget(m, bid, ci);
+        succ[ci] = mj_target_is_block(stgt) ? mj_target_block(stgt).v : -1;
         const _PyTraceCOutcome *o = &info->outcomes[ci];
         int has_payload = (cs->payload_slot[ci] >= 0 && o->payload != _PyTRACE_PART_NONE);
         if (has_payload && succ[ci] >= 0) {
@@ -1026,8 +1051,8 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m,
             : cur_dirty;
         case_flush[ci] = fl;
         need_body[ci] = has_payload || has_second || has_drain || (fl != 0);
-        case_tgt_lbl[ci] = mj_edge_target_label(
-            cg_blocks, carries, bid.v, (int8_t)ci, succ[ci],
+        case_tgt_lbl[ci] = mj_target_label(
+            c, cg_blocks, carries, exit_labels, nexits, bid.v, (int8_t)ci, stgt,
             &case_is_carry[ci]);
         case_lbl[ci] = need_body[ci]
             ? _PyJitAsm_Label(&c->a)
@@ -1322,8 +1347,8 @@ mj_plan_predicate_fuse(const _PyJitCodegen *c, const MJMethod *m,
     if (_PyMethodCfg_TermKind(m, bid) == MJ_TERM_BRANCH &&
         _PyMethodCfg_TermBranch(m, bid)->cond == k)
     {
-        if (jit_block_eq(_PyMethodCfg_Succ(m, bid, 0),
-                         _PyMethodCfg_Succ(m, bid, 1)))
+        if (mj_target_eq(_PyMethodCfg_SuccTarget(m, bid, 0),
+                         _PyMethodCfg_SuccTarget(m, bid, 1)))
         {
             return 0;
         }
@@ -1626,6 +1651,7 @@ mj_annot_free(MJUnitAnnot *annot)
 static void
 mj_emit_block_record_exits(_PyJitCodegen *c, MJMethod *m, JitBlockId bid,
                            const MJCodegenBlock *cg_blocks,
+                           int *exit_labels, uint32_t nexits,
                            int first_exit, uint8_t cur_dirty,
                            const uint8_t *exit_dirty,
                            const MJSnapCaptured *exit_snaps,
@@ -1636,14 +1662,18 @@ mj_emit_block_record_exits(_PyJitCodegen *c, MJMethod *m, JitBlockId bid,
     for (int e = first_exit; e < c->nexits && !c->a.failed; e++) {
         uint16_t g = c->exits[e].snap;
         assert(g < nguards);
-        JitBlockId tgt_bid = _PyMethodCfg_GuardTarget(m, bid, g);
+        MJTarget tgt = _PyMethodCfg_GuardTargetEx(m, bid, g);
         int rel = e - first_exit;
         uint8_t ed = (rel >= 0 && rel < MJ_MAX_BLOCK_GUARDS)
             ? exit_dirty[rel] : cur_dirty;
-        uint8_t fl = (uint8_t)(ed & ~_PyMethodCfg_WbMask(m, tgt_bid));
+        uint8_t tgt_wb = mj_target_is_block(tgt)
+            ? _PyMethodCfg_WbMask(m, mj_target_block(tgt)) : 0u;
+        int raw_lbl = mj_target_label(c, cg_blocks, NULL, exit_labels, nexits,
+                                      bid.v, -1, tgt, NULL);
+        uint8_t fl = (uint8_t)(ed & ~tgt_wb);
         int tgt_lbl = (fl != 0)
-            ? mj_get_flush_stub(c, &m->zone, wb, cg_blocks[tgt_bid.v].label, fl)
-            : cg_blocks[tgt_bid.v].label;
+            ? mj_get_flush_stub(c, &m->zone, wb, raw_lbl, fl)
+            : raw_lbl;
         if (exit_snaps != NULL && rel >= 0 && rel < (int)nguards &&
             exit_snaps[rel].nhomes > 0)
         {
@@ -1694,7 +1724,8 @@ static void
 emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                       JitBlockId bid, const MJCodegenBlock *cg_blocks,
                       const BlockAlloc *ballocs,
-                      const MJCarry *carries, MJTrampolines *tramps,
+                      const MJCarry *carries, int *exit_labels, uint32_t nexits,
+                      MJTrampolines *tramps,
                       int32_t next_bid, int inline_hot_dispatch,
                       MJSiteEmit *site_emits, MJWbEmit *wb, uint8_t cur_dirty,
                       MJDeferredFencePlan deferred_fence)
@@ -1718,7 +1749,8 @@ emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
     const _PyJitMethodBlockEmit *eb = &me->blocks[bid.v];
     switch (_PyMethodCfg_TermKind(m, bid)) {
         case MJ_TERM_JUMP: {
-            int32_t s0 = _PyMethodCfg_Succ(m, bid, 0).v;
+            MJTarget s0_tgt = _PyMethodCfg_SuccTarget(m, bid, 0);
+            int32_t s0 = mj_target_is_block(s0_tgt) ? mj_target_block(s0_tgt).v : -1;
             if (_PyMethodCfg_FastDrainAfter(m, bid)) {
                 if (cur_dirty != 0) {
                     _PyMethodTarget_FlushPinnedLocals(c, me, cur_dirty);
@@ -1727,35 +1759,45 @@ emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                 _PyMethodTarget_EmitFastDrainAndCheck(
                     c, me, mj_block_drain_word(m, bid), blk_vm, tramps);
             }
-            emit_carry_moves(c, m, ballocs, bid.v, s0, carries);
-            uint8_t fl = (uint8_t)(cur_dirty & ~_PyMethodCfg_WbMask(m, jit_block_id(s0)));
+            if (s0 >= 0) {
+                emit_carry_moves(c, m, ballocs, bid.v, s0, carries);
+            }
+            uint8_t s0_wb = (s0 >= 0) ? _PyMethodCfg_WbMask(m, jit_block_id(s0)) : 0u;
+            uint8_t fl = (uint8_t)(cur_dirty & ~s0_wb);
             if (fl != 0) {
                 _PyMethodTarget_FlushPinnedLocals(c, me, fl);
             }
             int is_carry = 0;
-            int tgt_lbl = mj_edge_target_label(
-                cg_blocks, carries, bid.v, -1, s0, &is_carry);
-            if (!(s0 == next_bid && is_carry)) {
+            int tgt_lbl = mj_target_label(
+                c, cg_blocks, carries, exit_labels, nexits, bid.v, -1, s0_tgt,
+                &is_carry);
+            if (!(s0 >= 0 && s0 == next_bid && is_carry)) {
                 _PyJitTarget_Jump(c, tgt_lbl);
             }
             break;
         }
         case MJ_TERM_BRANCH: {
             const MJTermBranch *br = _PyMethodCfg_TermBranch(m, bid);
-            int32_t t_bid = _PyMethodCfg_Succ(m, bid, 0).v;
-            int32_t f_bid = _PyMethodCfg_Succ(m, bid, 1).v;
-            uint8_t fl_t = (uint8_t)(cur_dirty & ~_PyMethodCfg_WbMask(m, jit_block_id(t_bid)));
-            uint8_t fl_f = (uint8_t)(cur_dirty & ~_PyMethodCfg_WbMask(m, jit_block_id(f_bid)));
+            MJTarget t_tgt = _PyMethodCfg_SuccTarget(m, bid, 0);
+            MJTarget f_tgt = _PyMethodCfg_SuccTarget(m, bid, 1);
+            int32_t t_bid = mj_target_is_block(t_tgt) ? mj_target_block(t_tgt).v : -1;
+            int32_t f_bid = mj_target_is_block(f_tgt) ? mj_target_block(f_tgt).v : -1;
+            uint8_t t_wb = (t_bid >= 0) ? _PyMethodCfg_WbMask(m, jit_block_id(t_bid)) : 0u;
+            uint8_t f_wb = (f_bid >= 0) ? _PyMethodCfg_WbMask(m, jit_block_id(f_bid)) : 0u;
+            uint8_t fl_t = (uint8_t)(cur_dirty & ~t_wb);
+            uint8_t fl_f = (uint8_t)(cur_dirty & ~f_wb);
             int t_is_carry = 0, f_is_carry = 0;
-            int t_raw = mj_edge_target_label(
-                cg_blocks, carries, bid.v, -1, t_bid, &t_is_carry);
-            int f_raw = mj_edge_target_label(
-                cg_blocks, carries, bid.v, -1, f_bid, &f_is_carry);
-            int32_t t_pw = _PyMethodCfg_PyWord(m, jit_block_id(t_bid));
-            int32_t f_pw = _PyMethodCfg_PyWord(m, jit_block_id(f_bid));
+            int t_raw = mj_target_label(
+                c, cg_blocks, carries, exit_labels, nexits, bid.v, -1, t_tgt,
+                &t_is_carry);
+            int f_raw = mj_target_label(
+                c, cg_blocks, carries, exit_labels, nexits, bid.v, -1, f_tgt,
+                &f_is_carry);
+            int32_t t_pw = (t_bid >= 0) ? _PyMethodCfg_PyWord(m, jit_block_id(t_bid)) : -1;
+            int32_t f_pw = (f_bid >= 0) ? _PyMethodCfg_PyWord(m, jit_block_id(f_bid)) : -1;
             int branch_edge_fence =
                 (deferred_fence.kind == MJ_DEFERRED_FENCE_BRANCH_EDGE);
-            if (t_bid == f_bid) {
+            if (mj_target_eq(t_tgt, f_tgt)) {
                 c->fused_value = _PyJIT_NO_REF;
                 c->fuse_want = _PyJIT_NO_REF;
                 if (branch_edge_fence && t_pw >= 0) {
@@ -1770,7 +1812,7 @@ emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                 if (fl_t != 0) {
                     _PyMethodTarget_FlushPinnedLocals(c, me, fl_t);
                 }
-                if (!(t_bid == next_bid && t_is_carry)) {
+                if (!(t_bid >= 0 && t_bid == next_bid && t_is_carry)) {
                     _PyJitTarget_Jump(c, t_raw);
                 }
             }
@@ -1796,10 +1838,14 @@ emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                     }
                     _PyMethodTarget_EmitFastDrainAndCheck(
                         c, me, (uint32_t)f_pw, blk_vm, tramps);
-                    emit_carry_moves(c, m, ballocs, bid.v, f_bid, carries);
+                    if (f_bid >= 0) {
+                        emit_carry_moves(c, m, ballocs, bid.v, f_bid, carries);
+                    }
                 }
                 else {
-                    emit_carry_moves(c, m, ballocs, bid.v, f_bid, carries);
+                    if (f_bid >= 0) {
+                        emit_carry_moves(c, m, ballocs, bid.v, f_bid, carries);
+                    }
                     if (fl_f != 0) {
                         _PyMethodTarget_FlushPinnedLocals(c, me, fl_f);
                     }
@@ -1812,11 +1858,13 @@ emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                     }
                     _PyMethodTarget_EmitFastDrainAndCheck(
                         c, me, (uint32_t)t_pw, blk_vm, tramps);
-                    emit_carry_moves(c, m, ballocs, bid.v, t_bid, carries);
+                    if (t_bid >= 0) {
+                        emit_carry_moves(c, m, ballocs, bid.v, t_bid, carries);
+                    }
                     _PyJitTarget_Jump(c, t_raw);
                 }
             }
-            else if (f_bid == next_bid && f_is_carry) {
+            else if (f_bid >= 0 && f_bid == next_bid && f_is_carry) {
                 int t_lbl = (fl_t != 0)
                     ? mj_get_flush_stub(c, &m->zone, wb, t_raw, fl_t)
                     : t_raw;
@@ -1826,7 +1874,7 @@ emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                     _PyMethodTarget_FlushPinnedLocals(c, me, fl_f);
                 }
             }
-            else if (t_bid == next_bid && t_is_carry) {
+            else if (t_bid >= 0 && t_bid == next_bid && t_is_carry) {
                 int f_lbl = (fl_f != 0)
                     ? mj_get_flush_stub(c, &m->zone, wb, f_raw, fl_f)
                     : f_raw;
@@ -1841,7 +1889,9 @@ emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                     ? mj_get_flush_stub(c, &m->zone, wb, t_raw, fl_t)
                     : t_raw;
                 _PyJitTarget_BranchCond(c, br->cond, t_lbl, 1);
-                emit_carry_moves(c, m, ballocs, bid.v, f_bid, carries);
+                if (f_bid >= 0) {
+                    emit_carry_moves(c, m, ballocs, bid.v, f_bid, carries);
+                }
                 if (fl_f != 0) {
                     _PyMethodTarget_FlushPinnedLocals(c, me, fl_f);
                 }
@@ -1857,6 +1907,7 @@ emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                 cur_dirty &= ~fl_call;
             }
             emit_cases_terminator(c, m, me, bid, cg_blocks, ballocs, carries,
+                                  exit_labels, nexits,
                                   tramps, next_bid, cur_dirty);
             break;
         }
@@ -2100,6 +2151,7 @@ static void
 emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
            JitBlockId bid, const MJCodegenBlock *cg_blocks,
            const BlockAlloc *ballocs, const MJCarry *carries,
+           int *exit_labels, uint32_t nexits,
            const uint64_t *tpl_live_in, const uint64_t *tpl_live_out,
            MJTrampolines *tramps, int32_t next_bid, int inline_hot_dispatch,
            uint32_t *body_gate_off, MJSiteEmit *site_emits,
@@ -2328,7 +2380,8 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
     }
 
     /* Record label aliases for any guard/checked-op exits emitted in this block */
-    mj_emit_block_record_exits(c, m, bid, cg_blocks, first_exit, cur_dirty,
+    mj_emit_block_record_exits(c, m, bid, cg_blocks, exit_labels, nexits,
+                               first_exit, cur_dirty,
                                exit_dirty, exit_snaps, exit_aliases, wb,
                                snap_stubs);
     if (c->a.failed) {
@@ -2336,7 +2389,8 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
     }
     MJDeferredFencePlan deferred_fence = mj_block_deferred_close_end(
         m, bid, snap_plan, ir, ba, carries, tpl_live_in, tpl_live_out, &dc);
-    emit_block_terminator(c, m, me, bid, cg_blocks, ballocs, carries, tramps,
+    emit_block_terminator(c, m, me, bid, cg_blocks, ballocs, carries,
+                          exit_labels, nexits, tramps,
                           next_bid, inline_hot_dispatch, site_emits, wb,
                           cur_dirty, deferred_fence);
 }
@@ -2357,8 +2411,13 @@ mj_fill_unit_tables(const MJMethod *m, uint32_t hot_len,
             continue;
         }
         unit->arms[w] = m->winfo[w].lowered ? m->winfo[w].handler : 0;
-        table[w] = (const void *)_PyJitAsm_ResolveOffset(
-            entry_off[w], hot_len, hot_base, cold_base);
+        if (entry_off[w] != UINT32_MAX) {
+            table[w] = (const void *)_PyJitAsm_ResolveOffset(
+                entry_off[w], hot_len, hot_base, cold_base);
+        }
+        else {
+            table[w] = (const void *)_PyEval_JitInterpret;
+        }
     }
 
     if (m->plan.nsites > 0 && unit->sites != NULL) {
@@ -2983,6 +3042,8 @@ typedef struct {
     /* Phase 4 -> Phase 5: emission outputs & metadata */
     MJCodegenBlock *cg_blocks;
     _PyJitMethodBlockEmit *emit_blocks;
+    int *exit_labels;
+    uint32_t nexits;
     uint32_t *body_gate_off;
     uint32_t *divert_stub_off;
     uint32_t *gate_word;
@@ -3350,9 +3411,9 @@ mj_split_retire_close_tail(MJMethod *m, int32_t ret_bid, uint32_t ret_w,
     _PyMethodCfg_ReplaceIR(m, tbid, tir);
     uint16_t ng = _PyMethodCfg_NumGuards(m, rbid);
     for (uint16_t g = 0; g < ng; g++) {
-        JitBlockId gt = _PyMethodCfg_GuardTarget(m, rbid, g);
+        MJTarget gt = _PyMethodCfg_GuardTargetEx(m, rbid, g);
         _PyJitSnap old_snap = *_PyMethodCfg_GuardSnap(m, rbid, g);
-        int gi = _PyMethodCfg_AddGuard(m, tbid, gt);
+        int gi = _PyMethodCfg_AddGuardTarget(m, tbid, gt);
         if (gi < 0) {
             return -1;
         }
@@ -3370,7 +3431,7 @@ mj_split_retire_close_tail(MJMethod *m, int32_t ret_bid, uint32_t ret_w,
         _PyMethodCfg_SetPyWord(m, tbid, _PyMethodCfg_PyWord(m, rbid));
     }
     (void)_PyMethodCfg_MarkNoExtEntry(m, tbid);
-    _PyMethodCfg_SetJump(m, tbid, _PyMethodCfg_Succ(m, rbid, 0));
+    _PyMethodCfg_SetJumpTarget(m, tbid, _PyMethodCfg_SuccTarget(m, rbid, 0));
 
     /* Truncate ret_bid IR to [0..k_close] and link to tail_bid. */
     _PyMethodCfg_TruncateGuards(m, rbid, k_close + 1);
@@ -4044,11 +4105,30 @@ mj_fixup_jump_warm_ext_adapters(MJMethod *m)
         }
         uint32_t target_w = (uint32_t)tgt;
         JitBlockId target_interp = JIT_BLOCK_NONE;
+        MJExitId target_exit = MJ_EXIT_NONE;
         for (uint16_t g = 0; g < ng; g++) {
-            JitBlockId gt = _PyMethodCfg_GuardTarget(m, ebid, g);
-            if (jit_block_is_valid(gt) && (uint32_t)gt.v < _PyMethodCfg_NumBlocks(m) &&
-                _PyMethodCfg_TermKind(m, gt) == MJ_TERM_EXIT_INTERPRET &&
-                _PyMethodCfg_TermExit(m, gt)->word == w)
+            MJTarget gt = _PyMethodCfg_GuardTargetEx(m, ebid, g);
+            if (mj_target_is_exit(gt)) {
+                const MJExitAction *act = _PyMethodCfg_ExitAction(m, mj_target_exit(gt));
+                if (act->kind == MJ_EXIT_INTERPRET && act->word == w) {
+                    if (target_exit.v == UINT32_MAX) {
+                        MJExitAction nact = {
+                            .word = target_w,
+                            .kind = MJ_EXIT_INTERPRET,
+                        };
+                        target_exit = _PyMethodCfg_InternExit(m, &nact);
+                        if (target_exit.v == UINT32_MAX) {
+                            return -1;
+                        }
+                    }
+                    _PyMethodCfg_SetGuardTargetEx(m, ebid, g,
+                                                  mj_target_from_exit(target_exit));
+                }
+            }
+            else if (mj_target_is_block(gt) &&
+                     (uint32_t)mj_target_block(gt).v < _PyMethodCfg_NumBlocks(m) &&
+                     _PyMethodCfg_TermKind(m, mj_target_block(gt)) == MJ_TERM_EXIT_INTERPRET &&
+                     _PyMethodCfg_TermExit(m, mj_target_block(gt))->word == w)
             {
                 if (!jit_block_is_valid(target_interp)) {
                     target_interp = _PyMethodCfg_GetInterpretBlock(m, target_w);
@@ -4664,6 +4744,7 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
             folded)
         {
             _PyMethodJit_ThreadAndDedupCFG(m);
+            nb = _PyMethodCfg_NumBlocks(m);
             mj_compute_reachability_full(m, reachable, bfs_q);
             JitConvergence tpl_conv2 = mj_compute_tpl_liveness(
                 m, reachable, tpl_live_in, tpl_live_out);
@@ -7675,7 +7756,7 @@ mj_compact_tpl_slots(MJEmitCtx *ec)
             int32_t succs[MJ_MAX_CASES];
             int changed_cs = 0;
             for (int ci = 0; ci < cs.ncases; ci++) {
-                succs[ci] = _PyMethodCfg_Succ(m, bid, ci).v;
+                succs[ci] = _PyMethodCfg_SuccTarget(m, bid, ci).raw;
                 int16_t op0 = cs.payload_slot[ci];
                 int16_t os0 = cs.second_slot[ci];
                 MJ_REMAP_TPL_SLOT(cs.payload_slot[ci]);
@@ -8788,7 +8869,11 @@ mj_size_block_calls_and_slots(MJEmitCtx *ec, JitBlockId bid,
                 blk_slots += (uint32_t)_Py_SIZE_ROUND_UP(sz, 16);
             }
         }
-        if (_PyTrace_OpRefDebugCalls(ins->op) || ins->op == _PyJIT_OP_own_Close) {
+        if (_PyTrace_OpRefDebugCalls(ins->op) ||
+            ins->op == _PyJIT_OP_own_Close ||
+            ins->op == _PyJIT_OP_core_ColdCallIfFalse ||
+            ins->op == _PyJIT_OP_frame_DrainFinalizers)
+        {
             *has_any_call = 1;
         }
         if (_PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL &&
@@ -8802,6 +8887,8 @@ mj_size_block_calls_and_slots(MJEmitCtx *ec, JitBlockId bid,
     MJTermKind term = _PyMethodCfg_TermKind(m, bid);
     if (term == MJ_TERM_MATERIALIZE ||
         term == MJ_TERM_GEN_SUSPEND || term == MJ_TERM_GEN_RETURN ||
+        term == MJ_TERM_TAKE_ARGS || term == MJ_TERM_SPEND_ARGS ||
+        term == MJ_TERM_ALLOC_INIT ||
         _PyMethodCfg_FastDrainAfter(m, bid) ||
         (term == MJ_TERM_EXIT_DISPATCH &&
          (_PyMethodCfg_TermDispatch(m, bid)->fast_call ||
@@ -9059,33 +9146,42 @@ mj_prev_word_resume_reason(const MJMethod *m, uint32_t w)
     uint16_t h = wi->handler;
     int fam = _PyIR_HandlerFamily[h];
     if (fam == IR_FAMILY_Yield || fam == IR_FAMILY_YieldFrom ||
-        fam == IR_FAMILY_Send ||
+        fam == IR_FAMILY_Send || fam == IR_FAMILY_Resume ||
         h == ROP_HANDLER_ForIter_Gen || h == ROP_HANDLER_ForIter_Generic)
     {
         return (uint8_t)MJ_ENTRY_GEN_RESUME;
     }
+    if (fam == IR_FAMILY_Start) {
+        return (uint8_t)MJ_ENTRY_CALL_CONT_COLD;
+    }
     if (!wi->lowered) {
         return (uint8_t)MJ_ENTRY_CALL_CONT;
     }
-    if ((_PyIR_FormatOf(h)->effects & _PyIR_PUSHES_FRAME) == 0) {
+    int pushes = ((_PyIR_FormatOf(h)->effects & _PyIR_PUSHES_FRAME) != 0);
+    int arm_switches = (h >= ROP_FIRST_HANDLER &&
+                        (uint32_t)(h - ROP_FIRST_HANDLER) < ROP_NUM_ARMS &&
+                        (_PyRop_ArmEffects[h - ROP_FIRST_HANDLER] &
+                         _PyROP_ARM_EFF_SWITCHES_FRAME) != 0);
+    if (!pushes && !arm_switches) {
         return 0;
     }
     int32_t eb = wi->entry_block;
     if (eb >= 0) {
         JitBlockId ebid = jit_block_id(eb);
         if (_PyMethodCfg_IsCold(m, ebid)) {
-            return 0;
+            return (uint8_t)MJ_ENTRY_CALL_CONT_COLD;
         }
         MJTermKind term = _PyMethodCfg_TermKind(m, ebid);
         if (term == MJ_TERM_EXIT_DISPATCH) {
             const MJTermDispatch *dp = _PyMethodCfg_TermDispatch(m, ebid);
             return (dp->fast_call || dp->leaf_call)
-                ? 0 : (uint8_t)MJ_ENTRY_CALL_CONT;
+                ? (uint8_t)MJ_ENTRY_CALL_CONT_COLD
+                : (uint8_t)MJ_ENTRY_CALL_CONT;
         }
         /* Inlined call (JUMP/BRANCH into inlined callee): external return via
          * entries[next_w] only occurs on cold materialization fallback. */
         if (term != MJ_TERM_CASES) {
-            return 0;
+            return (uint8_t)MJ_ENTRY_CALL_CONT_COLD;
         }
     }
     return (uint8_t)MJ_ENTRY_CALL_CONT;
@@ -9125,6 +9221,11 @@ mj_compute_entry_reasons(const MJMethod *m, int w0_inline,
         if (m->winfo[w].is_exc_handler) {
             entry_reasons[w] |= (uint8_t)MJ_ENTRY_EXC_HANDLER;
         }
+        /* _PyJit_WarmBackedge() re-enters unit->entries[this_w] directly on a
+         * Jump.Warm backedge when the loop body has unlowered gaps. */
+        if (h == ROP_HANDLER_Jump_Warm && m->winfo[w].site_idx != UINT32_MAX) {
+            entry_reasons[w] |= (uint8_t)MJ_ENTRY_CALL_CONT_COLD;
+        }
         if (m->winfo[w].is_leader) {
             entry_reasons[w] |= (uint8_t)(m->plan.nsites > 0
                                           ? MJ_ENTRY_TRACE_EXIT
@@ -9132,15 +9233,13 @@ mj_compute_entry_reasons(const MJMethod *m, int w0_inline,
         }
 
         int32_t eb = m->winfo[w].entry_block;
-        if (m->winfo[w].lowered && eb >= 0 &&
-            !_PyMethodCfg_IsCold(m, jit_block_id(eb)))
+        int is_cold_eb = (eb >= 0 && _PyMethodCfg_IsCold(m, jit_block_id(eb)));
+        if (m->winfo[w].lowered && !is_cold_eb)
         {
-            /* Send.* and ForIter.{Gen,Generic} resume their static completion
-             * target via external entries[tgt] when the child generator or
-             * coroutine returns; container ForIter arms branch internally. */
-            if (fam == IR_FAMILY_Send ||
-                h == ROP_HANDLER_ForIter_Gen ||
-                h == ROP_HANDLER_ForIter_Generic)
+            /* Send.* and ForIter.{Gen,Generic} (and any ForIter falling back
+             * to generic) resume their static completion target via external
+             * entries[tgt] when the child generator or coroutine returns. */
+            if (fam == IR_FAMILY_Send || fam == IR_FAMILY_ForIter)
             {
                 int32_t tgt = _PyIR_StaticTarget(m->words, w);
                 if (tgt > 0 && (uint32_t)tgt < m->nwords &&
@@ -9151,15 +9250,19 @@ mj_compute_entry_reasons(const MJMethod *m, int w0_inline,
                         !_PyMethodCfg_IsCold(m, jit_block_id(teb)) &&
                         !_PyMethodCfg_NoExtEntry(m, jit_block_id(teb)))
                     {
-                        entry_reasons[tgt] |= (uint8_t)MJ_ENTRY_GEN_RESUME;
+                        uint8_t rbit = (fam == IR_FAMILY_Send ||
+                                        h == ROP_HANDLER_ForIter_Gen ||
+                                        h == ROP_HANDLER_ForIter_Generic)
+                            ? (uint8_t)MJ_ENTRY_GEN_RESUME
+                            : (uint8_t)MJ_ENTRY_CALL_CONT_COLD;
+                        entry_reasons[tgt] |= rbit;
                     }
                 }
             }
-            /* Backward Jump.Warm loop headers can be entered via OSR when the
-             * backedge retains an active OSR site. */
-            if (h == ROP_HANDLER_Jump_Warm &&
-                m->winfo[w].site_idx != UINT32_MAX)
-            {
+            /* Backward jump / Jump.Warm loop headers can be entered via OSR or
+             * interpreter/trace rejoin (even when the backedge itself was
+             * merged into an EBB with entry_block == -1). */
+            if (h == ROP_HANDLER_Jump_Warm || fam == IR_FAMILY_Jump) {
                 int32_t tgt = _PyIR_StaticTarget(m->words, w);
                 if (tgt >= 0 && (uint32_t)tgt <= w &&
                     m->winfo[tgt].is_head && m->winfo[tgt].lowered)
@@ -9512,6 +9615,9 @@ mj_prepare_code_stream_targets(MJEmitCtx *ec)
     for (uint32_t w = 0; w < m->nwords; w++) {
         word_entries[w].is_head = m->winfo[w].is_head;
         word_entries[w].lowered = m->winfo[w].lowered;
+        word_entries[w].want_ext_entry =
+            (ec->entry_reasons != NULL &&
+             (ec->entry_reasons[w] & MJ_ENTRY_KEEP_MASK) != 0) ? 1 : 0;
         word_entries[w].entry_block = m->winfo[w].entry_block;
     }
     mj_sync_emit_desc(ec, word_entries);
@@ -9782,6 +9888,7 @@ mj_emit_hot_blocks(MJEmitCtx *ec, MJTrampolines *tramps,
             ab->cur_annot_flags = _PyMethodCfg_AnnotFlags(m, bid);
         }
         emit_block(c, m, me, bid, ec->cg_blocks, ec->ballocs, ec->carries,
+                   ec->exit_labels, ec->nexits,
                    ec->tpl_live_in, ec->tpl_live_out, tramps,
                    next_bid, inline_hot_dispatch, ec->body_gate_off,
                    ec->site_emits, exit_aliases, wb, &ec->snap_plan,
@@ -9838,6 +9945,7 @@ mj_emit_cold_blocks(MJEmitCtx *ec, MJTrampolines *tramps,
             ab->cur_annot_flags = _PyMethodCfg_AnnotFlags(m, bid);
         }
         emit_block(c, m, me, bid, ec->cg_blocks, ec->ballocs, ec->carries,
+                   ec->exit_labels, ec->nexits,
                    ec->tpl_live_in, ec->tpl_live_out, tramps, next_bid,
                    0, ec->body_gate_off, ec->site_emits, exit_aliases, wb,
                    NULL, NULL, ab);
@@ -9902,6 +10010,17 @@ mj_emit_code_streams(MJEmitCtx *ec)
         };
     }
 
+    ec->nexits = _PyMethodCfg_NumExits(m);
+    ec->exit_labels = (ec->nexits > 0)
+        ? _PyJitZone_AllocRaw(&m->zone, (size_t)ec->nexits * sizeof(int))
+        : NULL;
+    if (ec->nexits > 0 && ec->exit_labels == NULL) {
+        return -1;
+    }
+    for (uint32_t ei = 0; ei < ec->nexits; ei++) {
+        ec->exit_labels[ei] = -1;
+    }
+
     if (mj_prepare_code_stream_targets(ec) < 0) {
         return -1;
     }
@@ -9931,6 +10050,7 @@ mj_emit_code_streams(MJEmitCtx *ec)
         .tramp_fast_bail      = _PyJitAsm_Label(&c->a),
         .tramp_fast_drain     = _PyJitAsm_Label(&c->a),
         .tramp_fast_ret_bail  = _PyJitAsm_Label(&c->a),
+        .tramp_fast_ret_bail_word = _PyJitAsm_Label(&c->a),
         .fast1_fb_ret0_lbl    = -1,
         .fast2_fb_ret0_lbl    = -1,
         .leaf_fb_ret0_lbl     = -1,
@@ -10053,9 +10173,43 @@ mj_emit_code_streams(MJEmitCtx *ec)
         _PyMethodTarget_EmitOsrSiteStubs(c, me, k, &ec->site_emits[k], &tramps);
     }
 
+    /* 6b. Deduplicated outlined empty terminal exit stubs */
+    if (!c->a.failed && ec->nexits > 0) {
+        _PyJitMethodOutlinedExit *oexits = _PyJitZone_AllocRaw(
+            &m->zone, (size_t)ec->nexits * sizeof(_PyJitMethodOutlinedExit));
+        if (oexits == NULL) {
+            _PyJitAsm_Error(&c->a, "out of memory");
+        }
+        else {
+            for (uint32_t ei = 0; ei < ec->nexits; ei++) {
+                const MJExitAction *act = _PyMethodCfg_ExitAction(m, (MJExitId){ei});
+                oexits[ei] = (_PyJitMethodOutlinedExit){
+                    .word = act->word,
+                    .entry = act->entry,
+                    .kind = act->kind,
+                    .use_frame_ip = act->use_frame_ip,
+                };
+            }
+            _PyMethodTarget_EmitOutlinedExits(c, me, &tramps, oexits,
+                                              ec->exit_labels, ec->nexits);
+        }
+    }
+
     /* 7. Shared exit trampolines */
     if (!c->a.failed) {
         _PyMethodTarget_EmitTrampolines(c, me, &tramps, ec->above, !hot_dispatched);
+    }
+
+    /* Alias outlined REDIRECT exits now that tramp_redirect is bound. */
+    if (!c->a.failed && ec->nexits > 0) {
+        for (uint32_t ei = 0; ei < ec->nexits; ei++) {
+            if (ec->exit_labels[ei] >= 0 &&
+                _PyMethodCfg_ExitAction(m, (MJExitId){ei})->kind == MJ_EXIT_REDIRECT)
+            {
+                _PyJitAsm_AliasLabel(&c->a, jit_label_from_raw(ec->exit_labels[ei]),
+                                     jit_label_from_raw(tramps.tramp_redirect));
+            }
+        }
     }
 
     /* 8. Remaining (cold) external entry stubs */
@@ -10204,12 +10358,25 @@ mj_emit_place_and_attach(MJEmitCtx *ec)
     if (rejoin_bits == &unit->rejoin_inline) {
         unit->rejoin_inline = 0;
     }
+    const void *shared_interp_stub = NULL;
     for (uint32_t w = 0; w < m->nwords; w++) {
-        if (m->winfo[w].is_head && m->winfo[w].lowered &&
-            m->winfo[w].entry_block >= 0 &&
-            !_PyMethodCfg_NoExtEntry(m, jit_block_id(m->winfo[w].entry_block)) &&
-            _PyIR_HandlerFamily[m->winfo[w].handler] != IR_FAMILY_Return)
-        {
+        if (!m->winfo[w].is_head) {
+            continue;
+        }
+        int is_compiled_ext =
+            (ec->entry_off[w] != UINT32_MAX &&
+             m->winfo[w].lowered &&
+             (ec->entry_reasons != NULL &&
+              (ec->entry_reasons[w] & MJ_ENTRY_KEEP_MASK) != 0) &&
+             m->winfo[w].entry_block >= 0 &&
+             !_PyMethodCfg_NoExtEntry(m, jit_block_id(m->winfo[w].entry_block)));
+        if (!is_compiled_ext) {
+            if (shared_interp_stub == NULL && ec->entry_off[w] != UINT32_MAX) {
+                shared_interp_stub = entries[w];
+            }
+            continue;
+        }
+        if (_PyIR_HandlerFamily[m->winfo[w].handler] != IR_FAMILY_Return) {
             JitBlockId ebid = jit_block_id(m->winfo[w].entry_block);
             int jw_guarded_ext =
                 (m->winfo[w].handler == ROP_HANDLER_Jump_Warm &&
@@ -10224,6 +10391,7 @@ mj_emit_place_and_attach(MJEmitCtx *ec)
     meta->body_gate_off = ec->body_gate_off;
     meta->divert_stub_off = ec->divert_stub_off;
     meta->gate_word = ec->gate_word;
+    meta->shared_interpret_stub = shared_interp_stub;
     meta->globals_cell = m->plan.globals_cell;
     meta->builtins_cell = m->plan.builtins_cell;
     meta->mat_chains = m->regions.mat_chains;
@@ -10406,8 +10574,10 @@ _PyMethodJit_VerifyEmissionPlan(const MJEmitCtx *ec)
             assert(nguards <= MJ_MAX_BLOCK_GUARDS);
             memset(guard_seen_ins, 0, nguards);
             for (uint16_t g = 0; g < nguards; g++) {
-                int32_t gt = _PyMethodCfg_GuardTarget(m, bid, g).v;
-                assert(gt >= 0 && (uint32_t)gt < nb);
+                MJTarget gt = _PyMethodCfg_GuardTargetEx(m, bid, g);
+                assert((mj_target_is_block(gt) && (uint32_t)mj_target_block(gt).v < nb) ||
+                       (mj_target_is_exit(gt) &&
+                        mj_target_exit(gt).v < _PyMethodCfg_NumExits(m)));
             }
         }
         for (uint32_t k = 0; k < sp.n; k++) {

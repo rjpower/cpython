@@ -195,6 +195,15 @@ typedef struct {
     uint8_t   lease_seal_pending;
 } MJRegionTable;
 
+/* Deduplicated table of outlined empty terminal exits owned by MJCfgStore. */
+typedef struct {
+    MJExitAction *items;
+    uint32_t      n;
+    uint32_t      cap;
+    int32_t      *ht;      /* open-addressed dedup table, -1 = empty */
+    uint32_t      ht_cap;  /* power of 2 */
+} MJExitTable;
+
 /* Sealed CFG storage owned by MJMethod (allocated in m->zone by
  * _PyMethodCfg_Init). Only passes/{cfg,dom,verify}.c see this layout. */
 struct MJCfgStore {
@@ -203,6 +212,7 @@ struct MJCfgStore {
     uint32_t      blocks_cap;
     uint32_t      cfg_epoch;
     MJRegionTable regions;
+    MJExitTable   exits;
 };
 
 static inline void

@@ -740,6 +740,12 @@ _PyJitTarget_DivertGateUnsealed(void *gate_code, const void *dest_code)
 int
 _PyJitTarget_IsEntryDiverted(const void *entry_code, const void *dest_code)
 {
+    if (entry_code == NULL) {
+        return 0;
+    }
+    if (entry_code == dest_code) {
+        return 1;
+    }
     const uint8_t *at = (const uint8_t *)entry_code + X64_ENDBR64_SIZE;
     int32_t rel32;
     memcpy(&rel32, at + 1, sizeof(rel32));

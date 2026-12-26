@@ -1270,7 +1270,9 @@ mj_verify_block_ir(const MJMethod *m, MJVerifyLeafCache *lc,
                             bi, k, (unsigned)ins->snap,
                             (unsigned)b->nguards, ir->nsnaps);
             int32_t gt = b->guard_targets[ins->snap];
-            MJ_VERIFY_CHECK(gt >= 0 && (uint32_t)gt < nb,
+            MJ_VERIFY_CHECK((gt >= 0 && (uint32_t)gt < nb) ||
+                            (mj_raw_is_exit(gt) &&
+                             mj_raw_to_exit(gt).v < m->cfg->exits.n),
                             "B%u %%%u (V61): guard_targets[%u]=%d out of range [0,%u)",
                             bi, k, (unsigned)ins->snap, gt, nb);
         }
@@ -1705,6 +1707,15 @@ mj_verify_lease_edge(const MJMethod *m, MJVerifyStage stage, const char *detail,
                      uint32_t from_bi, const char *edge_kind,
                      int32_t tgt, int8_t st)
 {
+    if (mj_raw_is_exit(tgt)) {
+        MJExitId eid = mj_raw_to_exit(tgt);
+        MJ_VERIFY_CHECK(eid.v < m->cfg->exits.n,
+                        "B%u %s -> E%u out of range", from_bi, edge_kind, eid.v);
+        MJ_VERIFY_CHECK(st == 0,
+                        "B%u %s -> E%u exits compiled code with active buffer lease",
+                        from_bi, edge_kind, eid.v);
+        return;
+    }
     if (tgt < 0) {
         return;
     }
@@ -2124,13 +2135,20 @@ mj_verify_block_targets(const MJMethod *m, const MJBlock *b,
                     "B%u (V45): %s", bi, aux_err != NULL ? aux_err : "aux-edge invariant failed");
     for (uint16_t g = 0; g < b->nguards; g++) {
         int32_t tgt = b->guard_targets[g];
-        MJ_VERIFY_CHECK(tgt >= 0 && (uint32_t)tgt < nb,
+        MJ_VERIFY_CHECK((tgt >= 0 && (uint32_t)tgt < nb) ||
+                        (mj_raw_is_exit(tgt) &&
+                         mj_raw_to_exit(tgt).v < m->cfg->exits.n),
                         "B%u guard[%u]=%d out of range [0,%u)",
                         bi, (unsigned)g, tgt, nb);
     }
     for (int i = 0; i < nsucc; i++) {
         int32_t s = b->succ[i];
-        MJ_VERIFY_CHECK(s >= 0 && (uint32_t)s < nb,
+        int allow_exit = (b->term == MJ_TERM_JUMP ||
+                          b->term == MJ_TERM_BRANCH ||
+                          b->term == MJ_TERM_CASES);
+        MJ_VERIFY_CHECK((s >= 0 && (uint32_t)s < nb) ||
+                        (allow_exit && mj_raw_is_exit(s) &&
+                         mj_raw_to_exit(s).v < m->cfg->exits.n),
                         "B%u succ[%d]=%d out of range [0,%u)", bi, i, s, nb);
     }
     int32_t extras[MJ_AUX_COUNT];
@@ -2291,7 +2309,7 @@ mj_verify_capture_pair_guards_in_block(const MJBlock *b, int16_t it_slot,
         const _PyJitIns *g = &ir->ins[k];
         if (g->op != _PyJIT_OP_core_Guard || g->nargs < 1 ||
             g->snap == _PyJIT_NO_SNAP || g->snap >= b->nguards ||
-            b->guard_targets[g->snap] < 0)
+            b->guard_targets[g->snap] == -1)
         {
             continue;
         }
@@ -2741,6 +2759,18 @@ mj_verify_virtual_iters(const MJMethod *m, MJVerifyStage stage,
  * blocks (including MJ_TERM_CASES).  Any block whose every exit (guards +
  * terminator successors) must reach MJ_TERM_EXIT_RAISE runs with an active
  * exception and must never contain a draining own.Close. */
+static inline int
+mj_verify_target_must_raise(const MJMethod *m, const uint8_t *must_raise,
+                            int32_t raw)
+{
+    if (mj_raw_is_exit(raw)) {
+        MJExitId eid = mj_raw_to_exit(raw);
+        return eid.v < m->cfg->exits.n &&
+               m->cfg->exits.items[eid.v].kind == MJ_EXIT_RAISE;
+    }
+    return raw >= 0 && (uint32_t)raw < m->cfg->nblocks && must_raise[raw];
+}
+
 static void
 mj_verify_must_raise(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                      MJVerifyStage stage, const char *detail)
@@ -2767,19 +2797,19 @@ mj_verify_must_raise(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
             }
             const MJBlock *b = &m->cfg->blocks[bi];
             int term_raises = 0;
-            if (b->term == MJ_TERM_JUMP && b->succ[0] >= 0 &&
-                must_raise[b->succ[0]]) {
+            if (b->term == MJ_TERM_JUMP &&
+                mj_verify_target_must_raise(m, must_raise, b->succ[0])) {
                 term_raises = 1;
             }
             else if (b->term == MJ_TERM_BRANCH &&
-                     b->succ[0] >= 0 && b->succ[1] >= 0 &&
-                     must_raise[b->succ[0]] && must_raise[b->succ[1]]) {
+                     mj_verify_target_must_raise(m, must_raise, b->succ[0]) &&
+                     mj_verify_target_must_raise(m, must_raise, b->succ[1])) {
                 term_raises = 1;
             }
             else if (b->term == MJ_TERM_CASES && b->u.cases.ncases > 0) {
                 int all_cases_raise = 1;
                 for (int ci = 0; ci < b->u.cases.ncases; ci++) {
-                    if (b->succ[ci] < 0 || !must_raise[b->succ[ci]]) {
+                    if (!mj_verify_target_must_raise(m, must_raise, b->succ[ci])) {
                         all_cases_raise = 0;
                         break;
                     }
@@ -2792,7 +2822,7 @@ mj_verify_must_raise(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
             int guards_ok = 1;
             for (uint16_t g = 0; g < b->nguards; g++) {
                 int32_t gt = b->guard_targets[g];
-                if (gt < 0 || !must_raise[gt]) {
+                if (!mj_verify_target_must_raise(m, must_raise, gt)) {
                     guards_ok = 0;
                     break;
                 }
@@ -3571,6 +3601,20 @@ mj_verify_drain_edge(MJVerifyDrainCtx *ctx, uint32_t from_bi,
     const MJMethod *m = ctx->m;
     MJVerifyStage stage = ctx->stage;
     const char *detail = ctx->detail;
+    if (mj_raw_is_exit(tgt)) {
+        MJExitId eid = mj_raw_to_exit(tgt);
+        MJ_VERIFY_CHECK(eid.v < m->cfg->exits.n,
+                        "B%u %s -> E%u (V67): exit id out of range [0,%u)",
+                        from_bi, edge_kind, eid.v, m->cfg->exits.n);
+        if (ctx->check_mode == 1 && st == 1) {
+            const MJExitAction *act = &m->cfg->exits.items[eid.v];
+            MJ_VERIFY_CHECK(
+                act->kind == MJ_EXIT_RAISE,
+                "B%u %s -> E%u (V67): exit kind %u reached with drain_pending=1 (from B%u %%%u)",
+                from_bi, edge_kind, eid.v, (unsigned)act->kind, src_bi, src_k);
+        }
+        return;
+    }
     if (tgt < 0) {
         return;
     }
@@ -4106,8 +4150,11 @@ mj_verify_cases_self_diverts_v68(const MJMethod *m, const MJBlock *b)
     const MJBlock *okb = &m->cfg->blocks[ok_bid];
     for (uint16_t g = 0; g < okb->nguards; g++) {
         int32_t gt = okb->guard_targets[g];
-        if (gt >= 0 && (uint32_t)gt < m->cfg->nblocks &&
-            m->cfg->blocks[gt].term == MJ_TERM_EXIT_REDIRECT)
+        if ((gt >= 0 && (uint32_t)gt < m->cfg->nblocks &&
+             m->cfg->blocks[gt].term == MJ_TERM_EXIT_REDIRECT) ||
+            (mj_raw_is_exit(gt) &&
+             mj_raw_to_exit(gt).v < m->cfg->exits.n &&
+             m->cfg->exits.items[mj_raw_to_exit(gt).v].kind == MJ_EXIT_REDIRECT))
         {
             return 1;
         }
@@ -4123,6 +4170,13 @@ mj_verify_obs_edge(MJVerifyObsCtx *ctx, uint32_t from_bi,
     const MJMethod *m = ctx->m;
     MJVerifyStage stage = ctx->stage;
     const char *detail = ctx->detail;
+    if (mj_raw_is_exit(tgt)) {
+        MJExitId eid = mj_raw_to_exit(tgt);
+        MJ_VERIFY_CHECK(eid.v < m->cfg->exits.n,
+                        "B%u %s -> E%u (V68): exit id out of range [0,%u)",
+                        from_bi, edge_kind, eid.v, m->cfg->exits.n);
+        return;
+    }
     if (tgt < 0) {
         return;
     }
@@ -5106,6 +5160,12 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
 
         for (uint16_t g = 0; g < b->nguards; g++) {
             int32_t tgt = b->guard_targets[g];
+            if (mj_raw_is_exit(tgt)) {
+                MJ_VERIFY_CHECK(mj_raw_to_exit(tgt).v < m->cfg->exits.n,
+                                "B%u guard[%u]=%d exit out of range [0,%u)",
+                                bi, (unsigned)g, tgt, m->cfg->exits.n);
+                continue;
+            }
             MJ_VERIFY_CHECK(tgt >= 0 && (uint32_t)tgt < nb,
                             "B%u guard[%u]=%d out of range [0,%u)",
                             bi, (unsigned)g, tgt, nb);
@@ -5116,8 +5176,17 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
         }
 
         int nsucc = mj_verify_term(m, b, stage, detail);
+        int allow_exit = (b->term == MJ_TERM_JUMP ||
+                          b->term == MJ_TERM_BRANCH ||
+                          b->term == MJ_TERM_CASES);
         for (int i = 0; i < nsucc; i++) {
             int32_t s = b->succ[i];
+            if (allow_exit && mj_raw_is_exit(s)) {
+                MJ_VERIFY_CHECK(mj_raw_to_exit(s).v < m->cfg->exits.n,
+                                "B%u succ[%d]=%d exit out of range [0,%u)",
+                                bi, i, s, m->cfg->exits.n);
+                continue;
+            }
             MJ_VERIFY_CHECK(s >= 0 && (uint32_t)s < nb,
                             "B%u succ[%d]=%d out of range [0,%u)", bi, i, s, nb);
             if (!reach[s]) {

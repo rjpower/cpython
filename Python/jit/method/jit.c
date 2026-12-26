@@ -1037,6 +1037,18 @@ _PyMethodJit_UnlinkCallSites(_PyJitUnit *unit)
 
 /* ---- Diversion and metadata lifecycle ---- */
 
+static inline int
+mj_ptr_in_unit_code(const _PyJitUnit *unit, const void *ptr)
+{
+    const uint8_t *p = (const uint8_t *)ptr;
+    return (unit->code.start != NULL &&
+            p >= unit->code.start &&
+            p < unit->code.start + unit->code.size) ||
+           (unit->cold_code.start != NULL &&
+            p >= unit->cold_code.start &&
+            p < unit->cold_code.start + unit->cold_code.size);
+}
+
 int
 _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
 {
@@ -1070,16 +1082,23 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
         ((const void **)(uintptr_t)unit->entries)[0] = unit->entry0_saved;
         unit->entry0_saved = NULL;
     }
-    uint8_t *start = (uint8_t *)(uintptr_t)unit->entries[i];
-    assert((unit->code.start != NULL &&
-            start >= unit->code.start && start < unit->code.start + unit->code.size) ||
-           (unit->cold_code.start != NULL &&
-            start >= unit->cold_code.start &&
-            start < unit->cold_code.start + unit->cold_code.size));
-    if (_PyJitTarget_DivertEntry(start, (const void *)_PyEval_JitDiverted) < 0) {
-        Py_FatalError("method JIT: external entry cannot be diverted");
-    }
     const MJUnitMeta *meta = (const MJUnitMeta *)unit->method_meta;
+    const void *entry = unit->entries[i];
+    if (mj_ptr_in_unit_code(unit, entry) &&
+        (meta == NULL || entry != meta->shared_interpret_stub))
+    {
+        if (_PyJitTarget_DivertEntry((void *)(uintptr_t)entry,
+                                     (const void *)_PyEval_JitDiverted) < 0) {
+            Py_FatalError("method JIT: external entry cannot be diverted");
+        }
+    }
+    else {
+        /* Pruned/shared interpret entry: update the mutable table entry
+         * atomically so sibling pruned words are unaffected. */
+        _Py_atomic_store_ptr_release(
+            (void **)(uintptr_t)&unit->entries[i],
+            (void *)(uintptr_t)_PyEval_JitDiverted);
+    }
     if (meta != NULL && meta->body_gate_off[i] != UINT32_MAX) {
         assert(meta->divert_stub_off[i] != UINT32_MAX);
         if (unit->rejoin_bits != NULL && meta->gate_word != NULL &&
@@ -1146,9 +1165,19 @@ _PyMethodJit_DivertAll(_PyJitUnit *unit)
         if (unit->arms[i] == 0) {
             continue;
         }
-        if (_PyJitTarget_DivertEntryUnsealed((void *)(uintptr_t)unit->entries[i],
-                                             (const void *)_PyEval_JitDiverted) < 0) {
-            Py_FatalError("method JIT: external entry cannot be diverted");
+        const void *entry = unit->entries[i];
+        if (mj_ptr_in_unit_code(unit, entry) &&
+            (meta == NULL || entry != meta->shared_interpret_stub))
+        {
+            if (_PyJitTarget_DivertEntryUnsealed((void *)(uintptr_t)entry,
+                                                 (const void *)_PyEval_JitDiverted) < 0) {
+                Py_FatalError("method JIT: external entry cannot be diverted");
+            }
+        }
+        else {
+            _Py_atomic_store_ptr_release(
+                (void **)(uintptr_t)&unit->entries[i],
+                (void *)(uintptr_t)_PyEval_JitDiverted);
         }
         if (meta != NULL && meta->body_gate_off[i] != UINT32_MAX) {
             uint8_t *gate = _PyJitAsm_ResolveOffset(
@@ -1588,20 +1617,47 @@ annotate_osr_site_inline_flags(MJMethod *m)
 /* ---- Diagnostic dumping via _PyJitLog_* ---- */
 
 static void
+mj_dump_target(const PyInterpreterState *interp, const MJMethod *m,
+               _PyJitLogChannel ch, MJTarget tgt)
+{
+    if (mj_target_is_exit(tgt)) {
+        MJExitId eid = mj_target_exit(tgt);
+        const MJExitAction *act = _PyMethodCfg_ExitAction(m, eid);
+        const char *kname = (act->kind == MJ_EXIT_INTERPRET) ? "interp"
+            : (act->kind == MJ_EXIT_MISS) ? "miss"
+            : (act->kind == MJ_EXIT_RAISE) ? "raise" : "redirect";
+        if (act->kind == MJ_EXIT_REDIRECT) {
+            JIT_LOG_CONT(interp, ch, "E%u(%s)", eid.v, kname);
+        }
+        else {
+            JIT_LOG_CONT(interp, ch, "E%u(%s w%u)", eid.v, kname, act->word);
+        }
+    }
+    else {
+        JIT_LOG_CONT(interp, ch, "%B", (int)mj_target_block(tgt).v);
+    }
+}
+
+static void
 mj_dump_term(const PyInterpreterState *interp, const MJMethod *m, JitBlockId bid)
 {
     switch (_PyMethodCfg_TermKind(m, bid)) {
         case MJ_TERM_JUMP:
-            JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, "jump(%B)",
-                         (int)_PyMethodCfg_Succ(m, bid, 0).v);
+            JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, "jump(");
+            mj_dump_target(interp, m, _PyJIT_LOG_METHOD_CFG,
+                           _PyMethodCfg_SuccTarget(m, bid, 0));
+            JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, ")");
             break;
         case MJ_TERM_BRANCH: {
             const MJTermBranch *br = _PyMethodCfg_TermBranch(m, bid);
-            JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
-                         "branch(%R ? %B : %B)",
-                         (unsigned)br->cond,
-                         (int)_PyMethodCfg_Succ(m, bid, 0).v,
-                         (int)_PyMethodCfg_Succ(m, bid, 1).v);
+            JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, "branch(%R ? ",
+                         (unsigned)br->cond);
+            mj_dump_target(interp, m, _PyJIT_LOG_METHOD_CFG,
+                           _PyMethodCfg_SuccTarget(m, bid, 0));
+            JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, " : ");
+            mj_dump_target(interp, m, _PyJIT_LOG_METHOD_CFG,
+                           _PyMethodCfg_SuccTarget(m, bid, 1));
+            JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, ")");
             break;
         }
         case MJ_TERM_CASES: {
@@ -1616,9 +1672,9 @@ mj_dump_term(const PyInterpreterState *interp, const MJMethod *m, JitBlockId bid
             }
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, " ->");
             for (int ci = 0; ci < cs->ncases; ci++) {
-                JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
-                             ci == 0 ? " %B" : "|%B",
-                             (int)_PyMethodCfg_Succ(m, bid, ci).v);
+                JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, ci == 0 ? " " : "|");
+                mj_dump_target(interp, m, _PyJIT_LOG_METHOD_CFG,
+                               _PyMethodCfg_SuccTarget(m, bid, ci));
                 if (cs->payload_slot[ci] >= 0) {
                     JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
                                  "[t%d]", (int)cs->payload_slot[ci]);
@@ -1822,9 +1878,10 @@ mj_dump_method(const PyInterpreterState *interp, const MJMethod *m,
             (void)_PyJitIR_WriteEx(sink, ir, 0);
             for (uint16_t gi = 0; gi < nguards; gi++) {
                 JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_IR,
-                             "    guard[%u] -> %B\n",
-                             (unsigned)gi,
-                             (int)_PyMethodCfg_GuardTarget(m, bid, gi).v);
+                             "    guard[%u] -> ", (unsigned)gi);
+                mj_dump_target(interp, m, _PyJIT_LOG_METHOD_IR,
+                               _PyMethodCfg_GuardTargetEx(m, bid, gi));
+                JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_IR, "\n");
             }
         }
     }

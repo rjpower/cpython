@@ -197,8 +197,8 @@ mj_dom_step_guard(MJMethod *mm, MJDomBlockState *st, JitRewriter *rw, uint32_t k
             if (rewrite) {
                 st->epoch_checks[st->nepoch_checks] = (MJEpochCheck){
                     .k = k,
-                    .guard_target = _PyMethodCfg_GuardTarget(st->m, st->bid,
-                                                             ins->snap).v,
+                    .guard_target = _PyMethodCfg_GuardTargetEx(st->m, st->bid,
+                                                               ins->snap).raw,
                 };
                 _PyJitRw_Erase(rw, k);
                 *changed = 1;
@@ -1207,14 +1207,14 @@ mj_dom_transfer_block_ex(MJMethod *m, JitBlockId bid, const MJDomFacts *in_f,
         if (br_cond < nins) {
             int from_in = 0;
             if (mj_dom_cond_proven_true(&st, br_cond, &from_in)) {
-                _PyMethodCfg_SetJump(m, bid, _PyMethodCfg_Succ(m, bid, 0));
+                _PyMethodCfg_SetJumpTarget(m, bid, _PyMethodCfg_SuccTarget(m, bid, 0));
                 changed = 1;
                 if (from_in) {
                     used_in = 1;
                 }
             }
             else if (mj_dom_cond_proven_false(&st, br_cond, &from_in)) {
-                _PyMethodCfg_SetJump(m, bid, _PyMethodCfg_Succ(m, bid, 1));
+                _PyMethodCfg_SetJumpTarget(m, bid, _PyMethodCfg_SuccTarget(m, bid, 1));
                 changed = 1;
                 if (from_in) {
                     used_in = 1;

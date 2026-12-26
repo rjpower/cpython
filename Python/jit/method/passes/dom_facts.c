@@ -641,8 +641,8 @@ static int
 mj_dom_emit_one_epoch_check(MJMethod *m, JitBlockId bid, _PyJitIR *nir,
                             uint16_t epoch_slot, int32_t guard_target)
 {
-    int snap1 = _PyMethodCfg_AddGuard(m, bid, jit_block_id(guard_target));
-    int snap2 = _PyMethodCfg_AddGuard(m, bid, jit_block_id(guard_target));
+    int snap1 = _PyMethodCfg_AddGuardTarget(m, bid, mj_target_from_raw(guard_target));
+    int snap2 = _PyMethodCfg_AddGuardTarget(m, bid, mj_target_from_raw(guard_target));
     if (snap1 < 0 || snap2 < 0) {
         return -1;
     }

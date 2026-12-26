@@ -60,6 +60,119 @@ jit_block_eq(JitBlockId a, JitBlockId b)
     return a.v == b.v;
 }
 
+/* Strong handle for an outlined empty terminal exit stored in MJExitTable
+ * inside MJCfgStore (cfg_impl.h). Eliminates zero-instruction terminal
+ * MJBlock allocations from the SSA CFG while preserving exact V65-V68
+ * verifier soundness and deduplicated cold-stub emission in codegen.c. */
+typedef struct {
+    uint32_t v;
+} MJExitId;
+static_assert(sizeof(MJExitId) == sizeof(uint32_t),
+              "MJExitId must remain a 4-byte register value");
+
+#define MJ_EXIT_NONE ((MJExitId){UINT32_MAX})
+
+typedef enum {
+    MJ_EXIT_INTERPRET = 0,
+    MJ_EXIT_MISS      = 1,
+    MJ_EXIT_RAISE     = 2,
+    MJ_EXIT_REDIRECT  = 3,
+} MJExitKind;
+
+typedef struct {
+    uint32_t word;
+    uint32_t entry;        /* exit_entry for MJ_EXIT_RAISE */
+    uint8_t  kind;         /* MJExitKind */
+    uint8_t  use_frame_ip; /* for MJ_EXIT_RAISE */
+} MJExitAction;
+
+/* Strong target handle for CFG edges that may target either a real MJBlock
+ * (raw >= 0) or an outlined leaf exit in MJExitTable (raw <= -2).
+ * raw == -1 is MJ_TARGET_NONE (matches JIT_BLOCK_NONE). */
+typedef struct {
+    int32_t raw;
+} MJTarget;
+static_assert(sizeof(MJTarget) == sizeof(int32_t),
+              "MJTarget must remain a 4-byte register value");
+
+#define MJ_TARGET_NONE ((MJTarget){-1})
+
+static inline int
+mj_raw_is_exit(int32_t raw)
+{
+    return raw <= -2;
+}
+
+static inline MJExitId
+mj_raw_to_exit(int32_t raw)
+{
+    assert(raw <= -2);
+    return (MJExitId){(uint32_t)(-(raw + 2))};
+}
+
+static inline int32_t
+mj_exit_to_raw(MJExitId eid)
+{
+    assert(eid.v < (uint32_t)INT32_MAX - 2u);
+    return -(int32_t)(eid.v + 2u);
+}
+
+static inline MJTarget
+mj_target_from_raw(int32_t raw)
+{
+    return (MJTarget){raw};
+}
+
+static inline MJTarget
+mj_target_from_block(JitBlockId b)
+{
+    assert(b.v >= -1);
+    return (MJTarget){b.v};
+}
+
+static inline MJTarget
+mj_target_from_exit(MJExitId eid)
+{
+    return (MJTarget){mj_exit_to_raw(eid)};
+}
+
+static inline int
+mj_target_is_valid(MJTarget t)
+{
+    return t.raw != -1;
+}
+
+static inline int
+mj_target_is_block(MJTarget t)
+{
+    return t.raw >= 0;
+}
+
+static inline int
+mj_target_is_exit(MJTarget t)
+{
+    return t.raw <= -2;
+}
+
+static inline JitBlockId
+mj_target_block(MJTarget t)
+{
+    assert(t.raw >= 0);
+    return jit_block_id(t.raw);
+}
+
+static inline MJExitId
+mj_target_exit(MJTarget t)
+{
+    return mj_raw_to_exit(t.raw);
+}
+
+static inline int
+mj_target_eq(MJTarget a, MJTarget b)
+{
+    return a.raw == b.raw;
+}
+
 /* Method-only terminator payload descriptors (backend-visible payloads live in
  * target/api/jit_method_target.h). */
 typedef struct {
@@ -724,6 +837,7 @@ typedef struct {
     uint32_t *body_gate_off;    // UINT32_MAX if none
     uint32_t *divert_stub_off;  // UINT32_MAX if none
     uint32_t *gate_word;        // owning EBB head word for body_gate, or UINT32_MAX
+    const void *shared_interpret_stub; // shared cold interpret entry stub (or NULL)
     MJDictCell *globals_cell;   // watched f_globals cell (or NULL)
     MJDictCell *builtins_cell;  // watched f_builtins cell (or NULL)
     MJMatChain *mat_chains;     // nested Mode-1 materialization chains (or NULL)
@@ -778,21 +892,26 @@ mj_viter_role_is_none(MJViterRole r)
 }
 
 /* External entry reasons for each head word in a Method-JIT unit.
- * Hot reasons emit entry trampolines in .hot; cold/recovery/leader-only
- * reasons keep valid exec->jit_entries[w] stubs in .cold (via shared_prologue)
- * so late trace exits, exception unwind, and interpreter handoff stay valid. */
+ * Hot reasons emit entry trampolines in .hot; EXC_HANDLER and CALL_CONT_COLD
+ * emit compact cold stubs in .cold; all other non-enterable words omit cold
+ * stubs and point entries[w] directly to _PyEval_JitInterpret. */
 typedef enum {
-    MJ_ENTRY_FUNC        = 1u << 0, /* word 0 normal method entry */
-    MJ_ENTRY_CALL_CONT   = 1u << 1, /* return after frame-pushing call or unlowered word */
-    MJ_ENTRY_GEN_RESUME  = 1u << 2, /* Resume / post-Yield / post-Send / gen completion */
-    MJ_ENTRY_OSR_LOOP    = 1u << 3, /* OSR loop header targeted by a Jump.Warm backedge */
-    MJ_ENTRY_EXC_HANDLER = 1u << 4, /* exception handler landing pad (cold) */
-    MJ_ENTRY_TRACE_EXIT  = 1u << 5, /* leader potentially exited to by a trace (cold) */
-    MJ_ENTRY_LEADER_COLD = 1u << 6, /* other internal CFG leader / legal cold entry */
+    MJ_ENTRY_FUNC           = 1u << 0, /* word 0 normal method entry */
+    MJ_ENTRY_CALL_CONT      = 1u << 1, /* return after frame-pushing call or unlowered word */
+    MJ_ENTRY_GEN_RESUME     = 1u << 2, /* Resume / post-Yield / post-Send / gen completion */
+    MJ_ENTRY_OSR_LOOP       = 1u << 3, /* OSR / loop header targeted by a backward jump */
+    MJ_ENTRY_EXC_HANDLER    = 1u << 4, /* exception handler landing pad (cold) */
+    MJ_ENTRY_TRACE_EXIT     = 1u << 5, /* leader in looping unit (pruned unless enterable) */
+    MJ_ENTRY_LEADER_COLD    = 1u << 6, /* other internal CFG leader (pruned) */
+    MJ_ENTRY_CALL_CONT_COLD = 1u << 7, /* cold return after fast_call/inlined fallback */
 } MJEntryReason;
 
 #define MJ_ENTRY_HOT_MASK \
     (MJ_ENTRY_FUNC | MJ_ENTRY_CALL_CONT | MJ_ENTRY_GEN_RESUME | MJ_ENTRY_OSR_LOOP)
+
+#define MJ_ENTRY_KEEP_MASK \
+    (MJ_ENTRY_HOT_MASK | MJ_ENTRY_EXC_HANDLER | MJ_ENTRY_CALL_CONT_COLD | \
+     MJ_ENTRY_TRACE_EXIT)
 
 /* Per-word compilation plan (populated once by plan.c) */
 typedef struct {
@@ -1935,11 +2054,22 @@ extern void _PyMethodCfg_AddSunkCopy(MJMethod *m, JitBlockId bid,
                                      uint16_t dst, uint16_t src);
 extern void _PyMethodCfg_ClearSunkCopies(MJMethod *m, JitBlockId bid);
 
+/* Outlined empty terminal exit table (stored opaquely in MJCfgStore) */
+extern MJExitId _PyMethodCfg_InternExit(MJMethod *m, const MJExitAction *act);
+extern uint32_t _PyMethodCfg_NumExits(const MJMethod *m);
+extern const MJExitAction *_PyMethodCfg_ExitAction(const MJMethod *m,
+                                                   MJExitId eid);
+extern int _PyMethodCfg_OutlineEmptyExits(MJMethod *m);
+
 /* Guards */
 extern int _PyMethodCfg_AddGuard(MJMethod *m, JitBlockId bid,
                                  JitBlockId target);
+extern int _PyMethodCfg_AddGuardTarget(MJMethod *m, JitBlockId bid,
+                                       MJTarget target);
 extern uint16_t _PyMethodCfg_NumGuards(const MJMethod *m, JitBlockId bid);
 extern JitBlockId _PyMethodCfg_GuardTarget(const MJMethod *m, JitBlockId bid,
+                                           uint16_t gi);
+extern MJTarget _PyMethodCfg_GuardTargetEx(const MJMethod *m, JitBlockId bid,
                                            uint16_t gi);
 extern _PyJitSnap *_PyMethodCfg_GuardSnap(const MJMethod *m, JitBlockId bid,
                                           uint16_t gi);
@@ -1947,6 +2077,8 @@ extern MJGuard _PyMethodCfg_GetGuard(const MJMethod *m, JitBlockId bid,
                                      uint16_t gi, int depart_ins);
 extern void _PyMethodCfg_SetGuardTarget(MJMethod *m, JitBlockId bid,
                                         uint16_t gidx, JitBlockId target);
+extern void _PyMethodCfg_SetGuardTargetEx(MJMethod *m, JitBlockId bid,
+                                          uint16_t gidx, MJTarget target);
 extern void _PyMethodCfg_RemoveGuard(MJMethod *m, JitBlockId bid,
                                      uint16_t gidx);
 extern void _PyMethodCfg_TruncateGuards(MJMethod *m, JitBlockId bid,
@@ -1955,6 +2087,12 @@ extern void _PyMethodCfg_TruncateGuards(MJMethod *m, JitBlockId bid,
 /* Terminator & edge queries */
 extern MJTermKind _PyMethodCfg_TermKind(const MJMethod *m, JitBlockId bid);
 extern JitBlockId _PyMethodCfg_Succ(const MJMethod *m, JitBlockId bid, int idx);
+extern MJTarget _PyMethodCfg_SuccTarget(const MJMethod *m, JitBlockId bid,
+                                        int idx);
+extern void _PyMethodCfg_SetSuccTarget(MJMethod *m, JitBlockId bid, int idx,
+                                       MJTarget target);
+extern void _PyMethodCfg_SetJumpTarget(MJMethod *m, JitBlockId bid,
+                                       MJTarget target);
 extern void _PyMethodCfg_BlockSuccs(const MJMethod *m, JitBlockId bid,
                                     int32_t out[MJ_MAX_CASES], int *nout);
 extern int _PyMethodCfg_AuxEdges(const MJMethod *m, JitBlockId bid,
@@ -2004,6 +2142,9 @@ extern void _PyMethodCfg_SetJump(MJMethod *m, JitBlockId bid,
                                  JitBlockId target);
 extern void _PyMethodCfg_SetBranch(MJMethod *m, JitBlockId bid, _PyJitRef cond,
                                    JitBlockId t_bid, JitBlockId f_bid);
+extern void _PyMethodCfg_SetBranchTarget(MJMethod *m, JitBlockId bid,
+                                         _PyJitRef cond, MJTarget t_tgt,
+                                         MJTarget f_tgt);
 extern void _PyMethodCfg_SetJumpWarm(MJMethod *m, JitBlockId bid,
                                      JitBlockId target, uint32_t word,
                                      uint32_t target_w, uint32_t site_idx);

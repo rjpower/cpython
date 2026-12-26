@@ -237,35 +237,47 @@ _PyMethodTarget_CanInlineRestPrologues(const _PyJitCodegen *c, uint32_t above)
 /* ---- Build-mode helpers (stats, debug lltrace, small utilities) ---- */
 
 static inline void
-emit_dispatch_stats(_PyJitCodegen *c)
+emit_dispatch_stats_asm(_PyJitAsm *a)
 {
 #ifdef Py_STATS
     static_assert(sizeof(((PyInterpreterState *)0)->ceval.jit_switches) == 8,
                   "method-JIT direct dispatch assumes jit_switches is 8 bytes");
-    a64_load(&c->a, A64_SCRATCH0, TAIL_ARG(0),
+    a64_load(a, A64_SCRATCH0, TAIL_ARG(0),
              (int32_t)offsetof(PyThreadState, interp), 8, 0);
     int32_t off = (int32_t)offsetof(PyInterpreterState, ceval.jit_switches);
-    a64_load(&c->a, A64_SCRATCH1, A64_SCRATCH0, off, 8, 0);
-    a64_add_imm(&c->a, A64_SCRATCH1, A64_SCRATCH1, 1);
-    a64_store(&c->a, A64_SCRATCH1, A64_SCRATCH0, off, 8);
+    a64_load(a, A64_SCRATCH1, A64_SCRATCH0, off, 8, 0);
+    a64_add_imm(a, A64_SCRATCH1, A64_SCRATCH1, 1);
+    a64_store(a, A64_SCRATCH1, A64_SCRATCH0, off, 8);
 #else
-    (void)c;
+    (void)a;
+#endif
+}
+
+static inline void
+emit_dispatch_stats(_PyJitCodegen *c)
+{
+    emit_dispatch_stats_asm(&c->a);
+}
+
+static inline void
+emit_dispatch_lltrace_guard_asm(_PyJitAsm *a)
+{
+#ifdef Py_DEBUG
+    static_assert(sizeof(((_PyInterpreterFrame *)0)->flags) == 1,
+                  "method-JIT lltrace guard assumes 1-byte flags field");
+    a64_load(a, A64_SCRATCH1, TAIL_ARG(1),
+             (int32_t)offsetof(_PyInterpreterFrame, flags), 1, 0);
+    a64_tst_imm(a, A64_SCRATCH1, (uint64_t)_PyFRAME_F_LLTRACE);
+    a64_b_cond_abs(a, A64_CC_NE, (const void *)_PyEval_JitDispatch);
+#else
+    (void)a;
 #endif
 }
 
 static inline void
 emit_dispatch_lltrace_guard(_PyJitCodegen *c)
 {
-#ifdef Py_DEBUG
-    static_assert(sizeof(((_PyInterpreterFrame *)0)->flags) == 1,
-                  "method-JIT lltrace guard assumes 1-byte flags field");
-    a64_load(&c->a, A64_SCRATCH1, TAIL_ARG(1),
-             (int32_t)offsetof(_PyInterpreterFrame, flags), 1, 0);
-    a64_tst_imm(&c->a, A64_SCRATCH1, (uint64_t)_PyFRAME_F_LLTRACE);
-    a64_b_cond_abs(&c->a, A64_CC_NE, (const void *)_PyEval_JitDispatch);
-#else
-    (void)c;
-#endif
+    emit_dispatch_lltrace_guard_asm(&c->a);
 }
 
 static inline void
@@ -1079,10 +1091,29 @@ _PyMethodTarget_EmitDrainCheck(_PyJitCodegen *c, MJTrampolines *tramps,
 static PyMutex mj_shared_dealloc_lock = {0};
 static _PyJitCode mj_shared_dealloc_code;
 static _PyJitUnwindEntry mj_shared_dealloc_unwind;
-static const void *mj_shared_dealloc_fn[2][2];   /* [nodrain][with_ip] */
-static const void *mj_shared_unicode_dealloc_fn; /* statically-known str */
-static const void *mj_shared_call1_fn;           /* _PyJIT_COLD_CALL1 */
-static int mj_shared_dealloc_state;              /* 0=uninit, 1=ready, -1=failed */
+static const void *mj_shared_dealloc_fn[2][2];          /* [nodrain][with_ip] */
+static const void *mj_shared_dealloc_reg_fn[2][2][32];  /* [nodrain][with_ip][reg] */
+static const void *mj_shared_unicode_dealloc_fn;        /* statically-known str */
+static const void *mj_shared_unicode_dealloc_reg_fn[32]; /* [reg] */
+static const void *mj_shared_call1_fn;                  /* _PyJIT_COLD_CALL1 */
+static int mj_shared_dealloc_state;                     /* 0=uninit, 1=ready, -1=failed */
+
+typedef struct {
+    const void *word_tail[3];   /* 0=interpret, 1=diverted, 2=miss */
+    const void *dispatch_tail;
+    const void *trace_hot_tail;
+    const void *redirect_tail;
+    const void *raise_word_tail;
+    const void *raise_tail;
+    const void *fast_bail_tail;
+    const void *drain[2];       /* [preserve_ret] */
+} MJSharedExits;
+
+static PyMutex mj_shared_exits_lock = {0};
+static _PyJitCode mj_shared_exits_code;
+static _PyJitUnwindEntry mj_shared_exits_unwind;
+static MJSharedExits mj_shared_exits_tbl;
+static int mj_shared_exits_state; /* 0=uninit, 1=ready, -1=failed */
 
 void
 _PyMethodTarget_FiniSharedDealloc(void)
@@ -1094,11 +1125,26 @@ _PyMethodTarget_FiniSharedDealloc(void)
         _PyJitMemory_Free(&mj_shared_dealloc_code);
         mj_shared_dealloc_code = (_PyJitCode){0};
         memset(mj_shared_dealloc_fn, 0, sizeof(mj_shared_dealloc_fn));
+        memset(mj_shared_dealloc_reg_fn, 0, sizeof(mj_shared_dealloc_reg_fn));
         mj_shared_unicode_dealloc_fn = NULL;
+        memset(mj_shared_unicode_dealloc_reg_fn, 0,
+               sizeof(mj_shared_unicode_dealloc_reg_fn));
         mj_shared_call1_fn = NULL;
     }
     _Py_atomic_store_int_release(&mj_shared_dealloc_state, 0);
     PyMutex_Unlock(&mj_shared_dealloc_lock);
+
+    PyMutex_Lock(&mj_shared_exits_lock);
+    int estate = _Py_atomic_load_int_relaxed(&mj_shared_exits_state);
+    if (estate == 1) {
+        _PyJitUnwind_Deregister(&mj_shared_exits_unwind);
+        _PyJitMemory_Free(&mj_shared_exits_code);
+        mj_shared_exits_code = (_PyJitCode){0};
+        memset(&mj_shared_exits_tbl, 0, sizeof(mj_shared_exits_tbl));
+    }
+    _Py_atomic_store_int_release(&mj_shared_exits_state, 0);
+    PyMutex_Unlock(&mj_shared_exits_lock);
+
     _PyJitA64_FiniDivertVeneer();
 }
 
@@ -1218,9 +1264,19 @@ mj_get_shared_dealloc(int nodrain, int with_ip)
         _PyJitZone zone = {0};
         _PyJitAsm a = {.zone = &zone};
         uint32_t offs[2][2] = {{0}};
+        uint32_t reg_offs[2][2][32];
+        memset(reg_offs, 0xFF, sizeof(reg_offs));
+        JitLabel body_lbl[2][2];
+        for (int nd = 0; nd < 2; nd++) {
+            for (int wip = 0; wip < 2; wip++) {
+                body_lbl[nd][wip] = _PyJitAsm_NewLabel(&a);
+            }
+        }
 #ifdef MJ_HAVE_SHARED_UNICODE_DEALLOC
-        JitLabel nd1_lbl = _PyJitAsm_NewLabel(&a);
+        JitLabel u_body_lbl = _PyJitAsm_NewLabel(&a);
         uint32_t u_off = 0;
+        uint32_t u_reg_offs[32];
+        memset(u_reg_offs, 0xFF, sizeof(u_reg_offs));
 #endif
         for (int nd = 0; nd < 2 && !a.failed; nd++) {
             const void *helper = nd
@@ -1228,21 +1284,49 @@ mj_get_shared_dealloc(int nodrain, int with_ip)
                 : (const void *)_PyJit_DeallocAndDrain;
             for (int wip = 0; wip < 2 && !a.failed; wip++) {
                 offs[nd][wip] = a.len;
-#ifdef MJ_HAVE_SHARED_UNICODE_DEALLOC
-                if (nd == 1 && wip == 0) {
-                    _PyJitAsm_BindLabel(&a, nd1_lbl);
-                }
-#endif
+                _PyJitAsm_BindLabel(&a, body_lbl[nd][wip]);
                 emit_dealloc_trampoline_body(&a, 0u, 1, cold_frame,
                                              save_off, helper, nd, wip);
             }
         }
 #ifdef MJ_HAVE_SHARED_UNICODE_DEALLOC
         u_off = a.len;
-        emit_shared_unicode_dealloc_entry(&a, nd1_lbl);
+        _PyJitAsm_BindLabel(&a, u_body_lbl);
+        emit_shared_unicode_dealloc_entry(&a, body_lbl[1][0]);
 #endif
         uint32_t c1_off = a.len;
         emit_call1_trampoline_body(&a, 0u, 1, cold_frame, save_off);
+
+        /* Per-register cold-close entry thunks: `mov x16, xN; b body_lbl`
+         * saves 4 bytes at every cold-close call site. */
+        uint32_t alloc_gprs = _PyJitTarget_Regs[_PyJIT_GPR].allocatable;
+        for (int r = 0; r < _PyJIT_TARGET_NGPR && !a.failed; r++) {
+            if ((alloc_gprs & BIT(r)) == 0) {
+                continue;
+            }
+            for (int nd = 0; nd < 2 && !a.failed; nd++) {
+                for (int wip = 0; wip < 2 && !a.failed; wip++) {
+                    if (r == A64_SCRATCH0) {
+                        reg_offs[nd][wip][r] = offs[nd][wip];
+                    }
+                    else {
+                        reg_offs[nd][wip][r] = a.len;
+                        a64_mov_rr(&a, A64_SCRATCH0, r);
+                        a64_b(&a, body_lbl[nd][wip]);
+                    }
+                }
+            }
+#ifdef MJ_HAVE_SHARED_UNICODE_DEALLOC
+            if (r == A64_SCRATCH0) {
+                u_reg_offs[r] = u_off;
+            }
+            else {
+                u_reg_offs[r] = a.len;
+                a64_mov_rr(&a, A64_SCRATCH0, r);
+                a64_b(&a, u_body_lbl);
+            }
+#endif
+        }
 
         _PyJitPlaceOpts opts = {
             .pool = _PyJIT_MEM_HOT,
@@ -1259,10 +1343,22 @@ mj_get_shared_dealloc(int nodrain, int with_ip)
                 for (int wip = 0; wip < 2; wip++) {
                     mj_shared_dealloc_fn[nd][wip] =
                         mj_shared_dealloc_code.start + offs[nd][wip];
+                    for (int r = 0; r < _PyJIT_TARGET_NGPR; r++) {
+                        if (reg_offs[nd][wip][r] != UINT32_MAX) {
+                            mj_shared_dealloc_reg_fn[nd][wip][r] =
+                                mj_shared_dealloc_code.start + reg_offs[nd][wip][r];
+                        }
+                    }
                 }
             }
 #ifdef MJ_HAVE_SHARED_UNICODE_DEALLOC
             mj_shared_unicode_dealloc_fn = mj_shared_dealloc_code.start + u_off;
+            for (int r = 0; r < _PyJIT_TARGET_NGPR; r++) {
+                if (u_reg_offs[r] != UINT32_MAX) {
+                    mj_shared_unicode_dealloc_reg_fn[r] =
+                        mj_shared_dealloc_code.start + u_reg_offs[r];
+                }
+            }
 #endif
             mj_shared_call1_fn = mj_shared_dealloc_code.start + c1_off;
             state = 1;
@@ -1318,6 +1414,9 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     if (c->ncolds == 0) {
         return;
     }
+    /* Every bl cold-close stub clobbers x30 (LR), so the unit must have saved
+     * (x29, x30) in its prologue (never MJ_ENTRY_BARE). */
+    assert(c->npushes >= 2);
     const void *global_fn[2][2] = {
         { mj_get_shared_dealloc(0, 0), mj_get_shared_dealloc(0, 1) },
         { mj_get_shared_dealloc(1, 0), mj_get_shared_dealloc(1, 1) },
@@ -1341,13 +1440,24 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             if (!is_safe_dealloc && cold_wb_flush != NULL && cold_wb_flush[i] != 0) {
                 _PyMethodTarget_FlushPinnedLocals(c, m, cold_wb_flush[i]);
             }
-            if (cc->reg != A64_SCRATCH0) {
-                a64_mov_rr(&c->a, A64_SCRATCH0, cc->reg);
+            const void *reg_fn = NULL;
+            if (cc->reg >= 0 && cc->reg < _PyJIT_TARGET_NGPR) {
+                reg_fn = is_unicode
+                    ? mj_shared_unicode_dealloc_reg_fn[cc->reg]
+                    : mj_shared_dealloc_reg_fn[is_nodrain][pw >= 0][cc->reg];
             }
             if (pw >= 0) {
                 a64_mov_imm(&c->a, A64_SCRATCH1, (int64_t)(uint32_t)pw);
             }
-            a64_call_abs(&c->a, is_unicode ? unicode_fn : global_fn[is_nodrain][pw >= 0]);
+            if (reg_fn != NULL) {
+                a64_call_abs(&c->a, reg_fn);
+            }
+            else {
+                if (cc->reg != A64_SCRATCH0) {
+                    a64_mov_rr(&c->a, A64_SCRATCH0, cc->reg);
+                }
+                a64_call_abs(&c->a, is_unicode ? unicode_fn : global_fn[is_nodrain][pw >= 0]);
+            }
             if (!is_safe_dealloc) {
                 _PyMethodTarget_ReloadPinnedLocals(c, m);
                 if (cc->has_switch_word) {
@@ -1434,6 +1544,249 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     }
 }
 
+/* ---- Process-wide shared exit trampolines ---- */
+
+static void
+emit_dispatch_tail_asm(_PyJitAsm *a)
+{
+    emit_dispatch_lltrace_guard_asm(a);
+    int32_t entries_disp =
+        (int32_t)offsetof(_PyCodeExec, jit_entries) - (int32_t)sizeof(_PyCodeExec);
+    a64_load(a, A64_SCRATCH0, TAIL_ARG(1),
+             (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
+    a64_load(a, A64_SCRATCH1, A64_SCRATCH0, entries_disp, 8, 0);
+    a64_cmp_imm(a, A64_SCRATCH1, 0);
+    a64_b_cond_abs(a, A64_CC_EQ, (const void *)_PyEval_JitDispatchInterp);
+    /* x9 = (uintptr_t)next_instr - (uintptr_t)ir_words (byte offset) */
+    a64_sub_rr(a, A64_X9, TAIL_ARG(2), A64_SCRATCH0);
+    int32_t nwords_disp =
+        (int32_t)offsetof(_PyCodeExec, nwords) - (int32_t)sizeof(_PyCodeExec);
+    a64_load(a, A64_SCRATCH0, A64_SCRATCH0, nwords_disp, 4, 0);
+    a64_lsl_imm(a, A64_SCRATCH0, A64_SCRATCH0, 3);
+    a64_cmp_rr(a, A64_X9, A64_SCRATCH0);
+    a64_b_cond_abs(a, A64_CC_CS, (const void *)_PyEval_JitDispatch);
+    /* Load target entry into x9 before jit_departing store (whose >4095 byte
+     * offset on _PyThreadStateImpl uses A64_SCRATCH1 as address temp). */
+    a64_ldr64_reg(a, A64_X9, A64_SCRATCH1, A64_X9, 0);
+    emit_store_imm(a, 0, TAIL_ARG(0),
+                   (int32_t)offsetof(_PyThreadStateImpl, jit_departing), 1);
+    emit_dispatch_stats_asm(a);
+    a64_br(a, A64_X9);
+}
+
+static void
+emit_fast_bail_switch_asm(_PyJitAsm *a)
+{
+    JitLabel lbl_raise = _PyJitAsm_NewLabel(a);
+    JitLabel lbl_disp = _PyJitAsm_NewLabel(a);
+    JitLabel lbl_redir = _PyJitAsm_NewLabel(a);
+    JitLabel lbl_obs = _PyJitAsm_NewLabel(a);
+    JitLabel lbl_trace = _PyJitAsm_NewLabel(a);
+    JitLabel lbl_miss = _PyJitAsm_NewLabel(a);
+    JitLabel lbl_div = _PyJitAsm_NewLabel(a);
+
+    a64_cmp_imm32(a, A64_SCRATCH0, MJ_BAIL_RAISE);
+    a64_b_cond(a, A64_CC_EQ, lbl_raise);
+    a64_cmp_imm32(a, A64_SCRATCH0, MJ_BAIL_DISPATCH);
+    a64_b_cond(a, A64_CC_EQ, lbl_disp);
+    a64_cmp_imm32(a, A64_SCRATCH0, MJ_BAIL_REDIRECT);
+    a64_b_cond(a, A64_CC_EQ, lbl_redir);
+    a64_cmp_imm32(a, A64_SCRATCH0, MJ_BAIL_OBSERVE);
+    a64_b_cond(a, A64_CC_EQ, lbl_obs);
+    a64_cmp_imm32(a, A64_SCRATCH0, MJ_BAIL_TRACE);
+    a64_b_cond(a, A64_CC_EQ, lbl_trace);
+    a64_load(a, TAIL_ARG(3), TAIL_ARG(2), 0, 8, 0);
+    a64_cmp_imm32(a, A64_SCRATCH0, MJ_BAIL_MISS);
+    a64_b_cond(a, A64_CC_EQ, lbl_miss);
+    a64_cmp_imm32(a, A64_SCRATCH0, MJ_BAIL_DIVERTED);
+    a64_b_cond(a, A64_CC_EQ, lbl_div);
+    a64_b_abs(a, (const void *)_PyEval_JitInterpret);
+
+    _PyJitAsm_BindLabel(a, lbl_miss);
+    a64_b_abs(a, (const void *)_PyEval_JitMiss);
+
+    _PyJitAsm_BindLabel(a, lbl_div);
+    a64_b_abs(a, (const void *)_PyEval_JitDiverted);
+
+    _PyJitAsm_BindLabel(a, lbl_redir);
+    a64_load(a, TAIL_ARG(2), TAIL_ARG(1),
+             (int32_t)offsetof(_PyInterpreterFrame, return_pc), 8, 0);
+    a64_mov_imm(a, TAIL_ARG(3), 0);
+    a64_b_abs(a, (const void *)_PyEval_JitInterpret);
+
+    _PyJitAsm_BindLabel(a, lbl_obs);
+    a64_load(a, TAIL_ARG(2), TAIL_ARG(1),
+             (int32_t)offsetof(_PyInterpreterFrame, return_pc), 8, 0);
+    a64_mov_imm(a, TAIL_ARG(3), 0);
+    a64_b_abs(a, (const void *)_PyEval_EnterObserving);
+
+    _PyJitAsm_BindLabel(a, lbl_trace);
+    a64_mov_imm(a, TAIL_ARG(3), 0);
+    a64_br(a, A64_X9);
+
+    _PyJitAsm_BindLabel(a, lbl_disp);
+    a64_mov_imm(a, TAIL_ARG(3), 0);
+    a64_b_abs(a, (const void *)_PyEval_JitDispatch);
+
+    _PyJitAsm_BindLabel(a, lbl_raise);
+    a64_mov_imm(a, TAIL_ARG(3), 0);
+    a64_b_abs(a, (const void *)_PyEval_JitProcessError);
+}
+
+static void
+emit_shared_drain_asm(_PyJitAsm *a, int preserve_ret)
+{
+    assert(_PyJitCodegen_SigOutBytes(&_PyMethodTarget_DrainSig) == 0);
+    assert(_PyJitTarget_CAbi.args[_PyJIT_GPR][0] == A64_X0);
+    uint32_t save_bytes = preserve_ret ? 24u : 0u;
+    uint32_t sub = (uint32_t)_Py_SIZE_ROUND_UP(save_bytes + 16u, 16u);
+    int32_t fp_off = (int32_t)(sub - 16u);
+
+    a64_cfi(a, _PyJIT_CFI_REMEMBER, 0, 0);
+    a64_sub_imm(a, A64_SP, A64_SP, (int64_t)sub);
+    a64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, sub);
+    a64_stp64(a, A64_FP, A64_LR, A64_SP, fp_off);
+    a64_cfi(a, _PyJIT_CFI_SAVED, A64_FP, 2);
+    a64_cfi(a, _PyJIT_CFI_SAVED, A64_LR, 1);
+    if (preserve_ret) {
+        a64_stp64(a, A64_X0, A64_X1, A64_SP, 0);
+        a64_str_d(a, 0, A64_SP, 16);
+    }
+    a64_mov_rr(a, A64_X0, MJ_PIN_TSTATE);
+    a64_call_abs(a, (const void *)_PyJit_DrainFinalizers);
+    if (preserve_ret) {
+        a64_ldp64(a, A64_X0, A64_X1, A64_SP, 0);
+        a64_ldr_d(a, 0, A64_SP, 16);
+    }
+    a64_ldp64(a, A64_FP, A64_LR, A64_SP, fp_off);
+    a64_add_imm(a, A64_SP, A64_SP, (int64_t)sub);
+    a64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 0);
+    a64_ret(a);
+    a64_cfi(a, _PyJIT_CFI_RESTORE, 0, 0);
+}
+
+static const MJSharedExits *
+mj_get_shared_exits(void)
+{
+    int state = _Py_atomic_load_int_acquire(&mj_shared_exits_state);
+    if (state == 1) {
+        return &mj_shared_exits_tbl;
+    }
+    if (state < 0) {
+        return NULL;
+    }
+
+    PyMutex_Lock(&mj_shared_exits_lock);
+    state = _Py_atomic_load_int_relaxed(&mj_shared_exits_state);
+    if (state == 0) {
+        _PyJitZone zone = {0};
+        _PyJitAsm a = {.zone = &zone};
+        const void *word_tgts[3] = {
+            (const void *)_PyEval_JitInterpret,
+            (const void *)_PyEval_JitDiverted,
+            (const void *)_PyEval_JitMiss,
+        };
+        uint32_t word_off[3] = {0, 0, 0};
+        for (int i = 0; i < 3 && !a.failed; i++) {
+            word_off[i] = a.len;
+            a64_mov_rr(&a, TAIL_ARG(0), MJ_PIN_TSTATE);
+            a64_mov_rr(&a, TAIL_ARG(1), MJ_PIN_FRAME);
+            a64_load(&a, TAIL_ARG(2), TAIL_ARG(1),
+                     (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
+            a64_add_rr_sh(&a, TAIL_ARG(2), TAIL_ARG(2), A64_SCRATCH0,
+                          A64_SHIFT_LSL, 3);
+            a64_load(&a, TAIL_ARG(3), TAIL_ARG(2), 0, 8, 0);
+            a64_b_abs(&a, word_tgts[i]);
+        }
+
+        uint32_t disp_off = a.len;
+        emit_dispatch_tail_asm(&a);
+
+        uint32_t trace_hot_off = a.len;
+        a64_mov_rr(&a, TAIL_ARG(0), MJ_PIN_TSTATE);
+        a64_mov_rr(&a, TAIL_ARG(1), MJ_PIN_FRAME);
+        a64_load(&a, TAIL_ARG(2), TAIL_ARG(1),
+                 (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
+        a64_add_rr_sh(&a, TAIL_ARG(2), TAIL_ARG(2), A64_SCRATCH0,
+                      A64_SHIFT_LSL, 3);
+        a64_mov_rr(&a, TAIL_ARG(3), A64_SCRATCH1);
+        a64_b_abs(&a, (const void *)_PyEval_JitTraceHot);
+
+        uint32_t redir_off = a.len;
+        a64_mov_rr(&a, TAIL_ARG(0), MJ_PIN_TSTATE);
+        a64_mov_rr(&a, TAIL_ARG(1), MJ_PIN_FRAME);
+        a64_load(&a, TAIL_ARG(2), TAIL_ARG(1),
+                 (int32_t)offsetof(_PyInterpreterFrame, return_pc), 8, 0);
+        a64_mov_imm(&a, TAIL_ARG(3), 0);
+        a64_b_abs(&a, (const void *)_PyEval_JitInterpret);
+
+        uint32_t raise_word_off = a.len;
+        a64_lsr_imm(&a, A64_SCRATCH1, A64_SCRATCH0, 16);
+        a64_ubfx(&a, A64_SCRATCH0, A64_SCRATCH0, 0, 16);
+        a64_load(&a, A64_X0, MJ_PIN_FRAME,
+                 (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
+        a64_add_rr_sh(&a, A64_SCRATCH0, A64_X0, A64_SCRATCH0,
+                      A64_SHIFT_LSL, 3);
+
+        uint32_t raise_off = a.len;
+        a64_store(&a, A64_SCRATCH0, MJ_PIN_FRAME,
+                  (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
+        a64_mov_rr(&a, TAIL_ARG(0), MJ_PIN_TSTATE);
+        a64_mov_rr(&a, TAIL_ARG(1), MJ_PIN_FRAME);
+        a64_load(&a, A64_X0, TAIL_ARG(0),
+                 (int32_t)offsetof(_PyThreadStateImpl, eval_activation), 8, 0);
+        a64_store(&a, A64_SCRATCH0, A64_X0,
+                  (int32_t)offsetof(_PyEvalActivation, exit_next), 8);
+        a64_store(&a, A64_SCRATCH1, A64_X0,
+                  (int32_t)offsetof(_PyEvalActivation, exit_entry), 4);
+        a64_mov_rr(&a, TAIL_ARG(2), A64_SCRATCH0);
+        a64_mov_imm(&a, TAIL_ARG(3), 0);
+        a64_b_abs(&a, (const void *)_PyEval_JitProcessError);
+
+        uint32_t fast_bail_off = a.len;
+        emit_fast_bail_switch_asm(&a);
+
+        uint32_t drain_off[2] = {0, 0};
+        for (int pr = 0; pr < 2 && !a.failed; pr++) {
+            drain_off[pr] = a.len;
+            emit_shared_drain_asm(&a, pr);
+        }
+
+        _PyJitPlaceOpts opts = {
+            .pool = _PyJIT_MEM_HOT,
+            .with_unwind = 1,
+        };
+        if (!a.failed &&
+            _PyJitAsm_Place(&a, &opts, &mj_shared_exits_code,
+                            &mj_shared_exits_unwind) == 0) {
+            _PyJitUnwind_Register(&mj_shared_exits_unwind,
+                                  &mj_shared_exits_code, NULL,
+                                  "py::jit:__mj_exit_trampoline");
+            uint8_t *base = mj_shared_exits_code.start;
+            for (int i = 0; i < 3; i++) {
+                mj_shared_exits_tbl.word_tail[i] = base + word_off[i];
+            }
+            mj_shared_exits_tbl.dispatch_tail = base + disp_off;
+            mj_shared_exits_tbl.trace_hot_tail = base + trace_hot_off;
+            mj_shared_exits_tbl.redirect_tail = base + redir_off;
+            mj_shared_exits_tbl.raise_word_tail = base + raise_word_off;
+            mj_shared_exits_tbl.raise_tail = base + raise_off;
+            mj_shared_exits_tbl.fast_bail_tail = base + fast_bail_off;
+            for (int pr = 0; pr < 2; pr++) {
+                mj_shared_exits_tbl.drain[pr] = base + drain_off[pr];
+            }
+            state = 1;
+        }
+        else {
+            state = -1;
+        }
+        _PyJitZone_Fini(&zone);
+        _Py_atomic_store_int_release(&mj_shared_exits_state, state);
+    }
+    PyMutex_Unlock(&mj_shared_exits_lock);
+    return state == 1 ? &mj_shared_exits_tbl : NULL;
+}
+
 /* ---- Direct dispatch and shared exit trampolines ---- */
 
 static void
@@ -1444,6 +1797,25 @@ emit_tramp_word(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     static_assert(sizeof(_PyIRWord) == 8,
                   "method-JIT tramp_word assumes 8-byte _PyIRWord");
     _PyJitAsm_BindLabel(&c->a, jit_label_from_raw(label));
+    if (tail_only_saves_fp_lr()) {
+        const MJSharedExits *sh = mj_get_shared_exits();
+        if (sh != NULL) {
+            int idx = (bail_kind == MJ_BAIL_DIVERTED) ? 1
+                    : (bail_kind == MJ_BAIL_MISS) ? 2 : 0;
+            if (m->has_fast_entry) {
+                tramps->used |= MJ_TRAMP_FAST_RET_BAIL_WORD;
+                emit_test_fast_mode_eq(&c->a, m->fast_mode_off, 0);
+                uint32_t tail = a64_b_cond_fwd(&c->a, A64_CC_EQ);
+                a64_mov_imm(&c->a, A64_X1, (int64_t)bail_kind);
+                a64_b(&c->a, jit_label_from_raw(tramps->tramp_fast_ret_bail_word));
+                a64_patch_fwd(&c->a, tail);
+            }
+            emit_mj_epilogue(c, m);
+            a64_b_abs(&c->a, sh->word_tail[idx]);
+            emit_mj_epilogue_cfi_restore(c);
+            return;
+        }
+    }
     a64_mov_rr(&c->a, TAIL_ARG(0), MJ_PIN_TSTATE);
     a64_mov_rr(&c->a, TAIL_ARG(1), MJ_PIN_FRAME);
     a64_load(&c->a, TAIL_ARG(2), TAIL_ARG(1),
@@ -1495,10 +1867,19 @@ emit_dispatch_body(_PyJitCodegen *c, const _PyJitMethodEmit *m, int entry_zero,
     a64_mov_imm(&c->a, TAIL_ARG(3), 0);
     emit_mj_epilogue(c, m);
 
-    emit_dispatch_lltrace_guard(c);
-    int32_t entries_disp =
-        (int32_t)offsetof(_PyCodeExec, jit_entries) - (int32_t)sizeof(_PyCodeExec);
+    if (in_tramp && !entry_zero) {
+        const MJSharedExits *sh = mj_get_shared_exits();
+        if (sh != NULL) {
+            a64_b_abs(&c->a, sh->dispatch_tail);
+            emit_mj_epilogue_cfi_restore(c);
+            return;
+        }
+    }
+
     if (entry_zero) {
+        emit_dispatch_lltrace_guard(c);
+        int32_t entries_disp =
+            (int32_t)offsetof(_PyCodeExec, jit_entries) - (int32_t)sizeof(_PyCodeExec);
         a64_load(&c->a, A64_SCRATCH1, TAIL_ARG(2), entries_disp, 8, 0);
         a64_cmp_imm(&c->a, A64_SCRATCH1, 0);
         a64_b_cond_abs(&c->a, A64_CC_EQ, (const void *)_PyEval_JitDispatchInterp);
@@ -1508,26 +1889,7 @@ emit_dispatch_body(_PyJitCodegen *c, const _PyJitMethodEmit *m, int entry_zero,
         emit_mj_epilogue_cfi_restore(c);
         return;
     }
-    a64_load(&c->a, A64_SCRATCH0, TAIL_ARG(1),
-             (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
-    a64_load(&c->a, A64_SCRATCH1, A64_SCRATCH0, entries_disp, 8, 0);
-    a64_cmp_imm(&c->a, A64_SCRATCH1, 0);
-    a64_b_cond_abs(&c->a, A64_CC_EQ, (const void *)_PyEval_JitDispatchInterp);
-    /* x9 = (uintptr_t)next_instr - (uintptr_t)ir_words (byte offset) */
-    a64_sub_rr(&c->a, A64_X9, TAIL_ARG(2), A64_SCRATCH0);
-    int32_t nwords_disp =
-        (int32_t)offsetof(_PyCodeExec, nwords) - (int32_t)sizeof(_PyCodeExec);
-    a64_load(&c->a, A64_SCRATCH0, A64_SCRATCH0, nwords_disp, 4, 0);
-    a64_lsl_imm(&c->a, A64_SCRATCH0, A64_SCRATCH0, 3);
-    a64_cmp_rr(&c->a, A64_X9, A64_SCRATCH0);
-    a64_b_cond_abs(&c->a, A64_CC_CS, (const void *)_PyEval_JitDispatch);
-    /* Load target entry into x9 before jit_departing store (whose >4095 byte
-     * offset on _PyThreadStateImpl uses A64_SCRATCH1 as address temp). */
-    a64_ldr64_reg(&c->a, A64_X9, A64_SCRATCH1, A64_X9, 0);
-    emit_store_imm(&c->a, 0, TAIL_ARG(0),
-                   (int32_t)offsetof(_PyThreadStateImpl, jit_departing), 1);
-    emit_dispatch_stats(c);
-    a64_br(&c->a, A64_X9);
+    emit_dispatch_tail_asm(&c->a);
     emit_mj_epilogue_cfi_restore(c);
 }
 
@@ -1545,6 +1907,25 @@ emit_tramp_trace_hot(_PyJitCodegen *c, const _PyJitMethodEmit *m,
 {
     /* A64_SCRATCH0 = target word index, A64_SCRATCH1 = slot_ptr */
     _PyJitAsm_BindLabel(&c->a, jit_label_from_raw(tramps->tramp_trace_hot));
+    if (tail_only_saves_fp_lr()) {
+        const MJSharedExits *sh = mj_get_shared_exits();
+        if (sh != NULL) {
+            if (m->has_fast_entry) {
+                tramps->used |= MJ_TRAMP_FAST_RET_BAIL_WORD;
+                a64_mov_rr(&c->a, A64_X9, A64_SCRATCH1);
+                emit_test_fast_mode_eq(&c->a, m->fast_mode_off, 0);
+                uint32_t tail = a64_b_cond_fwd(&c->a, A64_CC_EQ);
+                a64_mov_imm(&c->a, A64_X1, (int64_t)MJ_BAIL_INTERPRET);
+                a64_b(&c->a, jit_label_from_raw(tramps->tramp_fast_ret_bail_word));
+                a64_patch_fwd(&c->a, tail);
+                a64_mov_rr(&c->a, A64_SCRATCH1, A64_X9);
+            }
+            emit_mj_epilogue(c, m);
+            a64_b_abs(&c->a, sh->trace_hot_tail);
+            emit_mj_epilogue_cfi_restore(c);
+            return;
+        }
+    }
     a64_mov_rr(&c->a, TAIL_ARG(0), MJ_PIN_TSTATE);
     a64_mov_rr(&c->a, TAIL_ARG(1), MJ_PIN_FRAME);
     a64_load(&c->a, TAIL_ARG(2), TAIL_ARG(1),
@@ -1580,6 +1961,15 @@ emit_tramp_redirect(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         emit_fast_bail_ret(c, tramps, MJ_BAIL_REDIRECT);
         a64_patch_fwd(&c->a, tail);
     }
+    if (tail_only_saves_fp_lr()) {
+        const MJSharedExits *sh = mj_get_shared_exits();
+        if (sh != NULL) {
+            emit_mj_epilogue(c, m);
+            a64_b_abs(&c->a, sh->redirect_tail);
+            emit_mj_epilogue_cfi_restore(c);
+            return;
+        }
+    }
     a64_mov_rr(&c->a, TAIL_ARG(0), MJ_PIN_TSTATE);
     a64_mov_rr(&c->a, TAIL_ARG(1), MJ_PIN_FRAME);
     a64_load(&c->a, TAIL_ARG(2), TAIL_ARG(1),
@@ -1598,6 +1988,24 @@ emit_tramp_raise(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                   "_PyEvalActivation.exit_entry must be 4 bytes");
     static_assert(sizeof(_PyIRWord) == 8,
                   "method-JIT tramp_raise_word assumes 8-byte _PyIRWord");
+    if (!m->has_fast_entry && tail_only_saves_fp_lr()) {
+        const MJSharedExits *sh = mj_get_shared_exits();
+        if (sh != NULL) {
+            if (tramps->used & MJ_TRAMP_RAISE_WORD) {
+                _PyJitAsm_BindLabel(&c->a, jit_label_from_raw(tramps->tramp_raise_word));
+                emit_mj_epilogue(c, m);
+                a64_b_abs(&c->a, sh->raise_word_tail);
+                emit_mj_epilogue_cfi_restore(c);
+            }
+            if (tramps->used & MJ_TRAMP_RAISE) {
+                _PyJitAsm_BindLabel(&c->a, jit_label_from_raw(tramps->tramp_raise));
+                emit_mj_epilogue(c, m);
+                a64_b_abs(&c->a, sh->raise_tail);
+                emit_mj_epilogue_cfi_restore(c);
+            }
+            return;
+        }
+    }
     if (tramps->used & MJ_TRAMP_RAISE_WORD) {
         _PyJitAsm_BindLabel(&c->a, jit_label_from_raw(tramps->tramp_raise_word));
         a64_lsr_imm(&c->a, A64_SCRATCH1, A64_SCRATCH0, 16);
@@ -1653,60 +2061,13 @@ emit_tramp_fast_bail(_PyJitCodegen *c, const _PyJitMethodEmit *m,
              (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8, 0);
     emit_mj_epilogue(c, m);
 
-    JitLabel lbl_raise = _PyJitAsm_NewLabel(&c->a);
-    JitLabel lbl_disp = _PyJitAsm_NewLabel(&c->a);
-    JitLabel lbl_redir = _PyJitAsm_NewLabel(&c->a);
-    JitLabel lbl_obs = _PyJitAsm_NewLabel(&c->a);
-    JitLabel lbl_trace = _PyJitAsm_NewLabel(&c->a);
-    JitLabel lbl_miss = _PyJitAsm_NewLabel(&c->a);
-    JitLabel lbl_div = _PyJitAsm_NewLabel(&c->a);
-
-    a64_cmp_imm32(&c->a, A64_SCRATCH0, MJ_BAIL_RAISE);
-    a64_b_cond(&c->a, A64_CC_EQ, lbl_raise);
-    a64_cmp_imm32(&c->a, A64_SCRATCH0, MJ_BAIL_DISPATCH);
-    a64_b_cond(&c->a, A64_CC_EQ, lbl_disp);
-    a64_cmp_imm32(&c->a, A64_SCRATCH0, MJ_BAIL_REDIRECT);
-    a64_b_cond(&c->a, A64_CC_EQ, lbl_redir);
-    a64_cmp_imm32(&c->a, A64_SCRATCH0, MJ_BAIL_OBSERVE);
-    a64_b_cond(&c->a, A64_CC_EQ, lbl_obs);
-    a64_cmp_imm32(&c->a, A64_SCRATCH0, MJ_BAIL_TRACE);
-    a64_b_cond(&c->a, A64_CC_EQ, lbl_trace);
-    a64_load(&c->a, TAIL_ARG(3), TAIL_ARG(2), 0, 8, 0);
-    a64_cmp_imm32(&c->a, A64_SCRATCH0, MJ_BAIL_MISS);
-    a64_b_cond(&c->a, A64_CC_EQ, lbl_miss);
-    a64_cmp_imm32(&c->a, A64_SCRATCH0, MJ_BAIL_DIVERTED);
-    a64_b_cond(&c->a, A64_CC_EQ, lbl_div);
-    a64_b_abs(&c->a, (const void *)_PyEval_JitInterpret);
-
-    _PyJitAsm_BindLabel(&c->a, lbl_miss);
-    a64_b_abs(&c->a, (const void *)_PyEval_JitMiss);
-
-    _PyJitAsm_BindLabel(&c->a, lbl_div);
-    a64_b_abs(&c->a, (const void *)_PyEval_JitDiverted);
-
-    _PyJitAsm_BindLabel(&c->a, lbl_redir);
-    a64_load(&c->a, TAIL_ARG(2), TAIL_ARG(1),
-             (int32_t)offsetof(_PyInterpreterFrame, return_pc), 8, 0);
-    a64_mov_imm(&c->a, TAIL_ARG(3), 0);
-    a64_b_abs(&c->a, (const void *)_PyEval_JitInterpret);
-
-    _PyJitAsm_BindLabel(&c->a, lbl_obs);
-    a64_load(&c->a, TAIL_ARG(2), TAIL_ARG(1),
-             (int32_t)offsetof(_PyInterpreterFrame, return_pc), 8, 0);
-    a64_mov_imm(&c->a, TAIL_ARG(3), 0);
-    a64_b_abs(&c->a, (const void *)_PyEval_EnterObserving);
-
-    _PyJitAsm_BindLabel(&c->a, lbl_trace);
-    a64_mov_imm(&c->a, TAIL_ARG(3), 0);
-    a64_br(&c->a, A64_X9);
-
-    _PyJitAsm_BindLabel(&c->a, lbl_disp);
-    a64_mov_imm(&c->a, TAIL_ARG(3), 0);
-    a64_b_abs(&c->a, (const void *)_PyEval_JitDispatch);
-
-    _PyJitAsm_BindLabel(&c->a, lbl_raise);
-    a64_mov_imm(&c->a, TAIL_ARG(3), 0);
-    a64_b_abs(&c->a, (const void *)_PyEval_JitProcessError);
+    const MJSharedExits *sh = mj_get_shared_exits();
+    if (sh != NULL) {
+        a64_b_abs(&c->a, sh->fast_bail_tail);
+        emit_mj_epilogue_cfi_restore(c);
+        return;
+    }
+    emit_fast_bail_switch_asm(&c->a);
     emit_mj_epilogue_cfi_restore(c);
 }
 
@@ -2239,6 +2600,14 @@ emit_tramp_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m, int label,
     int32_t fp_off = (int32_t)(sub - 16u);
 
     _PyJitAsm_BindLabel(&c->a, jit_label_from_raw(label));
+    assert(c->npushes >= 2);
+    if (m->npinned_locals == 0) {
+        const MJSharedExits *sh = mj_get_shared_exits();
+        if (sh != NULL) {
+            a64_b_abs(&c->a, sh->drain[preserve_ret != 0]);
+            return;
+        }
+    }
     a64_cfi(&c->a, _PyJIT_CFI_REMEMBER, 0, 0);
     a64_sub_imm(&c->a, A64_SP, A64_SP, (int64_t)sub);
     a64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + sub);
@@ -3031,6 +3400,63 @@ emit_fast_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
 }
 
 void
+_PyMethodTarget_EmitOutlinedExits(_PyJitCodegen *c, const _PyJitMethodEmit *m,
+                                  MJTrampolines *tramps,
+                                  const _PyJitMethodOutlinedExit *exits,
+                                  const int *exit_labels, uint32_t nexits)
+{
+    for (uint32_t i = 0; i < nexits && !c->a.failed; i++) {
+        int lbl = exit_labels[i];
+        if (lbl < 0) {
+            continue;
+        }
+        const _PyJitMethodOutlinedExit *ex = &exits[i];
+        if (ex->kind == MJ_OUTLINED_EXIT_REDIRECT) {
+            tramps->used |= MJ_TRAMP_REDIRECT;
+            continue;
+        }
+        _PyJitAsm_BindLabel(&c->a, jit_label_from_raw(lbl));
+        switch (ex->kind) {
+            case MJ_OUTLINED_EXIT_INTERPRET:
+                a64_mov_imm(&c->a, A64_SCRATCH0, (int64_t)ex->word);
+                tramps->used |= MJ_TRAMP_INTERPRET;
+                a64_b(&c->a, jit_label_from_raw(tramps->tramp_interpret));
+                break;
+            case MJ_OUTLINED_EXIT_MISS:
+                a64_mov_imm(&c->a, A64_SCRATCH0, (int64_t)ex->word);
+                tramps->used |= MJ_TRAMP_MISS;
+                a64_b(&c->a, jit_label_from_raw(tramps->tramp_miss));
+                break;
+            case MJ_OUTLINED_EXIT_RAISE:
+                if (!ex->use_frame_ip &&
+                    ex->word <= 0xFFFFu && ex->entry <= 0xFFFFu)
+                {
+                    uint32_t packed = ex->word | (ex->entry << 16);
+                    a64_mov_imm(&c->a, A64_SCRATCH0, (int64_t)packed);
+                    tramps->used |= MJ_TRAMP_RAISE_WORD;
+                    a64_b(&c->a, jit_label_from_raw(tramps->tramp_raise_word));
+                }
+                else {
+                    if (ex->use_frame_ip) {
+                        a64_load(&c->a, A64_SCRATCH0, MJ_PIN_FRAME,
+                                 (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8, 0);
+                    }
+                    else {
+                        a64_mov_imm(&c->a, A64_SCRATCH0,
+                                    (int64_t)(uintptr_t)&m->words[ex->word]);
+                    }
+                    a64_mov_imm(&c->a, A64_SCRATCH1, (int64_t)ex->entry);
+                    tramps->used |= MJ_TRAMP_RAISE;
+                    a64_b(&c->a, jit_label_from_raw(tramps->tramp_raise));
+                }
+                break;
+            default:
+                Py_UNREACHABLE();
+        }
+    }
+}
+
+void
 _PyMethodTarget_EmitTrampolines(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                                 MJTrampolines *tramps,
                                 uint32_t above, int emit_dispatch)
@@ -3067,7 +3493,15 @@ _PyMethodTarget_EmitTrampolines(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     if (tramps->used & (MJ_TRAMP_RAISE | MJ_TRAMP_RAISE_WORD)) {
         emit_tramp_raise(c, m, tramps);
     }
-    if (tramps->used & MJ_TRAMP_FAST_RET_BAIL) {
+    if (tramps->used & MJ_TRAMP_FAST_RET_BAIL_WORD) {
+        _PyJitAsm_BindLabel(&c->a, jit_label_from_raw(tramps->tramp_fast_ret_bail_word));
+        a64_load(&c->a, A64_X0, MJ_PIN_FRAME,
+                 (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
+        a64_add_rr_sh(&c->a, A64_X0, A64_X0, A64_SCRATCH0, A64_SHIFT_LSL, 3);
+        a64_store(&c->a, A64_X0, MJ_PIN_FRAME,
+                  (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
+    }
+    if (tramps->used & (MJ_TRAMP_FAST_RET_BAIL | MJ_TRAMP_FAST_RET_BAIL_WORD)) {
         _PyJitAsm_BindLabel(&c->a, jit_label_from_raw(tramps->tramp_fast_ret_bail));
         a64_mov_imm(&c->a, A64_X0, 0);
         emit_mj_ret_epilogue(c, m);
@@ -3108,6 +3542,7 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c,
                 continue;
             }
             if (m->word_entries[w].is_head && m->word_entries[w].lowered &&
+                m->word_entries[w].want_ext_entry &&
                 m->word_entries[w].entry_block >= 0 &&
                 !m->blocks[m->word_entries[w].entry_block].no_ext_entry) {
                 n_need_sp++;
@@ -3134,19 +3569,19 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c,
         if (!m->word_entries[w].is_head) {
             continue;
         }
-        if (!m->word_entries[w].lowered) {
+        if (!m->word_entries[w].lowered ||
+            !m->word_entries[w].want_ext_entry ||
+            m->word_entries[w].entry_block < 0 ||
+            m->blocks[m->word_entries[w].entry_block].no_ext_entry)
+        {
+            /* Pruned, unlowered, or merged interior word: share one 4-byte
+             * cold stub; _PyMethodJit_DivertWord() updates mutable
+             * unit->entries[w] atomically to _PyEval_JitDiverted. */
             if (interpret_stub_off == UINT32_MAX) {
                 interpret_stub_off = c->a.len;
                 a64_b_abs(&c->a, (const void *)_PyEval_JitInterpret);
             }
             entry_off[w] = interpret_stub_off;
-            continue;
-        }
-        if (m->word_entries[w].entry_block < 0 ||
-            m->blocks[m->word_entries[w].entry_block].no_ext_entry)
-        {
-            entry_off[w] = c->a.len;
-            a64_b_abs(&c->a, (const void *)_PyEval_JitInterpret);
             continue;
         }
         entry_off[w] = c->a.len;

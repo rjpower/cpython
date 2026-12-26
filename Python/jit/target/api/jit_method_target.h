@@ -269,6 +269,7 @@ typedef struct {
 typedef struct {
     uint8_t is_head;
     uint8_t lowered;
+    uint8_t want_ext_entry;
     int32_t entry_block;
 } _PyJitMethodWordEntry;
 
@@ -386,6 +387,7 @@ enum {
     MJ_TRAMP_FAST_BAIL      = 1u << 10,
     MJ_TRAMP_FAST_DRAIN     = 1u << 11,
     MJ_TRAMP_FAST_RET_BAIL  = 1u << 12,
+    MJ_TRAMP_FAST_RET_BAIL_WORD = 1u << 13,
 };
 
 typedef struct {
@@ -428,6 +430,7 @@ typedef struct {
     int tramp_fast_bail;
     int tramp_fast_drain;
     int tramp_fast_ret_bail;
+    int tramp_fast_ret_bail_word;
     int fast1_fb_ret0_lbl;
     int fast2_fb_ret0_lbl;
     int leaf_fb_ret0_lbl;
@@ -848,6 +851,25 @@ extern void _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c,
                                              const _PyJitMethodEmit *m,
                                              uint32_t site_idx, MJSiteEmit *se,
                                              MJTrampolines *tramps);
+/* Compact outlined empty terminal exit descriptor emitted in .cold. */
+typedef enum {
+    MJ_OUTLINED_EXIT_INTERPRET = 0,
+    MJ_OUTLINED_EXIT_MISS      = 1,
+    MJ_OUTLINED_EXIT_RAISE     = 2,
+    MJ_OUTLINED_EXIT_REDIRECT  = 3,
+} MJOutlinedExitKind;
+
+typedef struct {
+    uint32_t word;
+    uint32_t entry;
+    uint8_t  kind;
+    uint8_t  use_frame_ip;
+} _PyJitMethodOutlinedExit;
+
+extern void _PyMethodTarget_EmitOutlinedExits(
+    _PyJitCodegen *c, const _PyJitMethodEmit *m, MJTrampolines *tramps,
+    const _PyJitMethodOutlinedExit *exits, const int *exit_labels,
+    uint32_t nexits);
 extern void _PyMethodTarget_EmitTrampolines(_PyJitCodegen *c,
                                             const _PyJitMethodEmit *m,
                                             MJTrampolines *tramps,

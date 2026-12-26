@@ -403,7 +403,7 @@ mj_apply_guard_fixups(MJMethod *m, uint32_t bi, const MJGuardFixupList *fl)
         if (g >= MJ_MAX_BLOCK_GUARDS || handled[g]) {
             continue;
         }
-        JitBlockId orig_tgt = _PyMethodCfg_GuardTarget(m, bid, g);
+        MJTarget orig_tgt = _PyMethodCfg_GuardTargetEx(m, bid, g);
         /* Collect all fixups for guard g */
         MJGuardFixup gfix[MJ_MAX_GUARD_FIXUPS];
         static_assert(Py_ARRAY_LENGTH(gfix) == MJ_MAX_GUARD_FIXUPS,
@@ -446,7 +446,7 @@ mj_apply_guard_fixups(MJMethod *m, uint32_t bi, const MJGuardFixupList *fl)
             _PyJitRef d = _PyMethodJit_BeDup(&fbe, v);
             _PyMethodJit_BeStoreHome(&fbe, fx->temp_slot, d);
         }
-        _PyMethodCfg_SetJump(m, fix_bid, orig_tgt);
+        _PyMethodCfg_SetJumpTarget(m, fix_bid, orig_tgt);
         if (m->failed) {
             return -1;
         }
@@ -458,7 +458,7 @@ mj_apply_guard_fixups(MJMethod *m, uint32_t bi, const MJGuardFixupList *fl)
         for (int oi = i + 1; oi < fl->n; oi++) {
             uint16_t og = fl->items[oi].guard_idx;
             if (og >= MJ_MAX_BLOCK_GUARDS || handled[og] ||
-                !jit_block_eq(_PyMethodCfg_GuardTarget(m, bid, og), orig_tgt) ||
+                !mj_target_eq(_PyMethodCfg_GuardTargetEx(m, bid, og), orig_tgt) ||
                 mj_guard_origin_word(m, bid, og) != fix_pw) {
                 continue;
             }
@@ -2174,8 +2174,8 @@ mj_reg_clone_cold_block(MJMethod *m, uint32_t src_bid)
     _PyJitIR *cir = _PyMethodCfg_BlockIRMut(m, cold_id);
     uint16_t sng = _PyMethodCfg_NumGuards(m, src_id);
     for (uint16_t g = 0; g < sng; g++) {
-        int ng = _PyMethodCfg_AddGuard(m, cold_id,
-                                       _PyMethodCfg_GuardTarget(m, src_id, g));
+        int ng = _PyMethodCfg_AddGuardTarget(
+            m, cold_id, _PyMethodCfg_GuardTargetEx(m, src_id, g));
         if (ng != (int)g) {
             return -1;
         }
@@ -2195,12 +2195,12 @@ mj_reg_clone_cold_block(MJMethod *m, uint32_t src_bid)
         return -1;
     }
     if (_PyMethodCfg_TermKind(m, src_id) == MJ_TERM_JUMP) {
-        _PyMethodCfg_SetJump(m, cold_id, _PyMethodCfg_Succ(m, src_id, 0));
+        _PyMethodCfg_SetJumpTarget(m, cold_id, _PyMethodCfg_SuccTarget(m, src_id, 0));
     }
     else {
-        _PyMethodCfg_SetBranch(m, cold_id, _PyMethodCfg_TermBranch(m, src_id)->cond,
-                               _PyMethodCfg_Succ(m, src_id, 0),
-                               _PyMethodCfg_Succ(m, src_id, 1));
+        _PyMethodCfg_SetBranchTarget(m, cold_id, _PyMethodCfg_TermBranch(m, src_id)->cond,
+                                     _PyMethodCfg_SuccTarget(m, src_id, 0),
+                                     _PyMethodCfg_SuccTarget(m, src_id, 1));
     }
     return m->failed ? -1 : cold_id.v;
 }
@@ -2516,14 +2516,15 @@ mj_try_elide_dom_region_dup(MJMethod *m, const MJDomTree *dt, uint32_t orig_nb,
         if (psp.ins[k].snap != _PyJIT_NO_SNAP &&
             rc.npre_guards < MJ_MAX_BLOCK_GUARDS) {
             rc.pre_guard_tgts[rc.npre_guards++] =
-                _PyMethodCfg_GuardTarget(m, pid, psp.ins[k].snap).v;
+                _PyMethodCfg_GuardTargetEx(m, pid, psp.ins[k].snap).raw;
         }
     }
 
+    int nterm_succ = _PyMethodCfg_TermNSucc(m, pid);
     int32_t succs[MJ_MAX_CASES];
     int ns = 0;
     _PyMethodCfg_BlockSuccs(m, pid, succs, &ns);
-    if (ns == 0) {
+    if (ns == 0 || ns != nterm_succ) {
         return 0;
     }
     for (int i = 0; i < ns; i++) {
@@ -2775,22 +2776,33 @@ mj_frame_liveness_sweep(void *ctx_p, uint32_t iter)
         MJTermKind bterm = _PyMethodCfg_TermKind(c->m, bid);
         uint64_t out = 0;
         if (bterm == MJ_TERM_JUMP || bterm == MJ_TERM_BRANCH) {
-            int32_t succs[MJ_MAX_CASES];
-            int ns = 0;
-            _PyMethodCfg_BlockSuccs(c->m, bid, succs, &ns);
-            for (int i = 0; i < ns; i++) {
-                assert(succs[i] >= 0 && (uint32_t)succs[i] < c->nb);
-                out |= c->live_val_in[succs[i]];
+            int nsucc = _PyMethodCfg_TermNSucc(c->m, bid);
+            for (int i = 0; i < nsucc; i++) {
+                MJTarget st = _PyMethodCfg_SuccTarget(c->m, bid, i);
+                if (mj_target_is_exit(st)) {
+                    out = ~0ULL;
+                    break;
+                }
+                if (mj_target_is_block(st)) {
+                    int32_t sb = mj_target_block(st).v;
+                    assert(sb >= 0 && (uint32_t)sb < c->nb);
+                    out |= c->live_val_in[sb];
+                }
             }
         }
         else if (bterm == MJ_TERM_CASES) {
             const MJTermCases *cases = _PyMethodCfg_TermCases(c->m, bid);
-            int32_t succs[MJ_MAX_CASES];
-            int ns = 0;
-            _PyMethodCfg_BlockSuccs(c->m, bid, succs, &ns);
-            for (int i = 0; i < ns; i++) {
-                assert(succs[i] >= 0 && (uint32_t)succs[i] < c->nb);
-                out |= c->live_val_in[succs[i]];
+            for (int i = 0; i < cases->ncases; i++) {
+                MJTarget st = _PyMethodCfg_SuccTarget(c->m, bid, i);
+                if (mj_target_is_exit(st)) {
+                    out = ~0ULL;
+                    break;
+                }
+                if (mj_target_is_block(st)) {
+                    int32_t sb = mj_target_block(st).v;
+                    assert(sb >= 0 && (uint32_t)sb < c->nb);
+                    out |= c->live_val_in[sb];
+                }
             }
             const _PyJitOpInfo *ci = &_PyJit_Ops[cases->call_op];
             if (ci->frame_args || ci->binds_args || ci->dead_frame) {

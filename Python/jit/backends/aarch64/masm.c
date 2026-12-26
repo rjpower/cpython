@@ -936,6 +936,12 @@ _PyJitTarget_DivertGateUnsealed(void *gate_code, const void *dest_code)
 int
 _PyJitTarget_IsEntryDiverted(const void *entry_code, const void *dest_code)
 {
+    if (entry_code == NULL) {
+        return 0;
+    }
+    if (entry_code == dest_code) {
+        return 1;
+    }
     uint32_t want = 0;
     if (encode_branch_or_veneer(&want, (const uint8_t *)entry_code,
                                 dest_code, 0) < 0) {

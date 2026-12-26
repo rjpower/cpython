@@ -616,8 +616,8 @@ mj_pea_finish_rebuild(MJMethod *m, JitBlockId bid, JitRewriter *rw,
     if (_PyJitRw_Commit(rw) & JIT_CHANGE_ERROR) {
         return -1;
     }
-    if (const_branch_succ >= 0 && _PyMethodCfg_TermKind(m, bid) == MJ_TERM_BRANCH) {
-        _PyMethodCfg_SetJump(m, bid, jit_block_id(const_branch_succ));
+    if (const_branch_succ != -1 && _PyMethodCfg_TermKind(m, bid) == MJ_TERM_BRANCH) {
+        _PyMethodCfg_SetJumpTarget(m, bid, mj_target_from_raw(const_branch_succ));
     }
     return 0;
 }
@@ -996,8 +996,16 @@ mj_pea_find_gate_and_raise(MJPeaCtx *ctx)
     int32_t gate_host = -1;
     uint32_t raise_word = 0;
     int have_rw = 0;
-    if (ctx->err_bid >= 0 &&
-        _PyMethodCfg_TermKind(m, jit_block_id(ctx->err_bid)) == MJ_TERM_EXIT_RAISE) {
+    if (mj_raw_is_exit(ctx->err_bid)) {
+        const MJExitAction *act = _PyMethodCfg_ExitAction(
+            m, mj_raw_to_exit(ctx->err_bid));
+        if (act->kind == MJ_EXIT_RAISE) {
+            raise_word = act->word;
+            have_rw = 1;
+        }
+    }
+    else if (ctx->err_bid >= 0 &&
+             _PyMethodCfg_TermKind(m, jit_block_id(ctx->err_bid)) == MJ_TERM_EXIT_RAISE) {
         raise_word = _PyMethodCfg_TermExitRaise(m, jit_block_id(ctx->err_bid))->word;
         have_rw = 1;
     }
@@ -1126,6 +1134,9 @@ static int
 mj_pea_cold_tgt_exits_ctx(const MJMethod *m, int32_t gt, const MJPeaCtx *ctx,
                           int allow_hot_outside)
 {
+    if (mj_raw_is_exit(gt)) {
+        return mj_raw_to_exit(gt).v < _PyMethodCfg_NumExits(m);
+    }
     if (gt < 0 || (uint32_t)gt >= _PyMethodCfg_NumBlocks(m)) return 0;
     if (!_PyMethodCfg_IsCold(m, jit_block_id(gt))) return 0;
     uint32_t q[24];
@@ -1190,14 +1201,24 @@ mj_pea_resolve_cold_exit_tgt(const MJMethod *m, int32_t gt)
     uint16_t ng = _PyMethodCfg_NumGuards(m, gbid);
     if (_PyMethodCfg_IsCold(m, gbid) &&
         _PyMethodCfg_TermKind(m, gbid) == MJ_TERM_JUMP && ng > 0) {
-        int32_t miss_bid = _PyMethodCfg_GuardTarget(m, gbid, 0).v;
-        if (miss_bid >= 0 && (uint32_t)miss_bid < _PyMethodCfg_NumBlocks(m) &&
-            _PyMethodCfg_IsCold(m, jit_block_id(miss_bid)) &&
-            (_PyMethodCfg_TermKind(m, jit_block_id(miss_bid)) == MJ_TERM_EXIT_MISS ||
-             _PyMethodCfg_TermKind(m, jit_block_id(miss_bid)) == MJ_TERM_EXIT_INTERPRET)) {
+        int32_t miss_bid = _PyMethodCfg_GuardTargetEx(m, gbid, 0).raw;
+        int is_miss_or_interp = 0;
+        if (mj_raw_is_exit(miss_bid)) {
+            const MJExitAction *act = _PyMethodCfg_ExitAction(m, mj_raw_to_exit(miss_bid));
+            is_miss_or_interp = (act->kind == MJ_EXIT_MISS ||
+                                 act->kind == MJ_EXIT_INTERPRET);
+        }
+        else if (miss_bid >= 0 && (uint32_t)miss_bid < _PyMethodCfg_NumBlocks(m) &&
+                 _PyMethodCfg_IsCold(m, jit_block_id(miss_bid)) &&
+                 (_PyMethodCfg_TermKind(m, jit_block_id(miss_bid)) == MJ_TERM_EXIT_MISS ||
+                  _PyMethodCfg_TermKind(m, jit_block_id(miss_bid)) == MJ_TERM_EXIT_INTERPRET))
+        {
+            is_miss_or_interp = 1;
+        }
+        if (is_miss_or_interp) {
             int all_same = 1;
             for (uint16_t g = 1; g < ng; g++) {
-                if (_PyMethodCfg_GuardTarget(m, gbid, g).v != miss_bid) {
+                if (_PyMethodCfg_GuardTargetEx(m, gbid, g).raw != miss_bid) {
                     all_same = 0;
                     break;
                 }
@@ -1517,7 +1538,7 @@ mj_pea_emit_close_only_stub(MJMethod *m, int n, uint8_t live_mask,
     (void)mj_pea_emit_vobj_teardown(
         m, cir, n, live_mask, tpl_slots, retire_order, extra_tpl,
         MJ_CLOSE_NODRAIN, 1, dmode, parent_cw, UINT32_MAX);
-    _PyMethodCfg_SetJump(m, bid, jit_block_id(orig_tgt));
+    _PyMethodCfg_SetJumpTarget(m, bid, mj_target_from_raw(orig_tgt));
     return m->failed ? -1 : bid.v;
 }
 
@@ -1666,17 +1687,17 @@ mj_pea_make_oom_mat_desc(MJMethod *m, const MJMatDesc *orig_md)
 static int32_t
 mj_pea_resolve_exit_orig_tgt(const MJMethod *m, const MJPeaExit *ge)
 {
-    if (ge->exit_tgt >= 0) {
+    if (ge->exit_tgt != -1) {
         return ge->exit_tgt;
     }
     JitBlockId gbid = jit_block_id((int32_t)ge->bid);
     if (ge->guard_idx == MJ_PEA_TERM_EXIT0) {
-        return _PyMethodCfg_Succ(m, gbid, 0).v;
+        return _PyMethodCfg_SuccTarget(m, gbid, 0).raw;
     }
     if (ge->guard_idx == MJ_PEA_TERM_EXIT) {
-        return _PyMethodCfg_Succ(m, gbid, 1).v;
+        return _PyMethodCfg_SuccTarget(m, gbid, 1).raw;
     }
-    return _PyMethodCfg_GuardTarget(m, gbid, ge->guard_idx).v;
+    return _PyMethodCfg_GuardTargetEx(m, gbid, ge->guard_idx).raw;
 }
 
 static int
@@ -1922,8 +1943,8 @@ mj_pea_clone_block(MJMethod *m, uint32_t src_bid)
     _PyMethodCfg_CopyTerm(m, dbid, sbid);
     uint16_t sng = _PyMethodCfg_NumGuards(m, sbid);
     for (uint16_t g = 0; g < sng; g++) {
-        if (_PyMethodCfg_AddGuard(m, dbid,
-                                  _PyMethodCfg_GuardTarget(m, sbid, g)) < 0) {
+        if (_PyMethodCfg_AddGuardTarget(
+                m, dbid, _PyMethodCfg_GuardTargetEx(m, sbid, g)) < 0) {
             return -1;
         }
     }
@@ -2445,7 +2466,7 @@ mj_pea_record_term_cold_exit(MJPeaCtx *ctx, MJPeaBlk *rb,
     int32_t ext_tgt = (tuple_direct_exit && ctx->kind == MJ_PEA_KIND_TUPLE)
         ? (mj_pea_cold_tgt_exits(ctx->m, cold_s) ? cold_s : -1)
         : mj_pea_resolve_cold_exit_tgt(ctx->m, cold_s);
-    if (ext_tgt < 0 ||
+    if (ext_tgt == -1 ||
         !mj_pea_record_exit_state(ctx, rb->bid, out_st, gidx, ext_tgt, 0)) {
         return 0;
     }
@@ -2466,8 +2487,8 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, JitBlockId bid,
     }
     const MJMethod *m = ctx->m;
     MJTermKind tk = _PyMethodCfg_TermKind(m, bid);
-    int32_t s0 = _PyMethodCfg_Succ(m, bid, 0).v;
-    int32_t s1 = _PyMethodCfg_Succ(m, bid, 1).v;
+    int32_t s0 = _PyMethodCfg_SuccTarget(m, bid, 0).raw;
+    int32_t s1 = _PyMethodCfg_SuccTarget(m, bid, 1).raw;
     int b_cold = _PyMethodCfg_IsCold(m, bid);
     MJPeaBlkState succ_st = *out_st;
     int32_t targets[2];
@@ -2524,14 +2545,18 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, JitBlockId bid,
             ntargets = 1;
         }
         else {
-            int s0_cold = (s0 >= 0 && (uint32_t)s0 < _PyMethodCfg_NumBlocks(m) &&
+            int s0_cold = mj_raw_is_exit(s0) ||
+                          (s0 >= 0 && (uint32_t)s0 < _PyMethodCfg_NumBlocks(m) &&
                            _PyMethodCfg_IsCold(m, jit_block_id(s0)));
-            int s1_cold = (s1 >= 0 && (uint32_t)s1 < _PyMethodCfg_NumBlocks(m) &&
+            int s1_cold = mj_raw_is_exit(s1) ||
+                          (s1 >= 0 && (uint32_t)s1 < _PyMethodCfg_NumBlocks(m) &&
                            _PyMethodCfg_IsCold(m, jit_block_id(s1)));
             if (s0_cold != s1_cold) {
                 int32_t cold_s = s0_cold ? s0 : s1;
                 int32_t hot_s = s0_cold ? s1 : s0;
-                MJTermKind ctk = _PyMethodCfg_TermKind(m, jit_block_id(cold_s));
+                MJTermKind ctk = mj_raw_is_exit(cold_s)
+                    ? MJ_TERM_EXIT_INTERPRET
+                    : _PyMethodCfg_TermKind(m, jit_block_id(cold_s));
                 if (b_cold &&
                     (ctk == MJ_TERM_BRANCH || ctk == MJ_TERM_JUMP)) {
                     /* Cold-internal diamond: keep both arms without cloning. */
@@ -3105,11 +3130,20 @@ mj_pea_exit_tpl_target_ok(const MJMethod *m, const MJPeaCtx *ctx,
     if (!ok_mat && ge->exit_tgt >= 0) {
         int32_t cur = ge->exit_tgt;
         int saw_load = 0;
-        for (int hops = 0; hops < 4 && cur >= 0 &&
-             (uint32_t)cur < _PyMethodCfg_NumBlocks(m) &&
-             _PyMethodCfg_IsCold(m, jit_block_id(cur));
-             hops++)
-        {
+        for (int hops = 0; hops < 4; hops++) {
+            if (mj_raw_is_exit(cur)) {
+                const MJExitAction *act = _PyMethodCfg_ExitAction(
+                    m, mj_raw_to_exit(cur));
+                if (act->kind == MJ_EXIT_INTERPRET && saw_load) {
+                    ok_mat = 1;
+                }
+                break;
+            }
+            if (cur < 0 || (uint32_t)cur >= _PyMethodCfg_NumBlocks(m) ||
+                !_PyMethodCfg_IsCold(m, jit_block_id(cur)))
+            {
+                break;
+            }
             JitBlockId cbid = jit_block_id(cur);
             MJTermKind ctk = _PyMethodCfg_TermKind(m, cbid);
             if (ctk == MJ_TERM_EXIT_INTERPRET) {
@@ -3133,13 +3167,18 @@ mj_pea_exit_tpl_target_ok(const MJMethod *m, const MJPeaCtx *ctx,
             if (ctk != MJ_TERM_JUMP) {
                 break;
             }
-            cur = _PyMethodCfg_Succ(m, cbid, 0).v;
+            cur = _PyMethodCfg_SuccTarget(m, cbid, 0).raw;
         }
     }
     if (ok_mat) {
         return 1;
     }
-    if (ctx->err_bid >= 0) {
+    if (mj_raw_is_exit(ctx->err_bid)) {
+        if (_PyMethodCfg_ExitAction(m, mj_raw_to_exit(ctx->err_bid))->kind == MJ_EXIT_RAISE) {
+            return 1;
+        }
+    }
+    else if (ctx->err_bid >= 0) {
         JitBlockId ebid = jit_block_id(ctx->err_bid);
         MJTermKind etk = _PyMethodCfg_TermKind(m, ebid);
         if (etk == MJ_TERM_EXIT_RAISE &&
@@ -3383,7 +3422,14 @@ mj_pea_oom_raise_in_try(const MJMethod *m, const MJPeaCtx *ctx, int32_t orig_tgt
             }
         }
     }
-    if (ctx->err_bid >= 0 && (uint32_t)ctx->err_bid < nb) {
+    if (mj_raw_is_exit(ctx->err_bid)) {
+        const MJExitAction *act = _PyMethodCfg_ExitAction(
+            m, mj_raw_to_exit(ctx->err_bid));
+        if (act->kind == MJ_EXIT_RAISE) {
+            return mj_pea_code_word_in_try(m->code, act->word);
+        }
+    }
+    else if (ctx->err_bid >= 0 && (uint32_t)ctx->err_bid < nb) {
         JitBlockId ebid = jit_block_id(ctx->err_bid);
         if (_PyMethodCfg_TermKind(m, ebid) == MJ_TERM_EXIT_RAISE) {
             return mj_pea_code_word_in_try(
@@ -4176,7 +4222,15 @@ mj_pea_verify_deferred_exits(MJPeaCtx *ctx, int njw, int has_any_cg)
         if (gpw >= 0 && mj_pea_code_word_in_try(m->code, (uint32_t)gpw)) {
             return 0;
         }
-        if (orig_tgt >= 0 && (uint32_t)orig_tgt < nb) {
+        if (mj_raw_is_exit(orig_tgt)) {
+            const MJExitAction *act = _PyMethodCfg_ExitAction(m, mj_raw_to_exit(orig_tgt));
+            if ((act->kind == MJ_EXIT_INTERPRET || act->kind == MJ_EXIT_MISS) &&
+                mj_pea_code_word_in_try(m->code, act->word))
+            {
+                return 0;
+            }
+        }
+        else if (orig_tgt >= 0 && (uint32_t)orig_tgt < nb) {
             JitBlockId obid = jit_block_id(orig_tgt);
             MJTermKind otk = _PyMethodCfg_TermKind(m, obid);
             if ((otk == MJ_TERM_EXIT_INTERPRET || otk == MJ_TERM_EXIT_MISS) &&
@@ -4352,7 +4406,7 @@ mj_pea_verify_region(MJPeaCtx *ctx)
     }
     for (int ei = 0; ei < ctx->nexits; ei++) {
         const MJPeaExit *ge = &ctx->exits[ei];
-        if (ge->close_only || ge->exit_tgt < 0) continue;
+        if (ge->close_only || ge->exit_tgt == -1) continue;
         if (!mj_pea_cold_tgt_exits_ctx(m, ge->exit_tgt, ctx, 1)) {
             return 0;
         }
@@ -5687,7 +5741,7 @@ mj_pea_step_guard_or_other(MJPeaStep *st, uint32_t k)
         if (st->bs.pending_dups != 0) return 0;
         if (ins->snap == _PyJIT_NO_SNAP ||
             ins->snap >= _PyMethodCfg_NumGuards(ctx->m, st->bid)) return 0;
-        int32_t gt = _PyMethodCfg_GuardTarget(ctx->m, st->bid, ins->snap).v;
+        int32_t gt = _PyMethodCfg_GuardTargetEx(ctx->m, st->bid, ins->snap).raw;
         if (gt >= 0 && (uint32_t)gt < _PyMethodCfg_NumBlocks(ctx->m) &&
             !_PyMethodCfg_IsCold(ctx->m, jit_block_id(gt))) {
             if (st->primary_in_ssa) return 0;
@@ -5723,7 +5777,7 @@ mj_pea_step_guard_or_other(MJPeaStep *st, uint32_t k)
                 return 0;
             }
             int32_t ext_tgt = mj_pea_resolve_cold_exit_tgt(ctx->m, gt);
-            if (ext_tgt < 0 ||
+            if (ext_tgt == -1 ||
                 (st->record_exits &&
                  !mj_pea_record_guard_exit(st, ins->snap, ext_tgt, 0))) {
                 return 0;
@@ -5752,7 +5806,7 @@ mj_pea_step_guard_or_other(MJPeaStep *st, uint32_t k)
         int retire_only = mj_pea_is_retire_only_block(ctx->m, gt, &st->bs);
         int32_t ext_tgt = retire_only ? gt
             : mj_pea_resolve_cold_exit_tgt(ctx->m, gt);
-        if (!retire_only && (st->bs.departed || st->bs.cleared || ext_tgt < 0)) {
+        if (!retire_only && (st->bs.departed || st->bs.cleared || ext_tgt == -1)) {
             return 0;
         }
         if (st->record_exits &&
@@ -5773,8 +5827,8 @@ mj_pea_step_guard_or_other(MJPeaStep *st, uint32_t k)
                 return 0;
             }
             int32_t ext_tgt = mj_pea_resolve_cold_exit_tgt(
-                ctx->m, _PyMethodCfg_GuardTarget(ctx->m, st->bid, ins->snap).v);
-            if (ext_tgt < 0 ||
+                ctx->m, _PyMethodCfg_GuardTargetEx(ctx->m, st->bid, ins->snap).raw);
+            if (ext_tgt == -1 ||
                 (st->record_exits &&
                  !mj_pea_record_guard_exit(st, ins->snap, ext_tgt, 0))) {
                 return 0;
@@ -5784,8 +5838,8 @@ mj_pea_step_guard_or_other(MJPeaStep *st, uint32_t k)
         else {
             if (ins->snap >= ng) return 0;
             int32_t ext_tgt = mj_pea_resolve_cold_exit_tgt(
-                ctx->m, _PyMethodCfg_GuardTarget(ctx->m, st->bid, ins->snap).v);
-            if (st->bs.departed || st->bs.cleared || ext_tgt < 0) return 0;
+                ctx->m, _PyMethodCfg_GuardTargetEx(ctx->m, st->bid, ins->snap).raw);
+            if (st->bs.departed || st->bs.cleared || ext_tgt == -1) return 0;
             if (st->record_exits &&
                 !mj_pea_record_guard_exit(st, ins->snap, ext_tgt, 0)) {
                 return 0;
@@ -6287,9 +6341,9 @@ mj_pea_inst_emit_off_guard(MJPeaCtx *ctx, JitBlockId bid,
         (uint16_t)shape_guard_idx >= _PyMethodCfg_NumGuards(ctx->m, bid)) {
         return -1;
     }
-    JitBlockId tgt_bid = _PyMethodCfg_GuardTarget(ctx->m, bid,
+    MJTarget tgt_bid = _PyMethodCfg_GuardTargetEx(ctx->m, bid,
                                                   (uint16_t)shape_guard_idx);
-    int ng = _PyMethodCfg_AddGuard(ctx->m, bid, tgt_bid);
+    int ng = _PyMethodCfg_AddGuardTarget(ctx->m, bid, tgt_bid);
     if (ng < 0) return -1;
     int found = 0;
     for (int ei = 0; ei < ctx->nexits; ei++) {
@@ -6359,7 +6413,7 @@ mj_pea_rebuild_close_defer_or_guard(MJPeaCtx *ctx, MJPeaBlk *rb, JitBlockId bid,
     memset(&ex, 0, sizeof(ex));
     ex.bid = rb->bid;
     ex.guard_idx = ng;
-    ex.exit_tgt = _PyMethodCfg_GuardTarget(m, bid, ng).v;
+    ex.exit_tgt = _PyMethodCfg_GuardTargetEx(m, bid, ng).raw;
     ex.loc_kind = rb->cg_loc_kind;
     ex.loc_idx = rb->cg_loc_idx;
     ex.oom_clear_locals = rb->oom_clear_locals;
@@ -6577,10 +6631,10 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
     if (!rb->retired && _PyMethodCfg_TermKind(m, bid) == MJ_TERM_BRANCH) {
         _PyJitRef cond = _PyMethodCfg_TermBranch(m, bid)->cond;
         int32_t expected_cbs = (cond < old_n && is_const[cond])
-            ? (cval[cond] ? _PyMethodCfg_Succ(m, bid, 0).v
-                          : _PyMethodCfg_Succ(m, bid, 1).v) : -1;
+            ? (cval[cond] ? _PyMethodCfg_SuccTarget(m, bid, 0).raw
+                          : _PyMethodCfg_SuccTarget(m, bid, 1).raw) : -1;
         assert(rb->const_branch_succ == expected_cbs);
-        if (rb->const_branch_succ >= 0 && rb->const_branch_succ != expected_cbs) {
+        if (rb->const_branch_succ != -1 && rb->const_branch_succ != expected_cbs) {
             return -1;
         }
     }
@@ -6937,7 +6991,7 @@ mj_pea_tuple_parse_init(MJPeaCtx *ctx, uint32_t prod_bid)
     ctx->prod_bid = prod_bid;
     ctx->init_bid = (uint32_t)init_bid;
     ctx->n_extra_excl = 0;
-    ctx->err_bid = _PyMethodCfg_Succ(m, pbid, 1).v;
+    ctx->err_bid = _PyMethodCfg_SuccTarget(m, pbid, 1).raw;
     ctx->res_slot = t_slot;
     ctx->n = (int)n;
     ctx->tw_k = tw_k;
@@ -7120,7 +7174,7 @@ mj_pea_tuple_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *elem_tpl,
         };
         _PyMethodJit_BeEmit(&ibe, &ti, &to);
         mj_pea_emit_store_with_aliases(&ibe, ge, tw);
-        _PyMethodCfg_SetJump(m, init_bid, jit_block_id(orig_tgt));
+        _PyMethodCfg_SetJumpTarget(m, init_bid, mj_target_from_raw(orig_tgt));
         if (m->failed) return -1;
         mj_pea_patch_exit_edge(m, ge, alloc_bid.v);
     }
@@ -7548,7 +7602,7 @@ mj_pea_list_parse_inline_prod(MJPeaCtx *ctx, uint32_t prod_bid)
         ctx->extra_excl_bids[i] = hot_excl[i];
     }
     ctx->init_bid = (uint32_t)ok_bid;
-    ctx->err_bid = _PyMethodCfg_Succ(m, sbid, 1).v;
+    ctx->err_bid = _PyMethodCfg_SuccTarget(m, sbid, 1).raw;
     ctx->res_slot = ok_pslot;
     ctx->n = (int)n;
     ctx->is_inline_shape = 1;
@@ -7593,7 +7647,7 @@ mj_pea_list_parse_cases_prod(MJPeaCtx *ctx, uint32_t prod_bid)
     ctx->prod_bid = prod_bid;
     ctx->n_extra_excl = 0;
     ctx->init_bid = (uint32_t)ok_bid;
-    ctx->err_bid = _PyMethodCfg_Succ(m, pbid, 1).v;
+    ctx->err_bid = _PyMethodCfg_SuccTarget(m, pbid, 1).raw;
     ctx->res_slot = ok_pslot;
     ctx->n = (int)n;
     ctx->is_inline_shape = 0;
@@ -7805,7 +7859,7 @@ mj_pea_list_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *elem_tpl,
         _PyMethodJit_BeInit(&sbe, m, store_bid.v, mat_pw, MJ_FRAME_LIVE, NULL);
         _PyJitRef lw = _PyMethodJit_BeLoadTpl(&sbe, jit_tpl_slot((uint16_t)(mat_slot)), _PyJIT_REP_WORD);
         mj_pea_emit_store_with_aliases(&sbe, ge, lw);
-        _PyMethodCfg_SetJump(m, store_bid, jit_block_id(orig_tgt));
+        _PyMethodCfg_SetJumpTarget(m, store_bid, mj_target_from_raw(orig_tgt));
         if (m->failed) return -1;
         mj_pea_patch_exit_edge(m, ge, build_bid.v);
     }
@@ -8294,7 +8348,7 @@ mj_pea_inst_parse_init(MJPeaCtx *ctx, uint32_t prod_bid)
     ctx->prod_bid = prod_bid;
     ctx->init_bid = (uint32_t)init_bid;
     ctx->n_extra_excl = 0;
-    ctx->err_bid = _PyMethodCfg_Succ(m, pbid, 1).v;
+    ctx->err_bid = _PyMethodCfg_SuccTarget(m, pbid, 1).raw;
     ctx->tp = tp;
     ctx->is_slots_type = is_slots;
     if (is_slots) {
@@ -8580,7 +8634,7 @@ mj_pea_inst_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *attr_tpl,
         _PyJitRef cls_v = _PyMethodJit_BeLoadTpl(&ibe, jit_tpl_slot((uint16_t)(ctx->cls_tpl)), _PyJIT_REP_WORD);
         _PyMethodJit_BeStoreTpl(&ibe, jit_tpl_slot((uint16_t)(ctx->cls_tpl)), z);
         _PyMethodJit_BeCloseEx(&ibe, cls_v, 1);
-        _PyMethodCfg_SetJump(m, init_bid, jit_block_id(orig_tgt));
+        _PyMethodCfg_SetJumpTarget(m, init_bid, mj_target_from_raw(orig_tgt));
         if (m->failed) return -1;
         stub_bid[ei] = alloc_bid.v;
         mj_pea_patch_exit_edge(m, ge, alloc_bid.v);
@@ -8951,16 +9005,33 @@ mj_pea_find_valcmp_slow_exit(MJMethod *m, uint32_t bi, uint32_t *out_word,
                              int32_t *out_slow_bid)
 {
     JitBlockId bid = jit_block_id((int32_t)bi);
-    int32_t err_bid = _PyMethodCfg_Succ(m, bid, 2).v;
-    if (err_bid < 0 || (uint32_t)err_bid >= _PyMethodCfg_NumBlocks(m) ||
-        !_PyMethodCfg_IsCold(m, jit_block_id(err_bid))) {
-        return 0;
+    int32_t err_bid = _PyMethodCfg_SuccTarget(m, bid, 2).raw;
+    JitBlockId ebid = JIT_BLOCK_NONE;
+    MJTermKind etk = MJ_TERM_NONE;
+    uint32_t raise_w = UINT32_MAX;
+    if (mj_raw_is_exit(err_bid)) {
+        const MJExitAction *act = _PyMethodCfg_ExitAction(m, mj_raw_to_exit(err_bid));
+        if (act->kind == MJ_EXIT_RAISE && act->word < m->nwords) {
+            raise_w = act->word;
+        }
+        else {
+            return 0;
+        }
     }
-    JitBlockId ebid = jit_block_id(err_bid);
-    MJTermKind etk = _PyMethodCfg_TermKind(m, ebid);
-    if (etk == MJ_TERM_EXIT_RAISE &&
-        _PyMethodCfg_TermExitRaise(m, ebid)->word < m->nwords) {
-        uint32_t w = _PyMethodCfg_TermExitRaise(m, ebid)->word;
+    else {
+        if (err_bid < 0 || (uint32_t)err_bid >= _PyMethodCfg_NumBlocks(m) ||
+            !_PyMethodCfg_IsCold(m, jit_block_id(err_bid))) {
+            return 0;
+        }
+        ebid = jit_block_id(err_bid);
+        etk = _PyMethodCfg_TermKind(m, ebid);
+        if (etk == MJ_TERM_EXIT_RAISE &&
+            _PyMethodCfg_TermExitRaise(m, ebid)->word < m->nwords) {
+            raise_w = _PyMethodCfg_TermExitRaise(m, ebid)->word;
+        }
+    }
+    if (raise_w < m->nwords) {
+        uint32_t w = raise_w;
         if (_PyMethodCfg_PyWord(m, bid) == (int32_t)w) {
             *out_word = w;
             *out_slow_bid = -1;
@@ -9096,13 +9167,13 @@ mj_pea_lower_scalar_compare_cases(MJMethod *m)
         const MJTermCases *tc = _PyMethodCfg_TermCases(m, bid);
         const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
         JitInsSpan sp = _PyJitIR_Span(ir);
-        JitBlockId s0 = _PyMethodCfg_Succ(m, bid, 0);
-        JitBlockId s1 = _PyMethodCfg_Succ(m, bid, 1);
-        JitBlockId s2 = _PyMethodCfg_Succ(m, bid, 2);
+        MJTarget s0 = _PyMethodCfg_SuccTarget(m, bid, 0);
+        MJTarget s1 = _PyMethodCfg_SuccTarget(m, bid, 1);
+        MJTarget s2 = _PyMethodCfg_SuccTarget(m, bid, 2);
         if (tc->call_op != _PyJIT_OP_arith_ValueCompareTruth ||
             tc->ncases != 3 || tc->call_nargs != 3 ||
-            !jit_block_is_valid(s0) || !jit_block_is_valid(s1) ||
-            !jit_block_is_valid(s2) ||
+            !mj_target_is_valid(s0) || !mj_target_is_valid(s1) ||
+            !mj_target_is_valid(s2) ||
             sp.n + 10 >= _PyJIT_MAX_INS ||
             _PyMethodCfg_NumGuards(m, bid) + 1 >= MJ_MAX_BLOCK_GUARDS) {
             continue;
@@ -9244,9 +9315,9 @@ mj_pea_lower_scalar_compare_cases(MJMethod *m)
         if (m->failed) {
             return -1;
         }
-        _PyMethodCfg_SetBranch(m, bid, cmp,
-                               swap_succ ? s1 : s0,
-                               swap_succ ? s0 : s1);
+        _PyMethodCfg_SetBranchTarget(m, bid, cmp,
+                                     swap_succ ? s1 : s0,
+                                     swap_succ ? s0 : s1);
         changed = 1;
     }
     if (changed && _PyMethodCfg_SealPending(m) < 0) {
@@ -9346,8 +9417,8 @@ lower_post_pea_alloc_tuple(MJMethod *m, uint32_t bi)
     if (n < 1 || n > 4) {
         return 0;
     }
-    int32_t ok_bid = _PyMethodCfg_Succ(m, bid, 0).v;
-    int32_t err_bid = _PyMethodCfg_Succ(m, bid, 1).v;
+    int32_t ok_bid = _PyMethodCfg_SuccTarget(m, bid, 0).raw;
+    int32_t err_bid = _PyMethodCfg_SuccTarget(m, bid, 1).raw;
     int16_t ok_pslot = tc->payload_slot[0];
     int32_t py_word = _PyMethodCfg_PyWord(m, bid);
     uint32_t py_w = py_word >= 0 ? (uint32_t)py_word : 0;
@@ -9417,7 +9488,7 @@ lower_post_pea_alloc_tuple(MJMethod *m, uint32_t bi)
     _PyMethodJit_BeStoreAtOff(
         &ibe, tup, (int64_t)offsetof(PyTupleObject, ob_hash),
         _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, -1));
-    _PyMethodCfg_SetJump(m, init_bid, jit_block_id(ok_bid));
+    _PyMethodCfg_SetJumpTarget(m, init_bid, mj_target_from_raw(ok_bid));
     return m->failed ? -1 : 1;
 }
 
@@ -9807,8 +9878,8 @@ lower_post_pea_tuple_track(MJMethod *m, uint32_t bi)
             ci.keeper = map[ci.keeper];
         }
         if (ci.snap != _PyJIT_NO_SNAP) {
-            int ng = _PyMethodCfg_AddGuard(
-                m, cont_bid, _PyMethodCfg_GuardTarget(m, bid, ci.snap));
+            int ng = _PyMethodCfg_AddGuardTarget(
+                m, cont_bid, _PyMethodCfg_GuardTargetEx(m, bid, ci.snap));
             if (ng < 0) return -1;
             ci.snap = (uint16_t)ng;
         }

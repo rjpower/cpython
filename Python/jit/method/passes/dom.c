@@ -1715,6 +1715,7 @@ _PyMethodOpt_CfgFingerprint(const MJMethod *m)
 {
     uint64_t h = 0xcbf29ce484222325ULL;
     h = mj_dom_fp_mix(h, m->cfg->nblocks);
+    h = mj_dom_fp_mix(h, m->cfg->exits.n);
     for (uint32_t w = 0; w < m->nwords; w++) {
         if (m->winfo[w].is_head && m->winfo[w].lowered) {
             h = mj_dom_fp_mix(h, (uint64_t)(uint32_t)m->winfo[w].entry_block);

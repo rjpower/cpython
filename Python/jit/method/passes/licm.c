@@ -1161,8 +1161,10 @@ mj_licm_record_guard(const MJMethod *m, JitBlockId bid, uint32_t guard_k,
     if (snap == _PyJIT_NO_SNAP || snap >= _PyMethodCfg_NumGuards(m, bid)) {
         return;
     }
-    JitBlockId gt = _PyMethodCfg_GuardTarget(m, bid, snap);
-    if (!jit_block_is_valid(gt) || !_PyMethodCfg_IsCold(m, gt)) {
+    MJTarget gt = _PyMethodCfg_GuardTargetEx(m, bid, snap);
+    if (!mj_target_is_valid(gt) ||
+        (mj_target_is_block(gt) && !_PyMethodCfg_IsCold(m, mj_target_block(gt))))
+    {
         /* Never hoist a hot dispatch branch (e.g. u8->u16 dict or format
          * switch) to a preheader interpreter bailout. */
         return;
@@ -1985,7 +1987,7 @@ mj_licm_emit_lease_release_block(MJMethod *m, int32_t target_bid, uint8_t is_col
     _PyMethodJit_BeInit(&rbe, m, rbid.v, (uint32_t)-1, MJ_FRAME_LIVE, NULL);
     (void)_PyMethodJit_BeEmitOp(
         &rbe, _PyJIT_OP_obj_BufferLeaseRelease, _PyJIT_REP_NONE, 0, 0, NULL, 0);
-    _PyMethodCfg_SetJump(m, rbid, jit_block_id(target_bid));
+    _PyMethodCfg_SetJumpTarget(m, rbid, mj_target_from_raw(target_bid));
     return m->failed ? -1 : rbid.v;
 }
 
@@ -2234,7 +2236,7 @@ mj_licm_rewrite_loop_for_lease(MJMethod *m, const uint8_t *in_lease,
         /* 3. Patch every guard exit edge leaving the lease region to release once. */
         uint16_t ng = _PyMethodCfg_NumGuards(m, bid);
         for (uint16_t g = 0; g < ng; g++) {
-            int32_t tgt = _PyMethodCfg_GuardTarget(m, bid, g).v;
+            int32_t tgt = _PyMethodCfg_GuardTargetEx(m, bid, g).raw;
             if (tgt == rel_jw_bid) {
                 continue;
             }

@@ -21,6 +21,9 @@
 static int
 mj_sink_is_cold_exit_only(const MJMethod *m, int32_t gt)
 {
+    if (mj_raw_is_exit(gt)) {
+        return mj_raw_to_exit(gt).v < _PyMethodCfg_NumExits(m);
+    }
     if (gt < 0 || (uint32_t)gt >= _PyMethodCfg_NumBlocks(m)) {
         return 0;
     }
@@ -33,11 +36,15 @@ mj_sink_is_cold_exit_only(const MJMethod *m, int32_t gt)
         return 1;
     }
     if (gt_term == MJ_TERM_JUMP) {
-        JitBlockId s0 = _PyMethodCfg_Succ(m, gbid, 0);
-        if (jit_block_is_valid(s0) && (uint32_t)s0.v < _PyMethodCfg_NumBlocks(m) &&
-            _PyMethodCfg_IsCold(m, s0))
+        MJTarget s0 = _PyMethodCfg_SuccTarget(m, gbid, 0);
+        if (mj_target_is_exit(s0)) {
+            return mj_target_exit(s0).v < _PyMethodCfg_NumExits(m);
+        }
+        if (mj_target_is_block(s0) &&
+            (uint32_t)mj_target_block(s0).v < _PyMethodCfg_NumBlocks(m) &&
+            _PyMethodCfg_IsCold(m, mj_target_block(s0)))
         {
-            MJTermKind st = _PyMethodCfg_TermKind(m, s0);
+            MJTermKind st = _PyMethodCfg_TermKind(m, mj_target_block(s0));
             if (st >= MJ_TERM_EXIT_INTERPRET || st == MJ_TERM_MATERIALIZE) {
                 return 1;
             }
@@ -102,7 +109,7 @@ mj_sink_collect_p_cands(const MJMethod *m, uint32_t pi, uint32_t bi,
         if (pins->snap != _PyJIT_NO_SNAP) {
             uint16_t g = pins->snap;
             int32_t gt = (g < p_ng)
-                ? _PyMethodCfg_GuardTarget(m, p_id, g).v : -1;
+                ? _PyMethodCfg_GuardTargetEx(m, p_id, g).raw : -1;
             if (!mj_sink_is_cold_exit_only(m, gt)) {
                 break;
             }
@@ -282,7 +289,7 @@ mj_sink_emit_cold_stub(MJMethod *m, uint32_t owner_bid, int32_t gt,
     if (m->failed) {
         return -1;
     }
-    _PyMethodCfg_SetJump(m, stub_bid, jit_block_id(gt));
+    _PyMethodCfg_SetJumpTarget(m, stub_bid, mj_target_from_raw(gt));
     return stub_bid.v;
 }
 
@@ -382,7 +389,7 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
             if (mask == 0) {
                 continue;
             }
-            int32_t gt = _PyMethodCfg_GuardTarget(m, p_id, g).v;
+            int32_t gt = _PyMethodCfg_GuardTargetEx(m, p_id, g).raw;
             int32_t stub_bid = mj_sink_emit_cold_stub(m, pi, gt, grp, mask);
             if (stub_bid < 0) {
                 return -1;
@@ -444,7 +451,7 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
         uint16_t ndistinct = 0;
         uint32_t all_mask = (1u << grp->n) - 1u;
         for (uint16_t g = 0; g < ng; g++) {
-            int32_t gt = _PyMethodCfg_GuardTarget(m, b_id, g).v;
+            int32_t gt = _PyMethodCfg_GuardTargetEx(m, b_id, g).raw;
             int32_t stub_bid = -1;
             for (uint16_t d = 0; d < ndistinct; d++) {
                 if (orig_tgts[d] == gt) {

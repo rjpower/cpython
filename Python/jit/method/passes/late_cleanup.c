@@ -196,7 +196,7 @@ mj_late_match_eb_guard(const MJMethod *m, JitBlockId bid, const _PyJitIR *ir,
             mask |= (uint64_t)_PY_EVAL_LOOP_SWITCH_BIT;
         }
         *out_mask = mask;
-        *out_tgt = _PyMethodCfg_GuardTarget(m, bid, ins->snap).v;
+        *out_tgt = _PyMethodCfg_GuardTargetEx(m, bid, ins->snap).raw;
         return 1;
     }
     if (ins->op != _PyJIT_OP_core_Guard || ins->nargs != 1 ||
@@ -237,7 +237,7 @@ mj_late_match_eb_guard(const MJMethod *m, JitBlockId bid, const _PyJitIR *ir,
         return 0;
     }
     *out_mask = mask;
-    *out_tgt = _PyMethodCfg_GuardTarget(m, bid, ins->snap).v;
+    *out_tgt = _PyMethodCfg_GuardTargetEx(m, bid, ins->snap).raw;
     return 1;
 }
 

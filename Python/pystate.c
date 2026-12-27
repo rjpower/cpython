@@ -2121,9 +2121,17 @@ _PyThreadState_DeleteList(PyThreadState *list, int is_after_fork)
     PyThreadState *p, *next;
     for (p = list; p; p = next) {
         next = p->next;
+        if (is_after_fork) {
+            /* Vanished parent threads still run their own finalizer queues
+             * in the parent; abandon their queued entries in the child so
+             * PyThreadState_Clear() and free_threadstate() do not adopt and
+             * re-run them here. */
+            _PyFinalizerQueue_Abandon(p);
+        }
         PyThreadState_Clear(p);
         tstate_delete_common(p, /*release_gil=*/0, /*is_unlinked=*/1);
         if (is_after_fork) {
+            _PyFinalizerQueue_Abandon(p);
             free_threadstate((_PyThreadStateImpl *)p);
         }
         else {

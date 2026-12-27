@@ -638,6 +638,29 @@ run_handed_entries(void *arg)
     return 0;
 }
 
+static void
+free_queue_storage(_PyFinalizerQueue *q)
+{
+    PyMem_RawFree(q->items);
+    PyMem_RawFree(q->reserve);
+    q->items = NULL;
+    q->reserve = NULL;
+    q->reserve_head = q->reserve_tail = 0;
+    q->count = q->length = q->floor = q->size = q->lost = 0;
+    q->releasing = NULL;
+    q->running = NULL;
+    q->dying_head = q->dying_tail = NULL;
+    q->callbacks_head = q->callbacks_tail = NULL;
+}
+
+void
+_PyFinalizerQueue_Abandon(PyThreadState *tstate)
+{
+    _PyFinalizerQueue *q = queue_of(tstate);
+    free_queue_storage(q);
+    _Py_unset_eval_breaker_bit(tstate, _PY_FINALIZERS_PENDING_BIT);
+}
+
 void
 _PyFinalizerQueue_Free(PyThreadState *tstate)
 {
@@ -673,12 +696,5 @@ _PyFinalizerQueue_Free(PyThreadState *tstate)
             /* Without memory the entries keep their references for good */
         }
     }
-    PyMem_RawFree(q->items);
-    PyMem_RawFree(q->reserve);
-    q->items = NULL;
-    q->reserve = NULL;
-    q->reserve_head = q->reserve_tail = 0;
-    q->count = q->length = q->floor = q->size = q->lost = 0;
-    q->dying_head = q->dying_tail = NULL;
-    q->callbacks_head = q->callbacks_tail = NULL;
+    free_queue_storage(q);
 }

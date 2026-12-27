@@ -301,6 +301,53 @@ chunk_base_ptr(size_t c)
     return memory.base + c * THP_CHUNK_SIZE;
 }
 
+/* Restore per-page 4 KiB protections in non-THP chunk c after a failed
+   whole-chunk mprotect().  On Linux, mprotect() is non-atomic across
+   heterogeneous VMAs: a failed 2 MiB RW transition can leave leading live
+   RX pages non-executable.  Revert PAGE_FREE runs to PROT_NONE first (to
+   release VmData) and then restore every contiguous live run to RX,
+   failing closed if RX restoration cannot complete. */
+static void
+chunk_restore_4k_protections(size_t c)
+{
+    size_t page_size = memory.page_size;
+    size_t p_start = c * memory.pages_per_chunk;
+    size_t p_end = p_start + memory.pages_per_chunk;
+    assert(!memory.chunks[c].is_thp && memory.chunks[c].rw_pages == 0);
+
+    size_t p = p_start;
+    while (p < p_end) {
+        if (memory.used[p] != PAGE_FREE) {
+            p++;
+            continue;
+        }
+        size_t run_start = p;
+        while (p < p_end && memory.used[p] == PAGE_FREE) {
+            p++;
+        }
+        (void)_PyJitOs_Protect(memory.base + run_start * page_size,
+                               (p - run_start) * page_size, JIT_PROT_NONE);
+    }
+
+    p = p_start;
+    while (p < p_end) {
+        if (memory.used[p] == PAGE_FREE) {
+            p++;
+            continue;
+        }
+        size_t run_start = p;
+        while (p < p_end && memory.used[p] != PAGE_FREE) {
+            p++;
+        }
+        if (_PyJitOs_Protect(memory.base + run_start * page_size,
+                             (p - run_start) * page_size, JIT_PROT_RX) < 0)
+        {
+            PyMutex_Unlock(&memory.lock);
+            Py_FatalError("jit memory: failed to restore RX permissions after failed THP promotion");
+        }
+    }
+}
+
 /* Re-back an already-faulted hot-code 2 MiB chunk as a genuine 2 MiB THP by
    saving its live RX pages, discarding the 4 KiB PTEs, advising MADV_HUGEPAGE
    before first write, restoring the live pages (faulting a 2 MiB THP on the
@@ -331,11 +378,13 @@ chunk_reback_as_thp(size_t c, JitChunk *chunk)
     assert(copied == nlive);
     if (_PyJitOs_Protect(base, THP_CHUNK_SIZE, JIT_PROT_RW) < 0) {
         PyMem_RawFree(backup);
+        chunk_restore_4k_protections(c);
         return -1;
     }
     if (_PyJitOs_DiscardPages(base, THP_CHUNK_SIZE) < 0) {
         PyMem_RawFree(backup);
         if (_PyJitOs_Protect(base, THP_CHUNK_SIZE, JIT_PROT_RX) < 0) {
+            PyMutex_Unlock(&memory.lock);
             Py_FatalError("jit memory: failed to restore RX permissions after THP fallback");
         }
         chunk->thp_advised = (_PyJitOs_PromoteThp(base, THP_CHUNK_SIZE) == 0) ? 1 : 0;
@@ -358,6 +407,7 @@ chunk_reback_as_thp(size_t c, JitChunk *chunk)
     _PyJitOs_CodeWriteEnd();
     PyMem_RawFree(backup);
     if (_PyJitOs_Protect(base, THP_CHUNK_SIZE, JIT_PROT_RX) < 0) {
+        PyMutex_Unlock(&memory.lock);
         Py_FatalError("jit memory: failed to restore RX permissions after THP promotion");
     }
     chunk->thp_advised = (uint8_t)advised;
@@ -393,6 +443,9 @@ chunk_try_preadvise_hot(size_t c)
         chunk->is_thp = 1;
         chunk->thp_is_rx = 0;
     }
+    else {
+        (void)_PyJitOs_Protect(base, THP_CHUNK_SIZE, JIT_PROT_NONE);
+    }
 }
 
 /* Promote a hot-code-only 2 MiB chunk to a unified RX THP mapping once it
@@ -421,6 +474,9 @@ chunk_try_promote(size_t c)
         chunk->is_thp = 1;
         chunk->thp_is_rx = 1;
     }
+    else {
+        chunk_restore_4k_protections(c);
+    }
 }
 
 static int
@@ -432,6 +488,12 @@ chunk_ensure_rw(size_t c)
         return 0;
     }
     if (_PyJitOs_Protect(chunk_base_ptr(c), THP_CHUNK_SIZE, JIT_PROT_RW) < 0) {
+        /* Non-atomic mprotect across split VMAs (e.g. partial mlock) could
+           leave a leading sub-VMA RW; restore RX before returning failure. */
+        if (_PyJitOs_Protect(chunk_base_ptr(c), THP_CHUNK_SIZE, JIT_PROT_RX) < 0) {
+            PyMutex_Unlock(&memory.lock);
+            Py_FatalError("jit memory: failed to restore RX permissions after failed THP RW transition");
+        }
         return -1;
     }
     chunk->thp_is_rx = 0;
@@ -1525,10 +1587,7 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
                 _PyJitOs_CodeWriteEnd();
                 rc = 0;
             }
-            else if (chunk_ensure_rw(chunk_index(first)) < 0) {
-                rc = -1;
-            }
-            else {
+            else if (chunk_ensure_rw(chunk_index(first)) == 0) {
                 _PyJitOs_CodeWriteBegin();
                 memcpy(at, bytes, n);
                 _PyJitOs_FlushIcache(at, n);
@@ -1541,6 +1600,22 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
                     Py_FatalError("jit memory: failed to restore RX permissions after THP patch");
                 }
                 rc = 0;
+            }
+            else if (_PyJitOs_Protect(slab->page_start, page_size, JIT_PROT_RW) == 0) {
+                /* Whole-chunk 2 MiB RW transition failed (e.g. tight RLIMIT_DATA);
+                 * patch only the single target page and restore it to RX. */
+                _PyJitOs_CodeWriteBegin();
+                memcpy(at, bytes, n);
+                _PyJitOs_FlushIcache(at, n);
+                _PyJitOs_CodeWriteEnd();
+                if (_PyJitOs_Protect(slab->page_start, page_size, JIT_PROT_RX) < 0) {
+                    PyMutex_Unlock(&memory.lock);
+                    Py_FatalError("jit memory: failed to restore RX permissions after THP page patch");
+                }
+                rc = 0;
+            }
+            else {
+                rc = -1;
             }
         }
         else if (!slab->is_rx) {
@@ -1574,10 +1649,7 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
     else {
         assert(kind == PAGE_WHOLE);
         size_t count = last - first + 1;
-        if (whole_range_make_rw(first, count) < 0) {
-            rc = -1;
-        }
-        else {
+        if (whole_range_make_rw(first, count) == 0) {
             _PyJitOs_CodeWriteBegin();
             memcpy(at, bytes, n);
             _PyJitOs_FlushIcache(at, n);
@@ -1612,6 +1684,72 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
                 Py_FatalError("jit memory: failed to restore RX permissions after whole-page patch");
             }
         }
+        else if (memory.chunks != NULL &&
+                 _PyJitOs_Protect(memory.base + first * page_size,
+                                  count * page_size, JIT_PROT_RW) == 0)
+        {
+            /* Whole-chunk 2 MiB RW transition failed (e.g. tight RLIMIT_DATA);
+             * patch only the target pages [first, first + count) and restore
+             * their RX permissions per chunk. */
+            _PyJitOs_CodeWriteBegin();
+            memcpy(at, bytes, n);
+            _PyJitOs_FlushIcache(at, n);
+            _PyJitOs_CodeWriteEnd();
+            rc = 0;
+            size_t ppc = memory.pages_per_chunk;
+            size_t end = first + count;
+            size_t c_first = chunk_index(first);
+            size_t c_last = chunk_index(end - 1);
+            for (size_t c = c_first; c <= c_last; c++) {
+                size_t p0 = Py_MAX(first, c * ppc);
+                size_t p1 = Py_MIN(end, (c + 1) * ppc);
+                JitChunk *chunk = &memory.chunks[c];
+                if (chunk->is_thp) {
+                    if (chunk->rw_pages == 0 &&
+                        _PyJitOs_Protect(memory.base + p0 * page_size,
+                                         (p1 - p0) * page_size, JIT_PROT_RX) < 0)
+                    {
+                        rc = -1;
+                    }
+                }
+                else if (whole_range_restore_rx_pages(p0, p1) < 0) {
+                    rc = -1;
+                }
+            }
+            if (rc < 0) {
+                PyMutex_Unlock(&memory.lock);
+                Py_FatalError("jit memory: failed to restore RX permissions after whole-page fallback patch");
+            }
+        }
+        else {
+            if (memory.chunks != NULL && count > 1) {
+                /* Best-effort RX rollback if multi-page fallback mprotect
+                 * partially flipped leading pages to RW before failing. */
+                size_t ppc = memory.pages_per_chunk;
+                size_t end = first + count;
+                size_t c_first = chunk_index(first);
+                size_t c_last = chunk_index(end - 1);
+                for (size_t c = c_first; c <= c_last; c++) {
+                    size_t p0 = Py_MAX(first, c * ppc);
+                    size_t p1 = Py_MIN(end, (c + 1) * ppc);
+                    JitChunk *chunk = &memory.chunks[c];
+                    if (chunk->is_thp) {
+                        if (chunk->thp_is_rx &&
+                            _PyJitOs_Protect(memory.base + p0 * page_size,
+                                             (p1 - p0) * page_size, JIT_PROT_RX) < 0)
+                        {
+                            PyMutex_Unlock(&memory.lock);
+                            Py_FatalError("jit memory: failed to restore RX permissions after failed whole-page fallback patch");
+                        }
+                    }
+                    else if (whole_range_restore_rx_pages(p0, p1) < 0) {
+                        PyMutex_Unlock(&memory.lock);
+                        Py_FatalError("jit memory: failed to restore RX permissions after failed whole-page fallback patch");
+                    }
+                }
+            }
+            rc = -1;
+        }
     }
     PyMutex_Unlock(&memory.lock);
     return rc;
@@ -1634,25 +1772,43 @@ free_pool_pages_update(_PyJitMemPool pool, int is_data, size_t p0, size_t n)
     memory.cold_pages_in_use -= n;
 }
 
+/* Drop physical backing on a best-effort basis and revoke all access.
+   madvise(MADV_DONTNEED) can fail on VM_LOCKED (mlock'd) pages on kernels
+   without MADV_DONTNEED_LOCKED; revoking access with PROT_NONE still reclaims
+   the virtual reservation pages cleanly. */
+static int
+release_pages_to_none(void *addr, size_t len)
+{
+    (void)_PyJitOs_DiscardPages(addr, len);
+    return _PyJitOs_Protect(addr, len, JIT_PROT_NONE) == 0;
+}
+
 static int
 chunk_drop_if_empty(size_t c, JitChunk *chunk)
 {
     if (chunk->live_pages != 0) {
         if (chunk->rw_pages == 0 && !chunk->thp_is_rx) {
-            int rc = chunk_ensure_rx(c);
-            assert(rc == 0);
-            (void)rc;
+            if (chunk_ensure_rx(c) < 0) {
+                PyMutex_Unlock(&memory.lock);
+                Py_FatalError("jit memory: failed to restore RX permissions after THP free");
+            }
         }
         return 1;
     }
     uint8_t *cbase = chunk_base_ptr(c);
-    int dropped = _PyJitOs_DiscardPages(cbase, THP_CHUNK_SIZE) == 0
-        && _PyJitOs_Protect(cbase, THP_CHUNK_SIZE, JIT_PROT_NONE) == 0;
-    assert(dropped);
+    int dropped = release_pages_to_none(cbase, THP_CHUNK_SIZE);
     if (dropped) {
         chunk->is_thp = 0;
         chunk->thp_is_rx = 0;
         chunk->thp_advised = 0;
+    }
+    else if (!chunk->thp_is_rx) {
+        /* PROT_NONE failed on an unsealed THP chunk; seal it back to RX so
+           the chunk never stays permanently RW if reused later. */
+        if (chunk_ensure_rx(c) < 0) {
+            PyMutex_Unlock(&memory.lock);
+            Py_FatalError("jit memory: failed to restore RX permissions after failed THP drop");
+        }
     }
     return dropped;
 }
@@ -1684,8 +1840,10 @@ slab_free_empty_page(size_t first, uint8_t *page_start, int was_slab_rw,
             free_pool_pages_update(pool, 0, first, 1);
         }
         else {
-            memory.used[first] = make_page_tag(PAGE_WHOLE, pool, 0)
-                | (was_slab_rw ? 0 : PAGE_RX_BIT);
+            /* chunk_drop_if_empty() kept the THP chunk RX; park the page
+               permanently as RX without re-incrementing rw_pages so future
+               allocations in this chunk still seal to RX. */
+            memory.used[first] = make_page_tag(PAGE_WHOLE, pool, 0) | PAGE_RX_BIT;
             chunk->live_pages++;
             chunk->whole_pages++;
             if (pool == _PyJIT_MEM_HOT) {
@@ -1694,17 +1852,12 @@ slab_free_empty_page(size_t first, uint8_t *page_start, int was_slab_rw,
             else {
                 chunk->cold_pages++;
             }
-            if (was_slab_rw) {
-                chunk->rw_pages++;
-            }
         }
         return;
     }
-    // Drop the contents, then the access.  The page stays marked as
-    // used if the system refuses, so that it is never handed out again.
-    int dropped = _PyJitOs_DiscardPages(page_start, memory.page_size) == 0
-        && _PyJitOs_Protect(page_start, memory.page_size, JIT_PROT_NONE) == 0;
-    assert(dropped);
+    // Drop the contents (best-effort), then revoke access.  The page stays
+    // marked as used if PROT_NONE refuses, so that it is never handed out again.
+    int dropped = release_pages_to_none(page_start, memory.page_size);
     if (dropped) {
         memory.used[first] = PAGE_FREE;
         if (chunk != NULL) {
@@ -1783,24 +1936,24 @@ slab_free_locked(const _PyJitCode *code, size_t first, _PyJitMemPool pool)
     JitChunk *chunk = memory.chunks != NULL ? &memory.chunks[chunk_index(first)] : NULL;
     if (chunk != NULL && chunk->is_thp) {
         assert(chunk->rw_pages > 0);
-        int rc = (chunk->rw_pages == 1) ? chunk_ensure_rx(chunk_index(first)) : 0;
-        assert(rc == 0);
-        if (rc == 0) {
-            chunk->rw_pages--;
-            slab->is_rx = 1;
+        if (chunk->rw_pages == 1 && chunk_ensure_rx(chunk_index(first)) < 0) {
+            PyMutex_Unlock(&memory.lock);
+            Py_FatalError("jit memory: failed to restore RX permissions after THP slab free");
         }
+        chunk->rw_pages--;
+        slab->is_rx = 1;
         return;
     }
-    int rc = _PyJitOs_Protect(slab->page_start, page_size, JIT_PROT_RX);
-    assert(rc == 0);
-    if (rc == 0) {
-        slab->is_rx = 1;
-        if (chunk != NULL) {
-            assert(chunk->rw_pages > 0);
-            chunk->rw_pages--;
-            if (chunk->rw_pages == 0) {
-                chunk_try_promote(chunk_index(first));
-            }
+    if (_PyJitOs_Protect(slab->page_start, page_size, JIT_PROT_RX) < 0) {
+        PyMutex_Unlock(&memory.lock);
+        Py_FatalError("jit memory: failed to restore RX permissions after slab free");
+    }
+    slab->is_rx = 1;
+    if (chunk != NULL) {
+        assert(chunk->rw_pages > 0);
+        chunk->rw_pages--;
+        if (chunk->rw_pages == 0) {
+            chunk_try_promote(chunk_index(first));
         }
     }
 }
@@ -1844,9 +1997,13 @@ whole_free_chunk_slice(size_t c, size_t p0, size_t p1, _PyJitMemPool pool)
             free_pool_pages_update(pool, ndata > 0, p0, n);
         }
         else {
+            /* chunk_drop_if_empty() kept the THP chunk RX; park the pages
+               permanently as RX without re-adding nrw to chunk->rw_pages. */
+            for (size_t p = p0; p < p1; p++) {
+                memory.used[p] |= PAGE_RX_BIT;
+            }
             chunk->live_pages += (uint16_t)n;
             chunk->whole_pages += (uint16_t)n;
-            chunk->rw_pages += (uint16_t)nrw;
             chunk->data_pages += (uint16_t)ndata;
             if (pool == _PyJIT_MEM_HOT) {
                 chunk->hot_pages += (uint16_t)n;
@@ -1858,9 +2015,7 @@ whole_free_chunk_slice(size_t c, size_t p0, size_t p1, _PyJitMemPool pool)
         return;
     }
     uint8_t *sub_start = memory.base + p0 * memory.page_size;
-    int dropped = _PyJitOs_DiscardPages(sub_start, n * memory.page_size) == 0
-        && _PyJitOs_Protect(sub_start, n * memory.page_size, JIT_PROT_NONE) == 0;
-    assert(dropped);
+    int dropped = release_pages_to_none(sub_start, n * memory.page_size);
     if (dropped) {
         memset(memory.used + p0, PAGE_FREE, n);
         chunk->live_pages -= (uint16_t)n;
@@ -1889,14 +2044,12 @@ whole_free_locked(const _PyJitCode *code, size_t first, _PyJitMemPool pool)
     if (memory.chunks == NULL) {
         int is_data = (memory.used[first] & PAGE_DATA_BIT) != 0;
         int was_unsealed = !is_data && !(memory.used[first] & PAGE_RX_BIT);
-        int dropped = _PyJitOs_DiscardPages(code->start, count * page_size) == 0
-            && _PyJitOs_Protect(code->start, count * page_size, JIT_PROT_NONE) == 0;
+        int dropped = release_pages_to_none(code->start, count * page_size);
         /* Balance the per-thread W^X write scope opened when this allocation
          * was left unsealed, even if page discard/protect fails. */
         if (was_unsealed) {
             _PyJitOs_CodeWriteEnd();
         }
-        assert(dropped);
         if (dropped) {
             memset(memory.used + first, PAGE_FREE, count);
             free_pool_pages_update(pool, is_data, first, count);

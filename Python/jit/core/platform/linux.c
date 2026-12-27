@@ -16,6 +16,7 @@
 #ifdef _PY_JIT_SUPPORTED
 
 #include <elf.h>
+#include <errno.h>
 #include <link.h>                   // dl_iterate_phdr()
 #include <string.h>
 #include <sys/mman.h>
@@ -128,7 +129,17 @@ _PyJitOs_Protect(void *addr, size_t len, int prot)
 int
 _PyJitOs_DiscardPages(void *addr, size_t len)
 {
-    return madvise(addr, len, MADV_DONTNEED);
+    if (madvise(addr, len, MADV_DONTNEED) == 0) {
+        return 0;
+    }
+#ifdef MADV_DONTNEED_LOCKED
+    /* Linux 5.18+: mlock()'d pages reject MADV_DONTNEED with EINVAL, while
+     * MADV_DONTNEED_LOCKED drops their physical backing cleanly. */
+    if (errno == EINVAL && madvise(addr, len, MADV_DONTNEED_LOCKED) == 0) {
+        return 0;
+    }
+#endif
+    return -1;
 }
 
 void

@@ -4417,7 +4417,9 @@ xmlparser_gc_traverse(PyObject *op, visitproc visit, void *arg)
 
     Py_VISIT(self->target);
     Py_VISIT(self->entity);
-    Py_VISIT(self->elementtree_module);
+    /* Intentionally do not visit self->elementtree_module (gh-111784):
+     * xmlparser_gc_clear() requires st->expat_capi to call ParserFree(),
+     * which elementtree_clear() clears if the module is cleared first. */
 
     return 0;
 }
@@ -4430,7 +4432,9 @@ xmlparser_gc_clear(PyObject *op)
     if (self->parser != NULL) {
         XML_Parser parser = self->parser;
         self->parser = NULL;
-        EXPAT(st, ParserFree)(parser);
+        if (st != NULL && st->expat_capi != NULL) {
+            EXPAT(st, ParserFree)(parser);
+        }
     }
 
     Py_CLEAR(self->elementtree_module);

@@ -192,6 +192,12 @@ extern void _PyFinalizerQueue_Adopt(PyThreadState *tstate,
 /* Set up tstate's queue, with its reserve when memory allows */
 extern void _PyFinalizerQueue_Init(PyThreadState *tstate);
 
+/* Abandon all queued, reserved, spilled, and running entries of tstate
+ * without running or adopting them (retaining their object references) and
+ * free the queue's raw heap buffers.  Used in the child after fork() when
+ * tearing down thread states whose OS threads still live in the parent. */
+extern void _PyFinalizerQueue_Abandon(PyThreadState *tstate);
+
 /* Free the queue's storage when tstate is freed.  PyThreadState_Clear()
  * and interpreter_clear() drained it last; an entry queued after that goes
  * to the queue of the thread that frees tstate, or to the interpreter's

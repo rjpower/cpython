@@ -1293,6 +1293,8 @@ iwc_emit_raise_block(InlWordCtx *iwc, int raise_bi)
     _PyJitRef saved_vslot[MJ_INLINE_MAX_SLOTS];
     memcpy(saved_vslot, ic->vslot, sizeof(saved_vslot));
     _PyJitRef saved_fn = ic->callee_func;
+    uint64_t saved_uncounted = ic->ebb_uncounted_vslots;
+    uint64_t saved_nofin = ic->ebb_nofin_vslots;
     inl_invalidate_ssa_cache(ic);
 
     MJTplWalk tw = iwc_walk(&tmp);
@@ -1322,6 +1324,8 @@ iwc_emit_raise_block(InlWordCtx *iwc, int raise_bi)
     }
     memcpy(ic->vslot, saved_vslot, sizeof(saved_vslot));
     ic->callee_func = saved_fn;
+    ic->ebb_uncounted_vslots = saved_uncounted;
+    ic->ebb_nofin_vslots = saved_nofin;
     _PyMethodCfg_SetJump(ic->m, jit_block_id(cbid), jit_block_id(mbid));
     return ic->m->failed ? -1 : cbid;
 }

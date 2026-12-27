@@ -2368,6 +2368,9 @@ translate_test_branch(_PyRegTr *t, const _PyRegOp *cmp, const _PyRegOp *jump)
     _PyRegCfg *cfg = t->cfg;
     t->src_sp = t->sp;
     if (cmp->except >= 0) {
+        if (lazy_note_nonlazy_edge(t, cmp->except) < 0) {
+            return ERROR;
+        }
         mark_maybe(t, _PyRegCfg_HandlerBase(cfg, cmp->except));
         if (!t->permuted) {
             int hbase = Py_MIN(_PyRegCfg_HandlerBase(cfg, cmp->except), t->sp);

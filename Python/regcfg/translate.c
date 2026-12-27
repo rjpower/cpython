@@ -673,12 +673,137 @@ stack_error(int v, int k)
     return ERROR;
 }
 
+static int
+lazy_eager_is_set(const _PyRegTr *t, int b, int k)
+{
+    if (t->block_eager == NULL || k < 0) {
+        return 0;
+    }
+    const _PyRegLazyEager *e = &t->block_eager[b];
+    int w = k >> 6;
+    return w < e->nwords && ((e->bits[w] >> (k & 63)) & 1ULL) != 0;
+}
+
+static int
+lazy_eager_mark(_PyRegTr *t, int b, int k)
+{
+    if (k < 0) {
+        return SUCCESS;
+    }
+    if (t->block_eager == NULL) {
+        t->block_eager = PyMem_Calloc((size_t)t->cfg->nblocks,
+                                      sizeof(_PyRegLazyEager));
+        if (t->block_eager == NULL) {
+            PyErr_NoMemory();
+            return ERROR;
+        }
+    }
+    _PyRegLazyEager *e = &t->block_eager[b];
+    int w = k >> 6;
+    if (w >= e->nwords) {
+        int nw = Py_MAX(w + 1, e->nwords ? e->nwords * 2 : 4);
+        uint64_t *nb = PyMem_Realloc(e->bits, (size_t)nw * sizeof(uint64_t));
+        if (nb == NULL) {
+            PyErr_NoMemory();
+            return ERROR;
+        }
+        memset(nb + e->nwords, 0, (size_t)(nw - e->nwords) * sizeof(uint64_t));
+        e->bits = nb;
+        e->nwords = nw;
+    }
+    uint64_t mask = 1ULL << (k & 63);
+    if ((e->bits[w] & mask) == 0) {
+        e->bits[w] |= mask;
+        t->lazy_new_marks++;
+    }
+    t->lazy_retry = 1;
+    return SUCCESS;
+}
+
+static int
+lazy_eager_mark_all_lazy(_PyRegTr *t, int b)
+{
+    const _PyRegLazyEntry *entry = &t->block_lazy[b];
+    for (int k = 0; k < entry->sp; k++) {
+        if (entry->stack[k] < 0) {
+            RETURN_IF_ERROR(lazy_eager_mark(t, b, k));
+        }
+    }
+    return SUCCESS;
+}
+
+static int
+lazy_materialize_for_target(_PyRegTr *t, const _PyRegOp *src, int b, int n)
+{
+    if (t->nlazy_live == 0) {
+        return SUCCESS;
+    }
+    int all_eager = (t->block_seen_nonlazy != NULL && t->block_seen_nonlazy[b]);
+    int has_mask = (t->block_eager != NULL && t->block_eager[b].bits != NULL);
+    if (!all_eager && !has_mask) {
+        return SUCCESS;
+    }
+    for (int k = 0; k < n && t->nlazy_live > 0; k++) {
+        if (t->stack[k] < 0 && (all_eager || lazy_eager_is_set(t, b, k))) {
+            RETURN_IF_ERROR(_PyRegTr_MaterializePos(t, src, k));
+        }
+    }
+    return SUCCESS;
+}
+
+/* Record a non-lazy edge entering block b.  Returns 1 if b already has a
+ * conflicting lazy entry (scheduling a retry), 0 on normal agreement, -1 on OOM. */
+static int
+lazy_note_nonlazy_edge(_PyRegTr *t, int b)
+{
+    _PyRegCfg *cfg = t->cfg;
+    if (b < 0 || b >= cfg->nblocks || cfg->blocks[b].continued) {
+        return 0;
+    }
+    if (t->block_lazy != NULL && t->block_lazy[b].stack != NULL) {
+        RETURN_IF_ERROR(lazy_eager_mark_all_lazy(t, b));
+        return 1;
+    }
+    if (t->block_seen_nonlazy != NULL) {
+        t->block_seen_nonlazy[b] = 1;
+    }
+    return 0;
+}
+
+static void
+lazy_free_pass_entries(_PyRegTr *t)
+{
+    if (t->block_lazy != NULL) {
+        int n = t->cfg->nblocks;
+        for (int b = 0; b < n; b++) {
+            PyMem_Free(t->block_lazy[b].stack);
+            PyMem_Free(t->block_lazy[b].cids);
+            PyMem_Free(t->block_lazy[b].cslots);
+        }
+        PyMem_Free(t->block_lazy);
+        t->block_lazy = NULL;
+    }
+}
+
+static void
+lazy_free_eager(_PyRegTr *t)
+{
+    if (t->block_eager != NULL) {
+        int n = t->cfg->nblocks;
+        for (int b = 0; b < n; b++) {
+            PyMem_Free(t->block_eager[b].bits);
+        }
+        PyMem_Free(t->block_eager);
+        t->block_eager = NULL;
+    }
+}
+
 /* Record or verify a compact lazy entry layout for exception handler h when
  * live lazy wide-unpack sentinels lie below _PyRegCfg_HandlerBase(cfg, h).
  * Unlike bind_edge_lazy(), this does not emit moves: exceptional edges carry
  * recipes built by handler_recipe() from the recorded compact layout. */
 static int
-record_handler_lazy(_PyRegTr *t, int h, int hbase)
+record_handler_lazy(_PyRegTr *t, const _PyRegOp *src, int h, int hbase)
 {
     _PyRegCfg *cfg = t->cfg;
     if (t->block_lazy == NULL) {
@@ -695,15 +820,17 @@ record_handler_lazy(_PyRegTr *t, int h, int hbase)
             return stack_error(hbase, entry->sp);
         }
         for (int k = 0; k < hbase; k++) {
+            if (entry->stack[k] >= 0 && t->stack[k] < 0) {
+                RETURN_IF_ERROR(_PyRegTr_MaterializePos(t, src, k));
+            }
+        }
+        for (int k = 0; k < hbase; k++) {
             int ev = entry->stack[k];
             int tv = t->stack[k];
             if (ev < 0) {
                 if (tv != ev) {
-                    return stack_error(tv, k);
+                    RETURN_IF_ERROR(lazy_eager_mark(t, h, k));
                 }
-            }
-            else if (tv < 0) {
-                return stack_error(tv, k);
             }
             else {
                 int cslot = ev - cfg->nlocalsplus;
@@ -810,6 +937,9 @@ handler_recipe(_PyRegTr *t, int h)
                 continue;
             }
             if (v < cfg->nlocalsplus || cslot >= IR_MAX_SLOTS) {
+                if (t->lazy_retry) {
+                    continue;
+                }
                 return stack_error(v, cslot);
             }
             t->rec[2 * t->nrec] = v;
@@ -828,6 +958,9 @@ handler_recipe(_PyRegTr *t, int h)
                 continue;
             }
             if (v < cfg->nlocalsplus || cslot >= IR_MAX_SLOTS) {
+                if (t->lazy_retry) {
+                    continue;
+                }
                 return stack_error(v, cslot);
             }
             t->rec[2 * t->nrec] = v;
@@ -1017,6 +1150,7 @@ bind_edge_lazy(_PyRegTr *t, int n, const _PyRegOp *src, int target_b)
 
     int err = SUCCESS;
     int ncont = 0;
+    int conflict = 0;
 
     if (first_visit) {
         for (int k = 0; k < n && err == SUCCESS; k++) {
@@ -1060,29 +1194,31 @@ bind_edge_lazy(_PyRegTr *t, int n, const _PyRegOp *src, int target_b)
     }
     else {
         for (int k = 0; k < n && err == SUCCESS; k++) {
+            if (entry->stack[k] >= 0 && t->stack[k] < 0) {
+                err = _PyRegTr_MaterializePos(t, src, k);
+            }
+        }
+        for (int k = 0; k < n && err == SUCCESS; k++) {
             int ev = entry->stack[k];
             int tv = t->stack[k];
             if (ev < 0) {
                 if (tv != ev) {
-                    err = stack_error(tv, k);
+                    err = lazy_eager_mark(t, target_b, k);
+                    conflict = 1;
                 }
                 continue;
-            }
-            if (tv < 0) {
-                err = stack_error(tv, k);
-                break;
             }
             err = lazy_edge_plan_push(&plan, &t->stack[k],
                                       ev - cfg->nlocalsplus);
         }
-        for (int m = 0; err == SUCCESS && m < entry->ncontainers; m++) {
+        for (int m = 0; err == SUCCESS && !conflict && m < entry->ncontainers; m++) {
             err = lazy_edge_plan_push(
                 &plan, &t->lazy_containers[entry->cids[m]].container,
                 entry->cslots[m]);
         }
     }
 
-    if (err == SUCCESS) {
+    if (err == SUCCESS && !conflict) {
         err = bind_edge_lazy_emit_moves(t, src, &plan);
     }
 
@@ -1131,7 +1267,12 @@ bind_edge(_PyRegTr *t, int depth, const _PyRegOp *src, int target_b)
     const RegTrStackBuf *sbuf = (const RegTrStackBuf *)t->sbuf;
     // Code that never runs may name a handler deeper than its stack
     int n = Py_MIN(depth, t->sp);
+    int valid_tgt = target_b >= 0 && target_b < cfg->nblocks &&
+                    !cfg->blocks[target_b].continued;
     if (t->nlazy_live > 0) {
+        if (valid_tgt) {
+            RETURN_IF_ERROR(lazy_materialize_for_target(t, src, target_b, n));
+        }
         int has_lazy = 0;
         for (int k = 0; k < n; k++) {
             if (t->stack[k] < 0) {
@@ -1140,9 +1281,10 @@ bind_edge(_PyRegTr *t, int depth, const _PyRegOp *src, int target_b)
             }
         }
         if (has_lazy) {
-            int can_preserve = target_b >= 0 && target_b < cfg->nblocks &&
+            int can_preserve = valid_tgt &&
                                !cfg->blocks[target_b].is_handler &&
-                               !cfg->blocks[target_b].continued &&
+                               !(t->block_seen_nonlazy != NULL &&
+                                 t->block_seen_nonlazy[target_b]) &&
                                (target_b > t->cur_block ||
                                 (t->block_lazy != NULL &&
                                  t->block_lazy[target_b].stack != NULL));
@@ -1154,6 +1296,15 @@ bind_edge(_PyRegTr *t, int depth, const _PyRegOp *src, int target_b)
                     RETURN_IF_ERROR(_PyRegTr_MaterializePos(t, src, k));
                 }
             }
+        }
+    }
+    if (valid_tgt) {
+        int conflict = lazy_note_nonlazy_edge(t, target_b);
+        if (conflict < 0) {
+            return ERROR;
+        }
+        if (conflict > 0) {
+            return SUCCESS;
         }
     }
     RETURN_IF_ERROR(tr_grow((void **)&t->mv, &t->amv, Py_MAX(2 * n, 1),
@@ -1865,15 +2016,18 @@ _PyRegTr_Stack(_PyRegTr *t, const _PyRegOp *instr)
     assert(popped >= 0 && pushed >= 0 && popped <= depth);
     int jumps = _PyRegCfg_OpJumps(instr);
     if (jumps) {
-        // The target finds its parameters.  The window of FOR_ITER and
-        // SEND is the stack they leave there.
-        int edge_depth = window ? depth : depth - popped;
-        if (!window) {
-            // A non-window jump reads its popped operands above edge_depth
-            // AFTER bind_edge() writes CANON(0..edge_depth-1) and renames
-            // fresh identities below edge_depth.  Move any conflicting
-            // operand into a fresh temporary first so bind_edge() cannot
-            // clobber or invalidate it.
+        // The target finds its parameters.  Window jumps leave their window
+        // outputs on top: FOR_ITER (popped=1, pushed=2) and SEND (2, 2) bind
+        // up to depth, whereas CLEANUP_THROW (3, 2) shrinks the stack by 1
+        // and enters END_SEND at depth - 1.
+        int edge_depth = window ? Py_MIN(depth, depth - popped + pushed)
+                                : depth - popped;
+        if (edge_depth < depth) {
+            // A jump with operands above edge_depth reads them AFTER
+            // bind_edge() writes CANON(0..edge_depth-1) and renames fresh
+            // identities below edge_depth.  Move any conflicting operand into
+            // a fresh temporary first so bind_edge() cannot clobber or
+            // invalidate it.
             for (int j = edge_depth; j < depth; j++) {
                 int v = t->stack[j];
                 int clobbered = _PyReg_IS_CANON(cfg, v) &&
@@ -1941,7 +2095,7 @@ _PyRegTr_Stack(_PyRegTr *t, const _PyRegOp *instr)
     int cbase = base;
     if (lazy_jump) {
         const _PyRegLazyEntry *entry = &t->block_lazy[instr->target];
-        cbase = window ? (entry->ncompact - popped) : entry->ncompact;
+        cbase = entry->ncompact - (entry->sp - base);
     }
     int defs[4];
     int *out = pushed <= 4 ? defs : PyMem_Malloc(pushed * sizeof(int));
@@ -2078,35 +2232,45 @@ translate_instr(_PyRegTr *t, const _PyRegOp *instr)
     if (rule == NULL) {
         rule = _PyRegCfg_RuleRefuse;
     }
-    if (t->nlazy_live > 0) {
-        if (instr->except >= 0) {
-            int h = instr->except;
-            int hbase = Py_MIN(_PyRegCfg_HandlerBase(t->cfg, h), t->sp);
-            int has_lazy = 0;
+    if (instr->except >= 0) {
+        int h = instr->except;
+        int hbase = Py_MIN(_PyRegCfg_HandlerBase(t->cfg, h), t->sp);
+        if (t->nlazy_live > 0) {
+            RETURN_IF_ERROR(lazy_materialize_for_target(t, instr, h, hbase));
+        }
+        int has_lazy = 0;
+        if (t->nlazy_live > 0) {
             for (int k = 0; k < hbase; k++) {
                 if (t->stack[k] < 0) {
                     has_lazy = 1;
                     break;
                 }
             }
-            if (has_lazy) {
-                if (h > t->cur_block ||
-                    (t->block_lazy != NULL && t->block_lazy[h].stack != NULL))
-                {
-                    RETURN_IF_ERROR(record_handler_lazy(t, h, hbase));
-                }
-                else {
-                    for (int k = 0; k < hbase; k++) {
-                        if (t->stack[k] < 0) {
-                            RETURN_IF_ERROR(_PyRegTr_MaterializePos(t, instr, k));
-                        }
+        }
+        if (has_lazy) {
+            if (!(t->block_seen_nonlazy != NULL && t->block_seen_nonlazy[h]) &&
+                (h > t->cur_block ||
+                 (t->block_lazy != NULL && t->block_lazy[h].stack != NULL)))
+            {
+                RETURN_IF_ERROR(record_handler_lazy(t, instr, h, hbase));
+            }
+            else {
+                for (int k = 0; k < hbase; k++) {
+                    if (t->stack[k] < 0) {
+                        RETURN_IF_ERROR(_PyRegTr_MaterializePos(t, instr, k));
                     }
+                }
+                if (lazy_note_nonlazy_edge(t, h) < 0) {
+                    return ERROR;
                 }
             }
         }
-        if (t->nlazy_live > 0) {
-            RETURN_IF_ERROR(materialize_instr_inputs(t, instr));
+        else if (lazy_note_nonlazy_edge(t, h) < 0) {
+            return ERROR;
         }
+    }
+    if (t->nlazy_live > 0) {
+        RETURN_IF_ERROR(materialize_instr_inputs(t, instr));
     }
     t->src_sp = t->sp;
     // The edges of instr: its handler's, and its jump's
@@ -2295,6 +2459,146 @@ restore_lazy_block_entry(_PyRegTr *t, _PyRegBlock *blk, int b)
     return SUCCESS;
 }
 
+static void
+lazy_reset_pass(_PyRegTr *t, const int *saved_startdepth,
+                int saved_noperands, int saved_nvregs)
+{
+    _PyRegCfg *cfg = t->cfg;
+    int n = cfg->nblocks;
+    cfg->noperands = saved_noperands;
+    cfg->nvregs = saved_nvregs;
+    for (int b = 0; b < n; b++) {
+        cfg->blocks[b].startdepth = saved_startdepth[b];
+    }
+    lazy_free_pass_entries(t);
+    if (t->block_seen_nonlazy != NULL) {
+        memset(t->block_seen_nonlazy, 0, (size_t)n * sizeof(uint8_t));
+    }
+    memset(t->maybe_pos, 0, (size_t)t->apos * sizeof(char));
+    t->nops = 0;
+    t->sp = 0;
+    t->region_op = 0;
+    t->block_op = 0;
+    t->maxpos = 0;
+    t->touched = 0;
+    t->permuted = 0;
+    t->ncopies = 0;
+    t->nlazy_containers = 0;
+    t->nlazy_containers_live = 0;
+    t->nlazy_items = 0;
+    t->nlazy_live = 0;
+    t->suppress_recipe = 0;
+    t->lazy_retry = 0;
+    t->lazy_new_marks = 0;
+}
+
+static int
+translate_blocks_pass(_PyRegTr *t, const int *range)
+{
+    _PyRegCfg *cfg = t->cfg;
+    int n = cfg->nblocks;
+    int err = SUCCESS;
+    for (int b = 0; b < n && err == SUCCESS; b++) {
+        _PyRegBlock *blk = &cfg->blocks[b];
+        assert(blk->reachable);
+        t->cur_block = b;
+        int start = range[2 * b], end = range[2 * b + 1];
+        if (!blk->continued) {
+            t->region_op = t->nops;
+            t->permuted = 0;
+            t->ncopies = 0;
+            t->nlazy_live = 0;
+            t->nlazy_containers_live = 0;
+            if (t->block_lazy != NULL && t->block_lazy[b].stack != NULL) {
+                err = restore_lazy_block_entry(t, blk, b);
+                if (err != SUCCESS) {
+                    break;
+                }
+            }
+            else {
+                int used = Py_MIN(Py_MAX(t->touched, blk->startdepth) + 1,
+                                  IR_MAX_SLOTS);
+                if (used > t->apos) {
+                    err = tr_ensure_pos(t, used);
+                    if (err != SUCCESS) {
+                        break;
+                    }
+                }
+                for (int k = 0; k < used; k++) {
+                    t->held[k] = k < blk->startdepth;
+                    t->free_since[k] = -1;
+                }
+                t->sp = 0;
+                if (blk->startdepth > 0 && blk->startdepth > t->maxpos) {
+                    t->maxpos = blk->startdepth;
+                }
+                for (int k = 0; err == SUCCESS && k < blk->startdepth; k++) {
+                    err = _PyRegTr_Push(t, _PyReg_CANON(cfg, k));
+                }
+            }
+        }
+        else if (t->sp != blk->startdepth) {
+            PyErr_Format(PyExc_SystemError,
+                         "inconsistent stack depth at block %d", b);
+            err = ERROR;
+        }
+        else if (t->nlazy_live > 0) {
+            blk->startdepth = t->sp - t->nlazy_live + t->nlazy_containers_live;
+        }
+        blk->start = t->block_op = t->nops;
+        const _PyRegOp *src_ops = cfg->ops;
+        for (int i = start; err == SUCCESS && i < end; i++) {
+            const _PyRegOp *src = &src_ops[i];
+            int op = src->opcode;
+            if (cfg->generator && i + 1 < end &&
+                op == CALL_INTRINSIC_1 &&
+                src->oparg == INTRINSIC_ASYNC_GEN_WRAP &&
+                src[1].opcode == YIELD_VALUE && src[1].oparg == 0 &&
+                src[1].except == src->except &&
+                _PyRegCfg_OpCold(cfg, src + 1)->loc.lineno ==
+                    _PyRegCfg_OpCold(cfg, src)->loc.lineno)
+            {
+                /* Elide INTRINSIC_ASYNC_GEN_WRAP before YIELD_VALUE 0: async
+                 * generators discriminate direct `yield` vs delegated `await`
+                 * via FRAME_SUSPENDED vs FRAME_SUSPENDED_YIELD_FROM, while
+                 * _PyRop_YieldEvent wraps on demand when PY_YIELD is active. */
+                err = translate_instr(t, src + 1);
+                i++;
+                continue;
+            }
+            if (i + 1 < end &&
+                (op == COMPARE_OP || op == IS_OP || op == CONTAINS_OP) &&
+                feeds_branch(cfg, src, src + 1))
+            {
+                int stood;
+                err = hoist_edge(t, src, src + 1, &stood);
+                if (err != SUCCESS) {
+                    break;
+                }
+                if (stood) {
+                    err = translate_test_branch(t, src, src + 1);
+                    i++;
+                    continue;
+                }
+            }
+            err = translate_instr(t, src);
+        }
+        if (err == SUCCESS && blk->falls_through
+            && !cfg->blocks[b + 1].continued)
+        {
+            // The moves of the edge into the next region go at the end of
+            // the block, under the handler of its last op
+            _PyRegOp edge = {.except = -1, .dst = -1, .target = -1,
+                             .depth = -1, .fb = -1};
+            mark_maybe(t, t->sp);
+            err = bind_edge(t, t->sp, end > start ? &cfg->ops[end - 1] : &edge,
+                            b + 1);
+        }
+        blk->end = t->nops;
+    }
+    return err;
+}
+
 int
 _PyRegCfg_Translate(_PyRegCfg *cfg)
 {
@@ -2305,6 +2609,14 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
     memset(sbuf.held, 0, sizeof(sbuf.held));
     memset(sbuf.free_since, -1, sizeof(sbuf.free_since));
     memset(sbuf.maybe_pos, 0, sizeof(sbuf.maybe_pos));
+    int n = cfg->nblocks;
+    uint8_t seen_buf[64];
+    int sdepth_buf[64];
+    uint8_t *seen = n <= 64 ? seen_buf : PyMem_Calloc((size_t)n, sizeof(uint8_t));
+    int *saved_sdepth = n <= 64 ? sdepth_buf : PyMem_Malloc((size_t)n * sizeof(int));
+    if (n <= 64) {
+        memset(seen_buf, 0, (size_t)n * sizeof(uint8_t));
+    }
     _PyRegTr t = {
         .cfg = cfg,
         .stack = sbuf.stack,
@@ -2324,12 +2636,21 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
         .maybe = sbuf.maybe,
         .amaybe = TR_FRESH_CAP,
         .maybe_pos = sbuf.maybe_pos,
+        .block_seen_nonlazy = seen,
     };
-    int n = cfg->nblocks;
     // The stack ops of each block: the translated ops replace them
     int range_buf[128];
     int *range = n <= 64 ? range_buf : PyMem_Malloc(2 * n * sizeof(int));
-    if (range == NULL) {
+    if (seen == NULL || saved_sdepth == NULL || range == NULL) {
+        if (seen != seen_buf) {
+            PyMem_Free(seen);
+        }
+        if (saved_sdepth != sdepth_buf) {
+            PyMem_Free(saved_sdepth);
+        }
+        if (range != range_buf) {
+            PyMem_Free(range);
+        }
         PyErr_NoMemory();
         return ERROR;
     }
@@ -2339,6 +2660,12 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
     {
         PyMem_Free(t.ops);
         PyMem_Free(t.op_cold);
+        if (seen != seen_buf) {
+            PyMem_Free(seen);
+        }
+        if (saved_sdepth != sdepth_buf) {
+            PyMem_Free(saved_sdepth);
+        }
         if (range != range_buf) {
             PyMem_Free(range);
         }
@@ -2351,113 +2678,46 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
     {
         PyMem_Free(t.ops);
         PyMem_Free(t.op_cold);
+        if (seen != seen_buf) {
+            PyMem_Free(seen);
+        }
+        if (saved_sdepth != sdepth_buf) {
+            PyMem_Free(saved_sdepth);
+        }
         if (range != range_buf) {
             PyMem_Free(range);
         }
         return ERROR;
     }
+    int saved_noperands = cfg->noperands;
+    int saved_nvregs = cfg->nvregs;
     for (int b = 0; b < n; b++) {
         range[2 * b] = cfg->blocks[b].start;
         range[2 * b + 1] = cfg->blocks[b].end;
+        saved_sdepth[b] = cfg->blocks[b].startdepth;
     }
     int err = SUCCESS;
-    for (int b = 0; b < n && err == SUCCESS; b++) {
-        _PyRegBlock *blk = &cfg->blocks[b];
-        assert(blk->reachable);
-        t.cur_block = b;
-        int start = range[2 * b], end = range[2 * b + 1];
-        if (!blk->continued) {
-            t.region_op = t.nops;
-            t.permuted = 0;
-            t.ncopies = 0;
-            t.nlazy_live = 0;
-            t.nlazy_containers_live = 0;
-            if (t.block_lazy != NULL && t.block_lazy[b].stack != NULL) {
-                err = restore_lazy_block_entry(&t, blk, b);
-                if (err != SUCCESS) {
-                    break;
-                }
+    for (int pass = 0; ; pass++) {
+        err = translate_blocks_pass(&t, range);
+        if (err == SUCCESS && !t.lazy_retry) {
+            break;
+        }
+        if (!t.lazy_retry || t.lazy_new_marks == 0 || pass >= n) {
+            if (err == SUCCESS) {
+                err = stack_error(-1, 0);
             }
-            else {
-                int used = Py_MIN(Py_MAX(t.touched, blk->startdepth) + 1,
-                                  IR_MAX_SLOTS);
-                if (used > t.apos) {
-                    err = tr_ensure_pos(&t, used);
-                    if (err != SUCCESS) {
-                        break;
-                    }
-                }
-                for (int k = 0; k < used; k++) {
-                    t.held[k] = k < blk->startdepth;
-                    t.free_since[k] = -1;
-                }
-                t.sp = 0;
-                if (blk->startdepth > 0 && blk->startdepth > t.maxpos) {
-                    t.maxpos = blk->startdepth;
-                }
-                for (int k = 0; err == SUCCESS && k < blk->startdepth; k++) {
-                    err = _PyRegTr_Push(&t, _PyReg_CANON(cfg, k));
-                }
-            }
+            break;
         }
-        else if (t.sp != blk->startdepth) {
-            PyErr_Format(PyExc_SystemError,
-                         "inconsistent stack depth at block %d", b);
-            err = ERROR;
+        if (PyErr_Occurred()) {
+            PyErr_Clear();
         }
-        else if (t.nlazy_live > 0) {
-            blk->startdepth = t.sp - t.nlazy_live + t.nlazy_containers_live;
-        }
-        blk->start = t.block_op = t.nops;
-        const _PyRegOp *src_ops = cfg->ops;
-        for (int i = start; err == SUCCESS && i < end; i++) {
-            const _PyRegOp *src = &src_ops[i];
-            int op = src->opcode;
-            if (cfg->generator && i + 1 < end &&
-                op == CALL_INTRINSIC_1 &&
-                src->oparg == INTRINSIC_ASYNC_GEN_WRAP &&
-                src[1].opcode == YIELD_VALUE && src[1].oparg == 0 &&
-                src[1].except == src->except &&
-                _PyRegCfg_OpCold(cfg, src + 1)->loc.lineno ==
-                    _PyRegCfg_OpCold(cfg, src)->loc.lineno)
-            {
-                /* Elide INTRINSIC_ASYNC_GEN_WRAP before YIELD_VALUE 0: async
-                 * generators discriminate direct `yield` vs delegated `await`
-                 * via FRAME_SUSPENDED vs FRAME_SUSPENDED_YIELD_FROM, while
-                 * _PyRop_YieldEvent wraps on demand when PY_YIELD is active. */
-                err = translate_instr(&t, src + 1);
-                i++;
-                continue;
-            }
-            if (i + 1 < end &&
-                (op == COMPARE_OP || op == IS_OP || op == CONTAINS_OP) &&
-                feeds_branch(cfg, src, src + 1))
-            {
-                int stood;
-                err = hoist_edge(&t, src, src + 1, &stood);
-                if (err != SUCCESS) {
-                    break;
-                }
-                if (stood) {
-                    err = translate_test_branch(&t, src, src + 1);
-                    i++;
-                    continue;
-                }
-            }
-            err = translate_instr(&t, src);
-        }
-        if (err == SUCCESS && blk->falls_through
-            && !cfg->blocks[b + 1].continued)
-        {
-            // The moves of the edge into the next region go at the end of
-            // the block, under the handler of its last op
-            _PyRegOp edge = {.except = -1, .dst = -1, .target = -1,
-                             .depth = -1, .fb = -1};
-            mark_maybe(&t, t.sp);
-            err = bind_edge(&t, t.sp, end > start ? &cfg->ops[end - 1] : &edge,
-                            b + 1);
-        }
-        blk->end = t.nops;
+        lazy_reset_pass(&t, saved_sdepth, saved_noperands, saved_nvregs);
+    }
+    if (seen != seen_buf) {
+        PyMem_Free(seen);
+    }
+    if (saved_sdepth != sdepth_buf) {
+        PyMem_Free(saved_sdepth);
     }
     if (range != range_buf) {
         PyMem_Free(range);
@@ -2492,14 +2752,8 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
     PyMem_Free(t.copies);
     PyMem_Free(t.lazy_containers);
     PyMem_Free(t.lazy_items);
-    if (t.block_lazy != NULL) {
-        for (int b = 0; b < n; b++) {
-            PyMem_Free(t.block_lazy[b].stack);
-            PyMem_Free(t.block_lazy[b].cids);
-            PyMem_Free(t.block_lazy[b].cslots);
-        }
-        PyMem_Free(t.block_lazy);
-    }
+    lazy_free_pass_entries(&t);
+    lazy_free_eager(&t);
     if (err != SUCCESS) {
         PyMem_Free(t.ops);
         PyMem_Free(t.op_cold);

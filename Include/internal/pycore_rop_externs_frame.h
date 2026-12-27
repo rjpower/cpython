@@ -910,6 +910,9 @@ Py_NO_INLINE PyAPI_FUNC(int)
 _PyRop_SendExitEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
                      _PyInstr *site);
 
+extern PyStatus _PyRop_InitTypes(PyInterpreterState *interp);
+extern void _PyRop_FiniTypes(PyInterpreterState *interp);
+
 #ifdef __cplusplus
 }
 #endif

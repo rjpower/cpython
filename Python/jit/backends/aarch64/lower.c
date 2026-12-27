@@ -1647,6 +1647,8 @@ lower_floor_div_checked(_PyJitCodegen *c, _PyJitRef k,
     }
 
     int32_t disp_k = _PyJitCodegen_SpillDisp(c, c->cur[k].spill);
+    assert(!(c->cur[v.a].where == _PyJIT_LOC_SPILL && c->cur[v.a].spill == c->cur[k].spill));
+    assert(!(c->cur[v.b].where == _PyJIT_LOC_SPILL && c->cur[v.b].spill == c->cur[k].spill));
     a64_sdiv_rr(&c->a, A64_SCRATCH0, A64_SCRATCH0, A64_SCRATCH1);
     a64_store(&c->a, A64_SCRATCH0, A64_SP, disp_k, 8);
     /* Large spill offsets (disp_k >= 32768) use A64_SCRATCH1 as address temp inside
@@ -1730,6 +1732,8 @@ lower_mod_scaled(_PyJitCodegen *c, _PyJitRef k, _PyJitV_arith_ModScaled v)
     }
 
     int32_t disp_k = _PyJitCodegen_SpillDisp(c, c->cur[k].spill);
+    assert(!(c->cur[v.a].where == _PyJIT_LOC_SPILL && c->cur[v.a].spill == c->cur[k].spill));
+    assert(!(c->cur[v.b].where == _PyJIT_LOC_SPILL && c->cur[v.b].spill == c->cur[k].spill));
     a64_sdiv_rr(&c->a, A64_SCRATCH0, A64_SCRATCH0, A64_SCRATCH1);
     a64_mul_rr(&c->a, A64_SCRATCH0, A64_SCRATCH0, A64_SCRATCH1);
     load_into(c, A64_SCRATCH1, v.a);
@@ -1822,6 +1826,8 @@ lower_lshift_checked(_PyJitCodegen *c, _PyJitRef k,
     }
 
     int32_t disp_k = _PyJitCodegen_SpillDisp(c, c->cur[k].spill);
+    assert(!(c->cur[v.a].where == _PyJIT_LOC_SPILL && c->cur[v.a].spill == c->cur[k].spill));
+    assert(!(c->cur[v.b].where == _PyJIT_LOC_SPILL && c->cur[v.b].spill == c->cur[k].spill));
     uint32_t is_zero = a64_cbz_fwd(&c->a, A64_SCRATCH0);
     a64_cmp_imm(&c->a, A64_SCRATCH1, 63);
     a64_b_cond(&c->a, A64_CC_GT, exit);
@@ -1967,6 +1973,8 @@ lower_mul_checked(_PyJitCodegen *c, _PyJitRef k, _PyJitV_arith_MulChecked v)
     }
     /* Both k and v.a are non-GPR (spilled/const): stash lo in k's spill slot. */
     int32_t disp_k = _PyJitCodegen_SpillDisp(c, c->cur[k].spill);
+    assert(!(c->cur[v.a].where == _PyJIT_LOC_SPILL && c->cur[v.a].spill == c->cur[k].spill));
+    assert(!(c->cur[v.b].where == _PyJIT_LOC_SPILL && c->cur[v.b].spill == c->cur[k].spill));
     a64_mul_rr(&c->a, A64_SCRATCH0, A64_SCRATCH0, A64_SCRATCH1);
     a64_store(&c->a, A64_SCRATCH0, A64_SP, disp_k, 8);
     if (disp_k >= 32768) {

@@ -399,6 +399,27 @@ _PyJitConfig_Init(PyInterpreterState *interp)
     cfg->regcfg_keep_across_code = 0;
     cfg->regcfg_max_slots = IR_MAX_SLOTS;
 
+    /* The process-global W^X code allocator (Python/jit/core/memory.c) flips
+     * shared 4 KiB slabs and 2 MiB THP chunks between RX and RW assuming a
+     * single GIL; keep JIT and trace disabled in non-main subinterpreters
+     * immediately without re-reading or validating live os.environ. */
+    if (!_Py_IsMainInterpreter(interp)) {
+        cfg->jit = _PyJIT_OFF;
+        cfg->jit_warmup_base = _PyJIT_WARMUP;
+        cfg->jit_warmup_over = _PyJIT_WARMUP_OVER;
+        cfg->jit_code_budget = UINT64_MAX;
+        cfg->jit_tier1_warmup = 0;
+        cfg->jit_tier2_promote = _PyJIT_TIER2_PROMOTE;
+        cfg->jit_tier1_code_budget = UINT64_MAX;
+        cfg->jit_max_deopts = _PyJIT_MAX_DEOPTS_ON;
+        cfg->trace_mode = _PyTRACE_OFF;
+        cfg->trace_code_budget = _PyTRACE_CODE_BUDGET;
+#ifdef Py_DEBUG
+        cfg->regcfg_verify = 1;
+#endif
+        return _PyStatus_OK();
+    }
+
     /* -X jit / PYTHON_JIT */
     int jit_mode = _PyJIT_OFF;
     const wchar_t *jopt = _Py_get_xoption(&config->xoptions, L"jit");
@@ -422,13 +443,7 @@ _PyJitConfig_Init(PyInterpreterState *interp)
             }
         }
     }
-    /* The process-global W^X code allocator (Python/jit/core/memory.c) flips
-     * shared 4 KiB slabs and 2 MiB THP chunks between RX and RW assuming a
-     * single GIL; disable JIT in non-main subinterpreters, which may execute
-     * concurrently under per-interpreter GILs. */
-    if (jit_mode != _PyJIT_OFF &&
-        (!_Py_IsMainInterpreter(interp) || !_PyJit_IsAvailable()))
-    {
+    if (jit_mode != _PyJIT_OFF && !_PyJit_IsAvailable()) {
         jit_mode = _PyJIT_OFF;
     }
     cfg->jit = jit_mode;

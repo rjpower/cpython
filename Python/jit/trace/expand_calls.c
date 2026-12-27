@@ -380,7 +380,8 @@ _PyTraceExpand_GuardExactType(compiler *c, _PyJitRef v, const PyTypeObject *type
         return refuse(c, "operand fails required exact type %s", type->tp_name);
     }
     if (c->w.effect || _PyJitIR_Span(c->ir).ins[v].rep != _PyJIT_REP_WORD ||
-        !_PyJitType_HasImmutableClass(type))
+        !_PyJitType_HasImmutableClass(type) ||
+        (type->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0)
     {
         return 0;
     }

@@ -673,11 +673,21 @@ pack_spills(Scan *s)
                 /* Sound to coalesce phi and phi.back into one spill slot when
                  * no snapshot at or after b reads phi and either all operand
                  * uses of phi precede b or b itself is the last read and does
-                 * not write its result before consuming operands (non-store). */
+                 * not write its result spill slot before consuming/reloading
+                 * its operands (non-store, and not a checked/scaled op whose
+                 * AArch64 spilled lowering stashes an intermediate in disp_k
+                 * before reloading v.a/v.b). */
                 uint32_t lop = phi_last_op[pi];
+                uint16_t bop = ir->ins[b].op;
+                int reloads_after_spill_write =
+                    bop == _PyJIT_OP_arith_FloorDivChecked ||
+                    bop == _PyJIT_OP_arith_ModScaled ||
+                    bop == _PyJIT_OP_arith_LshiftChecked ||
+                    bop == _PyJIT_OP_arith_MulChecked;
                 if (lop < b ||
                     (lop == b &&
-                     (_PyJit_Ops[ir->ins[b].op].effects & _PyJIT_EFFECT_writes) == 0))
+                     !reloads_after_spill_write &&
+                     (_PyJit_Ops[bop].effects & _PyJIT_EFFECT_writes) == 0))
                 {
                     coalesce_back[b] = (_PyJitRef)p;
                 }

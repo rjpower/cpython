@@ -53,6 +53,22 @@ be_emit_buf_addr_2d(MJBlockEmit *be, _PyJitRef buf,
     return mj_emit_node(be, _PyJitB_obj_AddressAt(buf, off), _PyJIT_REP_PTR);
 }
 
+/* Guard exact receiver type via its unique non-zero tp_version_tag rather
+ * than a raw PyTypeObject* pointer so unloading a mortal heap type (e.g.
+ * array.array) and reusing its address can never cause type confusion. */
+static int
+be_guard_type_version(MJBlockEmit *be, _PyJitRef tp, uint32_t want_ver,
+                      int32_t miss_bid)
+{
+    assert(want_ver != 0);
+    _PyJitRef ver = _PyMethodJit_BeLoadFieldCached(
+        be, tp, JIT_FIELD(Type_version), _PyJIT_REP_I64, -1);
+    return be_guard_cmp(be, _PyJIT_OP_arith_Eq, ver,
+                        _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                                             (int64_t)want_ver),
+                        miss_bid);
+}
+
 /* Inline 1D/2D scalar GetItem for exact Python scalar-returning buffer types:
  * bytearray, bytes, memoryview (1D & 2D), and explicitly opted-in 1D exporters
  * (e.g. array.array via _PyType_EnableDirectBufferLoad). */
@@ -147,10 +163,7 @@ _PyMethodLower_TryInlineBufferGetitem(const MJInlineSite *site, uint16_t *next_s
     _PyJitRef obj = mj_emit_node(be, _PyJitB_val_AsObject(args[0]), _PyJIT_REP_PTR);
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
         be, obj, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, tp,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                          (int64_t)(uintptr_t)lhs_tp),
-                     fallback_bid) < 0) {
+    if (be_guard_type_version(be, tp, fb->lhs_version, fallback_bid) < 0) {
         return -1;
     }
     if (be_guard_inline_int(be, args[1], fallback_bid) < 0) {
@@ -266,10 +279,7 @@ _PyMethodLower_TryInlineBufferSetitem(const MJInlineSite *site, uint16_t *next_s
     _PyJitRef obj = mj_emit_node(be, _PyJitB_val_AsObject(args[0]), _PyJIT_REP_PTR);
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
         be, obj, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, tp,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                          (int64_t)(uintptr_t)lhs_tp),
-                     fallback_bid) < 0) {
+    if (be_guard_type_version(be, tp, fb->lhs_version, fallback_bid) < 0) {
         return -1;
     }
 
@@ -615,10 +625,7 @@ _PyMethodSpecial_ExpandFusedBufferSet2D(MJMethod *m, uint32_t build_w)
     _PyJitRef obj = mj_emit_node(&be, _PyJitB_val_AsObject(obj_v), _PyJIT_REP_PTR);
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
         &be, obj, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
-    if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, tp,
-                     _PyMethodJit_BeConst(&be, _PyJIT_REP_PTR,
-                                          (int64_t)(uintptr_t)lhs_tp),
-                     bail_bid) < 0) {
+    if (be_guard_type_version(&be, tp, lhs_tp->tp_version_tag, bail_bid) < 0) {
         return -1;
     }
     _PyJitRef k0 = _PyMethodJit_BeLoadHome(&be, src0);
@@ -906,10 +913,7 @@ _PyMethodSpecial_ExpandBufferLeaseWindow(MJMethod *m, uint32_t start_w)
         _PyJitRef obj = mj_emit_node(&abe, _PyJitB_val_AsObject(obj_v), _PyJIT_REP_PTR);
         _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
             &abe, obj, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
-        if (be_guard_cmp(&abe, _PyJIT_OP_arith_Eq, tp,
-                         _PyMethodJit_BeConst(&abe, _PyJIT_REP_PTR,
-                                              (int64_t)(uintptr_t)lhs_tp),
-                         acq_fail_bid) < 0) {
+        if (be_guard_type_version(&abe, tp, lhs_tp->tp_version_tag, acq_fail_bid) < 0) {
             return -1;
         }
         _PyMethodCfg_SetCases2(m, jit_block_id(abe.bid),

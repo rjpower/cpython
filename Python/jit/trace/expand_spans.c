@@ -2053,6 +2053,10 @@ trace_emit_buffer_1d_array(compiler *c, PyTypeObject *ltp, int scalar_fmt,
             }
         }
     }
+    uint32_t want_ver = FT_ATOMIC_LOAD_UINT32_RELAXED(ltp->tp_version_tag);
+    if (want_ver == 0) {
+        return 0;
+    }
     char ch = 0, alt_ch = 0;
     uint8_t width = 0;
     if (!trace_buf_fmt_desc(scalar_fmt, &ch, &alt_ch, &width)) {
@@ -2069,9 +2073,16 @@ trace_emit_buffer_1d_array(compiler *c, PyTypeObject *ltp, int scalar_fmt,
                              _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     _PyJitRef tp = emit_node(
         c, _PyJitB_obj_LoadField(ao, _PyJIT_NO_REF, _PyJIT_FIELD_Object_type, -1),
-        _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef ver = emit_node(
+        c, _PyJitB_obj_LoadField(tp, _PyJIT_NO_REF, _PyJIT_FIELD_Type_version, -1),
+        _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c)) {
+        return -1;
+    }
+    uint8_t vrep = _PyJitIR_Span(c->ir).ins[ver].rep;
     _PyJitRef tp_ok = emit_node(
-        c, _PyJitB_arith_Eq(tp, konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)ltp)),
+        c, _PyJitB_arith_Eq(ver, konst(c, vrep, (int64_t)want_ver)),
         _PyJIT_REP_BOOL, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     if (failed(c) || _PyTraceExpand_GuardWith(c, tp_ok, 1, 0) < 0) {
         return -1;

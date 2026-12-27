@@ -14,7 +14,9 @@
 #include "ceval_tail.h"           // _PyEval_StartFrame(), _PyIRTailFn
 #include "pycore_finalizer_queue.h"
 #include "pycore_genobject.h"     // _PyGen_EvalSendDirect(), _PyGen_DrainToList()
+#include "pycore_initconfig.h"    // _PyStatus_OK(), _PyStatus_ERR()
 #include "pycore_tuple.h"         // _PyTuple_FromValueStealOnSuccess()
+#include "pycore_typeobject.h"    // _PyStaticType_InitBuiltin()
 
 /* ---- Internal helpers ---- */
 
@@ -251,15 +253,88 @@ _PyRop_FunctionMake(_PyInterpreterFrame *frame, PyValue code,
     return PyValue_FromObjectSteal((PyObject *)func_obj);
 }
 
+/* Private internal staging container for wide unpacks (>= 256 targets).
+ * Unlike an ordinary PyListObject, this type exposes no Python mutators
+ * (.clear(), __setitem__, etc.), so Python code running during target
+ * evaluation cannot mutate or empty staged slots via gc.get_objects().
+ * It remains GC-tracked with tp_traverse/tp_clear so cycles involving a
+ * suspended generator frame and its staged elements are collected cleanly. */
+typedef struct {
+    PyObject_VAR_HEAD
+    PyValue ob_item[1];
+} RopUnpackStageObject;
+
+static int
+rop_unpack_stage_clear(PyObject *op)
+{
+    RopUnpackStageObject *self = (RopUnpackStageObject *)op;
+    Py_ssize_t n = Py_SIZE(self);
+    /* Close remaining staged elements in reverse index order (= LIFO stack
+     * unwind order, matching CPython's frame teardown). */
+    while (n > 0) {
+        PyValue v = self->ob_item[--n];
+        self->ob_item[n] = PyValue_None;
+        PyValue_XCLOSE(v);
+    }
+    return 0;
+}
+
+static void
+rop_unpack_stage_dealloc(PyObject *op)
+{
+    PyObject_GC_UnTrack(op);
+    (void)rop_unpack_stage_clear(op);
+    PyObject_GC_Del(op);
+}
+
+static int
+rop_unpack_stage_traverse(PyObject *op, visitproc visit, void *arg)
+{
+    RopUnpackStageObject *self = (RopUnpackStageObject *)op;
+    Py_ssize_t n = Py_SIZE(self);
+    for (Py_ssize_t i = 0; i < n; i++) {
+        _Py_VISIT_VALUE(self->ob_item[i]);
+    }
+    return 0;
+}
+
+static PyTypeObject _PyRopUnpackStage_Type = {
+    PyVarObject_HEAD_INIT(&PyType_Type, 0)
+    .tp_name = "_rop_unpack_stage",
+    .tp_basicsize = offsetof(RopUnpackStageObject, ob_item),
+    .tp_itemsize = sizeof(PyValue),
+    .tp_dealloc = rop_unpack_stage_dealloc,
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC |
+                Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .tp_traverse = rop_unpack_stage_traverse,
+    .tp_clear = rop_unpack_stage_clear,
+};
+
+PyStatus
+_PyRop_InitTypes(PyInterpreterState *interp)
+{
+    if (_PyStaticType_InitBuiltin(interp, &_PyRopUnpackStage_Type) < 0) {
+        return _PyStatus_ERR("Can't initialize _rop_unpack_stage type");
+    }
+    return _PyStatus_OK();
+}
+
+void
+_PyRop_FiniTypes(PyInterpreterState *interp)
+{
+    _PyStaticType_FiniBuiltin(interp, &_PyRopUnpackStage_Type);
+}
+
 /* Wide unpack staging helper invoked via Intrinsic.Unary with
  * id == _PyROP_INTRINSIC_UNPACK_STAGE.  `pair_v` is an exact 2-tuple
  * (source, spec) where `spec` encodes (is_star, before, after):
  *   bit 0 == 0: UNPACK_SEQUENCE, count = spec >> 1
  *   bit 0 == 1: UNPACK_EX, before = (spec >> 1) & 0xFF, after = spec >> 9
- * Returns an exact mutable list of unpacked elements in reverse target order
- * (so each slot can be moved out via _PyROP_INTRINSIC_UNPACK_TAKE and any
- * exception unwind closes remaining elements in CPython's LIFO stack order),
- * or NULL with the exact CPython TypeError/ValueError set. */
+ * Returns a private _rop_unpack_stage object holding the unpacked elements
+ * in reverse target order (so each slot can be moved out via
+ * _PyROP_INTRINSIC_UNPACK_TAKE and any exception unwind closes remaining
+ * elements in CPython's LIFO stack order), or NULL with the exact CPython
+ * TypeError/ValueError set. */
 static PyValue
 rop_unpack_stage_pair(PyThreadState *tstate, PyValueBorrow pair_v)
 {
@@ -294,25 +369,26 @@ rop_unpack_stage_pair(PyThreadState *tstate, PyValueBorrow pair_v)
     if (staged == NULL) {
         return PyValue_NULL;
     }
-    PyObject *list = PyList_New(count);
-    if (list == NULL) {
+    RopUnpackStageObject *stage = PyObject_GC_NewVar(
+        RopUnpackStageObject, &_PyRopUnpackStage_Type, count);
+    if (stage == NULL) {
         Py_DECREF(staged);
         return PyValue_NULL;
     }
     PyValue *src_items = _PyTuple_ITEMS(staged);
-    PyValue *dst_items = _PyList_ITEMS(list);
     for (Py_ssize_t i = 0; i < count; i++) {
-        dst_items[count - 1 - i] = src_items[i];
+        stage->ob_item[count - 1 - i] = src_items[i];
         src_items[i] = PyValue_None;
     }
+    _PyObject_GC_TRACK(stage);
     Py_DECREF(staged);
-    return PyValue_FromNonNumberSteal(list);
+    return PyValue_FromNonNumberSteal((PyObject *)stage);
 }
 
 /* Wide unpack slot transfer helper invoked via Intrinsic.Unary with
  * id == _PyROP_INTRINSIC_UNPACK_TAKE.  `pair_v` is an exact 2-tuple
- * (staging_list, index).  Moves the owned value out of staging_list[index]
- * and replaces the slot with immortal None so the staging list does not
+ * (stage, index).  Moves the owned value out of stage->ob_item[index]
+ * and replaces the slot with immortal None so the stage container does not
  * extend any unpacked element's lifetime past its target assignment. */
 static PyValue
 rop_unpack_take_pair(PyValueBorrow pair_v)
@@ -320,16 +396,16 @@ rop_unpack_take_pair(PyValueBorrow pair_v)
     PyObject *pair_o = PyValue_ObjectOrNull(pair_v);
     assert(pair_o != NULL && PyTuple_CheckExact(pair_o) &&
            PyTuple_GET_SIZE(pair_o) == 2);
-    PyObject *list_o = PyValue_ObjectOrNull(PyTuple_GET_VALUE(pair_o, 0));
+    PyObject *stage_o = PyValue_ObjectOrNull(PyTuple_GET_VALUE(pair_o, 0));
     PyValueBorrow idx_v = PyTuple_GET_VALUE(pair_o, 1);
-    assert(list_o != NULL && PyList_CheckExact(list_o));
+    assert(stage_o != NULL && Py_IS_TYPE(stage_o, &_PyRopUnpackStage_Type));
+    RopUnpackStageObject *stage = (RopUnpackStageObject *)stage_o;
     Py_ssize_t idx = PyValue_IsInlineInt(idx_v)
         ? (Py_ssize_t)PyValue_InlineInt64(idx_v)
         : _PyValue_IntAsSsize_t(idx_v);
-    assert(idx >= 0 && idx < PyList_GET_SIZE(list_o));
-    PyValue *items = _PyList_ITEMS(list_o);
-    PyValue val = items[idx];
-    items[idx] = PyValue_None;
+    assert(idx >= 0 && idx < Py_SIZE(stage));
+    PyValue val = stage->ob_item[idx];
+    stage->ob_item[idx] = PyValue_None;
     return val;
 }
 

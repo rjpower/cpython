@@ -861,7 +861,7 @@ record_handler_lazy(_PyRegTr *t, const _PyRegOp *src, int h, int hbase)
     for (int k = 0; k < hbase; k++) {
         int v = t->stack[k];
         if (v >= 0) {
-            if (ncompact + extra > IR_MAX_SLOTS) {
+            if (ncompact + extra >= IR_MAX_SLOTS) {
                 err = stack_error(v, ncompact);
                 break;
             }
@@ -881,7 +881,7 @@ record_handler_lazy(_PyRegTr *t, const _PyRegOp *src, int h, int hbase)
                 }
             }
             if (!found) {
-                if (ncompact + extra > IR_MAX_SLOTS) {
+                if (ncompact + extra >= IR_MAX_SLOTS) {
                     err = stack_error(t->lazy_containers[cid].container,
                                       ncompact);
                     break;

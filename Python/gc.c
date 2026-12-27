@@ -2447,7 +2447,7 @@ collect_objs_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
         if (!(op->ob_flags & _Py_OBJ_HAVE_GC) || !(op->ob_gc_bits & _PyGC_BITS_TRACKED)) {
             continue;
         }
-        if ((op->ob_gc_bits & _PyGC_BITS_COLLECTING) && a->target_gen >= -1) {
+        if (op->ob_gc_bits & _PyGC_BITS_COLLECTING) {
             continue;
         }
         if (op == a->exclude) {

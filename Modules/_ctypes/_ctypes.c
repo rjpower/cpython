@@ -6366,6 +6366,9 @@ Pointer_set_contents_lock_held(PyObject *op, PyObject *value, void *closure)
     keep = GetKeepedObjects(dst);
     if (keep == NULL)
         return -1;
+    /* Hold a strong ref across KeepRefDeferred_Release() so a synchronous
+       C tp_dealloc mutating dst->b_objects cannot dangle keep. */
+    Py_INCREF(keep);
 
     /*
        A Pointer instance must keep the value it points to alive.  So, a
@@ -6374,13 +6377,14 @@ Pointer_set_contents_lock_held(PyObject *op, PyObject *value, void *closure)
     */
     Py_INCREF(value);
     KeepRefDeferred deferred;
-    if (-1 == KeepRef_defer(self, 1, value, &deferred))
+    if (-1 == KeepRef_defer(self, 1, value, &deferred)) {
+        Py_DECREF(keep);
         return -1;
+    }
 
     *((void **)self->b_ptr) = dst->b_ptr;
     KeepRefDeferred_Release(&deferred);
 
-    Py_INCREF(keep);
     return KeepRef(self, 0, keep);
 }
 

@@ -1936,19 +1936,18 @@ _PyEval_CompleteForIter(PyThreadState *tstate, _PyInterpreterFrame *frame,
                               value, _PY_IR_FOR_ITER);
 }
 
-/* The object vectorcall of a Python function.  A function whose vectorcall
- * was replaced (PyFunction_SetVectorcall()) has no value form: an extension
- * that cached this entry before the replacement reaches the new one. */
+/* The object vectorcall of a Python function.  Invoking it directly always
+ * evaluates the function body, matching upstream CPython so a wrapper
+ * installed via PyFunction_SetVectorcall() can delegate to the saved
+ * original _PyFunction_Vectorcall without recursing into itself. */
 Py_VALUE_ENTRY PyObject *
 _PyFunction_Vectorcall(PyObject *func, PyObject *const *stack, size_t nargsf,
                        PyObject *kwnames)
 {
+    assert(PyFunction_Check(func));
     PyFunctionObject *function = (PyFunctionObject *)func;
     assert((function->vectorcall == _PyFunction_Vectorcall)
            == (function->func_value_vectorcall != NULL));
-    if (function->func_value_vectorcall == NULL) {
-        return function->vectorcall(func, stack, nargsf, kwnames);
-    }
     EVAL_CALL_STAT_INC(EVAL_CALL_FUNCTION_VECTORCALL);
     PyValue result = eval_vector(_PyThreadState_GET(), function,
                                  function_locals(function), stack, 1, nargsf,

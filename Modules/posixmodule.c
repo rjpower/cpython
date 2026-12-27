@@ -9663,7 +9663,7 @@ os_ptsname_impl(PyObject *module, int fd)
 
     return _PyValue_FromObjectResult(PyUnicode_DecodeFSDefault(name));
 #else
-    return py_ptsname(fd);
+    return _PyValue_FromObjectResult(py_ptsname(fd));
 #endif /* HAVE_PTSNAME_R */
 }
 #endif /* defined(HAVE_PTSNAME) || defined(HAVE_PTSNAME_R) */

@@ -2935,6 +2935,21 @@ _PyCode_ReturnsOnlyNone(PyCodeObject *co)
 }
 
 
+static void
+deopt_code(PyCodeObject *code, _Py_CODEUNIT *instructions)
+{
+    Py_ssize_t len = Py_SIZE(code);
+    for (Py_ssize_t i = 0; i < len; i++) {
+        _Py_CODEUNIT inst = _PyCode_CODE(code)[i];
+        int caches = _PyOpcode_Caches[inst.op.code];
+        instructions[i] = inst;
+        for (int j = 1; j <= caches && i + j < len; j++) {
+            instructions[i + j].cache = 0;
+        }
+        i += caches;
+    }
+}
+
 PyObject *
 _PyCode_GetCode(PyCodeObject *co)
 {
@@ -2954,6 +2969,7 @@ _PyCode_GetCode(PyCodeObject *co)
         code = PyBytes_FromStringAndSize((const char *)_PyCode_CODE(co),
                                          _PyCode_NBYTES(co));
         if (code != NULL) {
+            deopt_code(co, (_Py_CODEUNIT *)PyBytes_AS_STRING(code));
             assert(cached->_co_code == NULL);
             FT_ATOMIC_STORE_PTR(cached->_co_code, code);
         }

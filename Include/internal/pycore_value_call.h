@@ -32,8 +32,11 @@ extern "C" {
  * window primitives of pycore_value.h. The callee borrows each element
  * (PyValue_Borrow(args[i])) and takes a count (PyValue_DUP) for anything it
  * keeps. nargsf carries PY_VECTORCALL_ARGUMENTS_OFFSET and kwnames is a
- * tuple of str or NULL, as in PEP 590. The result is owned, or PyValue_NULL
- * with an exception set.
+ * tuple of keyword names or NULL, as in PEP 590 (direct Python **kwargs
+ * unpacking enforces str keys, while stored-dict forwarders such as
+ * functools.partial and operator.methodcaller may pass non-str PyValue keys
+ * matching upstream). The result is owned, or PyValue_NULL with an exception
+ * set.
  *
  * Core code calls values through _PyValue_VectorcallTstate() and the
  * fixed-arity forms below, never through an object vectorcall: each core
@@ -237,6 +240,12 @@ PyAPI_FUNC(PyValue) _PyValue_CallMethodOneArg(PyValueBorrow self,
  * _PyValue_StackUnpackDict_Free(). */
 // Export for shared extension modules using Clinic value call emission.
 PyAPI_FUNC(PyValue *) _PyValue_StackUnpackDict(
+    PyThreadState *tstate, const PyValue *args, Py_ssize_t nargs,
+    PyObject *kwargs, PyObject **p_kwnames);
+/* Same as _PyValue_StackUnpackDict(), but allows arbitrary PyValue keys
+ * (non-str or inline) when forwarding stored keyword dicts such as
+ * operator.methodcaller's kwds. Free with _PyValue_StackUnpackDict_Free(). */
+PyAPI_FUNC(PyValue *) _PyValue_StackUnpackDictAllowNonStr(
     PyThreadState *tstate, const PyValue *args, Py_ssize_t nargs,
     PyObject *kwargs, PyObject **p_kwnames);
 PyAPI_FUNC(void) _PyValue_StackUnpackDict_Free(

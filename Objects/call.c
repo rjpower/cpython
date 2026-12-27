@@ -1269,9 +1269,7 @@ _PyStack_AsDict(PyObject *const *values, PyObject *kwnames)
         return NULL;
     }
     for (Py_ssize_t i = 0; i < nkwargs; i++) {
-        /* Vectorcall kwnames hold only str, which is never inline. */
-        PyObject *key = _PyTuple_GET_OBJECT(kwnames, i);
-        if (_PyDict_SetValue((PyDictObject *)dict, PyValue_FromObjectBorrow(key), PyValue_FromObjectBorrow(values[i])) < 0) {
+        if (_PyDict_SetValue((PyDictObject *)dict, PyTuple_GET_VALUE(kwnames, i), PyValue_FromObjectBorrow(values[i])) < 0) {
             Py_DECREF(dict);
             return NULL;
         }
@@ -1820,6 +1818,75 @@ _PyValue_StackUnpackDict(PyThreadState *tstate, const PyValue *args,
     }
 }
 
+PyValue *
+_PyValue_StackUnpackDictAllowNonStr(PyThreadState *tstate, const PyValue *args,
+                                    Py_ssize_t nargs, PyObject *kwargs,
+                                    PyObject **p_kwnames)
+{
+    assert(nargs >= 0 && kwargs != NULL && PyDict_Check(kwargs));
+    *p_kwnames = NULL;
+    for (;;) {
+        Py_ssize_t nkwargs = PyDict_GET_SIZE(kwargs);
+        if ((size_t)nargs > PY_SSIZE_T_MAX / sizeof(PyValue) - 1 - (size_t)nkwargs) {
+            _PyErr_NoMemory(tstate);
+            return NULL;
+        }
+        PyValue *buf = PyMem_Malloc((1 + (size_t)nargs + (size_t)nkwargs)
+                                    * sizeof(PyValue));
+        if (buf == NULL) {
+            _PyErr_NoMemory(tstate);
+            return NULL;
+        }
+        PyObject *kwnames = PyTuple_New(nkwargs);
+        if (kwnames == NULL) {
+            PyMem_Free(buf);
+            return NULL;
+        }
+        /* Revalidate size after allocation: GC or custom allocator hooks
+           could mutate kwargs during PyTuple_New(). */
+        if (Py_UNLIKELY(PyDict_GET_SIZE(kwargs) != nkwargs)) {
+            Py_DECREF(kwnames);
+            PyMem_Free(buf);
+            continue;
+        }
+        buf[0] = PyValue_NULL;
+        PyValue *window = buf + 1;
+        if (nargs != 0) {
+            _PyValue_WindowCopy(window, args, nargs);
+        }
+        Py_ssize_t pos = 0;
+        Py_ssize_t i = 0;
+        int status;
+        PyValue key, val;
+        Py_BEGIN_CRITICAL_SECTION(kwargs);
+        while ((status = PyDict_NextValue(kwargs, &pos, &key, &val)) > 0) {
+            if (Py_UNLIKELY(i >= nkwargs)) {
+                PyValue_CLOSE(key);
+                PyValue_CLOSE(val);
+                status = -2;
+                break;
+            }
+            PyTuple_SET_VALUE(kwnames, i, key);
+            window[nargs + i] = val;
+            i++;
+        }
+        Py_END_CRITICAL_SECTION();
+        if (status < 0 || Py_UNLIKELY(i != nkwargs)) {
+            for (Py_ssize_t j = 0; j < i; j++) {
+                PyValue_CLOSE(window[nargs + j]);
+            }
+            Py_DECREF(kwnames);
+            PyMem_Free(buf);
+            if (status == -2 || (status == 0 && i != nkwargs)) {
+                continue;
+            }
+            return NULL;
+        }
+        *p_kwnames = kwnames;
+        return window;
+    }
+}
+
 void
 _PyValue_StackUnpackDict_Free(PyValue *window, Py_ssize_t nargs,
                               PyObject *kwnames)
@@ -1842,7 +1909,6 @@ _PyValue_StackAsDict(const PyValue *values, PyObject *kwnames)
         return NULL;
     }
     for (Py_ssize_t i = 0; i < nkwargs; i++) {
-        /* Vectorcall kwnames hold only str, which is never inline. */
         if (_PyDict_SetValue_Take2((PyDictObject *)dict,
                                    PyValue_DUP(PyTuple_GET_VALUE(kwnames, i)),
                                    PyValue_DUP(values[i])) < 0)

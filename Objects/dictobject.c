@@ -7742,25 +7742,52 @@ dict_update(PyValueBorrow self, const PyValue *args, Py_ssize_t nargs,
     if (kwnames != NULL) {
         const PyValue *keyword_values = args + nargs;
         Py_ssize_t nkwargs = PyTuple_GET_SIZE(kwnames);
-        int status = 0;
-        Py_BEGIN_CRITICAL_SECTION(dict);
-        /* Size once for the keywords, as dict_dict_merge() does. */
-        PyDictObject *mp = (PyDictObject *)dict;
-        if (USABLE_FRACTION(DK_SIZE(mp->ma_keys)) < nkwargs) {
-            status = dictresize(mp, estimate_log2_keysize(mp->ma_used + nkwargs),
-                                true);
-        }
-        PyThreadState *tstate = _PyThreadState_GET();
-        for (Py_ssize_t i = 0; status == 0 && i < nkwargs; i++) {
-            /* Vectorcall keyword names are exact str with a hash, never
-               inline: the hash is cached or computed by the str itself. */
+        /* Match upstream dict_update_common: validate all keyword names are
+           strings before inserting any keyword, and only take the lock-held
+           hash_unicode_key() fast path when every key is an exact str. */
+        bool all_exact_str = true;
+        for (Py_ssize_t i = 0; i < nkwargs; i++) {
             PyValueBorrow key = PyTuple_GET_VALUE(kwnames, i);
-            status = setitem_take2_lock_held_known_hash(
-                mp, PyValue_DUP(key), PyValue_DUP(keyword_values[i]),
-                hash_unicode_key(PyValue_AsKnownObjectBorrow(key)));
-            _PyFinalizerQueue_DrainPending(tstate);
+            if (!PyValue_IsObject(key)) {
+                PyErr_SetString(PyExc_TypeError, "keywords must be strings");
+                return PyValue_NULL;
+            }
+            PyObject *key_obj = PyValue_AsKnownObjectBorrow(key);
+            if (!PyUnicode_CheckExact(key_obj)) {
+                if (!PyUnicode_Check(key_obj)) {
+                    PyErr_SetString(PyExc_TypeError,
+                                    "keywords must be strings");
+                    return PyValue_NULL;
+                }
+                all_exact_str = false;
+            }
         }
-        Py_END_CRITICAL_SECTION();
+        int status = 0;
+        PyThreadState *tstate = _PyThreadState_GET();
+        if (all_exact_str) {
+            Py_BEGIN_CRITICAL_SECTION(dict);
+            /* Size once for the keywords, as dict_dict_merge() does. */
+            PyDictObject *mp = (PyDictObject *)dict;
+            if (USABLE_FRACTION(DK_SIZE(mp->ma_keys)) < nkwargs) {
+                status = dictresize(mp, estimate_log2_keysize(mp->ma_used + nkwargs),
+                                    true);
+            }
+            for (Py_ssize_t i = 0; status == 0 && i < nkwargs; i++) {
+                PyValueBorrow key = PyTuple_GET_VALUE(kwnames, i);
+                status = setitem_take2_lock_held_known_hash(
+                    mp, PyValue_DUP(key), PyValue_DUP(keyword_values[i]),
+                    hash_unicode_key(PyValue_AsKnownObjectBorrow(key)));
+                _PyFinalizerQueue_DrainPending(tstate);
+            }
+            Py_END_CRITICAL_SECTION();
+        }
+        else {
+            for (Py_ssize_t i = 0; status == 0 && i < nkwargs; i++) {
+                status = PyDict_SetValue(dict, PyTuple_GET_VALUE(kwnames, i),
+                                         PyValue_Borrow(keyword_values[i]));
+                _PyFinalizerQueue_DrainPending(tstate);
+            }
+        }
         if (status < 0) {
             return PyValue_NULL;
         }
@@ -9294,8 +9321,7 @@ dict_vectorcall(PyThreadState *tstate, PyObject *type, const PyValue *args,
     }
     if (kwnames != NULL) {
         for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(kwnames); i++) {
-            PyObject *key = _PyTuple_GET_OBJECT(kwnames, i);  // Unicode metadata
-            if (PyDict_SetValue(self, PyValue_FromObjectBorrow(key),
+            if (PyDict_SetValue(self, PyTuple_GET_VALUE(kwnames, i),
                                 PyValue_Borrow(args[i])) < 0) {
                 Py_DECREF(self);
                 return PyValue_NULL;
@@ -9406,9 +9432,8 @@ frozendict_vectorcall(PyThreadState *tstate, PyObject *type, const PyValue *args
     }
     if (kwnames != NULL) {
         for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(kwnames); i++) {
-            PyObject *key = _PyTuple_GET_OBJECT(kwnames, i);  // Unicode metadata
             if (_PyDict_SetValue_Take2((PyDictObject *)self,
-                                       PyValue_DUP(PyValue_FromObjectBorrow(key)),
+                                       PyValue_DUP(PyTuple_GET_VALUE(kwnames, i)),
                                        PyValue_DUP(PyValue_Borrow(args[i]))) < 0) {
                 Py_DECREF(self);
                 return PyValue_NULL;

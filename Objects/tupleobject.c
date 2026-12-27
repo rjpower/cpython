@@ -213,6 +213,11 @@ PyTuple_SetValue(PyObject *op, Py_ssize_t i, PyValue value)
     }
     // a move: replaced below
     _PyObject_ClearNoCountedRefs(op);
+    if (!_PyObject_GC_IS_TRACKED(op) && PyObject_IS_GC(op) &&
+        (PyValue_IsNull(value) || _PyTuple_ValueMaybeTracked(value)))
+    {
+        _PyObject_GC_TRACK(op);
+    }
     PyValue old = _PyTuple_CAST(op)->ob_item[i];
     _PyTuple_CAST(op)->ob_item[i] = value;
     _PyValue_CheckHome(_PyTuple_CAST(op)->ob_item[i]);
@@ -234,6 +239,11 @@ _PyTuple_ReplaceTakeValue(PyObject *op, Py_ssize_t i, PyValue value)
     assert(PyTuple_CheckExact(op));
     assert(0 <= i && i < Py_SIZE(op));
     _PyObject_ClearNoCountedRefs(op);
+    if (!_PyObject_GC_IS_TRACKED(op) &&
+        (PyValue_IsNull(value) || _PyTuple_ValueMaybeTracked(value)))
+    {
+        _PyObject_GC_TRACK(op);
+    }
     PyValue old = _PyTuple_CAST(op)->ob_item[i];
     _PyTuple_CAST(op)->ob_item[i] = value;
     _PyValue_CheckHome(_PyTuple_CAST(op)->ob_item[i]);

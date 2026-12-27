@@ -1387,7 +1387,8 @@ compare_unicode_generic(PyDictObject *mp, PyDictKeysObject *dk,
         PyObject *ko = _PyValue_AsKnownObjectBorrowPointer(key);
         if ((PyBytes_CheckExact(ko) && !_Py_GetConfig()->bytes_warning) ||
             ko == Py_None || PyTuple_CheckExact(ko) ||
-            Py_TYPE(ko)->tp_richcompare == PyBaseObject_Type.tp_richcompare ||
+            (Py_TYPE(ko)->tp_richcompare == PyBaseObject_Type.tp_richcompare &&
+             !PyUnicode_Check(ko)) ||
             (PyType_FastSubclass(Py_TYPE(ko), Py_TPFLAGS_LONG_SUBCLASS) &&
              Py_TYPE(ko)->tp_richcompare == PyLong_Type.tp_richcompare))
         {
@@ -1880,6 +1881,19 @@ dict_tuple_leaf_compact_int(PyValueBorrow v, int64_t *out)
     return 0;
 }
 
+/* Types whose hash/equality are pure object identity and that cannot
+ * compare equal to compact ints or exact strings via reflected int.__eq__ /
+ * str.__eq__ (a str or int subclass inheriting object.__eq__ still compares
+ * equal to exact str / int through the base type's richcompare). */
+static inline int
+dict_tuple_is_identity_leaf_type(PyTypeObject *tp)
+{
+    return tp->tp_hash == PyBaseObject_Type.tp_hash &&
+           tp->tp_richcompare == PyBaseObject_Type.tp_richcompare &&
+           !PyType_FastSubclass(tp, Py_TPFLAGS_LONG_SUBCLASS |
+                                    Py_TPFLAGS_UNICODE_SUBCLASS);
+}
+
 static inline int
 dict_tuple_is_leaf(PyValue v)
 {
@@ -1894,9 +1908,7 @@ dict_tuple_is_leaf(PyValue v)
     if (PyUnicode_CheckExact(o) || o == Py_None) {
         return 1;
     }
-    PyTypeObject *tp = Py_TYPE(o);
-    return tp->tp_hash == PyBaseObject_Type.tp_hash &&
-           tp->tp_richcompare == PyBaseObject_Type.tp_richcompare;
+    return dict_tuple_is_identity_leaf_type(Py_TYPE(o));
 }
 
 static inline int
@@ -1919,9 +1931,7 @@ dict_tuple_leaf_hash(PyValue v, Py_hash_t *out_hash)
         *out_hash = 0xFCA86420;
         return 1;
     }
-    PyTypeObject *tp = Py_TYPE(o);
-    if (tp->tp_hash == PyBaseObject_Type.tp_hash &&
-        tp->tp_richcompare == PyBaseObject_Type.tp_richcompare) {
+    if (dict_tuple_is_identity_leaf_type(Py_TYPE(o))) {
         *out_hash = Py_HashPointer(o);
         return 1;
     }
@@ -1961,9 +1971,7 @@ dict_tuple_leaf_eq(PyValue a, PyValue b)
     if (bo == Py_None) {
         return 0;
     }
-    PyTypeObject *btp = Py_TYPE(bo);
-    if (btp->tp_hash == PyBaseObject_Type.tp_hash &&
-        btp->tp_richcompare == PyBaseObject_Type.tp_richcompare) {
+    if (dict_tuple_is_identity_leaf_type(Py_TYPE(bo))) {
         return 0;
     }
     return -1;
@@ -3565,37 +3573,34 @@ insert_split_key(PyDictKeysObject *keys, PyObject *key, Py_hash_t hash)
     dictkeys_incref(keys);
     Py_ssize_t ix = unicodekeys_lookup_unicode(keys, key, hash);
     PyTypeObject *type = NULL;
-    _PyTypeMutation scope = {0};
-    int status = 0;
     if (ix == DKIX_EMPTY && keys->dk_usable > 0) {
         struct _instancekeysobject *shared = _PyDictKeys_AsSharedKeys(keys);
         type = shared->dsk_owning_type;
         Py_XINCREF(type);
         if (type != NULL) {
-            status = _PyTypeMutation_Begin(&scope, type);
-            if (status == 0) {
-                _PyType_Modified_Unlocked(type);
-            }
+            _PyType_Modified_Unlocked(type);
         }
         /* Type invalidation and its watchers can reenter. The pinned keys
          * remain live, but neither their capacity nor this lookup is cached. */
-        if (status == 0) {
-            ix = unicodekeys_lookup_unicode(keys, key, hash);
-            if (ix == DKIX_EMPTY && keys->dk_usable > 0) {
-                FT_ATOMIC_STORE_UINT32_RELAXED(keys->dk_version, 0);
-                Py_ssize_t hashpos = find_empty_slot(keys, hash);
-                ix = keys->dk_nentries;
-                DK_UNICODE_ENTRIES(keys)[ix].me_key = Py_NewRef(key);
-                DK_UNICODE_ENTRIES(keys)[ix].me_value = PyValue_NULL;
-                dictkeys_set_index(keys, hashpos, ix);
-                split_keys_entry_added(keys);
+        ix = unicodekeys_lookup_unicode(keys, key, hash);
+        if (ix == DKIX_EMPTY && keys->dk_usable > 0) {
+            FT_ATOMIC_STORE_UINT32_RELAXED(keys->dk_version, 0);
+            Py_ssize_t hashpos = find_empty_slot(keys, hash);
+            ix = keys->dk_nentries;
+            DK_UNICODE_ENTRIES(keys)[ix].me_key = Py_NewRef(key);
+            DK_UNICODE_ENTRIES(keys)[ix].me_value = PyValue_NULL;
+            dictkeys_set_index(keys, hashpos, ix);
+            split_keys_entry_added(keys);
+            if (type != NULL &&
+                FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != 0)
+            {
+                _PyType_Modified_Unlocked(type);
             }
         }
     }
     Py_XDECREF((PyObject *)type);
     dictkeys_decref(keys, false);
-    _PyTypeMutation_End(&scope);
-    return status < 0 ? DKIX_ERROR : ix;
+    return ix;
 }
 
 int
@@ -8264,25 +8269,59 @@ PyDict_Size(PyObject *mp)
 static int
 dict_equal_lock_held(PyDictObject *a, PyDictObject *b)
 {
+    ASSERT_DICT_LOCKED(a);
+    ASSERT_DICT_LOCKED(b);
+
     if (a->ma_used != b->ma_used) {
+        /* can't be equal if # of entries differ */
         return 0;
     }
-    Py_ssize_t pos = 0;
-    PyValue key, left;
-    Py_hash_t hash;
-    int found;
-    while ((found = _PyDict_NextValue((PyDictObject *)a, &pos, &key, &left, &hash)) > 0) {
-        PyValue right = PyValue_NULL;
-        int present = _PyDict_GetValue_KnownHash(b, key, hash, &right);
-        int equal = present > 0 ? _PyValue_RichCompareBool(left, right, Py_EQ) : present;
-        PyValue_XCLOSE(key);
-        PyValue_XCLOSE(left);
-        PyValue_XCLOSE(right);
-        if (equal <= 0) {
-            return equal;
+    /* Same # of entries -- check all of 'em by key-table index (matching
+     * upstream so deleting a visited key in a split table during __eq__
+     * does not shift and skip the next entry).  Exit early on any diff. */
+    for (Py_ssize_t i = 0; i < LOAD_KEYS_NENTRIES(a->ma_keys); i++) {
+        PyValueBorrow key_b = PyValue_Borrow(PyValue_NULL);
+        PyValueBorrow left_b = PyValue_Borrow(PyValue_NULL);
+        Py_hash_t hash = 0;
+        if (DK_IS_UNICODE(a->ma_keys)) {
+            PyDictUnicodeEntry *ep = &DK_UNICODE_ENTRIES(a->ma_keys)[i];
+            PyObject *key_obj = LOAD_SHARED_KEY(ep->me_key);
+            if (key_obj == NULL) {
+                continue;
+            }
+            key_b = _PyValue_PointerBorrow(key_obj);
+            hash = unicode_get_hash(key_obj);
+            if (_PyDict_HasSplitTable(a)) {
+                if (i >= a->ma_values->capacity) {
+                    break;
+                }
+                left_b = PyValue_Borrow(a->ma_values->values[i]);
+            }
+            else {
+                left_b = PyValue_Borrow(ep->me_value);
+            }
+        }
+        else {
+            PyDictKeyEntry *ep = &DK_ENTRIES(a->ma_keys)[i];
+            key_b = PyValue_Borrow(ep->me_key);
+            left_b = PyValue_Borrow(ep->me_value);
+            hash = ep->me_hash;
+        }
+        if (!PyValue_IsNull(left_b)) {
+            PyValue key = PyValue_DUP(key_b);
+            PyValue left = PyValue_DUP(left_b);
+            PyValue right = PyValue_NULL;
+            int present = _PyDict_GetValue_KnownHash(b, key, hash, &right);
+            int equal = present > 0 ? _PyValue_RichCompareBool(left, right, Py_EQ) : present;
+            PyValue_CLOSE(key);
+            PyValue_CLOSE(left);
+            PyValue_XCLOSE(right);
+            if (equal <= 0) {
+                return equal;
+            }
         }
     }
-    return found < 0 ? -1 : 1;
+    return 1;
 }
 
 static int

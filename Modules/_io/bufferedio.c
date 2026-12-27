@@ -820,6 +820,10 @@ static Py_off_t
 _buffered_raw_tell(buffered *self)
 {
     Py_off_t n;
+    if (self->raw == NULL) {
+        PyErr_SetString(PyExc_SystemError, "null argument to internal routine");
+        return -1;
+    }
     PyValue res = _PyValue_CallMethodNoArgs(
         _PyValue_FromObjectKnown(self->raw), &_Py_ID(tell));
     if (PyValue_IsNull(res))
@@ -841,6 +845,10 @@ static Py_off_t
 _buffered_raw_seek(buffered *self, Py_off_t target, int whence)
 {
     Py_off_t n;
+    if (self->raw == NULL) {
+        PyErr_SetString(PyExc_SystemError, "null argument to internal routine");
+        return -1;
+    }
 
     PyValue pos = PyValue_FromInt64(target);
     if (PyValue_IsNull(pos))
@@ -1687,6 +1695,12 @@ _bufferedreader_raw_read(buffered *self, char *start, Py_ssize_t len)
        raised (see issue #10956).
     */
     do {
+        if (self->raw == NULL) {
+            Py_DECREF(memobj);
+            PyErr_SetString(PyExc_SystemError,
+                            "null argument to internal routine");
+            return -1;
+        }
         res = _PyValue_CallMethodOneArg(_PyValue_FromObjectKnown(self->raw),
                                         &_Py_ID(readinto),
                                         _PyValue_FromObjectKnown(memobj));
@@ -2049,6 +2063,12 @@ _bufferedwriter_raw_write(buffered *self, char *start, Py_ssize_t len)
        raised (see issue #10956).
     */
     do {
+        if (self->raw == NULL) {
+            Py_DECREF(memobj);
+            PyErr_SetString(PyExc_SystemError,
+                            "null argument to internal routine");
+            return -1;
+        }
         errno = 0;
         res = _PyValue_CallMethodOneArg(_PyValue_FromObjectKnown(self->raw),
                                         &_Py_ID(write),

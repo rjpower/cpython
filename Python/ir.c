@@ -1699,29 +1699,32 @@ prelower_walk_instance_attrs(PyObject *obj, PyTypeObject *owner_type,
     Py_DECREF(mro);
 }
 
-/* Probe co_names attributes on a global class, module, or dict/heap-type
- * instance using strictly zero-callback lookups so calls like
- * Registry.release(), mod.helper(), or holder.cleanup() are pre-lowered. */
-static void
+/* Probe co_names attributes on a global or captured class, module, or
+ * dict/heap-type instance using strictly zero-callback lookups so calls like
+ * Registry.release(), mod.helper(), or holder.cleanup() are pre-lowered.
+ * Returns 1 if obj was actually probed as a container, 0 if skipped. */
+static int
 prelower_probe_container_attrs(PyObject *obj, PyObject *names,
                                PrelowerState *st, int depth)
 {
     if (obj == NULL || names == NULL || depth > PRELOWER_MAX_DEPTH ||
         st->qtail >= PRELOWER_MAX_VISITED)
     {
-        return;
+        return 0;
     }
     PyObject *owned_ref = NULL;
     if (PyWeakref_CheckProxy(obj)) {
         owned_ref = _PyWeakref_GET_REF(obj);
         if (owned_ref == NULL) {
-            return;
+            return 0;
         }
         obj = owned_ref;
     }
 
+    int probed = 0;
     Py_ssize_t nnames = PyTuple_GET_SIZE(names);
     if (PyType_Check(obj)) {
+        probed = 1;
         PyTypeObject *cls = (PyTypeObject *)obj;
         for (Py_ssize_t j = 0; j < nnames && st->qtail < PRELOWER_MAX_VISITED; j++) {
             PyValueBorrow nv = PyTuple_GET_VALUE(names, j);
@@ -1743,6 +1746,7 @@ prelower_probe_container_attrs(PyObject *obj, PyObject *names,
         }
     }
     else if (PyModule_Check(obj)) {
+        probed = 1;
         PyObject *mdict = ((PyModuleObject *)obj)->md_dict;
         if (mdict != NULL && PyDict_CheckExact(mdict)) {
             Py_INCREF(mdict);
@@ -1781,6 +1785,7 @@ prelower_probe_container_attrs(PyObject *obj, PyObject *names,
         if ((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0 ||
             tp->tp_dictoffset != 0)
         {
+            probed = 1;
             PyObject *idict = NULL;
             if ((tp->tp_flags & Py_TPFLAGS_MANAGED_DICT) != 0) {
                 PyDictObject *md = _PyObject_GetManagedDict(obj);
@@ -1864,6 +1869,7 @@ prelower_probe_container_attrs(PyObject *obj, PyObject *names,
     }
 
     Py_XDECREF(owned_ref);
+    return probed;
 }
 
 static void
@@ -1980,15 +1986,10 @@ prelower_process_item(PyObject *callable, PyTypeObject *owner_type,
                             PyObject *val_obj = PyValue_AsKnownObjectBorrow(val);
                             prelower_enqueue(val_obj, owner_type, st, depth + 1);
                             if (probed_containers < PRELOWER_MAX_CONTAINERS_PER_FUNC &&
-                                (PyType_Check(val_obj) ||
-                                 PyModule_Check(val_obj) ||
-                                 PyWeakref_CheckProxy(val_obj) ||
-                                 ((Py_TYPE(val_obj)->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0 ||
-                                  Py_TYPE(val_obj)->tp_dictoffset != 0)))
+                                prelower_probe_container_attrs(
+                                    val_obj, names, st, depth + 1))
                             {
                                 probed_containers++;
-                                prelower_probe_container_attrs(
-                                    val_obj, names, st, depth + 1);
                             }
                         }
                         PyValue_CLOSE(val);
@@ -2019,6 +2020,7 @@ prelower_process_item(PyObject *callable, PyTypeObject *owner_type,
         if (closure != NULL && PyTuple_CheckExact(closure)) {
             Py_INCREF(closure);
             Py_ssize_t n = PyTuple_GET_SIZE(closure);
+            int probed_closure_containers = 0;
             for (Py_ssize_t i = 0;
                  i < n && st->qtail < PRELOWER_MAX_VISITED; i++)
             {
@@ -2037,11 +2039,11 @@ prelower_process_item(PyObject *callable, PyTypeObject *owner_type,
                     prelower_enqueue(cobj, owner_type, st, depth + 1);
                     if (co->co_names != NULL &&
                         PyTuple_CheckExact(co->co_names) &&
-                        (PyType_Check(cobj) || PyModule_Check(cobj) ||
-                         PyWeakref_CheckProxy(cobj)))
-                    {
+                        probed_closure_containers < PRELOWER_MAX_CONTAINERS_PER_FUNC &&
                         prelower_probe_container_attrs(
-                            cobj, co->co_names, st, depth + 1);
+                            cobj, co->co_names, st, depth + 1))
+                    {
+                        probed_closure_containers++;
                     }
                     PyValue_CLOSE(owned);
                 }

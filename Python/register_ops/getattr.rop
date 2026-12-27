@@ -434,18 +434,27 @@ arm py.GetAttr.Generic split
 ^Retry(%t: Ticket<Attr>):
   cf.Exit again(%t)
 ^Run:
-  // On a cold (unadapted) site, route straight to _PyValue_GetAttr so a cold
-  // @property or __getattribute__ raising a context-less AttributeError gets
-  // .name/.obj attached via _PyObject_SetAttributeErrorContext, matching
-  // upstream cold LOAD_ATTR.  Once adapted/warm, claim frames in place.
+  // Only claim a property or __getattribute__ frame in place when this site
+  // holds a live non-zero type_version matching the current receiver's type.
+  // Cold sites, module-only sites (type_version == 0), polymorphic type
+  // misses, and invalidated type versions route straight to _PyValue_GetAttr
+  // so AttributeError.name/.obj context is preserved, matching upstream.
   %tv = fb.Load %fb, type_version : U32
-  %cv = fb.Load %fb, keys_version : U32
-  %versions = arith.Or %tv, %cv : U32
-  %adapted = arith.Ne %versions, 0 : Bool
-  cf.Branch %adapted -> ^CheckClaim, ^Lookup
-^CheckClaim:
+  %has_tv = arith.Ne %tv, 0 : Bool
+  cf.Branch %has_tv -> ^CheckRecipe, ^Lookup
+^CheckRecipe:
+  fb.AdmittedRecipe %fb -> hit ^CheckOwner, absent ^Lookup
+^CheckOwner(%r: Recipe<Attr>):
   %obj_v = frame.Use obj : B
-  %may_claim = obj.AttrMayClaimFrame %thread, %frame, %obj_v, %name : Bool
+  %is_object = val.IsObject %obj_v : Bool
+  cf.Branch %is_object -> ^CheckVersion(%r, %obj_v), ^Lookup
+^CheckVersion(%rv: Recipe<Attr>, %ov: B):
+  %o = val.AsObject %ov : Obj
+  %instance_version = obj.InstanceVersion %o, %rv : Bool
+  cf.Branch %instance_version -> ^CheckClaim, ^Lookup
+^CheckClaim:
+  %obj_m = frame.Use obj : B
+  %may_claim = obj.AttrMayClaimFrame %thread, %frame, %obj_m, %name : Bool
   cf.Branch %may_claim -> ^ClaimOrLookup, ^Lookup
 ^ClaimOrLookup:
   %obj_c = frame.Use obj : B

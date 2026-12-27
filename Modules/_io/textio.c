@@ -1148,6 +1148,11 @@ _textiowrapper_fix_encoder_state(textio *self)
 
     if (cmp == 0) {
         self->encoding_start_of_stream = 0;
+        if (self->encoder == NULL) {
+            PyErr_SetString(PyExc_SystemError,
+                            "null argument to internal routine");
+            return -1;
+        }
         PyValue res = _PyValue_CallMethodOneArg(
             PyValue_FromObjectBorrow(self->encoder), &_Py_ID(setstate),
             PyValue_FromInt64(0));

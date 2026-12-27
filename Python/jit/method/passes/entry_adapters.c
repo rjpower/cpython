@@ -16,9 +16,131 @@
 
 #include "dom_internal.h"
 
+static int
+mj_dom_can_emit_init_fact_guards(const MJDomFacts *f,
+                                 const MJDomInitSet *init_f)
+{
+    if (init_f == NULL || init_f->n == 0) {
+        return 1;
+    }
+    for (uint8_t i = 0; i < init_f->n; i++) {
+        const MJDomInitFact *it = &init_f->items[i];
+        if (it->field >= _PyJIT_FIELD_COUNT ||
+            (it->base_field != _PyJIT_FIELD_COUNT &&
+             it->base_field >= _PyJIT_FIELD_COUNT))
+        {
+            return 0;
+        }
+        if (it->cmp_op != _PyJIT_OP_arith_Eq &&
+            it->cmp_op != _PyJIT_OP_arith_Ne &&
+            it->cmp_op != _PyJIT_OP_arith_LtU)
+        {
+            return 0;
+        }
+        uint16_t first_field = (it->base_field != _PyJIT_FIELD_COUNT)
+            ? it->base_field : it->field;
+        if (it->slot == -1) {
+            uint8_t dom = _PyJit_Fields[first_field].domain;
+            if (dom != _PyJIT_DOMAIN_FRAME_HDR && dom != _PyJIT_DOMAIN_THREAD) {
+                return 0;
+            }
+        }
+        else if (it->slot >= 0 && it->slot < MJ_DOM_MAX_SLOTS) {
+            const MJSlotObjFact *so = _PyMethodOpt_DomFindObjConst(f, it->slot);
+            uint64_t bit = 1ULL << it->slot;
+            int has_obj_guard = ((f->slot_is_obj & bit) != 0) ||
+                (so != NULL && (so->exact_tp != NULL || so->type_ver != 0 ||
+                                so->shape != 0));
+            const void *exact_tp = (so != NULL) ? so->exact_tp : NULL;
+            if (!has_obj_guard ||
+                !_PyJitField_OwnerMatchesType(first_field, exact_tp))
+            {
+                return 0;
+            }
+        }
+        else {
+            return 0;
+        }
+        if (it->base_field != _PyJIT_FIELD_COUNT &&
+            _PyJit_Fields[it->base_field].rep != _PyJIT_REP_PTR)
+        {
+            return 0;
+        }
+        uint8_t val_rep = _PyJit_Fields[it->field].rep;
+        if (val_rep != _PyJIT_REP_I64 && val_rep != _PyJIT_REP_SIZE &&
+            val_rep != _PyJIT_REP_PTR && val_rep != _PyJIT_REP_WORD &&
+            val_rep != _PyJIT_REP_BOOL)
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int
+mj_dom_emit_init_fact_guards(MJBlockEmit *be, const MJDomInitSet *init_f,
+                             int32_t bail_bid)
+{
+    if (init_f == NULL || init_f->n == 0) {
+        return 0;
+    }
+    MJMethod *m = be->m;
+    JitBlockId ext_bid = jit_block_id(be->bid);
+    for (uint8_t i = 0; i < init_f->n; i++) {
+        const MJDomInitFact *it = &init_f->items[i];
+        if (_PyJitIR_NIns(_PyMethodCfg_BlockIR(m, ext_bid)) + 16u >= _PyJIT_MAX_INS ||
+            _PyMethodCfg_NumGuards(m, ext_bid) + 4u >= MJ_MAX_BLOCK_GUARDS)
+        {
+            return -1;
+        }
+        uint16_t first_field = (it->base_field != _PyJIT_FIELD_COUNT)
+            ? it->base_field : it->field;
+        _PyJitRef base_ref;
+        if (it->slot == -1) {
+            if (_PyJit_Fields[first_field].domain == _PyJIT_DOMAIN_FRAME_HDR) {
+                base_ref = _PyMethodJit_BeFrame(be);
+            }
+            else {
+                base_ref = _PyMethodJit_BeThread(be);
+            }
+        }
+        else {
+            _PyJitRef v = _PyMethodJit_BeLoadHome(be, it->slot);
+            base_ref = _PyMethodJit_BeEmitUnary(be, _PyJIT_OP_val_AsObject,
+                                                _PyJIT_REP_PTR, v);
+        }
+        if (it->base_field != _PyJIT_FIELD_COUNT) {
+            base_ref = _PyMethodJit_BeLoadFieldCached(
+                be, base_ref, jit_field_from_raw(it->base_field),
+                _PyJIT_REP_PTR, -1);
+            _PyJitRef nz = _PyMethodJit_BeEmitBinop(
+                be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, base_ref,
+                _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0));
+            if (_PyMethodJit_BeEmitGuard(be, nz, bail_bid) < 0) {
+                return -1;
+            }
+        }
+        uint8_t val_rep = _PyJit_Fields[it->field].rep;
+        _PyJitRef val = _PyMethodJit_BeLoadFieldCached(
+            be, base_ref, jit_field_from_raw(it->field), val_rep, -1);
+        if (it->mask != 0) {
+            val = _PyMethodJit_BeEmitBinop(
+                be, _PyJIT_OP_arith_And, val_rep, val,
+                _PyMethodJit_BeConst(be, val_rep, (int64_t)it->mask));
+        }
+        _PyJitRef ok = _PyMethodJit_BeEmitBinop(
+            be, it->cmp_op, _PyJIT_REP_BOOL, val,
+            _PyMethodJit_BeConst(be, val_rep, (int64_t)it->uval));
+        if (_PyMethodJit_BeEmitGuard(be, ok, bail_bid) < 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 static int32_t
 mj_dom_emit_hdr_ext_adapter(MJMethod *m, uint32_t h_bid, uint32_t entry_w,
-                            const MJDomFacts *f)
+                            const MJDomFacts *f, const MJDomInitSet *init_f)
 {
     if (entry_w >= m->nwords) {
         return -1;
@@ -37,9 +159,18 @@ mj_dom_emit_hdr_ext_adapter(MJMethod *m, uint32_t h_bid, uint32_t entry_w,
     if (!jit_block_is_valid(bail_bid)) {
         return -1;
     }
+    if (!mj_dom_can_emit_init_fact_guards(f, init_f)) {
+        /* Fail closed: route external/cold entry to interpreter bailout when
+         * an incoming immutable-field fact cannot be safely re-verified. */
+        _PyMethodCfg_SetJump(m, ext_bid, bail_bid);
+        return m->failed ? -1 : ext_bid.v;
+    }
     MJBlockEmit be;
     _PyMethodJit_BeInit(&be, m, ext_bid.v, entry_w, MJ_FRAME_LIVE, NULL);
     if (_PyMethodOpt_DomEmitFactGuards(&be, f, bail_bid.v) < 0) {
+        return -1;
+    }
+    if (mj_dom_emit_init_fact_guards(&be, init_f, bail_bid.v) < 0) {
         return -1;
     }
     uint64_t guarded_unc = f->slot_is_int | f->slot_is_float |
@@ -201,6 +332,7 @@ mj_dom_collect_fc_edges(MJMethod *m, const MJDomTree *dt,
 static int
 mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
                            const MJDomTree *dt, const MJDomFacts *in_f,
+                           const MJDomInitSet *init_in,
                            const int32_t *licm_ph_of_hdr, uint32_t licm_ph_len,
                            const MJFcMap *fc, int is_fc_r, uint8_t *fc_has_ext)
 {
@@ -251,7 +383,8 @@ mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
         changed |= _PyMethodCfg_MarkNoExtEntry(m, target_id);
     }
     int32_t ext_bid = mj_dom_emit_hdr_ext_adapter(
-        m, target_bid, (uint32_t)entry_w, &in_f[target_bid]);
+        m, target_bid, (uint32_t)entry_w, &in_f[target_bid],
+        init_in != NULL ? &init_in[target_bid] : NULL);
     if (ext_bid < 0) {
         return changed;
     }
@@ -312,7 +445,7 @@ mj_dom_mark_no_ext_entries(MJMethod *m, const MJDomTree *dt,
     while (qh < qt) {
         uint32_t u = q[qh++];
         int is_fc_r = (fc != NULL && fc->is_fc_ret != NULL && fc->is_fc_ret[u]);
-        if (mj_dom_install_ext_adapter(m, nb, u, dt, in_f,
+        if (mj_dom_install_ext_adapter(m, nb, u, dt, in_f, init_in,
                                        licm_ph_of_hdr, licm_ph_len,
                                        fc, is_fc_r, fc_has_ext)) {
             added_blocks = 1;

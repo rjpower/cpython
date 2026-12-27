@@ -1087,14 +1087,6 @@ eval_new_generator(PyThreadState *tstate, PyValue func, PyObject *locals,
     PyFunctionObject *func_obj =
         (PyFunctionObject *)PyValue_AsKnownObjectBorrow(func);
     CALL_STAT_INC(frames_pushed);
-    if (Py_UNLIKELY(_Py_CheckRecursiveCallPy(
-            tstate, _PyThreadState_FrameDepth(tstate) + 1) < 0))
-    {
-        PyValue_CLOSE(func);
-        Py_XDECREF(locals);
-        bound_close_arguments(NULL, args, argcount, kwnames);
-        return NULL;
-    }
     PyGenObject *gen = _PyGen_NewCall(tstate, func, locals, code,
                                       tstate->current_frame);
     if (gen == NULL) {
@@ -1107,6 +1099,12 @@ eval_new_generator(PyThreadState *tstate, PyValue func, PyObject *locals,
     _PyObject_GC_UNTRACK(gen);
     if (initialize_locals(tstate, func_obj, code, gen->gi_iframe.slots, args,
                           argcount, kwnames))
+    {
+        _PyGen_DiscardCall(gen);
+        return NULL;
+    }
+    if (Py_UNLIKELY(_Py_CheckRecursiveCallPy(
+            tstate, _PyThreadState_FrameDepth(tstate) + 1) < 0))
     {
         _PyGen_DiscardCall(gen);
         return NULL;

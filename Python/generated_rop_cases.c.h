@@ -6830,7 +6830,9 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_tuple_items2_Held) {
 
 #endif
 
-IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr3_Sample);
+IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr5_Sample);
+
+IR_OUTLINED_FN(Cold_GetAttr_Generic_admitted_recipe4_Absent);
 
 IR_OUTLINED_FN(Cold_GetAttr_Generic_getattr_at_origin1_Failed);
 
@@ -6842,116 +6844,167 @@ typedef struct __attribute__((__may_alias__)) {
 static_assert(sizeof(rop_in_Out_GetAttr_Generic_Framed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Out_GetAttr_Generic_Framed);
 
-IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr3_Sample) {
-    // GetAttr.Generic: the cold region from rop_GetAttr_Generic_adapt_before_use_getattr3_Sample
+IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr5_Sample) {
+    // GetAttr.Generic: the cold region from rop_GetAttr_Generic_adapt_before_use_getattr5_Sample
     int opcode = ROP_HANDLER_GetAttr_Generic;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
     uint32_t tv;
-    uint32_t cv;
-    uint32_t versions;
-    bool adapted;
+    bool has_tv;
+    uint32_t admitted_recipe4_tv;
+    uint32_t admitted_recipe4_cv;
+    uint32_t admitted_recipe4_versions;
+    bool admitted_recipe4_live;
+    uint32_t admitted_recipe4_slot;
+    uint32_t admitted_recipe4_read;
+    _PyValueGuarded * admitted_recipe4_value;
+    _PyAttrRecipe admitted_recipe4_r;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow obj_v;
+    bool is_object;
+    _PyAttrRecipe arg1;
+    PyValueBorrow arg2;
+    PyObject * o;
+    PyTypeObject * instance_version3_type;
+    uint32_t instance_version3_version;
+    uint32_t instance_version3_want;
+    bool instance_version3_same;
+    PyValueBorrow obj_m;
     bool may_claim;
     PyValueBorrow obj_c;
-    _PyStatusValue ret1;
+    _PyStatusValue ret3;
     PyValue to = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow adapt_before_use_getattr3_o_v;
-    _PyAttrRecipe out2;
-    int ret3;
-    bool adapt_before_use_getattr3_poly_instance_ready;
-    int adapt_before_use_getattr3_cpi;
-    int ret4;
-    int adapt_before_use_getattr3_cLGetattribute;
+    PyValueBorrow adapt_before_use_getattr5_o_v;
+    _PyAttrRecipe out4;
     int ret5;
-    int adapt_before_use_getattr3_cLProperty;
+    bool adapt_before_use_getattr5_poly_instance_ready;
+    int adapt_before_use_getattr5_cpi;
     int ret6;
-    int adapt_before_use_getattr3_cLGetSet;
+    int adapt_before_use_getattr5_cLGetattribute;
     int ret7;
-    int adapt_before_use_getattr3_cLNonDescriptorNoDict;
+    int adapt_before_use_getattr5_cLProperty;
     int ret8;
-    int adapt_before_use_getattr3_cLNonDescriptorValues;
+    int adapt_before_use_getattr5_cLGetSet;
     int ret9;
-    int adapt_before_use_getattr3_cLClass;
+    int adapt_before_use_getattr5_cLNonDescriptorNoDict;
     int ret10;
-    int adapt_before_use_getattr3_cLPointerSlot;
+    int adapt_before_use_getattr5_cLNonDescriptorValues;
     int ret11;
-    int adapt_before_use_getattr3_cLValueSlot;
+    int adapt_before_use_getattr5_cLClass;
     int ret12;
-    int adapt_before_use_getattr3_cLHint;
+    int adapt_before_use_getattr5_cLPointerSlot;
     int ret13;
-    int adapt_before_use_getattr3_cLModule;
+    int adapt_before_use_getattr5_cLValueSlot;
     int ret14;
-    bool adapt_before_use_getattr3_poly_shape_ready;
-    int adapt_before_use_getattr3_cp;
+    int adapt_before_use_getattr5_cLHint;
     int ret15;
-    bool adapt_before_use_getattr3_poly_instance_ready2;
-    int adapt_before_use_getattr3_cm;
+    int adapt_before_use_getattr5_cLModule;
     int ret16;
-    int adapt_before_use_getattr3_ci;
+    bool adapt_before_use_getattr5_poly_shape_ready;
+    int adapt_before_use_getattr5_cp;
     int ret17;
+    bool adapt_before_use_getattr5_poly_instance_ready2;
+    int adapt_before_use_getattr5_cm;
+    int ret18;
+    int adapt_before_use_getattr5_ci;
+    int ret19;
     PyValueBorrow a0;
-    PyValue ret18;
-    _PyRopSrcs srcs19;
+    PyValue ret20;
+    _PyRopSrcs srcs21;
     PyValueBorrow obj_b;
     PyValue owner;
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
     _PyInstr * enter_links_completing2_word;
+    _PyAttrRecipe r;
+    _PyAttrRecipe rv;
+    PyValueBorrow ov;
     PyValue fn;
     PyValue z;
     PyValue getattr_at_origin1_value;
     uint16_t _;
-    _PyAttrRecipe adapt_before_use_getattr3_ri;
-    _PyAttrRecipe adapt_before_use_getattr3_rmi;
-    _PyAttrRecipe adapt_before_use_getattr3_rs;
-    _PyAttrRecipe adapt_before_use_getattr3_rsi;
-    _PyAttrRecipe adapt_before_use_getattr3_rm;
-    _PyAttrRecipe adapt_before_use_getattr3_rModule;
-    _PyAttrRecipe adapt_before_use_getattr3_rHint;
-    _PyAttrRecipe adapt_before_use_getattr3_rValueSlot;
-    _PyAttrRecipe adapt_before_use_getattr3_rPointerSlot;
-    _PyAttrRecipe adapt_before_use_getattr3_rClass;
-    _PyAttrRecipe adapt_before_use_getattr3_rNonDescriptorValues;
-    _PyAttrRecipe adapt_before_use_getattr3_rNonDescriptorNoDict;
-    _PyAttrRecipe adapt_before_use_getattr3_rGetSet;
-    _PyAttrRecipe adapt_before_use_getattr3_rProperty;
-    _PyAttrRecipe adapt_before_use_getattr3_rGetattribute;
-    goto rop_GetAttr_Generic_adapt_before_use_getattr3_Sample;
-    rop_GetAttr_Generic_adapt_before_use_getattr3_Run:
+    bool instance_version;
+    _PyAttrRecipe adapt_before_use_getattr5_ri;
+    _PyAttrRecipe adapt_before_use_getattr5_rmi;
+    _PyAttrRecipe adapt_before_use_getattr5_rs;
+    _PyAttrRecipe adapt_before_use_getattr5_rsi;
+    _PyAttrRecipe adapt_before_use_getattr5_rm;
+    _PyAttrRecipe adapt_before_use_getattr5_rModule;
+    _PyAttrRecipe adapt_before_use_getattr5_rHint;
+    _PyAttrRecipe adapt_before_use_getattr5_rValueSlot;
+    _PyAttrRecipe adapt_before_use_getattr5_rPointerSlot;
+    _PyAttrRecipe adapt_before_use_getattr5_rClass;
+    _PyAttrRecipe adapt_before_use_getattr5_rNonDescriptorValues;
+    _PyAttrRecipe adapt_before_use_getattr5_rNonDescriptorNoDict;
+    _PyAttrRecipe adapt_before_use_getattr5_rGetSet;
+    _PyAttrRecipe adapt_before_use_getattr5_rProperty;
+    _PyAttrRecipe adapt_before_use_getattr5_rGetattribute;
+    goto rop_GetAttr_Generic_adapt_before_use_getattr5_Sample;
+    rop_GetAttr_Generic_adapt_before_use_getattr5_Run:
     rop_GetAttr_Generic_Run:
     tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
-    cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
-    versions = ((uint32_t)(tv) | (uint32_t)(cv));
-    adapted = (versions != 0);
-    if (adapted) {
+    has_tv = (tv != 0);
+    if (has_tv) {
+        goto rop_GetAttr_Generic_CheckRecipe;
+    }
+    goto rop_GetAttr_Generic_Lookup;
+    rop_GetAttr_Generic_CheckRecipe:
+    admitted_recipe4_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
+    admitted_recipe4_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
+    admitted_recipe4_versions = ((uint32_t)(admitted_recipe4_tv) | (uint32_t)(admitted_recipe4_cv));
+    admitted_recipe4_live = (admitted_recipe4_versions != 0);
+    if (Py_UNLIKELY(!(admitted_recipe4_live))) {
+        goto rop_GetAttr_Generic_admitted_recipe4_Absent;
+    }
+    admitted_recipe4_slot = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->offset;
+    admitted_recipe4_read = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->read_kind;
+    admitted_recipe4_value = (&(((_PyFbAttr *)IR_FB(IR_D(ir_word))))->class_value);
+    admitted_recipe4_r = ((_PyAttrRecipe){.type_version = admitted_recipe4_tv, .aux = admitted_recipe4_cv, .offset = admitted_recipe4_slot, .read_kind = admitted_recipe4_read, .class_value = *(admitted_recipe4_value)});
+    r = admitted_recipe4_r;
+    obj_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+    is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(obj_v));
+    if (is_object) {
+        arg1 = r;
+        arg2 = obj_v;
+        rv = arg1;
+        ov = arg2;
+        goto rop_GetAttr_Generic_CheckVersion;
+    }
+    goto rop_GetAttr_Generic_Lookup;
+    rop_GetAttr_Generic_CheckVersion:
+    o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(ov));
+    instance_version3_type = ((PyObject *)(o))->ob_type;
+    instance_version3_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version3_type))->tp_version_tag);
+    instance_version3_want = (rv).type_version;
+    instance_version3_same = (instance_version3_version == instance_version3_want);
+    instance_version = instance_version3_same;
+    if (instance_version) {
         goto rop_GetAttr_Generic_CheckClaim;
     }
     goto rop_GetAttr_Generic_Lookup;
     rop_GetAttr_Generic_CheckClaim:
-    obj_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-    may_claim = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.AttrMayClaimFrame", _PyAttr_MayClaimFrame(tstate, frame, obj_v, _PyRop_NameAt(frame, IR_C(ir_word))));
+    obj_m = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+    may_claim = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.AttrMayClaimFrame", _PyAttr_MayClaimFrame(tstate, frame, obj_m, _PyRop_NameAt(frame, IR_C(ir_word))));
     if (may_claim) {
         goto rop_GetAttr_Generic_ClaimOrLookup;
     }
     goto rop_GetAttr_Generic_Lookup;
     rop_GetAttr_Generic_ClaimOrLookup:
     obj_c = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-    ret1 = _PyRop_Extern(0, "obj.GetAttrOrFrame", _PyAttr_GetAttrOrFrame(tstate, frame, obj_c, _PyRop_NameAt(frame, IR_C(ir_word))));
+    ret3 = _PyRop_Extern(0, "obj.GetAttrOrFrame", _PyAttr_GetAttrOrFrame(tstate, frame, obj_c, _PyRop_NameAt(frame, IR_C(ir_word))));
     ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(ret1.status < 0)) {
+    if (Py_UNLIKELY(ret3.status < 0)) {
         goto rop_GetAttr_Generic_Failed;
     }
-    if (ret1.status > 0) {
-        fn = ret1.value;
+    if (ret3.status > 0) {
+        fn = ret3.value;
         goto rop_GetAttr_Generic_Framed;
     }
-    z = ret1.value;
+    z = ret3.value;
     rop_GetAttr_Generic_Result:
     if (!(ir_word & IR_F_LOCAL_B)) {
         to = IR_HOME_TAKE(home_obj, B, 0);
@@ -6966,228 +7019,230 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr3_Sample) {
     rop_GetAttr_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
-    rop_GetAttr_Generic_adapt_before_use_getattr3_Sample:
-    adapt_before_use_getattr3_o_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-    ret3 = _PyRop_Extern(_PyHonesty_PYTHON, "fb.ClassifyGetattr", _PyAttr_ClassifyGetAttr(adapt_before_use_getattr3_o_v, this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word))), _PyRop_NameAt(frame, IR_C(ir_word)), &out2));
-    if (ret3 == 1) {
-        adapt_before_use_getattr3_rs = out2;
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Shape;
+    rop_GetAttr_Generic_adapt_before_use_getattr5_Sample:
+    adapt_before_use_getattr5_o_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+    ret5 = _PyRop_Extern(_PyHonesty_PYTHON, "fb.ClassifyGetattr", _PyAttr_ClassifyGetAttr(adapt_before_use_getattr5_o_v, this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word))), _PyRop_NameAt(frame, IR_C(ir_word)), &out4));
+    if (ret5 == 1) {
+        adapt_before_use_getattr5_rs = out4;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Shape;
     }
-    if (ret3 == 2) {
-        adapt_before_use_getattr3_rModule = out2;
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_LModule;
+    if (ret5 == 2) {
+        adapt_before_use_getattr5_rModule = out4;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_LModule;
     }
-    if (ret3 == 3) {
-        adapt_before_use_getattr3_rHint = out2;
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_LHint;
+    if (ret5 == 3) {
+        adapt_before_use_getattr5_rHint = out4;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_LHint;
     }
-    if (ret3 == 4) {
-        adapt_before_use_getattr3_rValueSlot = out2;
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_LValueSlot;
+    if (ret5 == 4) {
+        adapt_before_use_getattr5_rValueSlot = out4;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_LValueSlot;
     }
-    if (ret3 == 5) {
-        adapt_before_use_getattr3_rPointerSlot = out2;
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_LPointerSlot;
+    if (ret5 == 5) {
+        adapt_before_use_getattr5_rPointerSlot = out4;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_LPointerSlot;
     }
-    if (ret3 == 6) {
-        adapt_before_use_getattr3_rClass = out2;
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_LClass;
+    if (ret5 == 6) {
+        adapt_before_use_getattr5_rClass = out4;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_LClass;
     }
-    if (ret3 == 7) {
-        adapt_before_use_getattr3_rNonDescriptorValues = out2;
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_LNonDescriptorValues;
+    if (ret5 == 7) {
+        adapt_before_use_getattr5_rNonDescriptorValues = out4;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_LNonDescriptorValues;
     }
-    if (ret3 == 8) {
-        adapt_before_use_getattr3_rNonDescriptorNoDict = out2;
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_LNonDescriptorNoDict;
+    if (ret5 == 8) {
+        adapt_before_use_getattr5_rNonDescriptorNoDict = out4;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_LNonDescriptorNoDict;
     }
-    if (ret3 == 9) {
-        adapt_before_use_getattr3_rGetSet = out2;
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_LGetSet;
+    if (ret5 == 9) {
+        adapt_before_use_getattr5_rGetSet = out4;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_LGetSet;
     }
-    if (ret3 == 10) {
-        adapt_before_use_getattr3_rProperty = out2;
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_LProperty;
+    if (ret5 == 10) {
+        adapt_before_use_getattr5_rProperty = out4;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_LProperty;
     }
-    if (ret3 == 11) {
-        adapt_before_use_getattr3_rGetattribute = out2;
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_LGetattribute;
+    if (ret5 == 11) {
+        adapt_before_use_getattr5_rGetattribute = out4;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_LGetattribute;
     }
-    if (ret3 == 12) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Other;
+    if (ret5 == 12) {
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Other;
     }
-    adapt_before_use_getattr3_ri = out2;
-    adapt_before_use_getattr3_poly_instance_ready = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.PolyInstanceReady", _PyAttr_PolyInstanceReady(this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word)))));
-    if (adapt_before_use_getattr3_poly_instance_ready) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_PolyInstance;
+    adapt_before_use_getattr5_ri = out4;
+    adapt_before_use_getattr5_poly_instance_ready = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.PolyInstanceReady", _PyAttr_PolyInstanceReady(this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word)))));
+    if (adapt_before_use_getattr5_poly_instance_ready) {
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_PolyInstance;
     }
-    adapt_before_use_getattr3_rmi = adapt_before_use_getattr3_ri;
-    goto rop_GetAttr_Generic_adapt_before_use_getattr3_MonoInstance;
-    rop_GetAttr_Generic_adapt_before_use_getattr3_PolyInstance:
-    adapt_before_use_getattr3_cpi = ROP_HANDLER_GetAttr_PolyInstance;
-    ret4 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr3_cpi));
-    if (ret4 == 0) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
+    adapt_before_use_getattr5_rmi = adapt_before_use_getattr5_ri;
+    goto rop_GetAttr_Generic_adapt_before_use_getattr5_MonoInstance;
+    rop_GetAttr_Generic_adapt_before_use_getattr5_PolyInstance:
+    adapt_before_use_getattr5_cpi = ROP_HANDLER_GetAttr_PolyInstance;
+    ret6 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr5_cpi));
+    if (ret6 == 0) {
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
     }
-    if (ret4 < 0) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
+    if (ret6 < 0) {
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
     }
-    rop_GetAttr_Generic_adapt_before_use_getattr3_Changed:
+    rop_GetAttr_Generic_adapt_before_use_getattr5_Changed:
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
-    rop_GetAttr_Generic_adapt_before_use_getattr3_Other:
+    rop_GetAttr_Generic_adapt_before_use_getattr5_Other:
     _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Backoff", _PyRop_Backoff(&((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h));
     goto rop_GetAttr_Generic_Run;
-    rop_GetAttr_Generic_adapt_before_use_getattr3_LGetattribute:
-    adapt_before_use_getattr3_cLGetattribute = ROP_HANDLER_GetAttr_GetattributeOverridden;
-    ret5 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr3_cLGetattribute));
-    if (Py_UNLIKELY(ret5 > 0)) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Changed;
-    }
-    if (ret5 == 0) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
-    }
-    goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
-    rop_GetAttr_Generic_adapt_before_use_getattr3_LProperty:
-    adapt_before_use_getattr3_cLProperty = ROP_HANDLER_GetAttr_Property;
-    ret6 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr3_cLProperty));
-    if (Py_UNLIKELY(ret6 > 0)) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Changed;
-    }
-    if (ret6 == 0) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
-    }
-    goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
-    rop_GetAttr_Generic_adapt_before_use_getattr3_LGetSet:
-    adapt_before_use_getattr3_cLGetSet = ROP_HANDLER_GetAttr_GetSet;
-    ret7 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr3_cLGetSet));
+    rop_GetAttr_Generic_adapt_before_use_getattr5_LGetattribute:
+    adapt_before_use_getattr5_cLGetattribute = ROP_HANDLER_GetAttr_GetattributeOverridden;
+    ret7 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr5_cLGetattribute));
     if (Py_UNLIKELY(ret7 > 0)) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Changed;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Changed;
     }
     if (ret7 == 0) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
     }
-    goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
-    rop_GetAttr_Generic_adapt_before_use_getattr3_LNonDescriptorNoDict:
-    adapt_before_use_getattr3_cLNonDescriptorNoDict = ROP_HANDLER_GetAttr_NonDescriptorNoDict;
-    ret8 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr3_cLNonDescriptorNoDict));
+    goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
+    rop_GetAttr_Generic_adapt_before_use_getattr5_LProperty:
+    adapt_before_use_getattr5_cLProperty = ROP_HANDLER_GetAttr_Property;
+    ret8 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr5_cLProperty));
     if (Py_UNLIKELY(ret8 > 0)) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Changed;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Changed;
     }
     if (ret8 == 0) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
     }
-    goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
-    rop_GetAttr_Generic_adapt_before_use_getattr3_LNonDescriptorValues:
-    adapt_before_use_getattr3_cLNonDescriptorValues = ROP_HANDLER_GetAttr_NonDescriptorValues;
-    ret9 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr3_cLNonDescriptorValues));
+    goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
+    rop_GetAttr_Generic_adapt_before_use_getattr5_LGetSet:
+    adapt_before_use_getattr5_cLGetSet = ROP_HANDLER_GetAttr_GetSet;
+    ret9 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr5_cLGetSet));
     if (Py_UNLIKELY(ret9 > 0)) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Changed;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Changed;
     }
     if (ret9 == 0) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
     }
-    goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
-    rop_GetAttr_Generic_adapt_before_use_getattr3_LClass:
-    adapt_before_use_getattr3_cLClass = ROP_HANDLER_GetAttr_Class;
-    ret10 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr3_cLClass));
+    goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
+    rop_GetAttr_Generic_adapt_before_use_getattr5_LNonDescriptorNoDict:
+    adapt_before_use_getattr5_cLNonDescriptorNoDict = ROP_HANDLER_GetAttr_NonDescriptorNoDict;
+    ret10 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr5_cLNonDescriptorNoDict));
     if (Py_UNLIKELY(ret10 > 0)) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Changed;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Changed;
     }
     if (ret10 == 0) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
     }
-    goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
-    rop_GetAttr_Generic_adapt_before_use_getattr3_LPointerSlot:
-    adapt_before_use_getattr3_cLPointerSlot = ROP_HANDLER_GetAttr_PointerSlot;
-    ret11 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr3_cLPointerSlot));
+    goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
+    rop_GetAttr_Generic_adapt_before_use_getattr5_LNonDescriptorValues:
+    adapt_before_use_getattr5_cLNonDescriptorValues = ROP_HANDLER_GetAttr_NonDescriptorValues;
+    ret11 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr5_cLNonDescriptorValues));
     if (Py_UNLIKELY(ret11 > 0)) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Changed;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Changed;
     }
     if (ret11 == 0) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
     }
-    goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
-    rop_GetAttr_Generic_adapt_before_use_getattr3_LValueSlot:
-    adapt_before_use_getattr3_cLValueSlot = ROP_HANDLER_GetAttr_ValueSlot;
-    ret12 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr3_cLValueSlot));
+    goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
+    rop_GetAttr_Generic_adapt_before_use_getattr5_LClass:
+    adapt_before_use_getattr5_cLClass = ROP_HANDLER_GetAttr_Class;
+    ret12 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr5_cLClass));
     if (Py_UNLIKELY(ret12 > 0)) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Changed;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Changed;
     }
     if (ret12 == 0) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
     }
-    goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
-    rop_GetAttr_Generic_adapt_before_use_getattr3_LHint:
-    adapt_before_use_getattr3_cLHint = ROP_HANDLER_GetAttr_Hint;
-    ret13 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr3_cLHint));
+    goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
+    rop_GetAttr_Generic_adapt_before_use_getattr5_LPointerSlot:
+    adapt_before_use_getattr5_cLPointerSlot = ROP_HANDLER_GetAttr_PointerSlot;
+    ret13 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr5_cLPointerSlot));
     if (Py_UNLIKELY(ret13 > 0)) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Changed;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Changed;
     }
     if (ret13 == 0) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
     }
-    goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
-    rop_GetAttr_Generic_adapt_before_use_getattr3_LModule:
-    adapt_before_use_getattr3_cLModule = ROP_HANDLER_GetAttr_Module;
-    ret14 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr3_cLModule));
+    goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
+    rop_GetAttr_Generic_adapt_before_use_getattr5_LValueSlot:
+    adapt_before_use_getattr5_cLValueSlot = ROP_HANDLER_GetAttr_ValueSlot;
+    ret14 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr5_cLValueSlot));
     if (Py_UNLIKELY(ret14 > 0)) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Changed;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Changed;
     }
     if (ret14 == 0) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
     }
-    goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
-    rop_GetAttr_Generic_adapt_before_use_getattr3_Shape:
-    adapt_before_use_getattr3_poly_shape_ready = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.PolyShapeReady", _PyAttr_PolyShapeReady(this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word)))));
-    if (adapt_before_use_getattr3_poly_shape_ready) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Poly;
-    }
-    adapt_before_use_getattr3_rsi = adapt_before_use_getattr3_rs;
-    goto rop_GetAttr_Generic_adapt_before_use_getattr3_ShapePolyCheck;
-    rop_GetAttr_Generic_adapt_before_use_getattr3_Poly:
-    adapt_before_use_getattr3_cp = ROP_HANDLER_GetAttr_PolyShape;
-    ret15 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr3_cp));
+    goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
+    rop_GetAttr_Generic_adapt_before_use_getattr5_LHint:
+    adapt_before_use_getattr5_cLHint = ROP_HANDLER_GetAttr_Hint;
+    ret15 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr5_cLHint));
     if (Py_UNLIKELY(ret15 > 0)) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Changed;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Changed;
     }
     if (ret15 == 0) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
     }
-    goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
-    rop_GetAttr_Generic_adapt_before_use_getattr3_ShapePolyCheck:
-    adapt_before_use_getattr3_poly_instance_ready2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.PolyInstanceReady", _PyAttr_PolyInstanceReady(this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word)))));
-    if (adapt_before_use_getattr3_poly_instance_ready2) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_PolyInstance;
-    }
-    adapt_before_use_getattr3_rm = adapt_before_use_getattr3_rsi;
-    adapt_before_use_getattr3_cm = ROP_HANDLER_GetAttr_Shape;
-    ret16 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr3_cm));
+    goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
+    rop_GetAttr_Generic_adapt_before_use_getattr5_LModule:
+    adapt_before_use_getattr5_cLModule = ROP_HANDLER_GetAttr_Module;
+    ret16 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr5_cLModule));
     if (Py_UNLIKELY(ret16 > 0)) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Changed;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Changed;
     }
     if (ret16 == 0) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
     }
-    goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
-    rop_GetAttr_Generic_adapt_before_use_getattr3_MonoInstance:
-    adapt_before_use_getattr3_ci = ROP_HANDLER_GetAttr_Instance;
-    ret17 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr3_ci));
+    goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
+    rop_GetAttr_Generic_adapt_before_use_getattr5_Shape:
+    adapt_before_use_getattr5_poly_shape_ready = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.PolyShapeReady", _PyAttr_PolyShapeReady(this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word)))));
+    if (adapt_before_use_getattr5_poly_shape_ready) {
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Poly;
+    }
+    adapt_before_use_getattr5_rsi = adapt_before_use_getattr5_rs;
+    goto rop_GetAttr_Generic_adapt_before_use_getattr5_ShapePolyCheck;
+    rop_GetAttr_Generic_adapt_before_use_getattr5_Poly:
+    adapt_before_use_getattr5_cp = ROP_HANDLER_GetAttr_PolyShape;
+    ret17 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr5_cp));
     if (Py_UNLIKELY(ret17 > 0)) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Changed;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Changed;
     }
     if (ret17 == 0) {
-        goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
     }
-    goto rop_GetAttr_Generic_adapt_before_use_getattr3_Run;
+    goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
+    rop_GetAttr_Generic_adapt_before_use_getattr5_ShapePolyCheck:
+    adapt_before_use_getattr5_poly_instance_ready2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.PolyInstanceReady", _PyAttr_PolyInstanceReady(this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word)))));
+    if (adapt_before_use_getattr5_poly_instance_ready2) {
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_PolyInstance;
+    }
+    adapt_before_use_getattr5_rm = adapt_before_use_getattr5_rsi;
+    adapt_before_use_getattr5_cm = ROP_HANDLER_GetAttr_Shape;
+    ret18 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr5_cm));
+    if (Py_UNLIKELY(ret18 > 0)) {
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Changed;
+    }
+    if (ret18 == 0) {
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
+    }
+    goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
+    rop_GetAttr_Generic_adapt_before_use_getattr5_MonoInstance:
+    adapt_before_use_getattr5_ci = ROP_HANDLER_GetAttr_Instance;
+    ret19 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getattr5_ci));
+    if (Py_UNLIKELY(ret19 > 0)) {
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Changed;
+    }
+    if (ret19 == 0) {
+        goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
+    }
+    goto rop_GetAttr_Generic_adapt_before_use_getattr5_Run;
+    rop_GetAttr_Generic_admitted_recipe4_Absent:
+    IR_OUTLINE_GOTO(Cold_GetAttr_Generic_admitted_recipe4_Absent);
     rop_GetAttr_Generic_Lookup:
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-    ret18 = _PyRop_Extern(0, "obj.ValueGetattr", _PyValue_GetAttr(a0, _PyRop_NameAt(frame, IR_C(ir_word))));
+    ret20 = _PyRop_Extern(0, "obj.ValueGetattr", _PyValue_GetAttr(a0, _PyRop_NameAt(frame, IR_C(ir_word))));
     ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(PyValue_IsNull(ret18))) {
+    if (Py_UNLIKELY(PyValue_IsNull(ret20))) {
         goto rop_GetAttr_Generic_getattr_at_origin1_Failed;
     }
-    getattr_at_origin1_value = ret18;
+    getattr_at_origin1_value = ret20;
     z = getattr_at_origin1_value;
     goto rop_GetAttr_Generic_Result;
     rop_GetAttr_Generic_getattr_at_origin1_Failed:
@@ -7201,6 +7256,134 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr3_Sample) {
     IR_OUTLINE_HOT_GOTO(Out_GetAttr_Generic_Framed);
 }
 
+IR_OUTLINED_FN(Cold_GetAttr_Generic_admitted_recipe4_Absent) {
+    // GetAttr.Generic: the cold region from rop_GetAttr_Generic_admitted_recipe4_Absent
+    int opcode = ROP_HANDLER_GetAttr_Generic;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    uint32_t tv;
+    bool has_tv;
+    uint32_t admitted_recipe4_tv;
+    uint32_t admitted_recipe4_cv;
+    uint32_t admitted_recipe4_versions;
+    bool admitted_recipe4_live;
+    uint32_t admitted_recipe4_slot;
+    uint32_t admitted_recipe4_read;
+    _PyValueGuarded * admitted_recipe4_value;
+    _PyAttrRecipe admitted_recipe4_r;
+    PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow obj_v;
+    bool is_object;
+    _PyAttrRecipe arg1;
+    PyValueBorrow arg2;
+    PyObject * o;
+    PyTypeObject * instance_version3_type;
+    uint32_t instance_version3_version;
+    uint32_t instance_version3_want;
+    bool instance_version3_same;
+    PyValueBorrow obj_m;
+    bool may_claim;
+    PyValueBorrow obj_c;
+    _PyStatusValue ret3;
+    PyValue to = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow adapt_before_use_getattr5_o_v;
+    _PyAttrRecipe out4;
+    int ret5;
+    bool adapt_before_use_getattr5_poly_instance_ready;
+    int adapt_before_use_getattr5_cpi;
+    int ret6;
+    int adapt_before_use_getattr5_cLGetattribute;
+    int ret7;
+    int adapt_before_use_getattr5_cLProperty;
+    int ret8;
+    int adapt_before_use_getattr5_cLGetSet;
+    int ret9;
+    int adapt_before_use_getattr5_cLNonDescriptorNoDict;
+    int ret10;
+    int adapt_before_use_getattr5_cLNonDescriptorValues;
+    int ret11;
+    int adapt_before_use_getattr5_cLClass;
+    int ret12;
+    int adapt_before_use_getattr5_cLPointerSlot;
+    int ret13;
+    int adapt_before_use_getattr5_cLValueSlot;
+    int ret14;
+    int adapt_before_use_getattr5_cLHint;
+    int ret15;
+    int adapt_before_use_getattr5_cLModule;
+    int ret16;
+    bool adapt_before_use_getattr5_poly_shape_ready;
+    int adapt_before_use_getattr5_cp;
+    int ret17;
+    bool adapt_before_use_getattr5_poly_instance_ready2;
+    int adapt_before_use_getattr5_cm;
+    int ret18;
+    int adapt_before_use_getattr5_ci;
+    int ret19;
+    PyValueBorrow a0;
+    PyValue ret20;
+    _PyRopSrcs srcs21;
+    PyValueBorrow obj_b;
+    PyValue owner;
+    _PyInterpreterFrame * c;
+    uint16_t enter_slot;
+    _PyInstr * enter_links_completing2_word;
+    _PyAttrRecipe r;
+    _PyAttrRecipe rv;
+    PyValueBorrow ov;
+    PyValue fn;
+    PyValue z;
+    PyValue getattr_at_origin1_value;
+    uint16_t _;
+    bool instance_version;
+    _PyAttrRecipe adapt_before_use_getattr5_ri;
+    _PyAttrRecipe adapt_before_use_getattr5_rmi;
+    _PyAttrRecipe adapt_before_use_getattr5_rs;
+    _PyAttrRecipe adapt_before_use_getattr5_rsi;
+    _PyAttrRecipe adapt_before_use_getattr5_rm;
+    _PyAttrRecipe adapt_before_use_getattr5_rModule;
+    _PyAttrRecipe adapt_before_use_getattr5_rHint;
+    _PyAttrRecipe adapt_before_use_getattr5_rValueSlot;
+    _PyAttrRecipe adapt_before_use_getattr5_rPointerSlot;
+    _PyAttrRecipe adapt_before_use_getattr5_rClass;
+    _PyAttrRecipe adapt_before_use_getattr5_rNonDescriptorValues;
+    _PyAttrRecipe adapt_before_use_getattr5_rNonDescriptorNoDict;
+    _PyAttrRecipe adapt_before_use_getattr5_rGetSet;
+    _PyAttrRecipe adapt_before_use_getattr5_rProperty;
+    _PyAttrRecipe adapt_before_use_getattr5_rGetattribute;
+    goto rop_GetAttr_Generic_admitted_recipe4_Absent;
+    rop_GetAttr_Generic_Result:
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        to = IR_HOME_TAKE(home_obj, B, 0);
+    }
+    _PyValue_XCloseDraining(to);
+    ROP_MARK_DRAINED();
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    ROP_TAIL_CLOSE(old_dst, rop_GetAttr_Generic_Tail0_0);
+    IR_OUTLINE_DISPATCH();
+    rop_GetAttr_Generic_Tail0_0:
+    ROP_TAIL_PARK_FIRST(old_dst);
+    ROP_TAIL_DISPATCH();
+    rop_GetAttr_Generic_admitted_recipe4_Absent:
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+    ret20 = _PyRop_Extern(0, "obj.ValueGetattr", _PyValue_GetAttr(a0, _PyRop_NameAt(frame, IR_C(ir_word))));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret20))) {
+        goto rop_GetAttr_Generic_getattr_at_origin1_Failed;
+    }
+    getattr_at_origin1_value = ret20;
+    z = getattr_at_origin1_value;
+    goto rop_GetAttr_Generic_Result;
+    rop_GetAttr_Generic_getattr_at_origin1_Failed:
+    IR_OUTLINE_GOTO(Cold_GetAttr_Generic_getattr_at_origin1_Failed);
+}
+
 IR_OUTLINED_FN(Cold_GetAttr_Generic_getattr_at_origin1_Failed) {
     // GetAttr.Generic: the cold region from rop_GetAttr_Generic_getattr_at_origin1_Failed
     int opcode = ROP_HANDLER_GetAttr_Generic;
@@ -7209,78 +7392,97 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_getattr_at_origin1_Failed) {
     (void)this_instr;
     next_instr += 1;
     uint32_t tv;
-    uint32_t cv;
-    uint32_t versions;
-    bool adapted;
+    bool has_tv;
+    uint32_t admitted_recipe4_tv;
+    uint32_t admitted_recipe4_cv;
+    uint32_t admitted_recipe4_versions;
+    bool admitted_recipe4_live;
+    uint32_t admitted_recipe4_slot;
+    uint32_t admitted_recipe4_read;
+    _PyValueGuarded * admitted_recipe4_value;
+    _PyAttrRecipe admitted_recipe4_r;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow obj_v;
+    bool is_object;
+    _PyAttrRecipe arg1;
+    PyValueBorrow arg2;
+    PyObject * o;
+    PyTypeObject * instance_version3_type;
+    uint32_t instance_version3_version;
+    uint32_t instance_version3_want;
+    bool instance_version3_same;
+    PyValueBorrow obj_m;
     bool may_claim;
     PyValueBorrow obj_c;
-    _PyStatusValue ret1;
+    _PyStatusValue ret3;
     PyValue to = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow adapt_before_use_getattr3_o_v;
-    _PyAttrRecipe out2;
-    int ret3;
-    bool adapt_before_use_getattr3_poly_instance_ready;
-    int adapt_before_use_getattr3_cpi;
-    int ret4;
-    int adapt_before_use_getattr3_cLGetattribute;
+    PyValueBorrow adapt_before_use_getattr5_o_v;
+    _PyAttrRecipe out4;
     int ret5;
-    int adapt_before_use_getattr3_cLProperty;
+    bool adapt_before_use_getattr5_poly_instance_ready;
+    int adapt_before_use_getattr5_cpi;
     int ret6;
-    int adapt_before_use_getattr3_cLGetSet;
+    int adapt_before_use_getattr5_cLGetattribute;
     int ret7;
-    int adapt_before_use_getattr3_cLNonDescriptorNoDict;
+    int adapt_before_use_getattr5_cLProperty;
     int ret8;
-    int adapt_before_use_getattr3_cLNonDescriptorValues;
+    int adapt_before_use_getattr5_cLGetSet;
     int ret9;
-    int adapt_before_use_getattr3_cLClass;
+    int adapt_before_use_getattr5_cLNonDescriptorNoDict;
     int ret10;
-    int adapt_before_use_getattr3_cLPointerSlot;
+    int adapt_before_use_getattr5_cLNonDescriptorValues;
     int ret11;
-    int adapt_before_use_getattr3_cLValueSlot;
+    int adapt_before_use_getattr5_cLClass;
     int ret12;
-    int adapt_before_use_getattr3_cLHint;
+    int adapt_before_use_getattr5_cLPointerSlot;
     int ret13;
-    int adapt_before_use_getattr3_cLModule;
+    int adapt_before_use_getattr5_cLValueSlot;
     int ret14;
-    bool adapt_before_use_getattr3_poly_shape_ready;
-    int adapt_before_use_getattr3_cp;
+    int adapt_before_use_getattr5_cLHint;
     int ret15;
-    bool adapt_before_use_getattr3_poly_instance_ready2;
-    int adapt_before_use_getattr3_cm;
+    int adapt_before_use_getattr5_cLModule;
     int ret16;
-    int adapt_before_use_getattr3_ci;
+    bool adapt_before_use_getattr5_poly_shape_ready;
+    int adapt_before_use_getattr5_cp;
     int ret17;
+    bool adapt_before_use_getattr5_poly_instance_ready2;
+    int adapt_before_use_getattr5_cm;
+    int ret18;
+    int adapt_before_use_getattr5_ci;
+    int ret19;
     PyValueBorrow a0;
-    PyValue ret18;
-    _PyRopSrcs srcs19;
+    PyValue ret20;
+    _PyRopSrcs srcs21;
     PyValueBorrow obj_b;
     PyValue owner;
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
     _PyInstr * enter_links_completing2_word;
+    _PyAttrRecipe r;
+    _PyAttrRecipe rv;
+    PyValueBorrow ov;
     PyValue fn;
     PyValue z;
     PyValue getattr_at_origin1_value;
     uint16_t _;
-    _PyAttrRecipe adapt_before_use_getattr3_ri;
-    _PyAttrRecipe adapt_before_use_getattr3_rmi;
-    _PyAttrRecipe adapt_before_use_getattr3_rs;
-    _PyAttrRecipe adapt_before_use_getattr3_rsi;
-    _PyAttrRecipe adapt_before_use_getattr3_rm;
-    _PyAttrRecipe adapt_before_use_getattr3_rModule;
-    _PyAttrRecipe adapt_before_use_getattr3_rHint;
-    _PyAttrRecipe adapt_before_use_getattr3_rValueSlot;
-    _PyAttrRecipe adapt_before_use_getattr3_rPointerSlot;
-    _PyAttrRecipe adapt_before_use_getattr3_rClass;
-    _PyAttrRecipe adapt_before_use_getattr3_rNonDescriptorValues;
-    _PyAttrRecipe adapt_before_use_getattr3_rNonDescriptorNoDict;
-    _PyAttrRecipe adapt_before_use_getattr3_rGetSet;
-    _PyAttrRecipe adapt_before_use_getattr3_rProperty;
-    _PyAttrRecipe adapt_before_use_getattr3_rGetattribute;
+    bool instance_version;
+    _PyAttrRecipe adapt_before_use_getattr5_ri;
+    _PyAttrRecipe adapt_before_use_getattr5_rmi;
+    _PyAttrRecipe adapt_before_use_getattr5_rs;
+    _PyAttrRecipe adapt_before_use_getattr5_rsi;
+    _PyAttrRecipe adapt_before_use_getattr5_rm;
+    _PyAttrRecipe adapt_before_use_getattr5_rModule;
+    _PyAttrRecipe adapt_before_use_getattr5_rHint;
+    _PyAttrRecipe adapt_before_use_getattr5_rValueSlot;
+    _PyAttrRecipe adapt_before_use_getattr5_rPointerSlot;
+    _PyAttrRecipe adapt_before_use_getattr5_rClass;
+    _PyAttrRecipe adapt_before_use_getattr5_rNonDescriptorValues;
+    _PyAttrRecipe adapt_before_use_getattr5_rNonDescriptorNoDict;
+    _PyAttrRecipe adapt_before_use_getattr5_rGetSet;
+    _PyAttrRecipe adapt_before_use_getattr5_rProperty;
+    _PyAttrRecipe adapt_before_use_getattr5_rGetattribute;
     goto rop_GetAttr_Generic_getattr_at_origin1_Failed;
     rop_GetAttr_Generic_getattr_at_origin1_Failed:
     IR_OUTLINE_GOTO(Cold_GetAttr_Generic_Failed);
@@ -7294,82 +7496,101 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_Failed) {
     (void)this_instr;
     next_instr += 1;
     uint32_t tv;
-    uint32_t cv;
-    uint32_t versions;
-    bool adapted;
+    bool has_tv;
+    uint32_t admitted_recipe4_tv;
+    uint32_t admitted_recipe4_cv;
+    uint32_t admitted_recipe4_versions;
+    bool admitted_recipe4_live;
+    uint32_t admitted_recipe4_slot;
+    uint32_t admitted_recipe4_read;
+    _PyValueGuarded * admitted_recipe4_value;
+    _PyAttrRecipe admitted_recipe4_r;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow obj_v;
+    bool is_object;
+    _PyAttrRecipe arg1;
+    PyValueBorrow arg2;
+    PyObject * o;
+    PyTypeObject * instance_version3_type;
+    uint32_t instance_version3_version;
+    uint32_t instance_version3_want;
+    bool instance_version3_same;
+    PyValueBorrow obj_m;
     bool may_claim;
     PyValueBorrow obj_c;
-    _PyStatusValue ret1;
+    _PyStatusValue ret3;
     PyValue to = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow adapt_before_use_getattr3_o_v;
-    _PyAttrRecipe out2;
-    int ret3;
-    bool adapt_before_use_getattr3_poly_instance_ready;
-    int adapt_before_use_getattr3_cpi;
-    int ret4;
-    int adapt_before_use_getattr3_cLGetattribute;
+    PyValueBorrow adapt_before_use_getattr5_o_v;
+    _PyAttrRecipe out4;
     int ret5;
-    int adapt_before_use_getattr3_cLProperty;
+    bool adapt_before_use_getattr5_poly_instance_ready;
+    int adapt_before_use_getattr5_cpi;
     int ret6;
-    int adapt_before_use_getattr3_cLGetSet;
+    int adapt_before_use_getattr5_cLGetattribute;
     int ret7;
-    int adapt_before_use_getattr3_cLNonDescriptorNoDict;
+    int adapt_before_use_getattr5_cLProperty;
     int ret8;
-    int adapt_before_use_getattr3_cLNonDescriptorValues;
+    int adapt_before_use_getattr5_cLGetSet;
     int ret9;
-    int adapt_before_use_getattr3_cLClass;
+    int adapt_before_use_getattr5_cLNonDescriptorNoDict;
     int ret10;
-    int adapt_before_use_getattr3_cLPointerSlot;
+    int adapt_before_use_getattr5_cLNonDescriptorValues;
     int ret11;
-    int adapt_before_use_getattr3_cLValueSlot;
+    int adapt_before_use_getattr5_cLClass;
     int ret12;
-    int adapt_before_use_getattr3_cLHint;
+    int adapt_before_use_getattr5_cLPointerSlot;
     int ret13;
-    int adapt_before_use_getattr3_cLModule;
+    int adapt_before_use_getattr5_cLValueSlot;
     int ret14;
-    bool adapt_before_use_getattr3_poly_shape_ready;
-    int adapt_before_use_getattr3_cp;
+    int adapt_before_use_getattr5_cLHint;
     int ret15;
-    bool adapt_before_use_getattr3_poly_instance_ready2;
-    int adapt_before_use_getattr3_cm;
+    int adapt_before_use_getattr5_cLModule;
     int ret16;
-    int adapt_before_use_getattr3_ci;
+    bool adapt_before_use_getattr5_poly_shape_ready;
+    int adapt_before_use_getattr5_cp;
     int ret17;
+    bool adapt_before_use_getattr5_poly_instance_ready2;
+    int adapt_before_use_getattr5_cm;
+    int ret18;
+    int adapt_before_use_getattr5_ci;
+    int ret19;
     PyValueBorrow a0;
-    PyValue ret18;
-    _PyRopSrcs srcs19;
+    PyValue ret20;
+    _PyRopSrcs srcs21;
     PyValueBorrow obj_b;
     PyValue owner;
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
     _PyInstr * enter_links_completing2_word;
+    _PyAttrRecipe r;
+    _PyAttrRecipe rv;
+    PyValueBorrow ov;
     PyValue fn;
     PyValue z;
     PyValue getattr_at_origin1_value;
     uint16_t _;
-    _PyAttrRecipe adapt_before_use_getattr3_ri;
-    _PyAttrRecipe adapt_before_use_getattr3_rmi;
-    _PyAttrRecipe adapt_before_use_getattr3_rs;
-    _PyAttrRecipe adapt_before_use_getattr3_rsi;
-    _PyAttrRecipe adapt_before_use_getattr3_rm;
-    _PyAttrRecipe adapt_before_use_getattr3_rModule;
-    _PyAttrRecipe adapt_before_use_getattr3_rHint;
-    _PyAttrRecipe adapt_before_use_getattr3_rValueSlot;
-    _PyAttrRecipe adapt_before_use_getattr3_rPointerSlot;
-    _PyAttrRecipe adapt_before_use_getattr3_rClass;
-    _PyAttrRecipe adapt_before_use_getattr3_rNonDescriptorValues;
-    _PyAttrRecipe adapt_before_use_getattr3_rNonDescriptorNoDict;
-    _PyAttrRecipe adapt_before_use_getattr3_rGetSet;
-    _PyAttrRecipe adapt_before_use_getattr3_rProperty;
-    _PyAttrRecipe adapt_before_use_getattr3_rGetattribute;
+    bool instance_version;
+    _PyAttrRecipe adapt_before_use_getattr5_ri;
+    _PyAttrRecipe adapt_before_use_getattr5_rmi;
+    _PyAttrRecipe adapt_before_use_getattr5_rs;
+    _PyAttrRecipe adapt_before_use_getattr5_rsi;
+    _PyAttrRecipe adapt_before_use_getattr5_rm;
+    _PyAttrRecipe adapt_before_use_getattr5_rModule;
+    _PyAttrRecipe adapt_before_use_getattr5_rHint;
+    _PyAttrRecipe adapt_before_use_getattr5_rValueSlot;
+    _PyAttrRecipe adapt_before_use_getattr5_rPointerSlot;
+    _PyAttrRecipe adapt_before_use_getattr5_rClass;
+    _PyAttrRecipe adapt_before_use_getattr5_rNonDescriptorValues;
+    _PyAttrRecipe adapt_before_use_getattr5_rNonDescriptorNoDict;
+    _PyAttrRecipe adapt_before_use_getattr5_rGetSet;
+    _PyAttrRecipe adapt_before_use_getattr5_rProperty;
+    _PyAttrRecipe adapt_before_use_getattr5_rGetattribute;
     goto rop_GetAttr_Generic_Failed;
     rop_GetAttr_Generic_Failed:
-    srcs19 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_obj}};
-    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs19));
+    srcs21 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_obj}};
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs21));
     PROCESS_ERROR_AT(RAISE, 110, this_instr);
 }
 
@@ -7383,78 +7604,97 @@ IR_OUTLINED_FN(Out_GetAttr_Generic_Framed) {
     (void)this_instr;
     next_instr += 1;
     uint32_t tv;
-    uint32_t cv;
-    uint32_t versions;
-    bool adapted;
+    bool has_tv;
+    uint32_t admitted_recipe4_tv;
+    uint32_t admitted_recipe4_cv;
+    uint32_t admitted_recipe4_versions;
+    bool admitted_recipe4_live;
+    uint32_t admitted_recipe4_slot;
+    uint32_t admitted_recipe4_read;
+    _PyValueGuarded * admitted_recipe4_value;
+    _PyAttrRecipe admitted_recipe4_r;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow obj_v;
+    bool is_object;
+    _PyAttrRecipe arg1;
+    PyValueBorrow arg2;
+    PyObject * o;
+    PyTypeObject * instance_version3_type;
+    uint32_t instance_version3_version;
+    uint32_t instance_version3_want;
+    bool instance_version3_same;
+    PyValueBorrow obj_m;
     bool may_claim;
     PyValueBorrow obj_c;
-    _PyStatusValue ret1;
+    _PyStatusValue ret3;
     PyValue to = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow adapt_before_use_getattr3_o_v;
-    _PyAttrRecipe out2;
-    int ret3;
-    bool adapt_before_use_getattr3_poly_instance_ready;
-    int adapt_before_use_getattr3_cpi;
-    int ret4;
-    int adapt_before_use_getattr3_cLGetattribute;
+    PyValueBorrow adapt_before_use_getattr5_o_v;
+    _PyAttrRecipe out4;
     int ret5;
-    int adapt_before_use_getattr3_cLProperty;
+    bool adapt_before_use_getattr5_poly_instance_ready;
+    int adapt_before_use_getattr5_cpi;
     int ret6;
-    int adapt_before_use_getattr3_cLGetSet;
+    int adapt_before_use_getattr5_cLGetattribute;
     int ret7;
-    int adapt_before_use_getattr3_cLNonDescriptorNoDict;
+    int adapt_before_use_getattr5_cLProperty;
     int ret8;
-    int adapt_before_use_getattr3_cLNonDescriptorValues;
+    int adapt_before_use_getattr5_cLGetSet;
     int ret9;
-    int adapt_before_use_getattr3_cLClass;
+    int adapt_before_use_getattr5_cLNonDescriptorNoDict;
     int ret10;
-    int adapt_before_use_getattr3_cLPointerSlot;
+    int adapt_before_use_getattr5_cLNonDescriptorValues;
     int ret11;
-    int adapt_before_use_getattr3_cLValueSlot;
+    int adapt_before_use_getattr5_cLClass;
     int ret12;
-    int adapt_before_use_getattr3_cLHint;
+    int adapt_before_use_getattr5_cLPointerSlot;
     int ret13;
-    int adapt_before_use_getattr3_cLModule;
+    int adapt_before_use_getattr5_cLValueSlot;
     int ret14;
-    bool adapt_before_use_getattr3_poly_shape_ready;
-    int adapt_before_use_getattr3_cp;
+    int adapt_before_use_getattr5_cLHint;
     int ret15;
-    bool adapt_before_use_getattr3_poly_instance_ready2;
-    int adapt_before_use_getattr3_cm;
+    int adapt_before_use_getattr5_cLModule;
     int ret16;
-    int adapt_before_use_getattr3_ci;
+    bool adapt_before_use_getattr5_poly_shape_ready;
+    int adapt_before_use_getattr5_cp;
     int ret17;
+    bool adapt_before_use_getattr5_poly_instance_ready2;
+    int adapt_before_use_getattr5_cm;
+    int ret18;
+    int adapt_before_use_getattr5_ci;
+    int ret19;
     PyValueBorrow a0;
-    PyValue ret18;
-    _PyRopSrcs srcs19;
+    PyValue ret20;
+    _PyRopSrcs srcs21;
     PyValueBorrow obj_b;
     PyValue owner;
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
     _PyInstr * enter_links_completing2_word;
+    _PyAttrRecipe r;
+    _PyAttrRecipe rv;
+    PyValueBorrow ov;
     PyValue fn;
     PyValue z;
     PyValue getattr_at_origin1_value;
     uint16_t _;
-    _PyAttrRecipe adapt_before_use_getattr3_ri;
-    _PyAttrRecipe adapt_before_use_getattr3_rmi;
-    _PyAttrRecipe adapt_before_use_getattr3_rs;
-    _PyAttrRecipe adapt_before_use_getattr3_rsi;
-    _PyAttrRecipe adapt_before_use_getattr3_rm;
-    _PyAttrRecipe adapt_before_use_getattr3_rModule;
-    _PyAttrRecipe adapt_before_use_getattr3_rHint;
-    _PyAttrRecipe adapt_before_use_getattr3_rValueSlot;
-    _PyAttrRecipe adapt_before_use_getattr3_rPointerSlot;
-    _PyAttrRecipe adapt_before_use_getattr3_rClass;
-    _PyAttrRecipe adapt_before_use_getattr3_rNonDescriptorValues;
-    _PyAttrRecipe adapt_before_use_getattr3_rNonDescriptorNoDict;
-    _PyAttrRecipe adapt_before_use_getattr3_rGetSet;
-    _PyAttrRecipe adapt_before_use_getattr3_rProperty;
-    _PyAttrRecipe adapt_before_use_getattr3_rGetattribute;
+    bool instance_version;
+    _PyAttrRecipe adapt_before_use_getattr5_ri;
+    _PyAttrRecipe adapt_before_use_getattr5_rmi;
+    _PyAttrRecipe adapt_before_use_getattr5_rs;
+    _PyAttrRecipe adapt_before_use_getattr5_rsi;
+    _PyAttrRecipe adapt_before_use_getattr5_rm;
+    _PyAttrRecipe adapt_before_use_getattr5_rModule;
+    _PyAttrRecipe adapt_before_use_getattr5_rHint;
+    _PyAttrRecipe adapt_before_use_getattr5_rValueSlot;
+    _PyAttrRecipe adapt_before_use_getattr5_rPointerSlot;
+    _PyAttrRecipe adapt_before_use_getattr5_rClass;
+    _PyAttrRecipe adapt_before_use_getattr5_rNonDescriptorValues;
+    _PyAttrRecipe adapt_before_use_getattr5_rNonDescriptorNoDict;
+    _PyAttrRecipe adapt_before_use_getattr5_rGetSet;
+    _PyAttrRecipe adapt_before_use_getattr5_rProperty;
+    _PyAttrRecipe adapt_before_use_getattr5_rGetattribute;
     { const rop_in_Out_GetAttr_Generic_Framed *ir_in = IR_OUTLINE_IN(rop_in_Out_GetAttr_Generic_Framed);
       fn = ir_in->fn;
     }
@@ -7484,108 +7724,159 @@ IR_OUTLINED_FN(Out_GetAttr_Generic_Framed) {
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_GetAttr_Generic);
             uint32_t tv;
-            uint32_t cv;
-            uint32_t versions;
-            bool adapted;
+            bool has_tv;
+            uint32_t admitted_recipe4_tv;
+            uint32_t admitted_recipe4_cv;
+            uint32_t admitted_recipe4_versions;
+            bool admitted_recipe4_live;
+            uint32_t admitted_recipe4_slot;
+            uint32_t admitted_recipe4_read;
+            _PyValueGuarded * admitted_recipe4_value;
+            _PyAttrRecipe admitted_recipe4_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow obj_v;
+            bool is_object;
+            _PyAttrRecipe arg1;
+            PyValueBorrow arg2;
+            PyObject * o;
+            PyTypeObject * instance_version3_type;
+            uint32_t instance_version3_version;
+            uint32_t instance_version3_want;
+            bool instance_version3_same;
+            PyValueBorrow obj_m;
             bool may_claim;
             PyValueBorrow obj_c;
-            _PyStatusValue ret1;
+            _PyStatusValue ret3;
             PyValue to = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValueBorrow adapt_before_use_getattr3_o_v;
-            _PyAttrRecipe out2;
-            int ret3;
-            bool adapt_before_use_getattr3_poly_instance_ready;
-            int adapt_before_use_getattr3_cpi;
-            int ret4;
-            int adapt_before_use_getattr3_cLGetattribute;
+            PyValueBorrow adapt_before_use_getattr5_o_v;
+            _PyAttrRecipe out4;
             int ret5;
-            int adapt_before_use_getattr3_cLProperty;
+            bool adapt_before_use_getattr5_poly_instance_ready;
+            int adapt_before_use_getattr5_cpi;
             int ret6;
-            int adapt_before_use_getattr3_cLGetSet;
+            int adapt_before_use_getattr5_cLGetattribute;
             int ret7;
-            int adapt_before_use_getattr3_cLNonDescriptorNoDict;
+            int adapt_before_use_getattr5_cLProperty;
             int ret8;
-            int adapt_before_use_getattr3_cLNonDescriptorValues;
+            int adapt_before_use_getattr5_cLGetSet;
             int ret9;
-            int adapt_before_use_getattr3_cLClass;
+            int adapt_before_use_getattr5_cLNonDescriptorNoDict;
             int ret10;
-            int adapt_before_use_getattr3_cLPointerSlot;
+            int adapt_before_use_getattr5_cLNonDescriptorValues;
             int ret11;
-            int adapt_before_use_getattr3_cLValueSlot;
+            int adapt_before_use_getattr5_cLClass;
             int ret12;
-            int adapt_before_use_getattr3_cLHint;
+            int adapt_before_use_getattr5_cLPointerSlot;
             int ret13;
-            int adapt_before_use_getattr3_cLModule;
+            int adapt_before_use_getattr5_cLValueSlot;
             int ret14;
-            bool adapt_before_use_getattr3_poly_shape_ready;
-            int adapt_before_use_getattr3_cp;
+            int adapt_before_use_getattr5_cLHint;
             int ret15;
-            bool adapt_before_use_getattr3_poly_instance_ready2;
-            int adapt_before_use_getattr3_cm;
+            int adapt_before_use_getattr5_cLModule;
             int ret16;
-            int adapt_before_use_getattr3_ci;
+            bool adapt_before_use_getattr5_poly_shape_ready;
+            int adapt_before_use_getattr5_cp;
             int ret17;
+            bool adapt_before_use_getattr5_poly_instance_ready2;
+            int adapt_before_use_getattr5_cm;
+            int ret18;
+            int adapt_before_use_getattr5_ci;
+            int ret19;
             PyValueBorrow a0;
-            PyValue ret18;
-            _PyRopSrcs srcs19;
+            PyValue ret20;
+            _PyRopSrcs srcs21;
             PyValueBorrow obj_b;
             PyValue owner;
             _PyInterpreterFrame * c;
             uint16_t enter_slot;
             _PyInstr * enter_links_completing2_word;
+            _PyAttrRecipe r;
+            _PyAttrRecipe rv;
+            PyValueBorrow ov;
             PyValue fn;
             PyValue z;
             PyValue getattr_at_origin1_value;
             uint16_t _;
-            _PyAttrRecipe adapt_before_use_getattr3_ri;
-            _PyAttrRecipe adapt_before_use_getattr3_rmi;
-            _PyAttrRecipe adapt_before_use_getattr3_rs;
-            _PyAttrRecipe adapt_before_use_getattr3_rsi;
-            _PyAttrRecipe adapt_before_use_getattr3_rm;
-            _PyAttrRecipe adapt_before_use_getattr3_rModule;
-            _PyAttrRecipe adapt_before_use_getattr3_rHint;
-            _PyAttrRecipe adapt_before_use_getattr3_rValueSlot;
-            _PyAttrRecipe adapt_before_use_getattr3_rPointerSlot;
-            _PyAttrRecipe adapt_before_use_getattr3_rClass;
-            _PyAttrRecipe adapt_before_use_getattr3_rNonDescriptorValues;
-            _PyAttrRecipe adapt_before_use_getattr3_rNonDescriptorNoDict;
-            _PyAttrRecipe adapt_before_use_getattr3_rGetSet;
-            _PyAttrRecipe adapt_before_use_getattr3_rProperty;
-            _PyAttrRecipe adapt_before_use_getattr3_rGetattribute;
+            bool instance_version;
+            _PyAttrRecipe adapt_before_use_getattr5_ri;
+            _PyAttrRecipe adapt_before_use_getattr5_rmi;
+            _PyAttrRecipe adapt_before_use_getattr5_rs;
+            _PyAttrRecipe adapt_before_use_getattr5_rsi;
+            _PyAttrRecipe adapt_before_use_getattr5_rm;
+            _PyAttrRecipe adapt_before_use_getattr5_rModule;
+            _PyAttrRecipe adapt_before_use_getattr5_rHint;
+            _PyAttrRecipe adapt_before_use_getattr5_rValueSlot;
+            _PyAttrRecipe adapt_before_use_getattr5_rPointerSlot;
+            _PyAttrRecipe adapt_before_use_getattr5_rClass;
+            _PyAttrRecipe adapt_before_use_getattr5_rNonDescriptorValues;
+            _PyAttrRecipe adapt_before_use_getattr5_rNonDescriptorNoDict;
+            _PyAttrRecipe adapt_before_use_getattr5_rGetSet;
+            _PyAttrRecipe adapt_before_use_getattr5_rProperty;
+            _PyAttrRecipe adapt_before_use_getattr5_rGetattribute;
             if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Tick", _PyFb_TickQuiet(&((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h)))) {
-                goto rop_GetAttr_Generic_adapt_before_use_getattr3_Sample;
+                goto rop_GetAttr_Generic_adapt_before_use_getattr5_Sample;
             }
             tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
-            cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
-            versions = ((uint32_t)(tv) | (uint32_t)(cv));
-            adapted = (versions != 0);
-            if (adapted) {
+            has_tv = (tv != 0);
+            if (has_tv) {
+                goto rop_GetAttr_Generic_CheckRecipe;
+            }
+            goto rop_GetAttr_Generic_Lookup;
+            rop_GetAttr_Generic_CheckRecipe:
+            admitted_recipe4_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
+            admitted_recipe4_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
+            admitted_recipe4_versions = ((uint32_t)(admitted_recipe4_tv) | (uint32_t)(admitted_recipe4_cv));
+            admitted_recipe4_live = (admitted_recipe4_versions != 0);
+            if (Py_UNLIKELY(!(admitted_recipe4_live))) {
+                goto rop_GetAttr_Generic_admitted_recipe4_Absent;
+            }
+            admitted_recipe4_slot = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->offset;
+            admitted_recipe4_read = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->read_kind;
+            admitted_recipe4_value = (&(((_PyFbAttr *)IR_FB(IR_D(ir_word))))->class_value);
+            admitted_recipe4_r = ((_PyAttrRecipe){.type_version = admitted_recipe4_tv, .aux = admitted_recipe4_cv, .offset = admitted_recipe4_slot, .read_kind = admitted_recipe4_read, .class_value = *(admitted_recipe4_value)});
+            r = admitted_recipe4_r;
+            obj_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+            is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(obj_v));
+            if (is_object) {
+                arg1 = r;
+                arg2 = obj_v;
+                rv = arg1;
+                ov = arg2;
+                goto rop_GetAttr_Generic_CheckVersion;
+            }
+            goto rop_GetAttr_Generic_Lookup;
+            rop_GetAttr_Generic_CheckVersion:
+            o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(ov));
+            instance_version3_type = ((PyObject *)(o))->ob_type;
+            instance_version3_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version3_type))->tp_version_tag);
+            instance_version3_want = (rv).type_version;
+            instance_version3_same = (instance_version3_version == instance_version3_want);
+            instance_version = instance_version3_same;
+            if (instance_version) {
                 goto rop_GetAttr_Generic_CheckClaim;
             }
             goto rop_GetAttr_Generic_Lookup;
             rop_GetAttr_Generic_CheckClaim:
-            obj_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            may_claim = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.AttrMayClaimFrame", _PyAttr_MayClaimFrame(tstate, frame, obj_v, _PyRop_NameAt(frame, IR_C(ir_word))));
+            obj_m = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+            may_claim = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.AttrMayClaimFrame", _PyAttr_MayClaimFrame(tstate, frame, obj_m, _PyRop_NameAt(frame, IR_C(ir_word))));
             if (may_claim) {
                 goto rop_GetAttr_Generic_ClaimOrLookup;
             }
             goto rop_GetAttr_Generic_Lookup;
             rop_GetAttr_Generic_ClaimOrLookup:
             obj_c = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            ret1 = _PyRop_Extern(0, "obj.GetAttrOrFrame", _PyAttr_GetAttrOrFrame(tstate, frame, obj_c, _PyRop_NameAt(frame, IR_C(ir_word))));
+            ret3 = _PyRop_Extern(0, "obj.GetAttrOrFrame", _PyAttr_GetAttrOrFrame(tstate, frame, obj_c, _PyRop_NameAt(frame, IR_C(ir_word))));
             ROP_LEAF_DRAIN();
-            if (Py_UNLIKELY(ret1.status < 0)) {
+            if (Py_UNLIKELY(ret3.status < 0)) {
                 goto rop_GetAttr_Generic_Failed;
             }
-            if (ret1.status > 0) {
-                fn = ret1.value;
+            if (ret3.status > 0) {
+                fn = ret3.value;
                 goto rop_GetAttr_Generic_Framed;
             }
-            z = ret1.value;
+            z = ret3.value;
             rop_GetAttr_Generic_Result:
             if (!(ir_word & IR_F_LOCAL_B)) {
                 to = IR_HOME_TAKE(home_obj, B, 0);
@@ -7600,16 +7891,18 @@ IR_OUTLINED_FN(Out_GetAttr_Generic_Framed) {
             rop_GetAttr_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
-            rop_GetAttr_Generic_adapt_before_use_getattr3_Sample:
-            IR_OUTLINE_GOTO(Cold_GetAttr_Generic_adapt_before_use_getattr3_Sample);
+            rop_GetAttr_Generic_adapt_before_use_getattr5_Sample:
+            IR_OUTLINE_GOTO(Cold_GetAttr_Generic_adapt_before_use_getattr5_Sample);
+            rop_GetAttr_Generic_admitted_recipe4_Absent:
+            IR_OUTLINE_GOTO(Cold_GetAttr_Generic_admitted_recipe4_Absent);
             rop_GetAttr_Generic_Lookup:
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            ret18 = _PyRop_Extern(0, "obj.ValueGetattr", _PyValue_GetAttr(a0, _PyRop_NameAt(frame, IR_C(ir_word))));
+            ret20 = _PyRop_Extern(0, "obj.ValueGetattr", _PyValue_GetAttr(a0, _PyRop_NameAt(frame, IR_C(ir_word))));
             ROP_LEAF_DRAIN();
-            if (Py_UNLIKELY(PyValue_IsNull(ret18))) {
+            if (Py_UNLIKELY(PyValue_IsNull(ret20))) {
                 goto rop_GetAttr_Generic_getattr_at_origin1_Failed;
             }
-            getattr_at_origin1_value = ret18;
+            getattr_at_origin1_value = ret20;
             z = getattr_at_origin1_value;
             goto rop_GetAttr_Generic_Result;
             rop_GetAttr_Generic_getattr_at_origin1_Failed:

@@ -666,16 +666,18 @@ class TestFunctoolsReduceAndLruCache(unittest.TestCase):
 
 
 class TestMethodcallerErrorOrder(unittest.TestCase):
-    """Opus Bug 11: methodcaller checks keyword args before positional count."""
+    """Opus Bug 11 & R57 Bug 8: methodcaller TypeError precedence matches upstream."""
 
     def test_methodcaller_kwargs_error_precedence(self):
         small = operator.methodcaller("f")
         large = operator.methodcaller("f", 1, 2, 3, 4, 5, 6, 7, 8)
 
+        # tp_call (small.__call__ and large(...) with >= _METHODCALLER_MAX_ARGS)
+        # checks keyword args before positional count, matching upstream.
         for call in (
-            lambda: small(1, 2, k=1),
             lambda: small.__call__(1, 2, k=1),
-            lambda: small(k=1),
+            lambda: small.__call__(k=1),
+            lambda: small(1, k=1),
             lambda: large(1, 2, k=1),
             lambda: large.__call__(1, 2, k=1),
             lambda: large(k=1),
@@ -686,6 +688,16 @@ class TestMethodcallerErrorOrder(unittest.TestCase):
                 str(cm.exception),
                 "methodcaller() takes no keyword arguments",
             )
+
+        # Small vectorcall checks positional count before keyword args,
+        # matching upstream methodcaller_vectorcall.
+        with self.assertRaises(TypeError) as cm:
+            small(k=1)
+        self.assertEqual(str(cm.exception), "methodcaller expected 1 argument, got 0")
+
+        with self.assertRaises(TypeError) as cm:
+            small(1, 2, k=1)
+        self.assertEqual(str(cm.exception), "methodcaller expected 1 argument, got 2")
 
         with self.assertRaisesRegex(TypeError, "expected 1 argument"):
             small()

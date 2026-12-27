@@ -796,16 +796,51 @@ attr_specialize(PyValueBorrow owner_st, _PyInstr *instr, PyObject *name,
     PyValue proof = PyValue_NULL;
     unsigned int version;
     int eligible = _PyType_TryLookupValueNoAlloc(type, name, &proof, &version);
-    PyValue_XCLOSE(proof);
     if (eligible != 1) {
+        PyValue_XCLOSE(proof);
         return;
     }
     if (PyType_Check(owner)) {
+        if (!_PyType_IsReady(type)) {
+            PyValue_XCLOSE(proof);
+            _PySpec_FbBegin(instr);
+            SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_OTHER);
+            return;
+        }
+        /* Reject custom metaclass tp_getattro and overriding/unspecializable
+         * metaclass descriptors (such as type.__name__) BEFORE probing owner,
+         * so we do not assign a tp_version_tag to an untagged/cleared class. */
+        if (_PyType_VALUE_SLOT(type, getattro) != _Py_type_getattro_value) {
+            PyValue_XCLOSE(proof);
+            _PySpec_FbBegin(instr);
+            SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_METACLASS_OVERRIDDEN);
+            return;
+        }
+        DescriptorClassification metakind = classify_descriptor(proof, false);
+        PyValue_XCLOSE(proof);
+        proof = PyValue_NULL;
+        switch (metakind) {
+            case METHOD:
+            case INLINE_VALUE:
+            case NON_DESCRIPTOR:
+            case NON_OVERRIDING:
+            case BUILTIN_CLASSMETHOD:
+            case PYTHON_CLASSMETHOD:
+            case ABSENT:
+                break;
+            default:
+                _PySpec_FbBegin(instr);
+                SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_METACLASS_ATTRIBUTE);
+                return;
+        }
         eligible = _PyType_TryLookupValueNoAlloc((PyTypeObject *)owner, name, &proof, &version);
         PyValue_XCLOSE(proof);
         if (eligible != 1) {
             return;
         }
+    }
+    else {
+        PyValue_XCLOSE(proof);
     }
     _PySpec_FbBegin(instr);
     if (!_PyType_IsReady(type)) {

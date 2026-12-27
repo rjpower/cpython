@@ -99,9 +99,12 @@ pysqlite_connect(PyObject *module, PyObject *const *args, Py_ssize_t nargsf,
             if (PyValue_IsNull(item)) {
                 return NULL;
             }
-            /* keyword names are str */
-            int is_factory = PyUnicode_EqualToUTF8(
-                PyValue_AsKnownObjectBorrow(item), "factory");
+            /* keyword names are normally str, but forwarded kwnames may carry
+             * non-str keys (e.g. via functools.partial). */
+            int is_factory = PyValue_IsObject(item)
+                && PyUnicode_Check(PyValue_AsKnownObjectBorrow(item))
+                && PyUnicode_EqualToUTF8(
+                    PyValue_AsKnownObjectBorrow(item), "factory");
             PyValue_CLOSE(item);
             if (is_factory) {
                 factory = args[nargs + i];

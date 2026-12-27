@@ -283,6 +283,16 @@ class TestVectorcallNonStrKwargsForwarding(unittest.TestCase):
             with self.assertRaises(TypeError):
                 fn()
 
+    def test_sqlite3_connect_non_str_kwnames_via_partial(self):
+        try:
+            import sqlite3
+        except ImportError:
+            self.skipTest("sqlite3 not available")
+        for key in (1, 1 << 100, (1,)):
+            p = functools.partial(sqlite3.connect, ":memory:", **{key: 2})
+            with self.assertRaises(TypeError):
+                p()
+
 
 class TestCodeGetCodeZerosInlineCaches(unittest.TestCase):
     def test_code_replace_zeros_inline_cache_bytes(self):

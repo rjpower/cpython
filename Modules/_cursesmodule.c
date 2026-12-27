@@ -4575,7 +4575,11 @@ _curses_window_noutrefresh_impl(PyCursesWindowObject *self)
     int rtn;
 
     if (!curses_window_check_terminal(self)) {
+#ifdef py_is_pad
         return NULL;
+#else
+        return PyValue_NULL;
+#endif
     }
 
 #ifdef py_is_pad
@@ -4602,7 +4606,12 @@ _curses_window_noutrefresh_impl(PyCursesWindowObject *self)
     Py_BEGIN_ALLOW_THREADS
     rtn = wnoutrefresh(self->win);
     Py_END_ALLOW_THREADS
+#ifdef py_is_pad
     return curses_window_check_err(self, rtn, "wnoutrefresh", "noutrefresh");
+#else
+    return _PyValue_FromObjectResult(
+        curses_window_check_err(self, rtn, "wnoutrefresh", "noutrefresh"));
+#endif
 }
 
 /*[clinic input]

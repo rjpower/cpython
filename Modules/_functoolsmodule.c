@@ -7,10 +7,12 @@
 #include "pycore_dict.h"          // _PyDict_Pop_KnownHash()
 #include "pycore_finalizer_queue.h" // _PyObject_DecRefDraining(), _PyObject_XDecRefDraining()
 #include "pycore_long.h"          // _PyLong_GetZero()
+#include "pycore_modsupport.h"    // _PyArg_CheckPositional()
 #include "pycore_moduleobject.h"  // _PyModule_GetState()
 #include "pycore_object.h"        // _PyObject_GC_TRACK
 #include "pycore_pyatomic_ft_wrappers.h"
 #include "pycore_pystate.h"       // _PyThreadState_GET()
+#include "pycore_slots.h"         // _Py_value_call
 #include "pycore_tuple.h"         // _PyTuple_Recycle()
 #include "pycore_value_slots.h"// _PyValue_FromObjectResult()
 #include "pycore_weakref.h"       // FT_CLEAR_WEAKREFS()
@@ -409,6 +411,80 @@ partial_descr_get(PyObject *self, PyObject *obj, PyObject *type)
     return PyMethod_New(self, obj);
 }
 
+static int
+partial_merge_call_args(partialobject *pto, PyObject *args, PyObject *kwargs,
+                        PyObject **tot_args_out, PyObject **tot_kw_out);
+
+/* Forward a partial_vectorcall invocation whose stored partial.keywords holds
+ * non-str keys (and thus cannot be placed in vectorcall kwnames without
+ * violating PyJIT's object/str kwnames invariant) while matching upstream
+ * CPython's partial_vectorcall behavior for vectorcall targets such as dict,
+ * frozendict, and METH_VARARGS|METH_KEYWORDS method descriptors. */
+static PyObject *
+call_partial_vectorcall_non_str_kw(PyObject *fn, PyObject *tot_args,
+                                   PyObject *tot_kw)
+{
+    if (fn == (PyObject *)&PyDict_Type) {
+        PyObject *d = PyObject_Call(fn, tot_args, NULL);
+        if (d == NULL) {
+            return NULL;
+        }
+        if (tot_kw != NULL && PyDict_Merge(d, tot_kw, 1) < 0) {
+            Py_DECREF(d);
+            return NULL;
+        }
+        return d;
+    }
+    if (fn == (PyObject *)&PyFrozenDict_Type) {
+        if (!_PyArg_CheckPositional("frozendict",
+                                    PyTuple_GET_SIZE(tot_args), 0, 1)) {
+            return NULL;
+        }
+        PyObject *d = PyObject_Call((PyObject *)&PyDict_Type, tot_args, NULL);
+        if (d == NULL) {
+            return NULL;
+        }
+        if (tot_kw != NULL && PyDict_Merge(d, tot_kw, 1) < 0) {
+            Py_DECREF(d);
+            return NULL;
+        }
+        PyObject *fd = PyFrozenDict_New(d);
+        Py_DECREF(d);
+        return fd;
+    }
+    if (Py_IS_TYPE(fn, &PyMethodDescr_Type) &&
+        (PyMethodDescr_GetFlags(fn) & (METH_VARARGS | METH_KEYWORDS)) ==
+            (METH_VARARGS | METH_KEYWORDS) &&
+        PyTuple_GET_SIZE(tot_args) >= 1)
+    {
+        PyValue self_v = PyTuple_GetValue(tot_args, 0);
+        if (PyValue_IsNull(self_v)) {
+            return NULL;
+        }
+        PyObject *self_obj = _PyValue_AsObjectStealAt(self_v, BOX_SITE_CALL);
+        if (self_obj == NULL) {
+            return NULL;
+        }
+        PyObject *bound = Py_TYPE(fn)->tp_descr_get(
+            fn, self_obj, (PyObject *)Py_TYPE(self_obj));
+        Py_DECREF(self_obj);
+        if (bound == NULL) {
+            return NULL;
+        }
+        PyObject *rest = PyTuple_GetSlice(tot_args, 1,
+                                          PyTuple_GET_SIZE(tot_args));
+        if (rest == NULL) {
+            Py_DECREF(bound);
+            return NULL;
+        }
+        PyObject *res = PyObject_Call(bound, rest, tot_kw);
+        Py_DECREF(rest);
+        Py_DECREF(bound);
+        return res;
+    }
+    return PyObject_Call(fn, tot_args, tot_kw);
+}
+
 /* The call of a partial: the value vectorcall, which the object vectorcall
  * reaches through _PyValue_VectorcallThunk. The stack holds an owner of each
  * argument, and the callee gets the words without a box. */
@@ -579,8 +655,9 @@ partial_vectorcall(PyThreadState *tstate, PyObject *self,
         Py_XDECREF(pto_kw_merged);
         if (has_non_str_key) {
             Py_DECREF(tot_kwnames);
-            /* Vectorcall kwnames require str objects; fall back to tp_call
-             * when partial.keywords holds a non-str or inline-value key. */
+            /* Vectorcall kwnames require str objects; merge into (tot_args,
+             * tot_kw) and dispatch matching upstream partial_vectorcall
+             * semantics for dict, frozendict, and VARARGS|KEYWORDS descr. */
             PyObject *args_tuple = _PyTuple_FromValueArray(args, nargs);
             if (args_tuple == NULL) {
                 goto clean_stack;
@@ -593,7 +670,16 @@ partial_vectorcall(PyThreadState *tstate, PyObject *self,
                     goto clean_stack;
                 }
             }
-            PyObject *obj_res = partial_call(self, args_tuple, kw_dict);
+            PyObject *tot_args = NULL;
+            PyObject *tot_kw = NULL;
+            PyObject *obj_res = NULL;
+            if (partial_merge_call_args(pto, args_tuple, kw_dict,
+                                        &tot_args, &tot_kw) == 0) {
+                obj_res = call_partial_vectorcall_non_str_kw(
+                    partial_function, tot_args, tot_kw);
+                Py_DECREF(tot_args);
+                Py_XDECREF(tot_kw);
+            }
             Py_XDECREF(kw_dict);
             Py_DECREF(args_tuple);
             result = _PyValue_FromObjectResult(obj_res);
@@ -699,11 +785,10 @@ partial_setvectorcall(partialobject *pto)
 }
 
 
-// Not converted to argument clinic, because of `*args, **kwargs` arguments.
-static PyObject *
-partial_call(PyObject *self, PyObject *args, PyObject *kwargs)
+static int
+partial_merge_call_args(partialobject *pto, PyObject *args, PyObject *kwargs,
+                        PyObject **tot_args_out, PyObject **tot_kw_out)
 {
-    partialobject *pto = partialobject_CAST(self);
     assert(PyCallable_Check(pto->fn));
     assert(PyTuple_Check(pto->args));
     assert(PyDict_Check(pto->kw));
@@ -714,7 +799,7 @@ partial_call(PyObject *self, PyObject *args, PyObject *kwargs)
         PyErr_Format(PyExc_TypeError,
                      "missing positional arguments in 'partial' call; "
                      "expected at least %zd, got %zd", pto_phcount, nargs);
-        return NULL;
+        return -1;
     }
 
     /* Merge keywords */
@@ -729,13 +814,13 @@ partial_call(PyObject *self, PyObject *args, PyObject *kwargs)
            dictionary. */
         tot_kw = PyDict_Copy(pto->kw);
         if (tot_kw == NULL) {
-            return NULL;
+            return -1;
         }
 
         if (kwargs != NULL) {
             if (PyDict_Merge(tot_kw, kwargs, 1) != 0) {
                 Py_DECREF(tot_kw);
-                return NULL;
+                return -1;
             }
         }
     }
@@ -749,7 +834,7 @@ partial_call(PyObject *self, PyObject *args, PyObject *kwargs)
         tot_args = PyTuple_New(tot_nargs);
         if (tot_args == NULL) {
             Py_XDECREF(tot_kw);
-            return NULL;
+            return -1;
         }
         PyObject *pto_args = pto->args;
         PyValue item;
@@ -765,7 +850,7 @@ partial_call(PyObject *self, PyObject *args, PyObject *kwargs)
             if (PyValue_IsNull(item)) {
                 Py_DECREF(tot_args);
                 Py_XDECREF(tot_kw);
-                return NULL;
+                return -1;
             }
             PyTuple_SET_VALUE(tot_args, i, item);
         }
@@ -775,7 +860,7 @@ partial_call(PyObject *self, PyObject *args, PyObject *kwargs)
             if (PyValue_IsNull(item)) {
                 Py_DECREF(tot_args);
                 Py_XDECREF(tot_kw);
-                return NULL;
+                return -1;
             }
             PyTuple_SET_VALUE(tot_args, i, item);
             j += 1;
@@ -787,8 +872,23 @@ partial_call(PyObject *self, PyObject *args, PyObject *kwargs)
         tot_args = PyValue_IsNull(tot_args_v) ? NULL : _PyValue_AsObjectStealAt(tot_args_v, BOX_SITE_TUPLE);
         if (tot_args == NULL) {
             Py_XDECREF(tot_kw);
-            return NULL;
+            return -1;
         }
+    }
+
+    *tot_args_out = tot_args;
+    *tot_kw_out = tot_kw;
+    return 0;
+}
+
+// Not converted to argument clinic, because of `*args, **kwargs` arguments.
+static PyObject *
+partial_call(PyObject *self, PyObject *args, PyObject *kwargs)
+{
+    partialobject *pto = partialobject_CAST(self);
+    PyObject *tot_args, *tot_kw;
+    if (partial_merge_call_args(pto, args, kwargs, &tot_args, &tot_kw) < 0) {
+        return NULL;
     }
 
     PyObject *res = PyObject_Call(pto->fn, tot_args, tot_kw);
@@ -1423,8 +1523,7 @@ typedef PyObject *(*lru_cache_ternaryfunc)(struct lru_cache_object *, PyObject *
 typedef struct lru_cache_object {
     lru_list_elem root;  /* includes PyObject_HEAD */
     lru_cache_ternaryfunc wrapper;
-    vectorcallfunc vectorcall;
-    _Py_vectorcallvaluefunc value_vectorcall;
+    _Py_vectorcallvaluefunc value_call;
     int typed;
     PyObject *cache;
     Py_ssize_t hits;
@@ -2149,15 +2248,10 @@ uncached_lru_cache_value_vectorcall(PyThreadState *tstate, PyObject *op,
                                     PyObject *kwnames)
 {
     lru_cache_object *self = lru_cache_object_CAST(op);
-    if (_Py_EnterRecursiveCallTstate(tstate, " while calling a Python object")) {
-        return PyValue_NULL;
-    }
     FT_ATOMIC_ADD_SSIZE(self->misses, 1);
     Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
-    PyValue result = _PyValue_VectorcallTstate(tstate, PyValue_FromObjectBorrow(self->func),
-                                               args, (size_t)nargs, kwnames);
-    _Py_LeaveRecursiveCallTstate(tstate);
-    return result;
+    return _PyValue_VectorcallTstate(tstate, PyValue_FromObjectBorrow(self->func),
+                                     args, (size_t)nargs, kwnames);
 }
 
 static PyValue
@@ -2166,20 +2260,15 @@ infinite_lru_cache_value_vectorcall(PyThreadState *tstate, PyObject *op,
                                     PyObject *kwnames)
 {
     lru_cache_object *self = lru_cache_object_CAST(op);
-    if (_Py_EnterRecursiveCallTstate(tstate, " while calling a Python object")) {
-        return PyValue_NULL;
-    }
     Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
     PyValue key = lru_cache_make_key_vectorcall(self->kwd_mark, args, nargs,
                                                 kwnames, self->typed);
     if (PyValue_IsNull(key)) {
-        _Py_LeaveRecursiveCallTstate(tstate);
         return PyValue_NULL;
     }
     Py_hash_t hash = _PyValue_Hash(key);
     if (hash == -1) {
         PyValue_CLOSE(key);
-        _Py_LeaveRecursiveCallTstate(tstate);
         return PyValue_NULL;
     }
     PyValue cached = PyValue_NULL;
@@ -2188,12 +2277,10 @@ infinite_lru_cache_value_vectorcall(PyThreadState *tstate, PyObject *op,
     if (res > 0) {
         FT_ATOMIC_ADD_SSIZE(self->hits, 1);
         PyValue_CLOSE(key);
-        _Py_LeaveRecursiveCallTstate(tstate);
         return cached;
     }
     if (res < 0) {
         PyValue_CLOSE(key);
-        _Py_LeaveRecursiveCallTstate(tstate);
         return PyValue_NULL;
     }
     FT_ATOMIC_ADD_SSIZE(self->misses, 1);
@@ -2201,18 +2288,15 @@ infinite_lru_cache_value_vectorcall(PyThreadState *tstate, PyObject *op,
                                                args, (size_t)nargs, kwnames);
     if (PyValue_IsNull(result)) {
         PyValue_CLOSE(key);
-        _Py_LeaveRecursiveCallTstate(tstate);
         return PyValue_NULL;
     }
     if (_PyDict_SetValue_KnownHash((PyDictObject *)self->cache,
                                    key, result, hash) < 0) {
         PyValue_CLOSE(result);
         PyValue_CLOSE(key);
-        _Py_LeaveRecursiveCallTstate(tstate);
         return PyValue_NULL;
     }
     PyValue_CLOSE(key);
-    _Py_LeaveRecursiveCallTstate(tstate);
     return result;
 }
 
@@ -2458,9 +2542,6 @@ bounded_lru_cache_value_vectorcall(PyThreadState *tstate, PyObject *op,
                                    PyObject *kwnames)
 {
     lru_cache_object *self = lru_cache_object_CAST(op);
-    if (_Py_EnterRecursiveCallTstate(tstate, " while calling a Python object")) {
-        return PyValue_NULL;
-    }
     Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
     PyValue key = PyValue_NULL;
     PyValue result = PyValue_NULL;
@@ -2473,11 +2554,9 @@ bounded_lru_cache_value_vectorcall(PyThreadState *tstate, PyObject *op,
     Py_END_CRITICAL_SECTION();
 
     if (res < 0) {
-        _Py_LeaveRecursiveCallTstate(tstate);
         return PyValue_NULL;
     }
     if (res > 0) {
-        _Py_LeaveRecursiveCallTstate(tstate);
         return result;
     }
 
@@ -2488,8 +2567,15 @@ bounded_lru_cache_value_vectorcall(PyThreadState *tstate, PyObject *op,
     result = bounded_lru_cache_update_value_lock_held(self, result, key, hash);
     Py_END_CRITICAL_SECTION();
 
-    _Py_LeaveRecursiveCallTstate(tstate);
     return result;
+}
+
+static PyValue
+lru_cache_value_call(PyThreadState *tstate, PyObject *op,
+                     const PyValue *args, size_t nargsf, PyObject *kwnames)
+{
+    lru_cache_object *self = lru_cache_object_CAST(op);
+    return self->value_call(tstate, op, args, nargsf, kwnames);
 }
 
 static PyObject *
@@ -2560,17 +2646,7 @@ lru_cache_new(PyTypeObject *type, PyObject *args, PyObject *kw)
     obj->root.prev = &obj->root;
     obj->root.next = &obj->root;
     obj->wrapper = wrapper;
-    if (PyVectorcall_Function(func) == NULL) {
-        /* Keep tp_call dispatch when the wrapped callable does not use
-         * vectorcall so raw kwargs dicts (including non-str keys) pass
-         * straight through to self->wrapper across all maxsize modes. */
-        obj->vectorcall = NULL;
-        obj->value_vectorcall = NULL;
-    }
-    else {
-        obj->vectorcall = _PyValue_VectorcallThunk;
-        obj->value_vectorcall = value_vectorcall;
-    }
+    obj->value_call = value_vectorcall;
     obj->typed = typed;
     obj->cache = cachedict;
     obj->func = Py_NewRef(func);
@@ -2813,16 +2889,13 @@ static PyMemberDef lru_cache_memberlist[] = {
      offsetof(lru_cache_object, dict), Py_READONLY},
     {"__weaklistoffset__", Py_T_PYSSIZET,
      offsetof(lru_cache_object, weakreflist), Py_READONLY},
-    {"__vectorcalloffset__", Py_T_PYSSIZET,
-     offsetof(lru_cache_object, vectorcall), Py_READONLY},
-    {"__valuevectorcalloffset__", Py_T_PYSSIZET,
-     offsetof(lru_cache_object, value_vectorcall), Py_READONLY},
     {NULL}  /* Sentinel */
 };
 
 static PyType_Slot lru_cache_type_slots[] = {
     {Py_tp_dealloc, lru_cache_dealloc},
     {Py_tp_call, lru_cache_call},
+    {_Py_value_call, lru_cache_value_call},
     {Py_tp_doc, (void *)lru_cache_doc},
     {Py_tp_traverse, lru_cache_tp_traverse},
     {Py_tp_clear, lru_cache_tp_clear},
@@ -2838,8 +2911,7 @@ static PyType_Spec lru_cache_type_spec = {
     .name = "functools._lru_cache_wrapper",
     .basicsize = sizeof(lru_cache_object),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC |
-             Py_TPFLAGS_METHOD_DESCRIPTOR | Py_TPFLAGS_IMMUTABLETYPE |
-             Py_TPFLAGS_HAVE_VECTORCALL,
+             Py_TPFLAGS_METHOD_DESCRIPTOR | Py_TPFLAGS_IMMUTABLETYPE,
     .slots = lru_cache_type_slots
 };
 

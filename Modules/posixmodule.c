@@ -4226,7 +4226,7 @@ os_chmod_impl(PyObject *module, path_t *path, int mode, int dir_fd,
 
 #if !(defined(HAVE_FCHMODAT) || defined(HAVE_LCHMOD) || defined(MS_WINDOWS))
     if (follow_symlinks_specified("chmod", follow_symlinks))
-        return NULL;
+        return PyValue_NULL;
 #endif
 
     if (PySys_Audit("os.chmod", "Oii", path->object, mode,
@@ -4414,7 +4414,7 @@ os_lchmod_impl(PyObject *module, path_t *path, int mode)
 {
     int res;
     if (PySys_Audit("os.chmod", "Oii", path->object, mode, -1) < 0) {
-        return NULL;
+        return PyValue_NULL;
     }
 #ifdef MS_WINDOWS
     Py_BEGIN_ALLOW_THREADS
@@ -4422,7 +4422,7 @@ os_lchmod_impl(PyObject *module, path_t *path, int mode)
     Py_END_ALLOW_THREADS
     if (!res) {
         path_error(path);
-        return NULL;
+        return PyValue_NULL;
     }
 #else /* MS_WINDOWS */
     Py_BEGIN_ALLOW_THREADS
@@ -4430,10 +4430,10 @@ os_lchmod_impl(PyObject *module, path_t *path, int mode)
     Py_END_ALLOW_THREADS
     if (res < 0) {
         path_error(path);
-        return NULL;
+        return PyValue_NULL;
     }
 #endif /* MS_WINDOWS */
-    Py_RETURN_NONE;
+    return PyValue_None;
 }
 #endif /* HAVE_LCHMOD || MS_WINDOWS */
 
@@ -4465,11 +4465,11 @@ os_chflags_impl(PyObject *module, path_t *path, unsigned long flags,
 
 #ifndef HAVE_LCHFLAGS
     if (follow_symlinks_specified("chflags", follow_symlinks))
-        return NULL;
+        return PyValue_NULL;
 #endif
 
     if (PySys_Audit("os.chflags", "Ok", path->object, flags) < 0) {
-        return NULL;
+        return PyValue_NULL;
     }
 
     Py_BEGIN_ALLOW_THREADS
@@ -4482,9 +4482,9 @@ os_chflags_impl(PyObject *module, path_t *path, unsigned long flags,
     Py_END_ALLOW_THREADS
 
     if (result)
-        return path_error(path);
+        return _PyValue_FromObjectResult(path_error(path));
 
-    Py_RETURN_NONE;
+    return PyValue_None;
 }
 #endif /* HAVE_CHFLAGS */
 
@@ -4508,15 +4508,15 @@ os_lchflags_impl(PyObject *module, path_t *path, unsigned long flags)
 {
     int res;
     if (PySys_Audit("os.chflags", "Ok", path->object, flags) < 0) {
-        return NULL;
+        return PyValue_NULL;
     }
     Py_BEGIN_ALLOW_THREADS
     res = lchflags(path->narrow, flags);
     Py_END_ALLOW_THREADS
     if (res < 0) {
-        return path_error(path);
+        return _PyValue_FromObjectResult(path_error(path));
     }
-    Py_RETURN_NONE;
+    return PyValue_None;
 }
 #endif /* HAVE_LCHFLAGS */
 
@@ -4539,7 +4539,7 @@ os_chroot_impl(PyObject *module, path_t *path)
     // rather than returning a permission error.
     if (getuid() != 0) {
         errno = EPERM;
-        return path_error(path);
+        return _PyValue_FromObjectResult(path_error(path));
     }
 #endif
     int res;
@@ -4667,7 +4667,7 @@ os_chown_impl(PyObject *module, path_t *path, uid_t uid, gid_t gid,
 
 #if !(defined(HAVE_LCHOWN) || defined(HAVE_FCHOWNAT))
     if (follow_symlinks_specified("chown", follow_symlinks))
-        return NULL;
+        return PyValue_NULL;
 #endif
     if (dir_fd_and_fd_invalid("chown", dir_fd, path->fd) ||
         fd_and_follow_symlinks_invalid("chown", path->is_fd, follow_symlinks))
@@ -4998,12 +4998,12 @@ os_link_impl(PyObject *module, path_t *src, path_t *dst, int src_dir_fd,
 #elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))
         if (follow_symlinks == 0) {
             argument_unavailable_error("link", "follow_symlinks=False");
-            return NULL;
+            return PyValue_NULL;
         }
 #else
         if (follow_symlinks >= 0) {
             argument_unavailable_error("link", "follow_symlinks");
-            return NULL;
+            return PyValue_NULL;
         }
 #endif
     }
@@ -8910,11 +8910,11 @@ os_fork1_impl(PyObject *module)
     if (_PyInterpreterState_GetFinalizing(interp) != NULL) {
         PyErr_SetString(PyExc_PythonFinalizationError,
                         "can't fork at interpreter shutdown");
-        return NULL;
+        return PyValue_NULL;
     }
     if (!_Py_IsMainInterpreter(interp)) {
         PyErr_SetString(PyExc_RuntimeError, "fork not supported for subinterpreters");
-        return NULL;
+        return PyValue_NULL;
     }
     PyOS_BeforeFork();
     pid = fork1();
@@ -8940,14 +8940,14 @@ os_fork1_impl(PyObject *module)
 #endif
         // After PyOS_AfterFork_Parent() starts the world to avoid deadlock.
         if (warn_about_fork_with_threads("fork1", num_os_threads) < 0) {
-            return NULL;
+            return PyValue_NULL;
         }
     }
     if (pid == -1) {
         errno = saved_errno;
-        return posix_error();
+        return _PyValue_FromObjectResult(posix_error());
     }
-    return PyLong_FromPid(pid);
+    return _PyValue_FromObjectResult(PyLong_FromPid(pid));
 }
 #endif /* HAVE_FORK1 */
 
@@ -9842,17 +9842,17 @@ os_login_tty_impl(PyObject *module, int fd)
 #else /* defined(HAVE_FALLBACK_LOGIN_TTY) */
     /* Establish a new session. */
     if (setsid() == -1) {
-        return posix_error();
+        return _PyValue_FromObjectResult(posix_error());
     }
 
     /* The tty becomes the controlling terminal. */
     if (ioctl(fd, TIOCSCTTY, (char *)NULL) == -1) {
-        return posix_error();
+        return _PyValue_FromObjectResult(posix_error());
     }
 
     /* The tty becomes stdin/stdout/stderr */
     if (dup2(fd, 0) == -1 || dup2(fd, 1) == -1 || dup2(fd, 2) == -1) {
-        return posix_error();
+        return _PyValue_FromObjectResult(posix_error());
     }
     if (fd > 2) {
         close(fd);
@@ -10232,7 +10232,7 @@ os_initgroups_impl(PyObject *module, PyObject *oname, gid_t gid)
     // rather than returning a permission error.
     if (getuid() != 0) {
         errno = EPERM;
-        return posix_error();
+        return _PyValue_FromObjectResult(posix_error());
     }
 #endif
     const char *username = PyBytes_AS_STRING(oname);
@@ -10278,7 +10278,7 @@ os_getpgrp_impl(PyObject *module)
 /*[clinic end generated code: output=ff42aa204da26257 input=6846fb2bb9a3705e]*/
 {
 #ifdef GETPGRP_HAVE_ARG
-    return PyLong_FromPid(getpgrp(0));
+    return _PyValue_FromObjectResult(PyLong_FromPid(getpgrp(0)));
 #else /* GETPGRP_HAVE_ARG */
     return PyValue_FromInt64(getpgrp());
 #endif /* GETPGRP_HAVE_ARG */
@@ -10642,8 +10642,8 @@ os_plock_impl(PyObject *module, int op)
 /*[clinic end generated code: output=082824d5f9a809f4 input=e6e5e348e1525f60]*/
 {
     if (plock(op) == -1)
-        return posix_error();
-    Py_RETURN_NONE;
+        return _PyValue_FromObjectResult(posix_error());
+    return PyValue_None;
 }
 #endif /* HAVE_PLOCK */
 
@@ -10667,7 +10667,7 @@ os_setuid_impl(PyObject *module, uid_t uid)
     // rather than returning a permission error.
     if (getuid() != 0) {
         errno = EPERM;
-        return posix_error();
+        return _PyValue_FromObjectResult(posix_error());
     }
 #endif
     if (setuid(uid) < 0)
@@ -10696,7 +10696,7 @@ os_seteuid_impl(PyObject *module, uid_t euid)
     // rather than returning a permission error.
     if (getuid() != 0) {
         errno = EPERM;
-        return posix_error();
+        return _PyValue_FromObjectResult(posix_error());
     }
 #endif
     if (seteuid(euid) < 0)
@@ -10725,7 +10725,7 @@ os_setegid_impl(PyObject *module, gid_t egid)
     // rather than returning a permission error.
     if (getuid() != 0) {
         errno = EPERM;
-        return posix_error();
+        return _PyValue_FromObjectResult(posix_error());
     }
 #endif
     if (setegid(egid) < 0)
@@ -10755,7 +10755,7 @@ os_setreuid_impl(PyObject *module, uid_t ruid, uid_t euid)
     // rather than returning a permission error.
     if (getuid() != 0) {
         errno = EPERM;
-        return posix_error();
+        return _PyValue_FromObjectResult(posix_error());
     }
 #endif
     if (setreuid(ruid, euid) < 0) {
@@ -10787,7 +10787,7 @@ os_setregid_impl(PyObject *module, gid_t rgid, gid_t egid)
     // rather than returning a permission error.
     if (getuid() != 0) {
         errno = EPERM;
-        return posix_error();
+        return _PyValue_FromObjectResult(posix_error());
     }
 #endif
     if (setregid(rgid, egid) < 0)
@@ -10815,7 +10815,7 @@ os_setgid_impl(PyObject *module, gid_t gid)
     // rather than returning a permission error.
     if (getuid() != 0) {
         errno = EPERM;
-        return posix_error();
+        return _PyValue_FromObjectResult(posix_error());
     }
 #endif
     if (setgid(gid) < 0)
@@ -12963,7 +12963,7 @@ os_sendfile_impl(PyObject *module, int out_fd, int in_fd,
     if(sbytes < 0) {
         PyErr_SetString(PyExc_ValueError,
                         "count cannot be negative");
-        return NULL;
+        return PyValue_NULL;
     }
 #else
     assert(count >= 0);
@@ -12973,39 +12973,41 @@ os_sendfile_impl(PyObject *module, int out_fd, int in_fd,
 #ifndef __APPLE__
     off_t sbytes;
 #endif
-    Py_buffer *hbuf, *tbuf;
+    Py_buffer *hbuf = NULL, *tbuf = NULL;
     struct sf_hdtr sf;
 
     sf.headers = NULL;
     sf.trailers = NULL;
 
-    if (headers != NULL) {
-        if (!PySequence_Check(headers)) {
+    if (!PyValue_IsNull(headers)) {
+        if (!_PyValue_SequenceCheck(headers)) {
             PyErr_SetString(PyExc_TypeError,
                 "sendfile() headers must be a sequence");
-            return NULL;
+            return PyValue_NULL;
         } else {
-            Py_ssize_t i = PySequence_Size(headers);
+            Py_ssize_t i = _PyValue_SequenceSize(headers);
             if (i < 0)
-                return NULL;
+                return PyValue_NULL;
             if (i > INT_MAX) {
                 PyErr_SetString(PyExc_OverflowError,
                     "sendfile() header is too large");
-                return NULL;
+                return PyValue_NULL;
             }
             if (i > 0) {
                 sf.hdr_cnt = (int)i;
                 if (iov_setup(&(sf.headers), &hbuf,
-                              headers, sf.hdr_cnt, PyBUF_SIMPLE) < 0)
-                    return NULL;
+                              PyValue_AsKnownObjectBorrow(headers),
+                              sf.hdr_cnt, PyBUF_SIMPLE) < 0)
+                    return PyValue_NULL;
 #ifdef __APPLE__
                 for (i = 0; i < sf.hdr_cnt; i++) {
                     Py_ssize_t blen = sf.headers[i].iov_len;
 # define OFF_T_MAX 0x7fffffffffffffff
                     if (sbytes >= OFF_T_MAX - blen) {
+                        iov_cleanup(sf.headers, hbuf, sf.hdr_cnt);
                         PyErr_SetString(PyExc_OverflowError,
                             "sendfile() header is too large");
-                        return NULL;
+                        return PyValue_NULL;
                     }
                     sbytes += blen;
                 }
@@ -13013,25 +13015,36 @@ os_sendfile_impl(PyObject *module, int out_fd, int in_fd,
             }
         }
     }
-    if (trailers != NULL) {
-        if (!PySequence_Check(trailers)) {
+    if (!PyValue_IsNull(trailers)) {
+        if (!_PyValue_SequenceCheck(trailers)) {
+            if (sf.headers != NULL)
+                iov_cleanup(sf.headers, hbuf, sf.hdr_cnt);
             PyErr_SetString(PyExc_TypeError,
                 "sendfile() trailers must be a sequence");
-            return NULL;
+            return PyValue_NULL;
         } else {
-            Py_ssize_t i = PySequence_Size(trailers);
-            if (i < 0)
-                return NULL;
+            Py_ssize_t i = _PyValue_SequenceSize(trailers);
+            if (i < 0) {
+                if (sf.headers != NULL)
+                    iov_cleanup(sf.headers, hbuf, sf.hdr_cnt);
+                return PyValue_NULL;
+            }
             if (i > INT_MAX) {
+                if (sf.headers != NULL)
+                    iov_cleanup(sf.headers, hbuf, sf.hdr_cnt);
                 PyErr_SetString(PyExc_OverflowError,
                     "sendfile() trailer is too large");
-                return NULL;
+                return PyValue_NULL;
             }
             if (i > 0) {
                 sf.trl_cnt = (int)i;
                 if (iov_setup(&(sf.trailers), &tbuf,
-                              trailers, sf.trl_cnt, PyBUF_SIMPLE) < 0)
-                    return NULL;
+                              PyValue_AsKnownObjectBorrow(trailers),
+                              sf.trl_cnt, PyBUF_SIMPLE) < 0) {
+                    if (sf.headers != NULL)
+                        iov_cleanup(sf.headers, hbuf, sf.hdr_cnt);
+                    return PyValue_NULL;
+                }
             }
         }
     }
@@ -13067,15 +13080,15 @@ os_sendfile_impl(PyObject *module, int out_fd, int in_fd,
             errno = saved_errno;
             posix_error();
         }
-        return NULL;
+        return PyValue_NULL;
     }
     goto done;
 
 done:
     #if !defined(HAVE_LARGEFILE_SUPPORT)
-        return PyLong_FromLong(sbytes);
+        return _PyValue_FromObjectResult(PyLong_FromLong(sbytes));
     #else
-        return PyLong_FromLongLong(sbytes);
+        return _PyValue_FromObjectResult(PyLong_FromLongLong(sbytes));
     #endif
 
 #else
@@ -13106,10 +13119,10 @@ done:
         Py_END_ALLOW_THREADS
     } while (ret != 0 && errno == EINTR && !(async_err = PyErr_CheckSignals()));
     if (ret < 0)
-        return (!async_err) ? posix_error() : NULL;
+        return _PyValue_FromObjectResult((!async_err) ? posix_error() : NULL);
 
     if (offset >= st.st_size) {
-        return PyLong_FromLong(0);
+        return PyValue_FromInt64(0);
     }
 
     // sendfile() may perform a partial write and still return -1, so the
@@ -13172,8 +13185,8 @@ os__fcopyfile_impl(PyObject *module, int in_fd, int out_fd, int flags)
     ret = fcopyfile(in_fd, out_fd, NULL, flags);
     Py_END_ALLOW_THREADS
     if (ret < 0)
-        return posix_error();
-    Py_RETURN_NONE;
+        return _PyValue_FromObjectResult(posix_error());
+    return PyValue_None;
 }
 #endif
 
@@ -14538,14 +14551,15 @@ _pystatvfs_fromstructstatfs(PyObject *module, struct statfs st) {
 
     _Static_assert(sizeof(st.f_blocks) == sizeof(long long), "assuming large file");
 
-#define SET_ITEM(SEQ, INDEX, EXPR)                       \
-    do {                                                 \
-        PyObject *obj = (EXPR);                          \
-        if (obj == NULL) {                               \
-            Py_DECREF((SEQ));                            \
-            return NULL;                                 \
-        }                                                \
-        PyStructSequence_SET_ITEM((SEQ), (INDEX), obj);  \
+#define SET_ITEM(SEQ, INDEX, EXPR)                                         \
+    do {                                                                   \
+        PyObject *obj = (EXPR);                                            \
+        if (obj == NULL) {                                                 \
+            Py_DECREF((SEQ));                                              \
+            return NULL;                                                   \
+        }                                                                  \
+        PyStructSequence_SET_VALUE((SEQ), (INDEX),                         \
+                                   PyValue_PrepareOwned(_PyObject_CAST(obj))); \
     } while (0)
 
     SET_ITEM(v, 0, PyLong_FromLong((long) st.f_iosize));
@@ -14656,9 +14670,9 @@ os_fstatvfs_impl(PyObject *module, int fd)
     } while (result != 0 && errno == EINTR &&
              !(async_err = PyErr_CheckSignals()));
     if (result != 0)
-        return (!async_err) ? posix_error() : NULL;
+        return _PyValue_FromObjectResult((!async_err) ? posix_error() : NULL);
 
-    return _pystatvfs_fromstructstatfs(module, st);
+    return _PyValue_FromObjectResult(_pystatvfs_fromstructstatfs(module, st));
 #else
     struct statvfs st;
 
@@ -14713,10 +14727,10 @@ os_statvfs_impl(PyObject *module, path_t *path)
     Py_END_ALLOW_THREADS
 
     if (result) {
-        return path_error(path);
+        return _PyValue_FromObjectResult(path_error(path));
     }
 
-    return _pystatvfs_fromstructstatfs(module, st);
+    return _PyValue_FromObjectResult(_pystatvfs_fromstructstatfs(module, st));
 
 #else
     struct statvfs st;
@@ -15979,7 +15993,7 @@ os_setresuid_impl(PyObject *module, uid_t ruid, uid_t euid, uid_t suid)
     // rather than returning a permission error.
     if (getuid() != 0) {
         errno = EPERM;
-        return posix_error();
+        return _PyValue_FromObjectResult(posix_error());
     }
 #endif
     if (setresuid(ruid, euid, suid) < 0)
@@ -16010,7 +16024,7 @@ os_setresgid_impl(PyObject *module, gid_t rgid, gid_t egid, gid_t sgid)
     // rather than returning a permission error.
     if (getuid() != 0) {
         errno = EPERM;
-        return posix_error();
+        return _PyValue_FromObjectResult(posix_error());
     }
 #endif
     if (setresgid(rgid, egid, sgid) < 0)
@@ -18324,7 +18338,7 @@ os__emscripten_debugger_impl(PyObject *module)
 /*[clinic end generated code: output=5bc5ab28a8f64f47 input=d814b1877fb6083a]*/
 {
     emscripten_debugger();
-    Py_RETURN_NONE;
+    return PyValue_None;
 }
 
 EM_JS(void, emscripten_log_impl_js, (const char* arg), {
@@ -18343,7 +18357,7 @@ os__emscripten_log_impl(PyObject *module, const char *arg)
 /*[clinic end generated code: output=f7986eb62f76a1ae input=350aa1f70bc1e905]*/
 {
     emscripten_log_impl_js(arg);
-    Py_RETURN_NONE;
+    return PyValue_None;
 }
 #endif /* __EMSCRIPTEN__ */
 

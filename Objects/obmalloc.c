@@ -4156,10 +4156,34 @@ py_mimalloc_print_stats(FILE *out)
     fprintf(out, "Large object max size = %zu\n",
             (size_t)MI_LARGE_OBJ_SIZE_MAX);
 
-    mi_heap_t *heap = mi_heap_get_default();
     struct _alloc_stats stats;
     memset(&stats, 0, sizeof(stats));
-    mi_heap_visit_blocks(heap, false, &_collect_alloc_stats, &stats);
+    PyThreadState *cur = _PyThreadState_GET();
+    PyInterpreterState *interp = cur != NULL ? cur->interp : NULL;
+    if (interp != NULL) {
+        _Py_FOR_EACH_TSTATE_UNLOCKED(interp, t) {
+            _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)t;
+            if (!_Py_atomic_load_int(&tstate->mimalloc.initialized)) {
+                continue;
+            }
+            for (int i = 0; i < _Py_MIMALLOC_HEAP_COUNT; i++) {
+                mi_heap_t *heap = &tstate->mimalloc.heaps[i];
+                mi_heap_visit_blocks(heap, false, &_collect_alloc_stats, &stats);
+            }
+        }
+
+        mi_subproc_t *subproc = interp->mimalloc.subproc;
+        if (subproc != NULL) {
+            for (int tag = 0; tag < _Py_MIMALLOC_HEAP_COUNT; tag++) {
+                mi_abandoned_visit_blocks(subproc, tag, false,
+                                          &_collect_alloc_stats, &stats);
+            }
+        }
+    }
+    else {
+        mi_heap_t *heap = mi_heap_get_default();
+        mi_heap_visit_blocks(heap, false, &_collect_alloc_stats, &stats);
+    }
 
     fprintf(out, "    Allocated Blocks: %zd\n", stats.allocated_blocks);
     fprintf(out, "    Allocated Bytes: %zd\n", stats.allocated_bytes);

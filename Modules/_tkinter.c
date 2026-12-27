@@ -1824,7 +1824,10 @@ _tkinter_tkapp_call_impl(TkappObject *self, PyObject *args)
     }
     else
     {
-        TRACE_V(self, ("(O)", args));
+        if (self->trace && !Tkapp_Trace(self, Py_BuildValue("(O)", args))) {
+            Py_XDECREF(single);
+            return PyValue_NULL;
+        }
 
         int i;
         objv = Tkapp_CallArgs(args, objStore, &objc);

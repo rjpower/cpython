@@ -1844,12 +1844,83 @@ methodcaller_value_vectorcall(PyThreadState *tstate, PyObject *op,
     if (mc->kwds != NULL && PyDict_GET_SIZE(mc->kwds) != 0 &&
         dict_has_non_unicode_key(mc->kwds))
     {
-        /* Forward raw mc->kwds through _PyValue_Call when it holds non-str
-         * keys so tp_call methods (such as str.format) accept them instead
-         * of failing early in vectorcall kwnames unpacking. */
+        /* Forward raw mc->kwds when it holds non-str keys without placing
+         * non-str / inline keys into vectorcall kwnames, matching upstream
+         * methodcaller_vectorcall behavior for dict, frozendict, VARARGS|
+         * KEYWORDS method descriptors, and tp_call methods (e.g. str.format). */
         PyValue method = _PyValue_GetAttr(args[0], mc->name);
         if (PyValue_IsNull(method)) {
             return PyValue_NULL;
+        }
+        if (PyValue_IsObject(method)) {
+            PyObject *mobj = PyValue_AsKnownObjectBorrow(method);
+            if (mobj == (PyObject *)&PyDict_Type) {
+                PyObject *d = PyObject_Call(mobj, mc->args, NULL);
+                if (d != NULL && PyDict_Merge(d, mc->kwds, 1) < 0) {
+                    Py_CLEAR(d);
+                }
+                PyValue_CLOSE(method);
+                return _PyValue_FromObjectResult(d);
+            }
+            if (mobj == (PyObject *)&PyFrozenDict_Type) {
+                if (!_PyArg_CheckPositional("frozendict",
+                                            PyTuple_GET_SIZE(mc->args), 0, 1)) {
+                    PyValue_CLOSE(method);
+                    return PyValue_NULL;
+                }
+                PyObject *d = PyObject_Call((PyObject *)&PyDict_Type,
+                                            mc->args, NULL);
+                if (d == NULL) {
+                    PyValue_CLOSE(method);
+                    return PyValue_NULL;
+                }
+                if (PyDict_Merge(d, mc->kwds, 1) < 0) {
+                    Py_DECREF(d);
+                    PyValue_CLOSE(method);
+                    return PyValue_NULL;
+                }
+                PyObject *fd = PyFrozenDict_New(d);
+                Py_DECREF(d);
+                PyValue_CLOSE(method);
+                return _PyValue_FromObjectResult(fd);
+            }
+            if (Py_IS_TYPE(mobj, &PyMethodDescr_Type) &&
+                (PyMethodDescr_GetFlags(mobj) &
+                    (METH_VARARGS | METH_KEYWORDS)) ==
+                    (METH_VARARGS | METH_KEYWORDS) &&
+                PyTuple_GET_SIZE(mc->args) >= 1)
+            {
+                PyValue self_v = PyTuple_GetValue(mc->args, 0);
+                if (PyValue_IsNull(self_v)) {
+                    PyValue_CLOSE(method);
+                    return PyValue_NULL;
+                }
+                PyObject *self_obj = _PyValue_AsObjectStealAt(
+                    self_v, BOX_SITE_CALL);
+                if (self_obj == NULL) {
+                    PyValue_CLOSE(method);
+                    return PyValue_NULL;
+                }
+                PyObject *bound = Py_TYPE(mobj)->tp_descr_get(
+                    mobj, self_obj, (PyObject *)Py_TYPE(self_obj));
+                Py_DECREF(self_obj);
+                if (bound == NULL) {
+                    PyValue_CLOSE(method);
+                    return PyValue_NULL;
+                }
+                PyObject *rest = PyTuple_GetSlice(
+                    mc->args, 1, PyTuple_GET_SIZE(mc->args));
+                if (rest == NULL) {
+                    Py_DECREF(bound);
+                    PyValue_CLOSE(method);
+                    return PyValue_NULL;
+                }
+                PyObject *res = PyObject_Call(bound, rest, mc->kwds);
+                Py_DECREF(rest);
+                Py_DECREF(bound);
+                PyValue_CLOSE(method);
+                return _PyValue_FromObjectResult(res);
+            }
         }
         PyValue result = _PyValue_Call(tstate, PyValue_Borrow(method),
                                        mc->args, mc->kwds);

@@ -73,16 +73,18 @@ class TestPartialNonStrKwargs(unittest.TestCase):
 
     def test_vectorcall_callable_non_str_keywords_no_abort(self):
         # Inline-int or non-str keys in partial.keywords must never violate
-        # the vectorcall kwnames object/str invariant or abort.
-        for fn in (dict, int, str.format):
+        # the vectorcall kwnames object/str invariant or abort; dict accepts
+        # them (matching upstream partial_vectorcall), while int and unbound
+        # str.format raise TypeError.
+        self.assertEqual(functools.partial(dict, **{1: 2})(), {1: 2})
+        for fn in (int, str.format):
             p = functools.partial(fn, **{1: 2})
             with self.assertRaises(TypeError):
                 p()
 
         p_mut = functools.partial(dict)
         p_mut.keywords[1] = 2
-        with self.assertRaises(TypeError):
-            p_mut()
+        self.assertEqual(p_mut(), {1: 2})
 
         p_lam = functools.partial(lambda **kw: kw, **{1: 2})
         with self.assertRaises(TypeError):

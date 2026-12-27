@@ -15438,6 +15438,11 @@ unicode_mod_ascii_s_fast(PyObject *format, PyValueBorrow w, PyObject **out_res)
             *out_res = _PyUnicode_GetEmpty();
             return 1;
         }
+        if (reslen == 1) {
+            unsigned char ch = (pos > 0) ? fmt[0] : fmt[pos + 2];
+            *out_res = get_latin1_char(ch);
+            return 1;
+        }
         PyObject *res = PyUnicode_New(reslen, 127);
         if (Py_UNLIKELY(res == NULL)) {
             *out_res = NULL;
@@ -15518,6 +15523,9 @@ unicode_mod_ascii_s_fast(PyObject *format, PyValueBorrow w, PyObject **out_res)
         if (reslen == 0) {
             *out_res = _PyUnicode_GetEmpty();
             return 1;
+        }
+        if (reslen == 1) {
+            return 0;
         }
         PyObject *res = PyUnicode_New(reslen, 127);
         if (Py_UNLIKELY(res == NULL)) {
@@ -15773,8 +15781,9 @@ unicode_vectorcall(PyThreadState *tstate, PyObject *type, const PyValue *args,
 
     Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
     if (kwnames != NULL && PyTuple_GET_SIZE(kwnames) != 0) {
-        // Fallback to unicode_new()
-        return _PyValue_TpCallAdapter(tstate, type, args, nargsf, kwnames);
+        // Fallback to unicode_new() directly so type_call does not spuriously
+        // invoke __init__ on a str subclass returned by __str__().
+        return unicode_new_value(_PyType_CAST(type), args, nargs, kwnames);
     }
     if (!_PyArg_CheckPositional("str", nargs, 0, 3)) {
         return PyValue_NULL;

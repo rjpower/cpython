@@ -425,12 +425,8 @@ framelocalsproxy_setitem(PyObject *self, PyObject *key, PyObject *value)
         _PyLocals_Kind kind = _PyLocals_GetKind(co->co_localspluskinds, i);
         PyValueBorrow oldvalue = PyValue_Borrow(fast[i]);
         PyObject *cell = NULL;
-        if (kind == CO_FAST_FREE) {
-            // The cell was set when the frame was created from
-            // the function's closure.
-            assert(!PyValue_IsNull(oldvalue) && PyCell_Check(PyValue_AsKnownObjectBorrow(oldvalue)));
-            cell = PyValue_AsKnownObjectBorrow(oldvalue);
-        } else if (kind & CO_FAST_CELL && PyValue_IsObject(oldvalue)) {
+        if ((kind == CO_FAST_FREE || (kind & CO_FAST_CELL)) &&
+            PyValue_IsObject(oldvalue)) {
             PyObject *as_obj = PyValue_AsKnownObjectBorrow(oldvalue);
             if (PyCell_Check(as_obj)) {
                 cell = as_obj;
@@ -2713,11 +2709,18 @@ frame_get_var(_PyInterpreterFrame *frame, PyCodeObject *co, int i,
         }
         value = PyValue_AsKnownObjectBorrow(frame->slots[i]);
         if (kind & CO_FAST_FREE) {
-            // The cell was set when the frame was entered.
-            assert(value != NULL && PyCell_Check(value));
-            PyValue cv = _PyCell_GetValue((PyCellObject *)value);
-            value = PyValue_IsNull(cv) ? NULL : _PyValue_AsObjectAt(cv, BOX_SITE_CELL);
-            PyValue_XCLOSE(cv);
+            // The cell was set when the frame was entered, but may be NULL
+            // (or replaced via f_locals) after frame.clear().
+            if (value != NULL) {
+                if (PyCell_Check(value)) {
+                    PyValue cv = _PyCell_GetValue((PyCellObject *)value);
+                    value = PyValue_IsNull(cv) ? NULL : _PyValue_AsObjectAt(cv, BOX_SITE_CELL);
+                    PyValue_XCLOSE(cv);
+                }
+                else {
+                    Py_INCREF(value);
+                }
+            }
         }
         else if (kind & CO_FAST_CELL) {
             if (value != NULL) {

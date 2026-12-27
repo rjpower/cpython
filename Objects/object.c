@@ -1596,7 +1596,10 @@ _PyObject_SetAttributeErrorContext(PyObject* v, PyObject* name)
     if (exc != NULL && Py_IS_TYPE(exc, (PyTypeObject *)PyExc_AttributeError)) {
         PyAttributeErrorObject *the_exc = (PyAttributeErrorObject *)exc;
         if (the_exc->name == NULL && the_exc->obj == NULL) {
-            assert(the_exc->lazy_tp == 0);
+            /* lazy_tp may still be non-zero if the caller deleted e.name and
+             * e.obj on a lazy AttributeError before re-raising it; self->args
+             * still snapshots the original attribute name, so attaching the
+             * new context preserves the lazy message. */
             the_exc->name = Py_NewRef(name);
             the_exc->obj = Py_NewRef(v);
         }

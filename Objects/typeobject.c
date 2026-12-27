@@ -1411,11 +1411,19 @@ _PyTypeMutation_End(_PyTypeMutation *scope)
     interp->types.mutation_depth--;
 }
 
+/* Bit in PyTypeObject._tp_slot_pad marking a watched type whose modification
+ * notification overflowed watched_type_list under OOM during the invalidation
+ * phase and must be drained in bounded stack batches after mutation_depth
+ * drops back to 0. */
+#define TYPE_WATCH_PENDING_BIT ((uint8_t)1u)
+#define WATCHED_TYPE_INLINE_CAP 16
+
 typedef struct {
     PyTypeObject **items;
     Py_ssize_t len;
     Py_ssize_t cap;
-    PyTypeObject *inline_buf[16];
+    int overflow;
+    PyTypeObject *inline_buf[WATCHED_TYPE_INLINE_CAP];
 } watched_type_list;
 
 static void
@@ -1442,35 +1450,124 @@ static void
 watched_type_list_append(watched_type_list *list, PyTypeObject *type)
 {
     if (list->len == list->cap) {
-        Py_ssize_t new_cap = list->cap * 2;
-        PyTypeObject **new_items;
-        if (list->items == list->inline_buf) {
-            new_items = PyMem_Malloc((size_t)new_cap * sizeof(PyTypeObject *));
+        if (!list->overflow) {
+            Py_ssize_t new_cap = list->cap * 2;
+            PyTypeObject **new_items;
+            if (list->items == list->inline_buf) {
+                new_items = PyMem_Malloc((size_t)new_cap * sizeof(PyTypeObject *));
+                if (new_items != NULL) {
+                    memcpy(new_items, list->inline_buf,
+                           (size_t)list->len * sizeof(PyTypeObject *));
+                }
+            }
+            else {
+                new_items = PyMem_Realloc(list->items,
+                                          (size_t)new_cap * sizeof(PyTypeObject *));
+            }
             if (new_items != NULL) {
-                memcpy(new_items, list->inline_buf,
-                       (size_t)list->len * sizeof(PyTypeObject *));
+                list->items = new_items;
+                list->cap = new_cap;
+            }
+            else {
+                list->overflow = 1;
             }
         }
-        else {
-            new_items = PyMem_Realloc(list->items,
-                                      (size_t)new_cap * sizeof(PyTypeObject *));
-        }
-        if (new_items == NULL) {
-            notify_type_modified_watchers(type);
+        if (list->overflow) {
+            /* Never run watcher callbacks while mutation_depth > 0 and
+             * _PyDict_NextValue is walking tp_subclasses: mark the type for
+             * allocation-free batched delivery once invalidation completes. */
+            uint8_t pad = FT_ATOMIC_LOAD_UINT8_RELAXED(type->_tp_slot_pad);
+            FT_ATOMIC_STORE_UINT8_RELAXED(
+                type->_tp_slot_pad, (uint8_t)(pad | TYPE_WATCH_PENDING_BIT));
             return;
         }
-        list->items = new_items;
-        list->cap = new_cap;
     }
     list->items[list->len++] = (PyTypeObject *)Py_NewRef((PyObject *)type);
 }
 
+/* Collect up to WATCHED_TYPE_INLINE_CAP overflow-marked watched types from
+ * type's subclass tree in post-order without heap allocation, clearing their
+ * pending bit before returning so watcher callbacks never run mid-traversal. */
+static void
+collect_pending_watched_tree(PyTypeObject *type,
+                             PyTypeObject *batch[WATCHED_TYPE_INLINE_CAP],
+                             Py_ssize_t *count, int *more)
+{
+    PyObject *subclasses = lookup_tp_subclasses(type);
+    if (subclasses != NULL) {
+        assert(PyDict_CheckExact(subclasses));
+        Py_ssize_t pos = 0;
+        PyValue ref;
+        int found;
+        while ((found = _PyDict_NextValue((PyDictObject *)subclasses, &pos,
+                                          NULL, &ref, NULL)) > 0)
+        {
+            assert(PyValue_IsObject(ref));
+            PyTypeObject *child = type_from_ref(PyValue_AsKnownObjectBorrow(ref));
+            PyValue_CLOSE(ref);
+            if (child != NULL) {
+                collect_pending_watched_tree(child, batch, count, more);
+                Py_DECREF(child);
+                if (*more) {
+                    return;
+                }
+            }
+        }
+        assert(found == 0);
+    }
+    uint8_t pad = FT_ATOMIC_LOAD_UINT8_RELAXED(type->_tp_slot_pad);
+    if (pad & TYPE_WATCH_PENDING_BIT) {
+        if (*count == WATCHED_TYPE_INLINE_CAP) {
+            *more = 1;
+            return;
+        }
+        FT_ATOMIC_STORE_UINT8_RELAXED(
+            type->_tp_slot_pad, (uint8_t)(pad & ~TYPE_WATCH_PENDING_BIT));
+        if (type->tp_watched != 0) {
+            batch[(*count)++] = (PyTypeObject *)Py_NewRef((PyObject *)type);
+        }
+    }
+}
+
+static void
+collect_pending_watched_static_subclasses(
+    PyTypeObject *root,
+    PyTypeObject *batch[WATCHED_TYPE_INLINE_CAP],
+    Py_ssize_t *count, int *more)
+{
+    PyObject *subclasses = lookup_tp_subclasses(root);
+    if (subclasses == NULL) {
+        return;
+    }
+    assert(PyDict_CheckExact(subclasses));
+    Py_ssize_t pos = 0;
+    PyValue ref;
+    int found;
+    while ((found = _PyDict_NextValue((PyDictObject *)subclasses, &pos,
+                                      NULL, &ref, NULL)) > 0)
+    {
+        assert(PyValue_IsObject(ref));
+        PyTypeObject *sub = type_from_ref(PyValue_AsKnownObjectBorrow(ref));
+        PyValue_CLOSE(ref);
+        if (sub != NULL) {
+            if (!(sub->tp_flags & _Py_TPFLAGS_STATIC_BUILTIN)) {
+                collect_pending_watched_tree(sub, batch, count, more);
+            }
+            Py_DECREF(sub);
+            if (*more) {
+                return;
+            }
+        }
+    }
+    assert(found == 0);
+}
+
 static void type_clear_unpaired_value_rows(PyTypeObject *type);
 
-/* Phase 1 of type invalidation: zero tp_version_tag and detach/retire caches
- * across the entire subclass tree without running any Python or watcher
- * callbacks, collecting watched types in post-order for Phase 2 notification
- * outside the mutation scope. */
+/* Invalidation phase (mutation_depth > 0): zero tp_version_tag and
+ * detach/retire caches across the entire subclass tree without running any
+ * Python or watcher callbacks, collecting watched types in post-order for
+ * notification after the mutation scope closes. */
 static void
 type_modified_invalidate_tree(PyTypeObject *type, watched_type_list *watched)
 {
@@ -1533,6 +1630,7 @@ _PyType_Modified_Unlocked(PyTypeObject *type)
     watched.items = watched.inline_buf;
     watched.len = 0;
     watched.cap = Py_ARRAY_LENGTH(watched.inline_buf);
+    watched.overflow = 0;
 
     _PyTypeMutation scope = {0};
     if (_PyTypeMutation_Begin(&scope, type) == 0) {
@@ -1547,6 +1645,19 @@ _PyType_Modified_Unlocked(PyTypeObject *type)
     }
     if (watched.items != watched.inline_buf) {
         PyMem_Free(watched.items);
+    }
+    while (watched.overflow) {
+        PyTypeObject *batch[WATCHED_TYPE_INLINE_CAP];
+        Py_ssize_t count = 0;
+        int more = 0;
+        collect_pending_watched_tree(type, batch, &count, &more);
+        for (Py_ssize_t i = 0; i < count; i++) {
+            notify_type_modified_watchers(batch[i]);
+            Py_DECREF(batch[i]);
+        }
+        if (!more) {
+            break;
+        }
     }
 }
 
@@ -1590,12 +1701,11 @@ invalidate_static_type_subclasses(PyTypeObject *root, watched_type_list *watched
 }
 
 /* Invalidate every non-static type (all non-static subclasses of every
- * initialized static builtin or extension type) using the same two-phase
- * invalidation as _PyType_Modified_Unlocked(): Phase 1 zeroes version tags
- * and retires caches under mutation_depth with no allocations (unless >16
- * watched types need heap growth), and Phase 2 invokes type watchers outside
- * mutation_depth so watchers never observe mutation_depth > 0 and re-tagging
- * inside a watcher cannot loop. */
+ * initialized static builtin or extension type) using two-phase invalidation:
+ * first zero version tags and retire caches under mutation_depth with no
+ * watcher callbacks (marking any OOM overflow in _tp_slot_pad), then invoke
+ * type watchers outside mutation_depth so watchers never observe
+ * mutation_depth > 0 and re-tagging inside a watcher cannot loop. */
 void
 _PyType_InvalidateAllNonStaticTypes(void)
 {
@@ -1604,6 +1714,7 @@ _PyType_InvalidateAllNonStaticTypes(void)
     watched.items = watched.inline_buf;
     watched.len = 0;
     watched.cap = Py_ARRAY_LENGTH(watched.inline_buf);
+    watched.overflow = 0;
 
     BEGIN_TYPE_LOCK();
     int bumped = 0;
@@ -1636,6 +1747,32 @@ _PyType_InvalidateAllNonStaticTypes(void)
     }
     if (watched.items != watched.inline_buf) {
         PyMem_Free(watched.items);
+    }
+    while (watched.overflow) {
+        PyTypeObject *batch[WATCHED_TYPE_INLINE_CAP];
+        Py_ssize_t count = 0;
+        int more = 0;
+        BEGIN_TYPE_LOCK();
+        for (size_t i = 0; i < _Py_MAX_MANAGED_STATIC_BUILTIN_TYPES && !more; i++) {
+            PyTypeObject *bt = interp->types.builtins.initialized[i].type;
+            if (bt != NULL) {
+                collect_pending_watched_static_subclasses(bt, batch, &count, &more);
+            }
+        }
+        for (size_t i = 0; i < _Py_MAX_MANAGED_STATIC_EXT_TYPES && !more; i++) {
+            PyTypeObject *et = interp->types.for_extensions.initialized[i].type;
+            if (et != NULL) {
+                collect_pending_watched_static_subclasses(et, batch, &count, &more);
+            }
+        }
+        END_TYPE_LOCK();
+        for (Py_ssize_t i = 0; i < count; i++) {
+            notify_type_modified_watchers(batch[i]);
+            Py_DECREF(batch[i]);
+        }
+        if (!more) {
+            break;
+        }
     }
 }
 

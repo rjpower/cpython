@@ -3412,7 +3412,7 @@ AttributeError_str(PyObject *op)
             error = 1;
         }
     }
-    else if (self->obj && self->name && PyUnicode_Check(self->name)) {
+    if (!error && self->obj && self->name && PyUnicode_Check(self->name)) {
         Py_ssize_t nargs = PyTuple_GET_SIZE(self->args);
         int synthesize = (nargs == 0);
         if (nargs == 1) {

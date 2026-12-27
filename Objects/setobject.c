@@ -472,17 +472,34 @@ set_maintain_tracking(PySetObject *so, PyValueBorrow key)
 }
 
 static inline void
-set_finish_tracking(PyObject *so)
+set_finish_tracking(PyObject *op)
 {
 #ifdef _Py_NO_GC_HEAD
-    if (!PySet_CheckExact(so) && !PyFrozenSet_CheckExact(so) &&
-        !_PyObject_GC_IS_TRACKED(so))
-    {
-        _PyObject_GC_TRACK(so);
+    if (_PyObject_GC_IS_TRACKED(op)) {
+        return;
+    }
+    if (!PySet_CheckExact(op) && !PyFrozenSet_CheckExact(op)) {
+        _PyObject_GC_TRACK(op);
+        return;
+    }
+    PySetObject *so = (PySetObject *)op;
+    if (so->used == 0) {
+        return;
+    }
+    setentry *entry = so->table;
+    setentry *limit = entry + so->mask;
+    for (; entry <= limit; entry++) {
+        PyValue key = entry->key;
+        if (set_key_active(key) &&
+            _PyGC_ValueMayBeTracked(PyValue_Borrow(key)))
+        {
+            _PyObject_GC_TrackAndCount(op);
+            return;
+        }
     }
 #else
-    if (!_PyObject_GC_IS_TRACKED(so)) {
-        _PyObject_GC_TRACK(so);
+    if (!_PyObject_GC_IS_TRACKED(op)) {
+        _PyObject_GC_TRACK(op);
     }
 #endif
 }
@@ -513,7 +530,7 @@ set_add_entry_compare_slow(PySetObject *so, setentry *entry,
 
 static int
 set_add_entry_takeref_ex(PySetObject *so, PyValue key, Py_hash_t hash,
-                         bool close_on_error)
+                         bool close_on_error, bool track)
 {
     setentry *freeslot;
     setentry *entry;
@@ -570,7 +587,9 @@ set_add_entry_takeref_ex(PySetObject *so, PyValue key, Py_hash_t hash,
     if (freeslot->hash != -1) {
         goto restart;
     }
-    set_maintain_tracking(so, PyValue_Borrow(key));
+    if (track) {
+        set_maintain_tracking(so, PyValue_Borrow(key));
+    }
     FT_ATOMIC_STORE_SSIZE_RELAXED(so->used, so->used + 1);
     FT_ATOMIC_STORE_SSIZE_RELAXED(freeslot->hash, hash);
     FT_ATOMIC_STORE_PTR_RELEASE(freeslot->key, key);
@@ -578,7 +597,9 @@ set_add_entry_takeref_ex(PySetObject *so, PyValue key, Py_hash_t hash,
     return 1;
 
   found_unused:
-    set_maintain_tracking(so, PyValue_Borrow(key));
+    if (track) {
+        set_maintain_tracking(so, PyValue_Borrow(key));
+    }
     so->fill++;
     FT_ATOMIC_STORE_SSIZE_RELAXED(so->used, so->used + 1);
     FT_ATOMIC_STORE_SSIZE_RELAXED(entry->hash, hash);
@@ -610,16 +631,25 @@ set_add_entry_takeref_ex(PySetObject *so, PyValue key, Py_hash_t hash,
 static int
 set_add_entry_takeref(PySetObject *so, PyValue key, Py_hash_t hash)
 {
-    return set_add_entry_takeref_ex(so, key, hash, true) < 0 ? -1 : 0;
+    return set_add_entry_takeref_ex(so, key, hash, true, true) < 0 ? -1 : 0;
 }
+
+static int
+(set_add_entry_ex)(PySetObject *so, PyValueBorrow key, Py_hash_t hash,
+                   bool track)
+{
+    _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(so);
+
+    return set_add_entry_takeref_ex(so, PyValue_DUP(key), hash,
+                                    true, track) < 0 ? -1 : 0;
+}
+#define set_add_entry_ex(S, K, H, T) \
+    (set_add_entry_ex)(S, PyValue_Borrow(K), H, T)
 
 static int
 (set_add_entry)(PySetObject *so, PyValueBorrow key, Py_hash_t hash)
 {
-    _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(so);
-
-    return set_add_entry_takeref(so,
-                                PyValue_DUP(key), hash);
+    return (set_add_entry_ex)(so, key, hash, true);
 }
 #define set_add_entry(S, K, H) (set_add_entry)(S, PyValue_Borrow(K), H)
 
@@ -641,7 +671,7 @@ static void
 #define set_unhashable_type(K) (set_unhashable_type)(PyValue_Borrow(K))
 
 static int
-set_add_value_takeref_on_success(PySetObject *so, PyValue key)
+set_add_value_takeref_on_success_ex(PySetObject *so, PyValue key, bool track)
 {
     Py_hash_t hash;
     if (PyValue_IsInlineInt(key)) {
@@ -663,7 +693,7 @@ set_add_value_takeref_on_success(PySetObject *so, PyValue key)
             return -1;
         }
     }
-    return set_add_entry_takeref_ex(so, key, hash, false);
+    return set_add_entry_takeref_ex(so, key, hash, false, track);
 }
 
 /* Return 1 if key was newly inserted, 0 if an equal key was already present,
@@ -671,7 +701,7 @@ set_add_value_takeref_on_success(PySetObject *so, PyValue key)
 static inline int
 set_add_value_takeref_status(PySetObject *so, PyValue key)
 {
-    int rc = set_add_value_takeref_on_success(so, key);
+    int rc = set_add_value_takeref_on_success_ex(so, key, true);
     if (rc < 0) {
         if (rc == -1) {
             PyValue_XCLOSE(key);
@@ -1246,7 +1276,7 @@ set_len(PyObject *self)
 }
 
 static int
-set_merge_lock_held(PySetObject *so, PyObject *otherset)
+set_merge_lock_held_ex(PySetObject *so, PyObject *otherset, bool track)
 {
     PySetObject *other;
     PyValue key;
@@ -1288,7 +1318,8 @@ set_merge_lock_held(PySetObject *so, PyObject *otherset)
         FT_ATOMIC_STORE_SSIZE_RELAXED(so->used, other->used);
         set_ascii_invalidate(so);
 #ifdef _Py_NO_GC_HEAD
-        if (Py_UNLIKELY(!_PyObject_GC_IS_TRACKED(so) &&
+        if (track &&
+            Py_UNLIKELY(!_PyObject_GC_IS_TRACKED(so) &&
                         (PySet_CheckExact(so) || PyFrozenSet_CheckExact(so))))
         {
             if ((!PySet_CheckExact(other) && !PyFrozenSet_CheckExact(other)) ||
@@ -1317,7 +1348,8 @@ set_merge_lock_held(PySetObject *so, PyObject *otherset)
             }
         }
 #ifdef _Py_NO_GC_HEAD
-        if (Py_UNLIKELY(!_PyObject_GC_IS_TRACKED(so) &&
+        if (track &&
+            Py_UNLIKELY(!_PyObject_GC_IS_TRACKED(so) &&
                         (PySet_CheckExact(so) || PyFrozenSet_CheckExact(so))))
         {
             if ((!PySet_CheckExact(other) && !PyFrozenSet_CheckExact(other)) ||
@@ -1335,7 +1367,7 @@ set_merge_lock_held(PySetObject *so, PyObject *otherset)
         other_entry = &other->table[i];
         key = other_entry->key;
         if (set_key_active(key)) {
-            if (set_add_entry(so, key, other_entry->hash))
+            if (set_add_entry_ex(so, key, other_entry->hash, track))
                 return -1;
         }
     }
@@ -1669,7 +1701,7 @@ set_iter(PyObject *so)
 }
 
 static int
-set_update_dict_lock_held(PySetObject *so, PyObject *other)
+set_update_dict_lock_held_ex(PySetObject *so, PyObject *other, bool track)
 {
     assert(PyAnyDict_CheckExact(other));
 
@@ -1696,7 +1728,7 @@ set_update_dict_lock_held(PySetObject *so, PyObject *other)
     Py_hash_t hash;
     int status;
     while ((status = _PyDict_NextValue((PyDictObject *)other, &pos, &key, NULL, &hash)) == 1) {
-        int added = set_add_entry_takeref(so, key, hash);
+        int added = set_add_entry_takeref_ex(so, key, hash, true, track);
         if (added < 0) {
             return -1;
         }
@@ -1705,7 +1737,7 @@ set_update_dict_lock_held(PySetObject *so, PyObject *other)
 }
 
 static int
-set_update_iterable_lock_held(PySetObject *so, PyObject *other)
+set_update_iterable_lock_held_ex(PySetObject *so, PyObject *other, bool track)
 {
     _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(so);
 
@@ -1724,7 +1756,7 @@ set_update_iterable_lock_held(PySetObject *so, PyObject *other)
         if (step.status == PYGEN_RETURN) {
             break;
         }
-        int rc = set_add_value_takeref_on_success(so, step.value);
+        int rc = set_add_value_takeref_on_success_ex(so, step.value, track);
         if (rc < 0) {
             _PyObject_DecRefDraining(it);
             if (rc == -1) {
@@ -1739,18 +1771,20 @@ set_update_iterable_lock_held(PySetObject *so, PyObject *other)
 }
 
 static int
-set_update_lock_held(PySetObject *so, PyObject *other)
+set_update_lock_held_ex(PySetObject *so, PyObject *other, bool track)
 {
     if (PyAnySet_Check(other)) {
-        return set_merge_lock_held(so, other);
+        return set_merge_lock_held_ex(so, other, track);
     }
     else if (PyAnyDict_CheckExact(other)) {
-        return set_update_dict_lock_held(so, other);
+        return set_update_dict_lock_held_ex(so, other, track);
     }
-    return set_update_iterable_lock_held(so, other);
+    return set_update_iterable_lock_held_ex(so, other, track);
 }
 
-// set_update for a `so` that is only visible to the current thread
+// set_update for a `so` that is only visible to the current thread and not yet
+// GC-tracked; callers must invoke set_finish_tracking(so) once construction is
+// complete.
 static Py_NO_INLINE int
 set_update_local(PySetObject *so, PyObject *other)
 {
@@ -1758,21 +1792,21 @@ set_update_local(PySetObject *so, PyObject *other)
     if (PyAnySet_Check(other)) {
         int rv;
         Py_BEGIN_CRITICAL_SECTION(other);
-        rv = set_merge_lock_held(so, other);
+        rv = set_merge_lock_held_ex(so, other, false);
         Py_END_CRITICAL_SECTION();
         return rv;
     }
     else if (PyDict_CheckExact(other)) {
         int rv;
         Py_BEGIN_CRITICAL_SECTION(other);
-        rv = set_update_dict_lock_held(so, other);
+        rv = set_update_dict_lock_held_ex(so, other, false);
         Py_END_CRITICAL_SECTION();
         return rv;
     }
     else if (PyFrozenDict_CheckExact(other)) {
-        return set_update_dict_lock_held(so, other);
+        return set_update_dict_lock_held_ex(so, other, false);
     }
-    return set_update_iterable_lock_held(so, other);
+    return set_update_iterable_lock_held_ex(so, other, false);
 }
 
 static int
@@ -1784,28 +1818,28 @@ set_update_internal(PySetObject *so, PyObject *other)
         }
         int rv;
         Py_BEGIN_CRITICAL_SECTION2(so, other);
-        rv = set_merge_lock_held(so, other);
+        rv = set_merge_lock_held_ex(so, other, true);
         Py_END_CRITICAL_SECTION2();
         return rv;
     }
     else if (PyDict_CheckExact(other)) {
         int rv;
         Py_BEGIN_CRITICAL_SECTION2(so, other);
-        rv = set_update_dict_lock_held(so, other);
+        rv = set_update_dict_lock_held_ex(so, other, true);
         Py_END_CRITICAL_SECTION2();
         return rv;
     }
     else if (PyFrozenDict_CheckExact(other)) {
         int rv;
         Py_BEGIN_CRITICAL_SECTION(so);
-        rv = set_update_dict_lock_held(so, other);
+        rv = set_update_dict_lock_held_ex(so, other, true);
         Py_END_CRITICAL_SECTION();
         return rv;
     }
     else {
         int rv;
         Py_BEGIN_CRITICAL_SECTION(so);
-        rv = set_update_iterable_lock_held(so, other);
+        rv = set_update_iterable_lock_held_ex(so, other, true);
         Py_END_CRITICAL_SECTION();
         return rv;
     }
@@ -2133,7 +2167,7 @@ set_copy_untracked_lock_held(PySetObject *so)
     if (copy == NULL) {
         return NULL;
     }
-    if (set_merge_lock_held((PySetObject *)copy, (PyObject *)so) < 0) {
+    if (set_merge_lock_held_ex((PySetObject *)copy, (PyObject *)so, false) < 0) {
         Py_XDECREF((PyObject *)copy);
         return NULL;
     }
@@ -2185,14 +2219,6 @@ set_result_object(PyValue result)
         return NULL;
     }
     return _PyValue_AsObjectStealAt(result, BOX_SITE_PARSER);
-}
-
-// set_copy() for C callers that need the copy as an object.
-static PyObject *
-set_copy_object(PyObject *self)
-{
-    return set_result_object(
-        set_copy(PyValue_FromObjectBorrow(self), NULL, 0, NULL));
 }
 
 /*[clinic input]
@@ -2270,17 +2296,17 @@ set_or(PyObject *self, PyObject *other)
     if (!PyAnySet_Check(self) || !PyAnySet_Check(other))
         Py_RETURN_NOTIMPLEMENTED;
 
-    result = (PySetObject *)set_copy_object(self);
+    Py_BEGIN_CRITICAL_SECTION(self);
+    result = (PySetObject *)set_copy_untracked_lock_held((PySetObject *)self);
+    Py_END_CRITICAL_SECTION();
     if (result == NULL) {
         return NULL;
     }
-    if (Py_Is(self, other)) {
-        return (PyObject *)result;
-    }
-    if (set_update_local(result, other)) {
+    if (!Py_Is(self, other) && set_update_local(result, other)) {
         Py_XDECREF((PyObject *)result);
         return NULL;
     }
+    set_finish_tracking((PyObject *)result);
     return (PyObject *)result;
 }
 
@@ -2366,7 +2392,7 @@ set_intersection(PySetObject *so, PyObject *other)
                 return NULL;
             }
             if (rv) {
-                if (set_add_entry(result, value, hash)) {
+                if (set_add_entry_ex(result, value, hash, false)) {
                     Py_XDECREF((PyObject *)result);
                     PyValue_XCLOSE(value);
                     return NULL;
@@ -2405,8 +2431,8 @@ set_intersection(PySetObject *so, PyObject *other)
                         other_dict, PyValue_AsKnownObjectBorrow(entry->key),
                         entry->hash);
                     if (dict_key != NULL) {
-                        if (set_add_entry(result, PyValue_FromObjectBorrow(dict_key),
-                                          entry->hash))
+                        if (set_add_entry_ex(result, PyValue_FromObjectBorrow(dict_key),
+                                             entry->hash, false))
                         {
                             Py_XDECREF((PyObject *)result);
                             return NULL;
@@ -2434,7 +2460,7 @@ set_intersection(PySetObject *so, PyObject *other)
         if (rv < 0)
             goto error;
         if (rv) {
-            if (set_add_entry(result, PyValue_FromObjectBorrow(key), hash))
+            if (set_add_entry_ex(result, PyValue_FromObjectBorrow(key), hash, false))
                 goto error;
             if (PySet_GET_SIZE(result) >= PySet_GET_SIZE(so)) {
                 PyObject *old_key = key;
@@ -2858,7 +2884,7 @@ set_difference_untracked(PySetObject *so, PyObject *other)
                     continue;
                 }
                 key = PyValue_DUP(entry->key);
-                int add_err = set_add_entry((PySetObject *)result, key, hash);
+                int add_err = set_add_entry_ex((PySetObject *)result, key, hash, false);
                 PyValue_XCLOSE(key);
                 if (add_err) {
                     Py_XDECREF(result);
@@ -2875,7 +2901,7 @@ set_difference_untracked(PySetObject *so, PyObject *other)
                 return NULL;
             }
             if (!rv) {
-                if (set_add_entry((PySetObject *)result, key, hash)) {
+                if (set_add_entry_ex((PySetObject *)result, key, hash, false)) {
                     Py_XDECREF(result);
                     PyValue_XCLOSE(key);
                     return NULL;
@@ -2897,7 +2923,7 @@ set_difference_untracked(PySetObject *so, PyObject *other)
             return NULL;
         }
         if (!rv) {
-            if (set_add_entry((PySetObject *)result, key, hash)) {
+            if (set_add_entry_ex((PySetObject *)result, key, hash, false)) {
                 Py_XDECREF(result);
                 PyValue_XCLOSE(key);
                 return NULL;
@@ -3038,7 +3064,8 @@ set_symmetric_difference_update_dict(PySetObject *so, PyObject *other)
 }
 
 static int
-set_symmetric_difference_update_set(PySetObject *so, PySetObject *other)
+set_symmetric_difference_update_set_ex(PySetObject *so, PySetObject *other,
+                                       bool track)
 {
     _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(so);
     _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(other);
@@ -3056,7 +3083,7 @@ set_symmetric_difference_update_set(PySetObject *so, PySetObject *other)
             return -1;
         }
         if (rv == DISCARD_NOTFOUND) {
-            if (set_add_entry(so, key, hash)) {
+            if (set_add_entry_ex(so, key, hash, track)) {
                 _PyValue_XCloseDraining(key);
                 _PyFinalizerQueue_DrainPending(tstate);
                 return -1;
@@ -3103,7 +3130,8 @@ set_symmetric_difference_update_impl(PySetObject *so, PyValueBorrow other)
     }
     else if (other_object != NULL && PyAnySet_Check(other_object)) {
         Py_BEGIN_CRITICAL_SECTION2(so, other_object);
-        rv = set_symmetric_difference_update_set(so, (PySetObject *)other_object);
+        rv = set_symmetric_difference_update_set_ex(
+            so, (PySetObject *)other_object, true);
         Py_END_CRITICAL_SECTION2();
     }
     else {
@@ -3119,7 +3147,7 @@ set_symmetric_difference_update_impl(PySetObject *so, PyValueBorrow other)
         }
 
         Py_BEGIN_CRITICAL_SECTION(so);
-        rv = set_symmetric_difference_update_set(so, otherset);
+        rv = set_symmetric_difference_update_set_ex(so, otherset, true);
         Py_END_CRITICAL_SECTION();
 
         Py_XDECREF((PyObject *)otherset);
@@ -3155,13 +3183,13 @@ set_symmetric_difference_impl(PySetObject *so, PyValueBorrow other)
         Py_XDECREF((PyObject *)result);
         return PyValue_NULL;
     }
-    int rv = set_update_lock_held(result, other_object);
+    int rv = set_update_lock_held_ex(result, other_object, false);
     Py_DECREF(other_object);
     if (rv < 0) {
         Py_XDECREF((PyObject *)result);
         return PyValue_NULL;
     }
-    if (set_symmetric_difference_update_set(result, so) < 0) {
+    if (set_symmetric_difference_update_set_ex(result, so, false) < 0) {
         Py_XDECREF((PyObject *)result);
         return PyValue_NULL;
     }
@@ -3790,7 +3818,11 @@ set_init(PyObject *so, PyObject *args, PyObject *kwds)
         if (iterable == NULL) {
             return 0;
         }
-        return set_update_local(self, iterable);
+        int rv = set_update_local(self, iterable);
+        /* Finish GC tracking on both success and error: self is already
+         * published to the caller and may retain elements added before error. */
+        set_finish_tracking((PyObject *)self);
+        return rv;
     }
     Py_BEGIN_CRITICAL_SECTION(self);
     if (self->fill)

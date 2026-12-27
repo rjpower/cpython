@@ -3024,11 +3024,11 @@ PySequence_GetSlice(PyObject *s, Py_ssize_t i1, Py_ssize_t i2)
         _PyValue_SequenceGetSlice(_Py_VALUE_ARG(s), i1, i2), BOX_SITE_SEQUENCE);
 }
 
-// s[i] = value, or del s[i] for a PyValue_NULL value.
+// s[i] = value, or del s[i] when deleting != 0 (or value is PyValue_NULL).
 static int
-value_sequence_ass_item(PyValueBorrow v, Py_ssize_t i, PyValueBorrow value)
+value_sequence_ass_item(PyValueBorrow v, Py_ssize_t i, PyValueBorrow value,
+                        int deleting)
 {
-    int deleting = PyValue_IsNull(value);
     if (PyValue_IsNull(v)) {
         null_error();
         return -1;
@@ -3078,14 +3078,15 @@ int
 (_PyValue_SequenceSetItem)(PyValueBorrow v, Py_ssize_t i, PyValueBorrow value)
 {
     /* Upstream passes a NULL item on to sq_ass_item, which deletes; the
-       value form keeps that. */
-    return value_sequence_ass_item(v, i, value);
+       value form keeps that, while preserving the assignment error message
+       when the target does not support sq_ass_item. */
+    return value_sequence_ass_item(v, i, value, 0);
 }
 
 int
 (_PyValue_SequenceDelItem)(PyValueBorrow v, Py_ssize_t i)
 {
-    return value_sequence_ass_item(v, i, PyValue_Borrow(PyValue_NULL));
+    return value_sequence_ass_item(v, i, PyValue_Borrow(PyValue_NULL), 1);
 }
 
 int

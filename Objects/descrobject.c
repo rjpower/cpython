@@ -2408,8 +2408,9 @@ property_copy(PyObject *old, PyValueBorrow get, PyValueBorrow set,
             PyValue_AsKnownObjectBorrow(result);
         PyValue new_name = PyValue_IsNull(old_name) ? PyValue_NULL :
             PyValue_DUP(old_name);
-        PyValue_XCLOSE(new_prop->prop_name);
+        PyValue prev_name = new_prop->prop_name;
         new_prop->prop_name = new_name;
+        PyValue_XCLOSE(prev_name);
     }
     PyValue_XCLOSE(old_get);
     PyValue_XCLOSE(old_set);

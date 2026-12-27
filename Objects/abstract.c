@@ -2938,11 +2938,6 @@ PyValue
     PyTypeObject *tp = Py_TYPE(s);
     PySequenceMethods *m = tp->tp_as_sequence;
     if (m && m->sq_item) {
-        ssizeargfunc item_slot = m->sq_item;
-        _Py_itemvaluefunc item_value = _PyType_VALUE_SLOT(tp, item);
-        if (item_value != NULL) {
-            _PyType_CHECK_VALUE_ROW(tp, _Py_VALUE_SLOT_INDEX_item);
-        }
         if (i < 0) {
             if (m->sq_length) {
                 Py_ssize_t l = (*m->sq_length)(s);
@@ -2951,11 +2946,20 @@ PyValue
                     return PyValue_NULL;
                 }
                 i += l;
+                tp = Py_TYPE(s);
+                m = tp->tp_as_sequence;
             }
         }
-        PyValue res = call_item(s, item_slot, item_value, i);
-        assert(_Py_CheckSlotResult(s, "__getitem__", !PyValue_IsNull(res)));
-        return res;
+        if (m && m->sq_item) {
+            ssizeargfunc item_slot = m->sq_item;
+            _Py_itemvaluefunc item_value = _PyType_VALUE_SLOT(tp, item);
+            if (item_value != NULL) {
+                _PyType_CHECK_VALUE_ROW(tp, _Py_VALUE_SLOT_INDEX_item);
+            }
+            PyValue res = call_item(s, item_slot, item_value, i);
+            assert(_Py_CheckSlotResult(s, "__getitem__", !PyValue_IsNull(res)));
+            return res;
+        }
     }
 
     if (Py_TYPE(s)->tp_as_mapping && Py_TYPE(s)->tp_as_mapping->mp_subscript) {
@@ -3038,12 +3042,6 @@ value_sequence_ass_item(PyValueBorrow v, Py_ssize_t i, PyValueBorrow value,
         PyTypeObject *tp = Py_TYPE(s);
         PySequenceMethods *m = tp->tp_as_sequence;
         if (m && m->sq_ass_item) {
-            ssizeobjargproc ass_item_slot = m->sq_ass_item;
-            _Py_assitemvaluefunc ass_item_value =
-                _PyType_VALUE_SLOT(tp, ass_item);
-            if (ass_item_value != NULL) {
-                _PyType_CHECK_VALUE_ROW(tp, _Py_VALUE_SLOT_INDEX_ass_item);
-            }
             if (i < 0) {
                 if (m->sq_length) {
                     Py_ssize_t l = (*m->sq_length)(s);
@@ -3052,13 +3050,24 @@ value_sequence_ass_item(PyValueBorrow v, Py_ssize_t i, PyValueBorrow value,
                         return -1;
                     }
                     i += l;
+                    tp = Py_TYPE(s);
+                    m = tp->tp_as_sequence;
                 }
             }
-            int res = call_ass_item(s, ass_item_slot, ass_item_value, i, value);
-            assert(_Py_CheckSlotResult(s, deleting ? "__delitem__"
-                                                   : "__setitem__",
-                                       res >= 0));
-            return res;
+            if (m && m->sq_ass_item) {
+                ssizeobjargproc ass_item_slot = m->sq_ass_item;
+                _Py_assitemvaluefunc ass_item_value =
+                    _PyType_VALUE_SLOT(tp, ass_item);
+                if (ass_item_value != NULL) {
+                    _PyType_CHECK_VALUE_ROW(tp, _Py_VALUE_SLOT_INDEX_ass_item);
+                }
+                int res = call_ass_item(s, ass_item_slot, ass_item_value,
+                                        i, value);
+                assert(_Py_CheckSlotResult(s, deleting ? "__delitem__"
+                                                       : "__setitem__",
+                                           res >= 0));
+                return res;
+            }
         }
 
         if (Py_TYPE(s)->tp_as_mapping

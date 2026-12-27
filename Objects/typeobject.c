@@ -2278,12 +2278,17 @@ invalidate_property_owners_dfs(PyInterpreterState *interp,
     }
     assert(found == 0);
     if (scan_vt->oom || rev_vt->oom) {
-        uint8_t add = (uint8_t)((scan_vt->oom ? _Py_TPSLOT_SCAN_VISITED : 0u) |
-                                (rev_vt->oom ? _Py_TPSLOT_REV_VISITED : 0u));
+        /* Mark scan-only ancestors with _Py_TPSLOT_SCAN_VISITED ONLY (never
+         * _Py_TPSLOT_REV_VISITED): scan-only ancestors were NOT re-versioned,
+         * so marking them _Py_TPSLOT_REV_VISITED would cause a later property
+         * owner reaching them across a diamond to skip re-versioning them.
+         * _Py_TPSLOT_SCAN_VISITED preserves a connected path for clearing both
+         * flags on exit. */
         uint8_t cur_sf = FT_ATOMIC_LOAD_UINT8_RELAXED(type->_tp_slot_flags);
-        if ((cur_sf & add) != add) {
+        if (!(cur_sf & _Py_TPSLOT_SCAN_VISITED)) {
             FT_ATOMIC_STORE_UINT8_RELEASE(
-                type->_tp_slot_flags, (uint8_t)(cur_sf | add));
+                type->_tp_slot_flags,
+                (uint8_t)(cur_sf | _Py_TPSLOT_SCAN_VISITED));
         }
     }
 }
@@ -2357,9 +2362,7 @@ _PyType_InvalidatePropertyOwners(PyObject *prop)
         }
     }
     if (scan_vt.oom || rev_vt.oom) {
-        uint8_t clear_flags =
-            (uint8_t)((scan_vt.oom ? _Py_TPSLOT_SCAN_VISITED : 0u) |
-                      (rev_vt.oom ? _Py_TPSLOT_REV_VISITED : 0u));
+        uint8_t clear_flags = _Py_TPSLOT_SCAN_VISITED | _Py_TPSLOT_REV_VISITED;
         for (size_t i = 0; i < _Py_MAX_MANAGED_STATIC_BUILTIN_TYPES; i++) {
             PyTypeObject *bt = interp->types.builtins.initialized[i].type;
             if (bt != NULL) {

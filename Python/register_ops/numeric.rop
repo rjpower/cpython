@@ -485,14 +485,17 @@ arm py.Binary.PyMethod split inlines
   %r = frame.Use y : B
   %applies = obj.BinaryMethodApplies %thread, %frame, %fb, %l, %r : Bool
   cf.Check %applies
+  %save_ready = frame.BinarySavedReady %thread, %site : Bool
+  cf.Check %save_ready
   %l1 = frame.Use x : B
   %r1 = frame.Use y : B
+  frame.SaveBinaryOperands %thread, %frame, %site, %l1, %r1 : Unit
   %c = frame.PushBinary %thread, %frame, %fb, %l1, %r1 : NewFrame
   frame.Enter %c resume py.Binary.Entered complete py.Binary.Returned
 }
 
 arm py.Binary.Returned completion(py.Binary.Entered) split
-  effects(runs_python, writes(Frame.slots), allocates, raises, releases on (dst))
+  effects(runs_python, writes(Frame.slots, Thread.*), allocates, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
@@ -500,6 +503,7 @@ arm py.Binary.Returned completion(py.Binary.Entered) split
   %not_implemented = val.OwnerIsNotImplemented %v : Bool
   cf.Branch %not_implemented -> cold ^Reflect, ^Done
 ^Done:
+  frame.DropBinaryOperands %thread, %frame : Unit
   %ty = own.Take y : O
   %tx = own.Take x : O
   own.Close %ty
@@ -507,9 +511,7 @@ arm py.Binary.Returned completion(py.Binary.Entered) split
   frame.Publish {dst = %v} retire [spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
 ^Reflect:
-  %a0 = frame.Use x : B
-  %a1 = frame.Use y : B
-  frame.BinaryAfterFirstAtOrigin %op, %a0, %a1 -> ok ^Result, cold err ^Failed
+  frame.BinaryAfterFirstSavedAtOrigin %thread, %frame, %site, %op -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   own.Close %v
   %ry = own.Take y : O
@@ -585,8 +587,12 @@ arm py.Binary.Generic split
   %applies = obj.BinaryMethodApplies %thread, %frame, %fb, %sl, %sr : Bool
   cf.Branch %applies -> ^Framed, ^Lookup
 ^Framed:
+  %save_ready = frame.BinarySavedReady %thread, %site : Bool
+  cf.Branch %save_ready -> ^PushFramed, ^Lookup
+^PushFramed:
   %fl = frame.Use x : B
   %fr = frame.Use y : B
+  frame.SaveBinaryOperands %thread, %frame, %site, %fl, %fr : Unit
   %c = frame.PushBinary %thread, %frame, %fb, %fl, %fr : NewFrame
   frame.Enter %c resume py.Binary.Entered complete py.Binary.Returned
 ^Lookup:

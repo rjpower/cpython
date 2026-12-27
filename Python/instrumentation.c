@@ -1269,56 +1269,41 @@ remove_local_tool(PyCodeObject *code, PyInterpreterState *interp,
         code->_co_monitoring->local_monitors.tools[event];
 }
 
-typedef struct {
-    PyThreadState *tstate;
-    _PyInterpreterFrame *frame;
-    _PyInstr *instr;
-    uint8_t tools;
-} PendingCallDisable;
-
-#define PENDING_CALL_DISABLE_INLINE_CAP 64
-
-static _Py_thread_local struct {
-    PendingCallDisable inline_entries[PENDING_CALL_DISABLE_INLINE_CAP];
-    PendingCallDisable *heap_entries;
-    int count;
-    int cap;
-} pending_call_disables;
-
-static inline PendingCallDisable *
-pending_call_disable_data(void)
+static inline _PyPendingCallDisable *
+pending_call_disable_data(_PyThreadStateImpl *impl)
 {
-    return pending_call_disables.heap_entries != NULL
-        ? pending_call_disables.heap_entries
-        : pending_call_disables.inline_entries;
+    return impl->pending_call_disables.heap_entries != NULL
+        ? impl->pending_call_disables.heap_entries
+        : impl->pending_call_disables.inline_entries;
 }
 
 static inline void
-pending_call_disable_maybe_shrink(void)
+pending_call_disable_maybe_shrink(_PyThreadStateImpl *impl)
 {
-    if (pending_call_disables.count == 0 &&
-        pending_call_disables.heap_entries != NULL)
+    if (impl->pending_call_disables.count == 0 &&
+        impl->pending_call_disables.heap_entries != NULL)
     {
-        PyMem_RawFree(pending_call_disables.heap_entries);
-        pending_call_disables.heap_entries = NULL;
-        pending_call_disables.cap = 0;
+        PyMem_RawFree(impl->pending_call_disables.heap_entries);
+        impl->pending_call_disables.heap_entries = NULL;
+        impl->pending_call_disables.cap = 0;
     }
 }
 
 static void
 pending_call_disable_clear(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
-    PendingCallDisable *entries = pending_call_disable_data();
-    for (int i = 0; i < pending_call_disables.count; ) {
-        PendingCallDisable *e = &entries[i];
-        if (e->tstate == tstate && e->frame == frame) {
-            entries[i] = entries[--pending_call_disables.count];
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    _PyPendingCallDisable *entries = pending_call_disable_data(impl);
+    for (int i = 0; i < impl->pending_call_disables.count; ) {
+        _PyPendingCallDisable *e = &entries[i];
+        if (e->frame == frame) {
+            entries[i] = entries[--impl->pending_call_disables.count];
         }
         else {
             i++;
         }
     }
-    pending_call_disable_maybe_shrink();
+    pending_call_disable_maybe_shrink(impl);
 }
 
 static bool
@@ -1336,68 +1321,70 @@ static void
 pending_call_disable_record(PyThreadState *tstate, _PyInterpreterFrame *frame,
                             _PyInstr *instr, uint8_t tools)
 {
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
     pending_call_disable_clear(tstate, frame);
-    int cap = pending_call_disables.heap_entries != NULL
-        ? pending_call_disables.cap
-        : PENDING_CALL_DISABLE_INLINE_CAP;
-    if (pending_call_disables.count == cap) {
-        PendingCallDisable *entries = pending_call_disable_data();
-        for (int i = 0; i < pending_call_disables.count; ) {
-            PendingCallDisable *e = &entries[i];
-            if (e->tstate == tstate && !frame_on_tstate_chain(tstate, e->frame)) {
-                entries[i] = entries[--pending_call_disables.count];
+    int cap = impl->pending_call_disables.heap_entries != NULL
+        ? impl->pending_call_disables.cap
+        : _Py_PENDING_CALL_DISABLE_INLINE_CAP;
+    if (impl->pending_call_disables.count == cap) {
+        _PyPendingCallDisable *entries = pending_call_disable_data(impl);
+        for (int i = 0; i < impl->pending_call_disables.count; ) {
+            _PyPendingCallDisable *e = &entries[i];
+            if (!frame_on_tstate_chain(tstate, e->frame)) {
+                entries[i] = entries[--impl->pending_call_disables.count];
             }
             else {
                 i++;
             }
         }
     }
-    if (pending_call_disables.count == cap) {
+    if (impl->pending_call_disables.count == cap) {
         int new_cap = cap <= INT_MAX / 2 ? cap * 2 : 0;
-        PendingCallDisable *grown = NULL;
+        _PyPendingCallDisable *grown = NULL;
         if (new_cap > cap &&
-            (size_t)new_cap <= SIZE_MAX / sizeof(PendingCallDisable))
+            (size_t)new_cap <= SIZE_MAX / sizeof(_PyPendingCallDisable))
         {
-            if (pending_call_disables.heap_entries == NULL) {
-                grown = PyMem_RawMalloc((size_t)new_cap * sizeof(PendingCallDisable));
+            if (impl->pending_call_disables.heap_entries == NULL) {
+                grown = PyMem_RawMalloc((size_t)new_cap * sizeof(_PyPendingCallDisable));
                 if (grown != NULL) {
-                    memcpy(grown, pending_call_disables.inline_entries,
-                           (size_t)pending_call_disables.count * sizeof(PendingCallDisable));
+                    memcpy(grown, impl->pending_call_disables.inline_entries,
+                           (size_t)impl->pending_call_disables.count * sizeof(_PyPendingCallDisable));
                 }
             }
             else {
                 grown = PyMem_RawRealloc(
-                    pending_call_disables.heap_entries,
-                    (size_t)new_cap * sizeof(PendingCallDisable));
+                    impl->pending_call_disables.heap_entries,
+                    (size_t)new_cap * sizeof(_PyPendingCallDisable));
             }
         }
         if (grown != NULL) {
-            pending_call_disables.heap_entries = grown;
-            pending_call_disables.cap = new_cap;
+            impl->pending_call_disables.heap_entries = grown;
+            impl->pending_call_disables.cap = new_cap;
         }
         else {
-            PendingCallDisable *entries = pending_call_disable_data();
+            _PyPendingCallDisable *entries = pending_call_disable_data(impl);
             memmove(&entries[0], &entries[1],
-                    (size_t)(cap - 1) * sizeof(PendingCallDisable));
-            pending_call_disables.count = cap - 1;
+                    (size_t)(cap - 1) * sizeof(_PyPendingCallDisable));
+            impl->pending_call_disables.count = cap - 1;
         }
     }
-    PendingCallDisable *entries = pending_call_disable_data();
-    entries[pending_call_disables.count++] =
-        (PendingCallDisable){tstate, frame, instr, tools};
+    _PyPendingCallDisable *entries = pending_call_disable_data(impl);
+    entries[impl->pending_call_disables.count++] =
+        (_PyPendingCallDisable){frame, instr, tools};
 }
 
 static uint8_t
 pending_call_disable_take(PyThreadState *tstate, _PyInterpreterFrame *frame,
                           _PyInstr *instr)
 {
-    PendingCallDisable *entries = pending_call_disable_data();
-    for (int i = 0; i < pending_call_disables.count; i++) {
-        PendingCallDisable *e = &entries[i];
-        if (e->tstate == tstate && e->frame == frame && e->instr == instr) {
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    _PyPendingCallDisable *entries = pending_call_disable_data(impl);
+    for (int i = 0; i < impl->pending_call_disables.count; i++) {
+        _PyPendingCallDisable *e = &entries[i];
+        if (e->frame == frame && e->instr == instr) {
             uint8_t tools = e->tools;
-            entries[i] = entries[--pending_call_disables.count];
-            pending_call_disable_maybe_shrink();
+            entries[i] = entries[--impl->pending_call_disables.count];
+            pending_call_disable_maybe_shrink(impl);
             return tools;
         }
     }
@@ -1416,7 +1403,10 @@ call_instrumentation_vector_offset(
     }
     assert(!_PyErr_Occurred(tstate));
     assert(PyValue_IsNull(args[0]));
-    if (event == PY_MONITORING_EVENT_CALL && pending_call_disables.count > 0) {
+    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+    if (event == PY_MONITORING_EVENT_CALL &&
+        tstate_impl->pending_call_disables.count > 0)
+    {
         pending_call_disable_clear(tstate, frame);
     }
     PyCodeObject *code = _PyFrame_GetCode(frame);
@@ -1427,7 +1417,7 @@ call_instrumentation_vector_offset(
     uint8_t tools = get_tools_for_instruction(code, interp, offset, event);
     if ((event == PY_MONITORING_EVENT_C_RETURN ||
          event == PY_MONITORING_EVENT_C_RAISE) &&
-        pending_call_disables.count > 0)
+        tstate_impl->pending_call_disables.count > 0)
     {
         uint8_t extra = pending_call_disable_take(tstate, frame, instr);
         if (extra && code->_co_monitoring != NULL) {

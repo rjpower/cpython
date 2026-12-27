@@ -76,6 +76,59 @@ extern arith.BinaryAfterFirst(%op: Enum<Numeric>, %a: B, %b: B)
               "set. The operands are the ones the left dunder saw, an admitted pair"
               "(_PyNumber_PyMethodAdmits). Callbacks: arbitrary Python.");
 
+// Whether tstate->binary_saved has inline capacity (or the word has no local
+// operands) so frame.SaveBinaryOperands can record pre-call operands without
+// allocating.
+extern frame.BinarySavedReady(%t: Thread, %at: Site)
+  -> Bool
+  effects(reads)
+  c _PyRop_BinarySavedReady as bool
+  evidence(
+    review: "rop_externs_ops.c _PyRop_BinarySavedReady: checks whether *site has local operands"
+            "and tstate->binary_saved has available capacity.",
+    contract: "Pure read of site flags and thread state; no allocation, no Python, no failure.");
+
+// Preserves owned copies of (lhs, rhs) across a framed Binary/Add dunder call
+// whenever either operand lives in a mutable local slot, so Binary.Returned /
+// Add.Returned reflection sees the pre-call values even if the dunder mutates
+// caller f_locals.  Infallible after frame.BinarySavedReady.
+extern frame.SaveBinaryOperands(%t: Thread, %f: Frame, %at: Site, %a: B, %b: B)
+  -> Unit
+  effects(reads, writes(Thread.*))
+  c _PyRop_SaveBinaryOperands as unit
+  evidence(
+    review: "rop_externs_ops.c _PyRop_SaveBinaryOperands: pushes owned (lhs, rhs) onto"
+            "tstate->binary_saved when *site has IR_F_LOCAL_B or IR_F_LOCAL_C.",
+    contract: "Infallible after frame.BinarySavedReady; no allocation, no Python, no exception."
+              "Holds owned copies until frame.DropBinaryOperands, arith.BinaryAfterFirstSaved,"
+              "or exception unwind. Writes: tstate->binary_saved.");
+
+// Releases any saved pre-call (lhs, rhs) entry for frame when a framed
+// Binary/Add dunder returns a non-NotImplemented result.  Deallocations queue
+// finalizers without running Python directly; the interpreter drains at the
+// return point (ROP_LEAF_DRAIN) and traces test the finalizer queue.
+extern frame.DropBinaryOperands(%t: Thread, %f: Frame)
+  -> Unit
+  effects(reads, writes(Thread.*), releases)
+  c _PyRop_DropBinaryOperands as unit
+  evidence(
+    review: "rop_externs_ops.c _PyRop_DropBinaryOperands: pops and closes any saved (lhs, rhs)"
+            "for frame via PyValue_XCLOSE.",
+    contract: "No failure and no direct Python execution; any finalizers queued by closing"
+              "saved operands drain at the caller's post-call drain point.");
+
+// Runs _PyEval_value_binary_after_first using the saved pre-call (lhs, rhs)
+// when either operand was a local, or the immutable temporary homes otherwise.
+extern arith.BinaryAfterFirstSaved(%t: Thread, %f: Frame, %at: Site, %op: Enum<Numeric>)
+  cases(ok(%z: O), err(%e: Err))
+  effects(runs_python, writes(Thread.*), raises, releases)
+  c _PyRop_BinaryAfterFirstSaved as value_or_null
+  evidence(
+    review: "rop_externs_ops.c _PyRop_BinaryAfterFirstSaved: pops saved (lhs, rhs) if local,"
+            "runs _PyEval_value_binary_after_first, and closes saved refs.",
+    contract: "Returns an owned result or NULL with an exception set. Callbacks: arbitrary"
+              "Python.");
+
 // The frame of the dunder that the site's entry names, with a count of each
 // operand in its first two slots
 extern frame.PushBinary(%t: Thread, %f: Frame, %fb: Fb<Binary>, %a: B, %b: B)

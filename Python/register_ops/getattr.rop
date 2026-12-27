@@ -195,8 +195,9 @@ macro fb.AdaptBeforeUseGetattr(%f: Fb<Attr>, o: Src, %n: Name)
 
 // A getset descriptor with a value getter, found under the owner's type
 // version.  The getter runs Python, as Generic's call does; a miss before it
-// leaves the word to Generic.
-macro frame.GetsetAtOrigin(%recipe: Recipe<Attr>, %a0: B)
+// leaves the word to Generic.  On failure, attach AttributeError .name/.obj
+// context matching PyObject_GetAttr.
+macro frame.GetsetAtOrigin(%recipe: Recipe<Attr>, %a0: B, %n: Name)
   cases(ok(%z: O), cold err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
@@ -206,7 +207,9 @@ macro frame.GetsetAtOrigin(%recipe: Recipe<Attr>, %a0: B)
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
-  cf.Exit err(%e)
+  obj.SetAttrErrorContext %a0, %n, %e -> err ^Done
+^Done(%e2: Err):
+  cf.Exit err(%e2)
 }
 
 extern obj.ValueGetsetRead(%recipe: Recipe<Attr>, %v: B)
@@ -214,11 +217,21 @@ extern obj.ValueGetsetRead(%recipe: Recipe<Attr>, %v: B)
   effects(runs_python, raises)
   c _PyAttr_GetSetRead as value_or_null
   evidence(
-    review: "descrobject.c _PyGetSet_ValueRead: the descriptor's value getter, called with the"
-            "owner.",
-    contract: "The descriptor is loaded from the recipe inside the call and the owner is borrowed,"
-              "as the old handler did; the result owned, or NULL with an exception set. Callbacks:"
+    review: "Reviewed C8. pycore_attr_recipe.h _PyAttr_GetSetRead: calls the descriptor's"
+            "getset_get.",
+    contract: "The descriptor is loaded from the recipe inside the call and the owner is"
+              "borrowed; the result is owned, or NULL with an exception set. Callbacks:"
               "arbitrary Python (the getter).");
+
+extern obj.SetAttrErrorContext(%v: B, %n: Name, %e: Err)
+  cases(err(%x: Err))
+  effects(runs_python, raises, releases)
+  c _PyRop_SetAttrErrorContext as raised
+  evidence(
+    review: "rop_externs_ops.c _PyRop_SetAttrErrorContext: pins owner and calls"
+            "_PyObject_SetAttributeErrorContext(o, name) on a failed getset read.",
+    contract: "Owner and name are borrowed; preserves or enriches the active exception."
+              "Callbacks: arbitrary Python (AttributeError subclass __setattr__).");
 
 arm py.GetAttr.GetSet inline entry(getset)
   effects(runs_python, raises, releases on (dst))
@@ -234,7 +247,7 @@ arm py.GetAttr.GetSet inline entry(getset)
   %o = val.AsObject %v : Obj
   %instance_version = obj.InstanceVersion %o, %r : Bool
   cf.Check %instance_version
-  frame.GetsetAtOrigin %r, %v -> ok ^Result, cold err ^Failed
+  frame.GetsetAtOrigin %r, %v, %name -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   %to = own.Take obj : O
   own.Close %to

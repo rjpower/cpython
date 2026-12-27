@@ -1232,6 +1232,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PolyInstanceReady
               "extern fb.PolyInstanceReady: _PyAttr_PolyInstanceReady has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_GetSetRead), PyValue (*)(_PyAttrRecipe, PyValueBorrow)),
               "extern obj.ValueGetsetRead: _PyAttr_GetSetRead has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SetAttrErrorContext), void (*)(PyValueBorrow, PyObject *)),
+              "extern obj.SetAttrErrorContext: _PyRop_SetAttrErrorContext has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_FrameReady), bool (*)(PyThreadState *, _PyAttrRecipe)),
               "extern frame.AttrFrameReady: _PyAttr_FrameReady has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PushProperty), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, _PyAttrRecipe)),
@@ -1418,6 +1420,14 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_OwnerIsNotImplemen
               "extern val.OwnerIsNotImplemented: _PyRop_OwnerIsNotImplemented has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyEval_value_binary_after_first), PyValue (*)(uint32_t, PyValueBorrow, PyValueBorrow)),
               "extern arith.BinaryAfterFirst: _PyEval_value_binary_after_first has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BinarySavedReady), bool (*)(PyThreadState *, _PyInstr *)),
+              "extern frame.BinarySavedReady: _PyRop_BinarySavedReady has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SaveBinaryOperands), void (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, PyValueBorrow)),
+              "extern frame.SaveBinaryOperands: _PyRop_SaveBinaryOperands has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DropBinaryOperands), void (*)(PyThreadState *, _PyInterpreterFrame *)),
+              "extern frame.DropBinaryOperands: _PyRop_DropBinaryOperands has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BinaryAfterFirstSaved), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, uint32_t)),
+              "extern arith.BinaryAfterFirstSaved: _PyRop_BinaryAfterFirstSaved has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushBinary), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, const _PyFbBinary *, PyValueBorrow, PyValueBorrow)),
               "extern frame.PushBinary: _PyRop_PushBinary has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_IsNone), bool (*)(PyValueBorrow)),

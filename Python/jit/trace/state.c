@@ -731,6 +731,20 @@ flush(compiler *c, int window)
         for (int i = 0; i < l->ndirty; i++) {
             int slot = l->dirty_list[i];
             if (l->dirty[slot] == HOME_DIRTY && flush_stores(c, window, d, slot)) {
+                if (d == c->act.depth && c->w.completing &&
+                    slot == c->w.complete_slot)
+                {
+                    /* _PyTraceState_SnapshotOf(_PyJIT_SNAP_BEFORE) temporarily
+                     * placed complete_value into complete_slot for the
+                     * completion snapshot, so trace.Flush wrote complete_value
+                     * (not 0) into frame->slots[slot].  Keep it HOME_DIRTY
+                     * with its logical value 0 so the next flush, frame
+                     * retirement, or exit clears it back to PyValue_NULL. */
+                    l->flushed_nonzero[slot] = 1;
+                    l->mem_state[slot] = MEM_UNKNOWN;
+                    l->mem_val[slot] = _PyJIT_NO_REF;
+                    continue;
+                }
                 l->dirty[slot] = HOME_COMMITTED;
                 _PyJitRef w = l->home[slot];
                 if (is_const_zero_word(c, w)) {

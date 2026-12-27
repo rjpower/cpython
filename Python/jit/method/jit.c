@@ -28,6 +28,7 @@
 #include "pycore_pyerrors.h"
 #include "pycore_pystate.h"
 #include "pycore_rop_externs_call.h"
+#include "pycore_rop_externs_ops.h"
 #include "pycore_rop_metadata.h"
 #include "pycore_tstate.h"
 #include "pycore_tuple.h"
@@ -265,6 +266,16 @@ materialize_one_frame(PyThreadState *tstate, _PyInterpreterFrame *caller,
                     PyValue_XCLOSE(_PyFrame_TakeHome(caller, &pslots[IR_B(cword)]));
                 }
                 use_completion = 0;
+            }
+            else if ((_PyIR_HandlerFamily[ch] == IR_FAMILY_Binary ||
+                      _PyIR_HandlerFamily[ch] == IR_FAMILY_Add) &&
+                     (cword & (IR_F_LOCAL_B | IR_F_LOCAL_C)) != 0)
+            {
+                PyValue *pslots = _PyFrame_Slots(caller);
+                _PyRop_SaveBinaryOperands(
+                    tstate, caller, caller->ir_words + call_w,
+                    PyValue_Borrow(pslots[IR_B(cword)]),
+                    PyValue_Borrow(pslots[IR_C(cword)]));
             }
         }
         caller->return_slot = use_completion

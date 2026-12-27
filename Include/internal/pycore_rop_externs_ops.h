@@ -420,6 +420,23 @@ PYJIT_EXTERN(_PyInterpreterFrame *)
 _PyRop_PushBinary(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   const _PyFbBinary *fb, PyValueBorrow lhs, PyValueBorrow rhs);
 
+PYJIT_EXTERN(void)
+_PyRop_SetAttrErrorContext(PyValueBorrow owner, PyObject *name);
+
+PYJIT_EXTERN(bool)
+_PyRop_BinarySavedReady(PyThreadState *tstate, _PyInstr *site);
+
+PYJIT_EXTERN(void)
+_PyRop_SaveBinaryOperands(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                          _PyInstr *site, PyValueBorrow lhs, PyValueBorrow rhs);
+
+PYJIT_EXTERN(void)
+_PyRop_DropBinaryOperands(PyThreadState *tstate, _PyInterpreterFrame *frame);
+
+PYJIT_EXTERN(PyValue)
+_PyRop_BinaryAfterFirstSaved(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                             _PyInstr *site, uint32_t op);
+
 
 /* iteration.rop */
 Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)

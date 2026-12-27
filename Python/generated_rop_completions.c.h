@@ -21,20 +21,20 @@ _PyRop_Complete_Add_Returned(
     PyValue *const home_x = &IR_SLOT(IR_B(ir_word));
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow a0;
-    PyValueBorrow a1;
     PyValue ret1;
     PyValue ry = PyValue_NULL;
     PyValue rx = PyValue_NULL;
     _PyRopSrcs srcs2;
     PyValue v;
     PyValue z;
-    PyValue binary_after_first_at_origin1_value;
+    PyValue binary_after_first_saved_at_origin1_value;
     v = ir_value;
     not_implemented = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.OwnerIsNotImplemented", _PyRop_OwnerIsNotImplemented(v));
     if (Py_UNLIKELY(not_implemented)) {
         goto rop_Add_Returned_Reflect;
     }
+    _PyRop_Extern(0, "frame.DropBinaryOperands", _PyRop_DropBinaryOperands(tstate, frame));
+    ROP_LEAF_DRAIN();
     if (!(ir_word & IR_F_LOCAL_C)) {
         ty = IR_HOME_TAKE(home_y, C, 0);
     }
@@ -54,15 +54,13 @@ _PyRop_Complete_Add_Returned(
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
     rop_Add_Returned_Reflect:
-    a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    ret1 = _PyRop_Extern(0, "arith.BinaryAfterFirst", _PyEval_value_binary_after_first(ROP_NUMERIC_NB_ADD, a0, a1));
+    ret1 = _PyRop_Extern(0, "arith.BinaryAfterFirstSaved", _PyRop_BinaryAfterFirstSaved(tstate, frame, this_instr, ROP_NUMERIC_NB_ADD));
     ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
-        goto rop_Add_Returned_binary_after_first_at_origin1_Failed;
+        goto rop_Add_Returned_binary_after_first_saved_at_origin1_Failed;
     }
-    binary_after_first_at_origin1_value = ret1;
-    z = binary_after_first_at_origin1_value;
+    binary_after_first_saved_at_origin1_value = ret1;
+    z = binary_after_first_saved_at_origin1_value;
     _PyValue_XCloseDraining(v);
     if (!(ir_word & IR_F_LOCAL_C)) {
         ry = IR_HOME_TAKE(home_y, C, 0);
@@ -82,7 +80,7 @@ _PyRop_Complete_Add_Returned(
     rop_Add_Returned_Tail1_0:
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
-    rop_Add_Returned_binary_after_first_at_origin1_Failed:
+    rop_Add_Returned_binary_after_first_saved_at_origin1_Failed:
     _PyValue_XCloseDraining(v);
     srcs2 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_y, home_x}};
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs2));
@@ -322,20 +320,20 @@ _PyRop_Complete_Binary_Returned(
     PyValue *const home_x = &IR_SLOT(IR_B(ir_word));
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow a0;
-    PyValueBorrow a1;
     PyValue ret1;
     PyValue ry = PyValue_NULL;
     PyValue rx = PyValue_NULL;
     _PyRopSrcs srcs2;
     PyValue v;
     PyValue z;
-    PyValue binary_after_first_at_origin1_value;
+    PyValue binary_after_first_saved_at_origin1_value;
     v = ir_value;
     not_implemented = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.OwnerIsNotImplemented", _PyRop_OwnerIsNotImplemented(v));
     if (Py_UNLIKELY(not_implemented)) {
         goto rop_Binary_Returned_Reflect;
     }
+    _PyRop_Extern(0, "frame.DropBinaryOperands", _PyRop_DropBinaryOperands(tstate, frame));
+    ROP_LEAF_DRAIN();
     if (!(ir_word & IR_F_LOCAL_C)) {
         ty = IR_HOME_TAKE(home_y, C, 0);
     }
@@ -355,15 +353,13 @@ _PyRop_Complete_Binary_Returned(
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
     rop_Binary_Returned_Reflect:
-    a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    ret1 = _PyRop_Extern(0, "arith.BinaryAfterFirst", _PyEval_value_binary_after_first((uint32_t)IR_D(ir_word), a0, a1));
+    ret1 = _PyRop_Extern(0, "arith.BinaryAfterFirstSaved", _PyRop_BinaryAfterFirstSaved(tstate, frame, this_instr, (uint32_t)IR_D(ir_word)));
     ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
-        goto rop_Binary_Returned_binary_after_first_at_origin1_Failed;
+        goto rop_Binary_Returned_binary_after_first_saved_at_origin1_Failed;
     }
-    binary_after_first_at_origin1_value = ret1;
-    z = binary_after_first_at_origin1_value;
+    binary_after_first_saved_at_origin1_value = ret1;
+    z = binary_after_first_saved_at_origin1_value;
     _PyValue_XCloseDraining(v);
     if (!(ir_word & IR_F_LOCAL_C)) {
         ry = IR_HOME_TAKE(home_y, C, 0);
@@ -383,7 +379,7 @@ _PyRop_Complete_Binary_Returned(
     rop_Binary_Returned_Tail1_0:
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
-    rop_Binary_Returned_binary_after_first_at_origin1_Failed:
+    rop_Binary_Returned_binary_after_first_saved_at_origin1_Failed:
     _PyValue_XCloseDraining(v);
     srcs2 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_y, home_x}};
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs2));

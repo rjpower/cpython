@@ -15,6 +15,7 @@
 #include "pycore_value.h"              // PyValue_CLOSE()
 #include "pycore_value_api.h"          // _PyValue_AsObjectAt()
 #include "pycore_value_call.h"         // _PyValue_CallOneArg()
+#include "pycore_value_iter.h"         // _PyValueIterCursor
 #include "pycore_value_ops.h"          // _PyValue_RichCompareBool()
 #include "pycore_value_slots.h"        // _Py_VALUE_THUNK_ITERNEXT()
 #include "pycore_slots.h"              // _Py_value_iternext
@@ -239,8 +240,10 @@ batched_next_value(PyObject *op)
         return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
     }
     PyValue *items = _PyTuple_ITEMS(result);
+    _PyValueIterCursor cur;
+    _PyValueIterCursor_Init(&cur, it);
     for (i=0 ; i < n ; i++) {
-        _PyStatusValue next = _PyValue_IterNext(it);
+        _PyStatusValue next = _PyValueIterCursor_Next(&cur);
         if (next.status != PYGEN_NEXT) {
             _PyObject_DecRefDraining(it);
             _PyValue_XCloseDraining(next.value);
@@ -764,7 +767,7 @@ _grouper_next_value(PyObject *op)
         int status = groupby_step(gbo);
         if (status != PYGEN_NEXT)
             return (_PyStatusValue){status, PyValue_NULL};
-        if (gbo->currgrouper != igo || PyValue_IsNull(gbo->currkey))
+        if (PyValue_IsNull(gbo->currkey))
             return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
     }
 
@@ -1532,8 +1535,10 @@ dropwhile_next_value(PyObject *op)
 {
     dropwhileobject *lz = dropwhileobject_CAST(op);
     PyObject *it = lz->it;
+    _PyValueIterCursor cur;
+    _PyValueIterCursor_Init(&cur, it);
     for (;;) {
-        _PyStatusValue item = _PyValue_IterStep(it);
+        _PyStatusValue item = _PyValueIterCursor_Step(&cur);
         if (item.status != PYGEN_NEXT)
             return item;
         if (lz->start == 1)
@@ -1839,9 +1844,11 @@ islice_next_value(PyObject *op)
     if (it == NULL)
         return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
 
+    _PyValueIterCursor cur;
+    _PyValueIterCursor_Init(&cur, it);
     while (lz->cnt < lz->next) {
         Py_INCREF(it);
-        _PyStatusValue skipped = _PyValue_IterStep(it);
+        _PyStatusValue skipped = _PyValueIterCursor_Step(&cur);
         _PyObject_DecRefDraining(it);
         if (skipped.status != PYGEN_NEXT) {
             PyObject *old_it = lz->it;
@@ -1855,6 +1862,7 @@ islice_next_value(PyObject *op)
         if (it == NULL) {
             return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
         }
+        cur.it = it;
     }
     if (stop != -1 && lz->cnt >= stop) {
         PyObject *old_it = lz->it;
@@ -1863,7 +1871,7 @@ islice_next_value(PyObject *op)
         return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
     }
     Py_INCREF(it);
-    _PyStatusValue item = _PyValue_IterStep(it);
+    _PyStatusValue item = _PyValueIterCursor_Step(&cur);
     _PyObject_DecRefDraining(it);
     if (item.status != PYGEN_NEXT) {
         PyObject *old_it = lz->it;
@@ -3496,6 +3504,9 @@ compress_next_value(PyObject *op)
 {
     compressobject *lz = compressobject_CAST(op);
     PyObject *data = lz->data, *selectors = lz->selectors;
+    _PyValueIterCursor data_cur, selector_cur;
+    _PyValueIterCursor_Init(&data_cur, data);
+    _PyValueIterCursor_Init(&selector_cur, selectors);
 
     while (1) {
         /* Steps:  get datum, get selector, evaluate selector.
@@ -3504,11 +3515,11 @@ compress_next_value(PyObject *op)
            exception first).
         */
 
-        _PyStatusValue datum = _PyValue_IterStep(data);
+        _PyStatusValue datum = _PyValueIterCursor_Step(&data_cur);
         if (datum.status != PYGEN_NEXT)
             return datum;
 
-        _PyStatusValue selector = _PyValue_IterStep(selectors);
+        _PyStatusValue selector = _PyValueIterCursor_Step(&selector_cur);
         if (selector.status != PYGEN_NEXT) {
             _PyValue_XCloseDraining(datum.value);
             return selector;
@@ -3622,9 +3633,11 @@ filterfalse_next_value(PyObject *op)
 {
     filterfalseobject *lz = filterfalseobject_CAST(op);
     PyObject *it = lz->it;
+    _PyValueIterCursor cur;
+    _PyValueIterCursor_Init(&cur, it);
 
     for (;;) {
-        _PyStatusValue item = _PyValue_IterStep(it);
+        _PyStatusValue item = _PyValueIterCursor_Step(&cur);
         if (item.status != PYGEN_NEXT)
             return item;
 

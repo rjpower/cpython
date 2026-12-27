@@ -25,6 +25,7 @@
 #include "pycore_unicodeobject.h" // _PyUnicode_Equal()
 #include "pycore_value_api.h"     // _PyValue_AsObjectAt()
 #include "pycore_value_call.h"    // _PyValue_CallOneArg()
+#include "pycore_value_iter.h"    // _PyValueIterCursor
 #include "pycore_value_slots.h"   // _PyValue_THUNK_EXIT()
 #include <stddef.h>
 
@@ -1548,10 +1549,12 @@ list_extend_iter_lock_held(PyListObject *self, PyObject *iterable)
         }
     }
     else {
+        _PyValueIterCursor cur;
+        _PyValueIterCursor_Init(&cur, it);
         for (;;) {
-            /* The dispatcher clears a pending StopIteration and closes any
-               return value, so only a real error is left. */
-            _PyStatusValue step = _PyValue_IterNext(it);
+            /* The cursor caches the iterator's iternext slot once before the
+               loop, matching upstream list_extend_iter semantics. */
+            _PyStatusValue step = _PyValueIterCursor_Next(&cur);
             if (step.status == PYGEN_ERROR) {
                 goto error;
             }

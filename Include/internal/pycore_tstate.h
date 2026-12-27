@@ -132,6 +132,22 @@ typedef struct _PyFinalizerRunning {
     struct _PyFinalizerRunning *outer;
 } _PyFinalizerRunning;
 
+typedef struct _PyPendingCallDisable {
+    struct _PyInterpreterFrame *frame;
+    _PyInstr *instr;
+    uint8_t tools;
+} _PyPendingCallDisable;
+
+#define _Py_PENDING_CALL_DISABLE_INLINE_CAP 64
+
+typedef struct _PyBinarySavedOperands {
+    struct _PyInterpreterFrame *frame;
+    PyValue lhs;
+    PyValue rhs;
+} _PyBinarySavedOperands;
+
+#define _Py_BINARY_SAVED_INLINE_CAP 16
+
 // Every PyThreadState is actually allocated as a _PyThreadStateImpl. The
 // PyThreadState fields are exposed as part of the C API, although most fields
 // are intended to be private. The _PyThreadStateImpl fields not exposed.
@@ -205,6 +221,27 @@ typedef struct _PyThreadStateImpl {
         int count;
         int size;
     } eval_switches;
+
+    /* Pending monitoring CALL->C_RETURN/C_RAISE disables for this thread
+     * (Python/instrumentation.c). Stored on _PyThreadStateImpl so thread
+     * teardown deterministically frees any heap overflow buffer. */
+    struct {
+        _PyPendingCallDisable inline_entries[_Py_PENDING_CALL_DISABLE_INLINE_CAP];
+        _PyPendingCallDisable *heap_entries;
+        int count;
+        int cap;
+    } pending_call_disables;
+
+    /* Owned pre-call (lhs, rhs) operands saved across framed Binary/Add
+     * Python dunder calls when either operand lives in a mutable local slot
+     * (Python/rop_externs_ops.c). Popped in Binary.Returned/Add.Returned or
+     * dropped on exception unwind in Python/ceval.c. */
+    struct {
+        _PyBinarySavedOperands inline_entries[_Py_BINARY_SAVED_INLINE_CAP];
+        _PyBinarySavedOperands *heap_entries;
+        int count;
+        int cap;
+    } binary_saved;
 
     // Distinguishes between yield and return from PyEval_EvalFrame().
     // See gen_send_ex2() in Objects/genobject.c

@@ -70,6 +70,7 @@ raised for division by zero and mod by zero.
 #include "pycore_rop_bind.h"      // _PyRop_RegisterBindings()
 #include "pycore_pymath.h"        // _PY_SHORT_FLOAT_REPR
 #include "pycore_value.h"          // PyValue_FromDouble()
+#include "pycore_value_iter.h"     // _PyValueIterCursor
 #include "pycore_value_ops.h"      // _PyValue_GetIter()
 #include "pycore_value_slots.h"// _PyValue_FromObjectResult()
 /* For DBL_EPSILON in _math.h */
@@ -1835,7 +1836,7 @@ loghelper_int(PyValueBorrow arg, double (*func)(double))
         return PyValue_NULL;
     }
 
-    x = _PyValue_AsDouble(arg);
+    x = _PyValue_IntAsDouble(arg);
     if (x == -1.0 && PyErr_Occurred()) {
         if (!PyErr_ExceptionMatches(PyExc_OverflowError))
             return PyValue_NULL;
@@ -2404,24 +2405,6 @@ math_sumprod_bool(PyValueBorrow value)
         PyBool_Check(PyValue_AsKnownObjectBorrow(value));
 }
 
-static _PyStatusValue
-math_sumprod_iter_step(PyObject *iter, iternextfunc object_next,
-                       _Py_iternextvaluefunc value_next)
-{
-    _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
-    if (value_next != NULL) {
-        return value_next(iter);
-    }
-    PyObject *item = object_next(iter);
-    if (item != NULL) {
-        return (_PyStatusValue){PYGEN_NEXT, PyValue_FromObjectSteal(item)};
-    }
-    if (!PyErr_Occurred()) {
-        return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
-    }
-    return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
-}
-
 /*[clinic input]
 math.sumprod
 
@@ -2447,8 +2430,7 @@ math_sumprod_impl(PyObject *module, PyValueBorrow p, PyValueBorrow q)
     PyValue term_i = PyValue_NULL, new_total = PyValue_NULL;
     PyObject *p_it, *q_it;
     PyValue total;
-    iternextfunc p_next, q_next;
-    _Py_iternextvaluefunc p_next_value, q_next_value;
+    _PyValueIterCursor p_cur, q_cur;
     bool p_stopped = false, q_stopped = false;
     bool int_path_enabled = true, int_total_in_use = false;
     bool flt_path_enabled = true, flt_total_in_use = false;
@@ -2470,19 +2452,9 @@ math_sumprod_impl(PyObject *module, PyValueBorrow p, PyValueBorrow q)
         Py_DECREF(q_it);
         return PyValue_NULL;
     }
-    /* Capture both rows to preserve the original cached-slot behavior. */
-    PyTypeObject *p_type = Py_TYPE(p_it);
-    PyTypeObject *q_type = Py_TYPE(q_it);
-    p_next = p_type->tp_iternext;
-    q_next = q_type->tp_iternext;
-    p_next_value = _PyType_VALUE_SLOT(p_type, iternext);
-    q_next_value = _PyType_VALUE_SLOT(q_type, iternext);
-    if (p_next_value != NULL) {
-        _PyType_CHECK_VALUE_ROW(p_type, _Py_VALUE_SLOT_INDEX_iternext);
-    }
-    if (q_next_value != NULL) {
-        _PyType_CHECK_VALUE_ROW(q_type, _Py_VALUE_SLOT_INDEX_iternext);
-    }
+    /* Capture both cursors once to preserve cached-slot iteration semantics. */
+    _PyValueIterCursor_Init(&p_cur, p_it);
+    _PyValueIterCursor_Init(&q_cur, q_it);
     while (1) {
         bool finished;
 
@@ -2495,8 +2467,7 @@ math_sumprod_impl(PyObject *module, PyValueBorrow p, PyValueBorrow q)
         assert (q_it != NULL);
         assert (!PyValue_IsNull(total));
 
-        _PyStatusValue p_step = math_sumprod_iter_step(
-            p_it, p_next, p_next_value);
+        _PyStatusValue p_step = _PyValueIterCursor_Step(&p_cur);
         if (p_step.status == PYGEN_NEXT) {
             p_i = p_step.value;
         }
@@ -2512,8 +2483,7 @@ math_sumprod_impl(PyObject *module, PyValueBorrow p, PyValueBorrow q)
         else {
             goto err_exit;
         }
-        _PyStatusValue q_step = math_sumprod_iter_step(
-            q_it, q_next, q_next_value);
+        _PyStatusValue q_step = _PyValueIterCursor_Step(&q_cur);
         if (q_step.status == PYGEN_NEXT) {
             q_i = q_step.value;
         }

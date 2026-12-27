@@ -174,7 +174,9 @@ classify_descriptor(PyValue value, bool has_getattr)
                __getattr__. */
             return has_getattr ? GETSET_OVERRIDDEN : PROPERTY;
         }
-        return OVERRIDING;
+        /* Overriding descriptors (including PyGetSetDescr_Type) can raise
+           AttributeError to fall back to __getattr__. */
+        return has_getattr ? GETSET_OVERRIDDEN : OVERRIDING;
     }
     if (desc_cls->tp_descr_get) {
         if (desc_cls->tp_flags & Py_TPFLAGS_METHOD_DESCRIPTOR) {

@@ -66,6 +66,7 @@ IR_OUTLINED_FN(Out_Add_Generic_Framed) {
     size_t binary_method_applies3_bytes;
     size_t binary_method_applies3_room;
     bool binary_method_applies3_fits;
+    bool save_ready;
     PyValueBorrow l1;
     PyValueBorrow r1;
     _PyInterpreterFrame * c;
@@ -129,9 +130,16 @@ IR_OUTLINED_FN(Out_Add_Generic_Framed) {
     bool both_exact_str8_a_str;
     goto rop_Add_Generic_Framed;
     rop_Add_Generic_Framed:
+    save_ready = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.BinarySavedReady", _PyRop_BinarySavedReady(tstate, this_instr));
+    if (save_ready) {
+        goto rop_Add_Generic_PushFramed;
+    }
+    goto rop_Add_Generic_Lookup;
+    rop_Add_Generic_PushFramed:
     l1 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
     r1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
     IR_PUBLISH_IP();
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SaveBinaryOperands", _PyRop_SaveBinaryOperands(tstate, frame, this_instr, l1, r1));
     c = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.PushBinary", _PyRop_PushBinary(tstate, frame, ((_PyFbBinary *)IR_FB(IR_D(ir_word))), l1, r1));
     enter_slot = (uint16_t)_PyFrame_DiscardSlot(frame);
     enter_links_completing2_word = ((_PyInstr *)(IR_COMPLETE_HEAD));
@@ -140,6 +148,37 @@ IR_OUTLINED_FN(Out_Add_Generic_Framed) {
     ((PyThreadState *)(tstate))->current_frame = c;
     _ = enter_slot;
     ROP_ENTER(c);
+    rop_Add_Generic_Lookup:
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    IR_PUBLISH_IP();
+    ret6 = _PyRop_Extern(0, "arith.BinaryOpValue", _PyEval_value_binary_op(ROP_NUMERIC_NB_ADD, a0, a1));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret6))) {
+        goto rop_Add_Generic_binary_at_origin1_Failed;
+    }
+    binary_at_origin1_value = ret6;
+    z = binary_at_origin1_value;
+    if (!(ir_word & IR_F_LOCAL_C)) {
+        ty = IR_HOME_TAKE(home_y, C, 0);
+    }
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        tx = IR_HOME_TAKE(home_x, B, 0);
+    }
+    _PyValue_XCloseDraining(ty);
+    ROP_MARK_DRAINED();
+    _PyValue_XCloseDraining(tx);
+    ROP_MARK_DRAINED();
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    ROP_TAIL_CLOSE(old_dst, rop_Add_Generic_Tail0_0);
+    IR_OUTLINE_DISPATCH();
+    rop_Add_Generic_Tail0_0:
+    ROP_TAIL_PARK_FIRST(old_dst);
+    ROP_TAIL_DISPATCH();
+    rop_Add_Generic_binary_at_origin1_Failed:
+    IR_OUTLINE_GOTO(Cold_Add_Generic_binary_at_origin1_Failed);
 }
 #undef IR_SHARED_REGION
 #define IR_SHARED_REGION 0
@@ -190,6 +229,7 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add7_Sample) {
     size_t binary_method_applies3_bytes;
     size_t binary_method_applies3_room;
     bool binary_method_applies3_fits;
+    bool save_ready;
     PyValueBorrow l1;
     PyValueBorrow r1;
     _PyInterpreterFrame * c;
@@ -591,6 +631,7 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
     size_t binary_method_applies3_bytes;
     size_t binary_method_applies3_room;
     bool binary_method_applies3_fits;
+    bool save_ready;
     PyValueBorrow l1;
     PyValueBorrow r1;
     _PyInterpreterFrame * c;
@@ -707,6 +748,7 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
             size_t binary_method_applies3_bytes;
             size_t binary_method_applies3_room;
             bool binary_method_applies3_fits;
+            bool save_ready;
             PyValueBorrow l1;
             PyValueBorrow r1;
             _PyInterpreterFrame * c;
@@ -12002,6 +12044,7 @@ IR_OUTLINED_FN(Out_Binary_Generic_Run) {
     size_t binary_method_applies3_bytes;
     size_t binary_method_applies3_room;
     bool binary_method_applies3_fits;
+    bool save_ready;
     PyValueBorrow fl;
     PyValueBorrow fr;
     _PyInterpreterFrame * c;
@@ -12466,6 +12509,7 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary11_Sample) {
     size_t binary_method_applies3_bytes;
     size_t binary_method_applies3_room;
     bool binary_method_applies3_fits;
+    bool save_ready;
     PyValueBorrow fl;
     PyValueBorrow fr;
     _PyInterpreterFrame * c;
@@ -12912,6 +12956,7 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     size_t binary_method_applies3_bytes;
     size_t binary_method_applies3_room;
     bool binary_method_applies3_fits;
+    bool save_ready;
     PyValueBorrow fl;
     PyValueBorrow fr;
     _PyInterpreterFrame * c;
@@ -13075,9 +13120,16 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     }
     goto rop_Binary_Generic_Lookup;
     rop_Binary_Generic_Framed:
+    save_ready = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.BinarySavedReady", _PyRop_BinarySavedReady(tstate, this_instr));
+    if (save_ready) {
+        goto rop_Binary_Generic_PushFramed;
+    }
+    goto rop_Binary_Generic_Lookup;
+    rop_Binary_Generic_PushFramed:
     fl = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
     fr = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
     IR_PUBLISH_IP();
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SaveBinaryOperands", _PyRop_SaveBinaryOperands(tstate, frame, this_instr, fl, fr));
     c = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.PushBinary", _PyRop_PushBinary(tstate, frame, ((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), fl, fr));
     enter_slot = (uint16_t)_PyFrame_DiscardSlot(frame);
     enter_links_completing2_word = ((_PyInstr *)(IR_COMPLETE_HEAD));
@@ -13259,6 +13311,7 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result7_NaN) {
     size_t binary_method_applies3_bytes;
     size_t binary_method_applies3_room;
     bool binary_method_applies3_fits;
+    bool save_ready;
     PyValueBorrow fl;
     PyValueBorrow fr;
     _PyInterpreterFrame * c;
@@ -13464,6 +13517,7 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary9_Shifted) {
     size_t binary_method_applies3_bytes;
     size_t binary_method_applies3_room;
     bool binary_method_applies3_fits;
+    bool save_ready;
     PyValueBorrow fl;
     PyValueBorrow fr;
     _PyInterpreterFrame * c;
@@ -13672,6 +13726,7 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary9_Overflow) {
     size_t binary_method_applies3_bytes;
     size_t binary_method_applies3_room;
     bool binary_method_applies3_fits;
+    bool save_ready;
     PyValueBorrow fl;
     PyValueBorrow fr;
     _PyInterpreterFrame * c;
@@ -13880,6 +13935,7 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary9_Product) {
     size_t binary_method_applies3_bytes;
     size_t binary_method_applies3_room;
     bool binary_method_applies3_fits;
+    bool save_ready;
     PyValueBorrow fl;
     PyValueBorrow fr;
     _PyInterpreterFrame * c;
@@ -14090,6 +14146,7 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary9_Product) {
             size_t binary_method_applies3_bytes;
             size_t binary_method_applies3_room;
             bool binary_method_applies3_fits;
+            bool save_ready;
             PyValueBorrow fl;
             PyValueBorrow fr;
             _PyInterpreterFrame * c;
@@ -18967,6 +19024,7 @@ IR_OUTLINED_FN(Cold_Add_Extended_extension_at_origin1_Failed) {
             size_t binary_method_applies1_bytes;
             size_t binary_method_applies1_room;
             bool binary_method_applies1_fits;
+            bool save_ready;
             PyValueBorrow l1;
             PyValueBorrow r1;
             _PyInterpreterFrame * c;
@@ -19075,9 +19133,14 @@ IR_OUTLINED_FN(Cold_Add_Extended_extension_at_origin1_Failed) {
             if (Py_UNLIKELY(!(applies))) {
                 goto ir_miss;
             }
+            save_ready = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.BinarySavedReady", _PyRop_BinarySavedReady(tstate, this_instr));
+            if (Py_UNLIKELY(!(save_ready))) {
+                goto ir_miss;
+            }
             l1 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
             IR_PUBLISH_IP();
+            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SaveBinaryOperands", _PyRop_SaveBinaryOperands(tstate, frame, this_instr, l1, r1));
             c = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.PushBinary", _PyRop_PushBinary(tstate, frame, ((_PyFbBinary *)IR_FB(IR_D(ir_word))), l1, r1));
             enter_slot = (uint16_t)_PyFrame_DiscardSlot(frame);
             enter_links_completing2_word = ((_PyInstr *)(IR_COMPLETE_HEAD));
@@ -45571,6 +45634,10 @@ IR_OUTLINED_FN(Cold_ExceptGroupMatch_Split_Invalid) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
         }
 
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow v;
+} rop_in_Cold_GetAttr_GetSet_getset_at_origin2_Failed;
+static_assert(sizeof(rop_in_Cold_GetAttr_GetSet_getset_at_origin2_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed);
 
 IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
@@ -45605,8 +45672,13 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
     PyValue z;
     bool instance_version;
     PyValue getset_at_origin2_value;
+    { const rop_in_Cold_GetAttr_GetSet_getset_at_origin2_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetAttr_GetSet_getset_at_origin2_Failed);
+      v = ir_in->v;
+    }
     goto rop_GetAttr_GetSet_getset_at_origin2_Failed;
     rop_GetAttr_GetSet_getset_at_origin2_Failed:
+    _PyRop_Extern(0, "obj.SetAttrErrorContext", _PyRop_SetAttrErrorContext(v, _PyRop_NameAt(frame, IR_C(ir_word))));
+    ROP_LEAF_DRAIN();
     srcs2 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_obj}};
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs2));
     PROCESS_ERROR_AT(RAISE, 107, this_instr);
@@ -45696,6 +45768,9 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             rop_GetAttr_GetSet_admitted_recipe3_Absent:
             goto ir_miss;
             rop_GetAttr_GetSet_getset_at_origin2_Failed:
+            { rop_in_Cold_GetAttr_GetSet_getset_at_origin2_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetAttr_GetSet_getset_at_origin2_Failed);
+              ir_in->v = v;
+            }
             IR_OUTLINE_GOTO(Cold_GetAttr_GetSet_getset_at_origin2_Failed);
             ir_miss:
                 JUMP_TO_PREDICTED(GetAttr_Generic);
@@ -62072,6 +62147,7 @@ IR_OUTLINED_FN(Cold_Binary_Extended_extension_at_origin1_Failed) {
             size_t binary_method_applies1_bytes;
             size_t binary_method_applies1_room;
             bool binary_method_applies1_fits;
+            bool save_ready;
             PyValueBorrow l1;
             PyValueBorrow r1;
             _PyInterpreterFrame * c;
@@ -62180,9 +62256,14 @@ IR_OUTLINED_FN(Cold_Binary_Extended_extension_at_origin1_Failed) {
             if (Py_UNLIKELY(!(applies))) {
                 goto ir_miss;
             }
+            save_ready = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.BinarySavedReady", _PyRop_BinarySavedReady(tstate, this_instr));
+            if (Py_UNLIKELY(!(save_ready))) {
+                goto ir_miss;
+            }
             l1 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
             IR_PUBLISH_IP();
+            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SaveBinaryOperands", _PyRop_SaveBinaryOperands(tstate, frame, this_instr, l1, r1));
             c = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.PushBinary", _PyRop_PushBinary(tstate, frame, ((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), l1, r1));
             enter_slot = (uint16_t)_PyFrame_DiscardSlot(frame);
             enter_links_completing2_word = ((_PyInstr *)(IR_COMPLETE_HEAD));

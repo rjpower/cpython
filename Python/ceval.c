@@ -1669,6 +1669,7 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
         frame = tstate->current_frame = dying->previous;
         /* The frame does not go on at its resume point */
         _PyEval_SwitchDrop(tstate, frame);
+        _PyRop_DropBinaryOperands(tstate, frame);
         saved_exc = _PyErr_GetRaisedException(tstate);
         _PyEval_clear_error_frame(tstate, dying);
         _PyErr_SetRaisedException(tstate, saved_exc);

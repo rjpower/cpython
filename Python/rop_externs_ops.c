@@ -1488,6 +1488,154 @@ _PyRop_PushBinary(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return pushed;
 }
 
+PYJIT_EXTERN(void)
+_PyRop_SetAttrErrorContext(PyValueBorrow owner, PyObject *name)
+{
+    PyObject *o = PyValue_AsKnownObjectBorrow(owner);
+    Py_INCREF(o);
+    _PyObject_SetAttributeErrorContext(o, name);
+    Py_DECREF(o);
+}
+
+static inline _PyBinarySavedOperands *
+binary_saved_data(_PyThreadStateImpl *impl)
+{
+    return impl->binary_saved.heap_entries != NULL
+        ? impl->binary_saved.heap_entries
+        : impl->binary_saved.inline_entries;
+}
+
+static inline void
+binary_saved_maybe_shrink(_PyThreadStateImpl *impl)
+{
+    if (impl->binary_saved.count == 0 &&
+        impl->binary_saved.heap_entries != NULL)
+    {
+        PyMem_RawFree(impl->binary_saved.heap_entries);
+        impl->binary_saved.heap_entries = NULL;
+        impl->binary_saved.cap = 0;
+    }
+}
+
+static bool
+binary_saved_pop(_PyThreadStateImpl *impl, _PyInterpreterFrame *frame,
+                 _PyBinarySavedOperands *out)
+{
+    int n = impl->binary_saved.count;
+    if (n == 0) {
+        return false;
+    }
+    _PyBinarySavedOperands *entries = binary_saved_data(impl);
+    for (int i = n - 1; i >= 0; i--) {
+        if (entries[i].frame == frame) {
+            *out = entries[i];
+            int tail = n - 1 - i;
+            if (tail > 0) {
+                memmove(&entries[i], &entries[i + 1],
+                        (size_t)tail * sizeof(_PyBinarySavedOperands));
+            }
+            impl->binary_saved.count = n - 1;
+            binary_saved_maybe_shrink(impl);
+            return true;
+        }
+    }
+    return false;
+}
+
+PYJIT_EXTERN(bool)
+_PyRop_BinarySavedReady(PyThreadState *tstate, _PyInstr *site)
+{
+    _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*site);
+    if ((word & (IR_F_LOCAL_B | IR_F_LOCAL_C)) == 0) {
+        return true;
+    }
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    int cap = impl->binary_saved.heap_entries != NULL
+        ? impl->binary_saved.cap
+        : _Py_BINARY_SAVED_INLINE_CAP;
+    return impl->binary_saved.count < cap;
+}
+
+PYJIT_EXTERN(void)
+_PyRop_SaveBinaryOperands(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                          _PyInstr *site, PyValueBorrow lhs, PyValueBorrow rhs)
+{
+    _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*site);
+    if ((word & (IR_F_LOCAL_B | IR_F_LOCAL_C)) == 0) {
+        return;
+    }
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    int cap = impl->binary_saved.heap_entries != NULL
+        ? impl->binary_saved.cap
+        : _Py_BINARY_SAVED_INLINE_CAP;
+    if (impl->binary_saved.count == cap) {
+        int new_cap = cap <= INT_MAX / 2 ? cap * 2 : 0;
+        _PyBinarySavedOperands *grown = NULL;
+        if (new_cap > cap &&
+            (size_t)new_cap <= SIZE_MAX / sizeof(_PyBinarySavedOperands))
+        {
+            if (impl->binary_saved.heap_entries == NULL) {
+                grown = PyMem_RawMalloc(
+                    (size_t)new_cap * sizeof(_PyBinarySavedOperands));
+                if (grown != NULL) {
+                    memcpy(grown, impl->binary_saved.inline_entries,
+                           (size_t)impl->binary_saved.count *
+                               sizeof(_PyBinarySavedOperands));
+                }
+            }
+            else {
+                grown = PyMem_RawRealloc(
+                    impl->binary_saved.heap_entries,
+                    (size_t)new_cap * sizeof(_PyBinarySavedOperands));
+            }
+        }
+        if (grown == NULL) {
+            return;
+        }
+        impl->binary_saved.heap_entries = grown;
+        impl->binary_saved.cap = new_cap;
+    }
+    _PyBinarySavedOperands *entries = binary_saved_data(impl);
+    entries[impl->binary_saved.count++] = (_PyBinarySavedOperands){
+        .frame = frame,
+        .lhs = PyValue_DUP(lhs),
+        .rhs = PyValue_DUP(rhs),
+    };
+}
+
+PYJIT_EXTERN(void)
+_PyRop_DropBinaryOperands(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    _PyBinarySavedOperands saved;
+    if (!binary_saved_pop(impl, frame, &saved)) {
+        return;
+    }
+    PyValue_XCLOSE(saved.rhs);
+    PyValue_XCLOSE(saved.lhs);
+}
+
+PYJIT_EXTERN(PyValue)
+_PyRop_BinaryAfterFirstSaved(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                             _PyInstr *site, uint32_t op)
+{
+    _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*site);
+    if ((word & (IR_F_LOCAL_B | IR_F_LOCAL_C)) != 0) {
+        _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+        _PyBinarySavedOperands saved;
+        if (binary_saved_pop(impl, frame, &saved)) {
+            PyValue res = _PyEval_value_binary_after_first(
+                op, PyValue_Borrow(saved.lhs), PyValue_Borrow(saved.rhs));
+            PyValue_XCLOSE(saved.rhs);
+            PyValue_XCLOSE(saved.lhs);
+            return res;
+        }
+    }
+    PyValue *slots = _PyFrame_Slots(frame);
+    return _PyEval_value_binary_after_first(
+        op, PyValue_Borrow(slots[IR_B(word)]), PyValue_Borrow(slots[IR_C(word)]));
+}
+
 PYJIT_EXTERN(bool)
 (_PyRop_IterByIndex)(PyValueBorrow v)
 {

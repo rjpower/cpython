@@ -19,6 +19,7 @@
 #include "pycore_value_call.h"    // _PyValue_Vectorcall()
 #include "pycore_value_slots.h"   // _Py_VALUE_THUNK_ITERNEXT()
 #include "pycore_slots.h"         // _Py_value_iternext
+#include "pycore_value_iter.h"    // _PyValueIterCursor
 #include "pycore_value_ops.h"     // _PyValue_RichCompareBool()
 #include "pycore_weakref.h"       // FT_CLEAR_WEAKREFS()
 
@@ -546,8 +547,10 @@ finalize_iterator(PyObject *it)
 static PyObject*
 consume_iterator(PyObject *it)
 {
+    _PyValueIterCursor cur;
+    _PyValueIterCursor_Init(&cur, it);
     for (;;) {
-        _PyStatusValue step = _PyValue_IterStep(it);
+        _PyStatusValue step = _PyValueIterCursor_Step(&cur);
         if (step.status != PYGEN_NEXT) {
             PyValue_XCLOSE(step.value);
             break;
@@ -601,8 +604,10 @@ deque_extend_impl(dequeobject *deque, PyValueBorrow iterable)
         deque->rightindex = 0;
     }
 
+    _PyValueIterCursor cur;
+    _PyValueIterCursor_Init(&cur, it);
     for (;;) {
-        _PyStatusValue step = _PyValue_IterStep(it);
+        _PyStatusValue step = _PyValueIterCursor_Step(&cur);
         if (step.status != PYGEN_NEXT) {
             PyValue_XCLOSE(step.value);
             break;
@@ -659,8 +664,10 @@ deque_extendleft_impl(dequeobject *deque, PyValueBorrow iterable)
         deque->rightindex = BLOCKLEN - 2;
     }
 
+    _PyValueIterCursor cur;
+    _PyValueIterCursor_Init(&cur, it);
     for (;;) {
-        _PyStatusValue step = _PyValue_IterStep(it);
+        _PyStatusValue step = _PyValueIterCursor_Step(&cur);
         if (step.status != PYGEN_NEXT) {
             PyValue_XCLOSE(step.value);
             break;

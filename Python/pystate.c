@@ -1851,6 +1851,20 @@ PyThreadState_Clear(PyThreadState *tstate)
     // Finalizers above may also have pushed borrow entries.
     _PyBorrowStack_ReleaseAll(tstate);
 
+    /* Release any saved binary-op operands left on an abnormally cleared thread. */
+    {
+        _PyThreadStateImpl *tstate_impl_bs = (_PyThreadStateImpl *)tstate;
+        _PyBinarySavedOperands *entries =
+            tstate_impl_bs->binary_saved.heap_entries != NULL
+                ? tstate_impl_bs->binary_saved.heap_entries
+                : tstate_impl_bs->binary_saved.inline_entries;
+        while (tstate_impl_bs->binary_saved.count > 0) {
+            _PyBinarySavedOperands e = entries[--tstate_impl_bs->binary_saved.count];
+            _PyValue_XCloseDraining(e.rhs);
+            _PyValue_XCloseDraining(e.lhs);
+        }
+    }
+
 #ifdef Py_GIL_DISABLED
     // Each thread should clear own freelists in free-threading builds.
     struct _Py_freelists *freelists = _Py_freelists_GET();
@@ -1974,6 +1988,16 @@ tstate_delete_common(PyThreadState *tstate, int release_gil, int is_unlinked)
     PyMem_RawFree(tstate_impl->eval_switches.items);
     tstate_impl->eval_switches.items = NULL;
     tstate_impl->eval_switches.count = tstate_impl->eval_switches.size = 0;
+
+    PyMem_RawFree(tstate_impl->pending_call_disables.heap_entries);
+    tstate_impl->pending_call_disables.heap_entries = NULL;
+    tstate_impl->pending_call_disables.count = 0;
+    tstate_impl->pending_call_disables.cap = 0;
+
+    PyMem_RawFree(tstate_impl->binary_saved.heap_entries);
+    tstate_impl->binary_saved.heap_entries = NULL;
+    tstate_impl->binary_saved.count = 0;
+    tstate_impl->binary_saved.cap = 0;
 
     if (release_gil) {
         _PyEval_ReleaseLock(tstate->interp, tstate, 1);

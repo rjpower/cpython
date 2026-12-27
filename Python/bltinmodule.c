@@ -27,6 +27,7 @@
 #include "pycore_value.h"      // _PyObject_ValueIdentity()
 #include "pycore_value_api.h"     // _PyValue_AsObjectAt()
 #include "pycore_value_call.h"    // _PyUnaryCallback
+#include "pycore_value_iter.h"    // _PyValueIterCursor
 #include "pycore_value_ops.h"     // _PyValue_IterStep()
 #include "pycore_value_slots.h"   // _Py_VALUE_THUNK_ITERNEXT()
 #include "pycore_tuple.h"         // _PyTuple_Recycle()
@@ -489,69 +490,6 @@ Return True if bool(x) is True for all values x in the iterable.
 If the iterable is empty, return True.
 [clinic start generated code]*/
 
-typedef struct {
-    _Py_iternextvaluefunc value_next;
-    iternextfunc tp_next;
-} CachedIterNext;
-
-static inline CachedIterNext
-cache_iternext(PyObject *it)
-{
-    PyTypeObject *tp = Py_TYPE(it);
-    _Py_iternextvaluefunc v = _PyType_VALUE_SLOT(tp, iternext);
-    if (v != NULL) {
-        _PyType_CHECK_VALUE_ROW(tp, _Py_VALUE_SLOT_INDEX_iternext);
-    }
-    return (CachedIterNext){v, tp->tp_iternext};
-}
-
-static inline _PyStatusValue
-cached_iter_step(CachedIterNext next, PyObject *it)
-{
-    PyThreadState *tstate = _PyThreadState_GET();
-    if (Py_UNLIKELY(_PyFinalizerQueue_Pending(tstate))) {
-        Py_INCREF(it);
-        _PyFinalizerQueue_Drain(tstate);
-        Py_DECREF(it);
-    }
-    if (next.value_next != NULL) {
-        _PyStatusValue r = next.value_next(it);
-        assert(r.status != PYGEN_NEXT || !PyValue_IsNull(r.value));
-        assert(r.status != PYGEN_ERROR || PyValue_IsNull(r.value));
-        return r;
-    }
-    if (next.tp_next == NULL) {
-        return _PyValue_NextNotImplemented(it);
-    }
-    PyObject *res = next.tp_next(it);
-    if (res != NULL) {
-        return (_PyStatusValue){PYGEN_NEXT, PyValue_FromObjectSteal(res)};
-    }
-    if (!_PyErr_Occurred(tstate)) {
-        return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
-    }
-    return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
-}
-
-static inline _PyStatusValue
-cached_iter_next(CachedIterNext next, PyObject *it)
-{
-    _PyStatusValue r = cached_iter_step(next, it);
-    if (r.status == PYGEN_NEXT) {
-        return r;
-    }
-    if (r.status == PYGEN_RETURN) {
-        _PyValue_XCloseDraining(r.value);
-        return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
-    }
-    PyThreadState *tstate = _PyThreadState_GET();
-    if (_PyErr_ExceptionMatches(tstate, PyExc_StopIteration)) {
-        _PyErr_Clear(tstate);
-        return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
-    }
-    return r;
-}
-
 static PyValue
 builtin_all_impl(PyObject *module, PyValueBorrow iterable)
 /*[clinic end generated code: output=7e7b128f0506e750 input=1a7c5d1bc3438a21]*/
@@ -577,9 +515,10 @@ builtin_all_impl(PyObject *module, PyValueBorrow iterable)
         return res;
     }
 
-    CachedIterNext iternext = cache_iternext(it);
+    _PyValueIterCursor cur;
+    _PyValueIterCursor_Init(&cur, it);
     for (;;) {
-        item = cached_iter_next(iternext, it);
+        item = _PyValueIterCursor_Next(&cur);
         if (item.status != PYGEN_NEXT)
             break;
         cmp = _PyValue_IsTrue(item.value);
@@ -594,7 +533,7 @@ builtin_all_impl(PyObject *module, PyValueBorrow iterable)
         }
     }
     _PyObject_DecRefDraining(it);
-    // cached_iter_next() has cleared a StopIteration that ended it
+    // _PyValueIterCursor_Next() has cleared a StopIteration that ended it
     if (item.status == PYGEN_ERROR)
         return PyValue_NULL;
     return PyValue_True;
@@ -636,9 +575,10 @@ builtin_any_impl(PyObject *module, PyValueBorrow iterable)
         return res;
     }
 
-    CachedIterNext iternext = cache_iternext(it);
+    _PyValueIterCursor cur;
+    _PyValueIterCursor_Init(&cur, it);
     for (;;) {
-        item = cached_iter_next(iternext, it);
+        item = _PyValueIterCursor_Next(&cur);
         if (item.status != PYGEN_NEXT)
             break;
         cmp = _PyValue_IsTrue(item.value);
@@ -653,7 +593,7 @@ builtin_any_impl(PyObject *module, PyValueBorrow iterable)
         }
     }
     _PyObject_DecRefDraining(it);
-    // cached_iter_next() has cleared a StopIteration that ended it
+    // _PyValueIterCursor_Next() has cleared a StopIteration that ended it
     if (item.status == PYGEN_ERROR)
         return PyValue_NULL;
     return PyValue_False;
@@ -856,9 +796,10 @@ filter_next_value(PyObject *self)
     long ok;
     int checktrue = lz->func == Py_None || lz->func == (PyObject *)&PyBool_Type;
 
-    CachedIterNext iternext = cache_iternext(it);
+    _PyValueIterCursor cur;
+    _PyValueIterCursor_Init(&cur, it);
     for (;;) {
-        item = cached_iter_step(iternext, it);
+        item = _PyValueIterCursor_Step(&cur);
         if (item.status != PYGEN_NEXT)
             return item;
 

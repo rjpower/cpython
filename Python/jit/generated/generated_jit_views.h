@@ -6409,6 +6409,35 @@ _PyJitB_obj_ValueGetsetRead(_PyJitRef recipe, _PyJitRef v, int64_t ncase)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_ValueGetsetRead, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 2}, .args = {recipe, v}};
 }
 
+typedef struct { _PyJitRef v; _PyJitRef n; } _PyJitV_obj_SetAttrErrorContext;
+static inline _PyJitV_obj_SetAttrErrorContext
+_PyJitV_obj_SetAttrErrorContext_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_obj_SetAttrErrorContext, 2, 2);
+    return (_PyJitV_obj_SetAttrErrorContext){x[0], x[1]};
+}
+static inline _PyJitV_obj_SetAttrErrorContext
+_PyJitV_obj_SetAttrErrorContext_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_obj_SetAttrErrorContext_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_obj_SetAttrErrorContext
+_PyJitV_obj_SetAttrErrorContext_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_obj_SetAttrErrorContext_from(ins, _PyJitIR_Operands(ir, ins));
+}
+static inline _PyJitV_obj_SetAttrErrorContext
+_PyJitV_obj_SetAttrErrorContext_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_obj_SetAttrErrorContext_sp(_PyJitIR_Span(ir), k);
+}
+static inline _PyJitNode
+_PyJitB_obj_SetAttrErrorContext(_PyJitRef v, _PyJitRef n)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_SetAttrErrorContext, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 2}, .args = {v, n}};
+}
+
 typedef struct { _PyJitRef t; _PyJitRef r; } _PyJitV_frame_AttrFrameReady;
 static inline _PyJitV_frame_AttrFrameReady
 _PyJitV_frame_AttrFrameReady_from(const _PyJitIns *ins, const _PyJitRef *x)
@@ -8942,6 +8971,122 @@ static inline _PyJitNode
 _PyJitB_arith_BinaryAfterFirst(_PyJitRef op, _PyJitRef a, _PyJitRef b, int64_t ncase)
 {
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_arith_BinaryAfterFirst, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 3}, .args = {op, a, b}};
+}
+
+typedef struct { _PyJitRef t; _PyJitRef at; } _PyJitV_frame_BinarySavedReady;
+static inline _PyJitV_frame_BinarySavedReady
+_PyJitV_frame_BinarySavedReady_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_frame_BinarySavedReady, 2, 2);
+    return (_PyJitV_frame_BinarySavedReady){x[0], x[1]};
+}
+static inline _PyJitV_frame_BinarySavedReady
+_PyJitV_frame_BinarySavedReady_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_BinarySavedReady_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_BinarySavedReady
+_PyJitV_frame_BinarySavedReady_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_frame_BinarySavedReady_from(ins, _PyJitIR_Operands(ir, ins));
+}
+static inline _PyJitV_frame_BinarySavedReady
+_PyJitV_frame_BinarySavedReady_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_frame_BinarySavedReady_sp(_PyJitIR_Span(ir), k);
+}
+static inline _PyJitNode
+_PyJitB_frame_BinarySavedReady(_PyJitRef t, _PyJitRef at)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_BinarySavedReady, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 2}, .args = {t, at}};
+}
+
+typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef at; _PyJitRef a; _PyJitRef b; } _PyJitV_frame_SaveBinaryOperands;
+static inline _PyJitV_frame_SaveBinaryOperands
+_PyJitV_frame_SaveBinaryOperands_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_frame_SaveBinaryOperands, 5, 5);
+    return (_PyJitV_frame_SaveBinaryOperands){x[0], x[1], x[2], x[3], x[4]};
+}
+static inline _PyJitV_frame_SaveBinaryOperands
+_PyJitV_frame_SaveBinaryOperands_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_SaveBinaryOperands_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_SaveBinaryOperands
+_PyJitV_frame_SaveBinaryOperands_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_frame_SaveBinaryOperands_from(ins, _PyJitIR_Operands(ir, ins));
+}
+static inline _PyJitV_frame_SaveBinaryOperands
+_PyJitV_frame_SaveBinaryOperands_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_frame_SaveBinaryOperands_sp(_PyJitIR_Span(ir), k);
+}
+static inline _PyJitNode
+_PyJitB_frame_SaveBinaryOperands(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef a, _PyJitRef b)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_SaveBinaryOperands, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 5}, .args = {t, f, at, a, b}};
+}
+
+typedef struct { _PyJitRef t; _PyJitRef f; } _PyJitV_frame_DropBinaryOperands;
+static inline _PyJitV_frame_DropBinaryOperands
+_PyJitV_frame_DropBinaryOperands_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_frame_DropBinaryOperands, 2, 2);
+    return (_PyJitV_frame_DropBinaryOperands){x[0], x[1]};
+}
+static inline _PyJitV_frame_DropBinaryOperands
+_PyJitV_frame_DropBinaryOperands_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_DropBinaryOperands_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_DropBinaryOperands
+_PyJitV_frame_DropBinaryOperands_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_frame_DropBinaryOperands_from(ins, _PyJitIR_Operands(ir, ins));
+}
+static inline _PyJitV_frame_DropBinaryOperands
+_PyJitV_frame_DropBinaryOperands_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_frame_DropBinaryOperands_sp(_PyJitIR_Span(ir), k);
+}
+static inline _PyJitNode
+_PyJitB_frame_DropBinaryOperands(_PyJitRef t, _PyJitRef f)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_DropBinaryOperands, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 2}, .args = {t, f}};
+}
+
+typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef at; _PyJitRef op; int64_t ncase; } _PyJitV_arith_BinaryAfterFirstSaved;
+static inline _PyJitV_arith_BinaryAfterFirstSaved
+_PyJitV_arith_BinaryAfterFirstSaved_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_arith_BinaryAfterFirstSaved, 4, 4);
+    return (_PyJitV_arith_BinaryAfterFirstSaved){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyJitV_arith_BinaryAfterFirstSaved
+_PyJitV_arith_BinaryAfterFirstSaved_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_arith_BinaryAfterFirstSaved_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_arith_BinaryAfterFirstSaved
+_PyJitV_arith_BinaryAfterFirstSaved_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_arith_BinaryAfterFirstSaved_from(ins, _PyJitIR_Operands(ir, ins));
+}
+static inline _PyJitV_arith_BinaryAfterFirstSaved
+_PyJitV_arith_BinaryAfterFirstSaved_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_arith_BinaryAfterFirstSaved_sp(_PyJitIR_Span(ir), k);
+}
+static inline _PyJitNode
+_PyJitB_arith_BinaryAfterFirstSaved(_PyJitRef t, _PyJitRef f, _PyJitRef at, _PyJitRef op, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_arith_BinaryAfterFirstSaved, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, at, op}};
 }
 
 typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef fb; _PyJitRef a; _PyJitRef b; } _PyJitV_frame_PushBinary;

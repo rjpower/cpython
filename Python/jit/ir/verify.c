@@ -1073,11 +1073,12 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
                             k, i, info->name, have, want);
             }
             /* Rule P1 (non-null domain via generated maybe_args): any WORD
-             * operand whose static .rop type is non-optional B/O (bit i clear
-             * in info->maybe_args) must never receive PyValue_NULL (Const #0
-             * or val.NullBorrow). */
-            if (want == _PyJIT_REP_WORD && i < 8 &&
-                (info->maybe_args & (1u << i)) == 0)
+             * operand whose static .rop type is non-optional B/O (bit decl
+             * clear in info->maybe_args) must never receive PyValue_NULL
+             * (Const #0 or val.NullBorrow). */
+            int decl = indexed && i >= 2 ? i - 1 : i;
+            if (want == _PyJIT_REP_WORD && decl < 8 &&
+                (info->maybe_args & (1u << decl)) == 0)
             {
                 const _PyJitIns *src = &ir->ins[args[i]];
                 if ((src->op == _PyJIT_OP_core_Const && src->imm == 0) ||

@@ -174,7 +174,7 @@ class IRMetadataTests(unittest.TestCase):
         # (name, kind, role, optional, bits, offset): the head's fields sit
         # at bit 16 and every 12 bits after it
         self.assertEqual(operands["GetAttr"][0], ("dst", "home", "dst", 0, 12, 16))
-        self.assertEqual(operands["Jump"], (("target", "target", "none", 0, 24, 16),))
+        self.assertEqual(operands["Jump"], (("target", "target", "none", 0, 32, 16),))
         kinds = {kind for family in operands.values()
                  for _, kind, *_ in family}
         self.assertEqual(kinds, {"home", "imm", "name", "feedback", "target",

@@ -3982,13 +3982,53 @@ _PyMethodJit_FindTryHandler(const MJMethod *m, uint32_t py_word,
 }
 
 static PyValue
-mj_try_elide_set_exc(PyValue exc_type_val)
+mj_try_elide_clear_counted(PyValue range_word)
 {
     PyThreadState *tstate = _PyThreadState_GET();
-    if (!_PyErr_Occurred(tstate)) {
-        PyErr_SetNone(PyValue_AsKnownObjectBorrow(exc_type_val));
+    _PyInterpreterFrame *frame = tstate->current_frame;
+    int64_t packed = PyValue_InlineInt64(range_word);
+    int first_clear = (int)(packed & 0xFFFF);
+    int nslots = (int)(packed >> 16);
+    /* Only retire [first_clear, nslots) on the try-elide path if every
+     * counted object stays at refcount >= 1 (zero deallocations, zero
+     * finalizers/weakrefs/observers).  Otherwise roll back any decrements
+     * and return PyValue_NULL so the JIT bails to fallback_bid with
+     * frame->slots untouched, letting the real failing instruction construct
+     * the exact exception before stack unwinding runs __del__. */
+#ifdef Py_GIL_DISABLED
+    for (int s = nslots - 1; s >= first_clear; s--) {
+        PyValueBorrow v = PyValue_Borrow(frame->slots[s]);
+        if (PyValue_RefcountOnObject(v)) {
+            return PyValue_NULL;
+        }
     }
-    return PyValue_NULL;
+#else
+    for (int s = nslots - 1; s >= first_clear; s--) {
+        PyValueBorrow v = PyValue_Borrow(frame->slots[s]);
+        if (PyValue_RefcountOnObject(v)) {
+            PyObject *obj = PyValue_AsKnownObjectBorrow(v);
+            if (!_Py_IsImmortal(obj)) {
+                if (Py_REFCNT(obj) <= 1) {
+                    for (int j = nslots - 1; j > s; j--) {
+                        PyValueBorrow prev = PyValue_Borrow(frame->slots[j]);
+                        if (PyValue_RefcountOnObject(prev)) {
+                            PyObject *pobj = PyValue_AsKnownObjectBorrow(prev);
+                            if (!_Py_IsImmortal(pobj)) {
+                                Py_INCREF(pobj);
+                            }
+                        }
+                    }
+                    return PyValue_NULL;
+                }
+                Py_DECREF(obj);
+            }
+        }
+    }
+#endif
+    for (int s = nslots - 1; s >= first_clear; s--) {
+        _PyFrame_WriteHome(frame, &frame->slots[s], PyValue_NULL);
+    }
+    return PyValue_FromInlineInt(1);
 }
 
 int32_t
@@ -4049,51 +4089,74 @@ _PyMethodJit_EmitTryElideBlock(MJMethod *m, uint32_t py_word, MJFramePhase phase
         return -1;
     }
 
-    /* Clear scratch slots [first_clear, nslots) in reverse order identically
-     * to error_clear_slots() in ceval.c using nodrain closes, then fence on
-     * queued finalizers / observer switch before eliding the except block.
-     * If any retired temporary queued a __del__ or weakref callback, divert to
-     * a cold block that drains finalizers and raises exc_type into the
-     * interpreter's normal exception handler so monitoring/tracing/globals
-     * mutations inside __del__ are observed on the except/handler lines. */
+    /* Clear scratch slots [first_clear, nslots) ONLY when retiring them cannot
+     * trigger any deallocation (no __del__, weakref callbacks, or observer
+     * mutations).  If any scratch slot would reach refcount 0, bail cleanly to
+     * fallback_bid BEFORE mutating frame->slots so the failing op constructs
+     * the exact exception (args/name/obj) and fires RAISE before __del__ runs. */
     _PyJitRef zero_w = _PyMethodJit_BeConst(&ebe, _PyJIT_REP_WORD, 0);
     int nslots = _PyFrame_NumSlotsForCodeObject(m->code);
     if ((int)th->first_clear < nslots) {
-        for (int s = nslots - 1; s >= (int)th->first_clear; s--) {
-            _PyJitRef oldv = _PyMethodJit_BeLoadHome(&ebe, s);
-            _PyMethodJit_BeStoreHome(&ebe, s, zero_w);
-            _PyMethodJit_BeCloseEx(&ebe, oldv, 1);
-        }
-        int32_t cold_raise_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
-        int32_t err_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
-        if (cold_raise_bid < 0 || err_bid < 0) {
+        int nscratch = nslots - (int)th->first_clear;
+        int32_t finish_bid = _PyMethodCfg_AddBlock(m, -1, 0).v;
+        int32_t slow_clear_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
+        if (finish_bid < 0 || slow_clear_bid < 0) {
             return -1;
         }
-        if (_PyMethodJit_BeEmitDrainFence(&ebe, cold_raise_bid, 1) < 0) {
-            return -1;
+        if (nscratch <= 8) {
+            _PyJitRef false_b = _PyMethodJit_BeConst(&ebe, _PyJIT_REP_BOOL, 0);
+            for (int s = nslots - 1; s >= (int)th->first_clear; s--) {
+                _PyJitRef oldv = _PyMethodJit_BeLoadHome(&ebe, s);
+                _PyJitRef pres = _PyMethodJit_BeEmitUnary(
+                    &ebe, _PyJIT_OP_val_Present, _PyJIT_REP_BOOL, oldv);
+                _PyJitRef is_null = _PyMethodJit_BeEmitBinop(
+                    &ebe, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, pres, false_b);
+                _PyJitRef nonnull = _PyMethodJit_BeEmitBinop(
+                    &ebe, _PyJIT_OP_arith_Or, _PyJIT_REP_WORD, oldv, is_null);
+                _PyJitRef uncounted = _PyMethodJit_BeEmitUnary(
+                    &ebe, _PyJIT_OP_val_IsUncounted, _PyJIT_REP_BOOL, nonnull);
+                if (_PyMethodJit_BeEmitGuard(&ebe, uncounted, slow_clear_bid) < 0) {
+                    return -1;
+                }
+            }
+            for (int s = nslots - 1; s >= (int)th->first_clear; s--) {
+                _PyMethodJit_BeStoreHome(&ebe, s, zero_w);
+            }
+            _PyMethodCfg_SetJump(m, jit_block_id(ebe.bid),
+                                 jit_block_id(finish_bid));
+        }
+        else {
+            _PyMethodCfg_SetJump(m, jit_block_id(ebe.bid),
+                                 jit_block_id(slow_clear_bid));
         }
 
-        MJBlockEmit rbe;
-        _PyMethodJit_BeInit(&rbe, m, cold_raise_bid, py_word, phase, NULL);
-        _PyMethodJit_BePublishIp(&rbe);
-        _PyJitRef r_ts = _PyMethodJit_BeThread(&rbe);
-        (void)_PyMethodJit_BeEmitOp(&rbe, _PyJIT_OP_frame_DrainFinalizers,
-                                    _PyJIT_REP_NONE, 0, 0, &r_ts, 1);
+        MJBlockEmit sbe;
+        _PyMethodJit_BeInit(&sbe, m, slow_clear_bid, py_word, phase, NULL);
+        int64_t packed = ((int64_t)nslots << 16) | (int64_t)th->first_clear;
         _PyJitRef call_args[2] = {
-            _PyMethodJit_BeConst(&rbe, _PyJIT_REP_PTR,
-                                 (int64_t)(uintptr_t)mj_try_elide_set_exc),
+            _PyMethodJit_BeConst(&sbe, _PyJIT_REP_PTR,
+                                 (int64_t)(uintptr_t)mj_try_elide_clear_counted),
             _PyMethodJit_BeConst(
-                &rbe, _PyJIT_REP_WORD,
-                (int64_t)_PyValue_Word(
-                    PyValue_FromObjectBorrow((PyObject *)th->exc_type))),
+                &sbe, _PyJIT_REP_WORD,
+                (int64_t)_PyValue_Word(PyValue_FromInlineInt(packed))),
         };
-        int32_t succs[2] = { err_bid, err_bid };
+        int32_t succs[2] = { finish_bid, fallback_bid };
         int16_t pslots[2] = { -1, -1 };
-        _PyMethodCfg_SetCases(m, jit_block_id(cold_raise_bid),
+        _PyMethodCfg_SetCases(m, jit_block_id(slow_clear_bid),
                               _PyJIT_OP_call_CValue0,
                               call_args, 2, _PyJIT_NO_REF, 2, 0,
                               succs, pslots, NULL);
-        _PyMethodCfg_SetExitRaise(m, jit_block_id(err_bid), py_word, 0, 0);
+
+        MJBlockEmit fbe;
+        _PyMethodJit_BeInit(&fbe, m, finish_bid, py_word, phase, NULL);
+        if (th->copy_dst >= 0) {
+            _PyJitRef srcv = _PyMethodJit_BeLoadHome(&fbe, th->copy_src);
+            _PyJitRef dupv = _PyMethodJit_BeDup(&fbe, srcv);
+            _PyMethodJit_BeStoreHome(&fbe, th->copy_dst, dupv);
+        }
+        _PyMethodCfg_SetJump(m, jit_block_id(finish_bid),
+                             jit_block_id(m->winfo[th->target_w].entry_block));
+        return m->failed ? -1 : elide_bid;
     }
     if (th->copy_dst >= 0) {
         _PyJitRef srcv = _PyMethodJit_BeLoadHome(&ebe, th->copy_src);

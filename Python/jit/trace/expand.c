@@ -563,10 +563,14 @@ close_origin_word(const compiler *c)
         return c->w.entry->word;
     }
     for (int i = c->w.k - 1; i >= 0; i--) {
-        if (c->log->entries[i].depth == c->act.depth &&
-            c->log->entries[i].event == _PyTrace_EVENT_NONE)
+        const _PyTraceLogEntry *e = &c->log->entries[i];
+        if (e->depth < c->act.depth) {
+            break;
+        }
+        if (e->depth == c->act.depth &&
+            e->event != _PyTrace_EVENT_ENTER)
         {
-            return c->log->entries[i].word;
+            return e->word;
         }
     }
     return UINT32_MAX;
@@ -1555,11 +1559,17 @@ check_destinations(compiler *c)
     }
     const _PyTraceLogEntry *next = &c->log->entries[c->w.knext];
     if (next->depth != c->act.depth ||
-        next->event != _PyTrace_EVENT_NONE ||
-        next->code >= c->log->ncodes ||
-        c->log->codes[next->code].code != c->act.code ||
+        next->event == _PyTrace_EVENT_ENTER ||
         c->act.code == NULL || c->act.code->_co_exec == NULL ||
         next->word >= c->act.code->_co_exec->nwords)
+    {
+        return 0;
+    }
+    /* EVENT_RESIDUAL stores the residual callee's code index in next->code,
+     * while next->word is in the current frame (c->act.code). */
+    if (next->event != _PyTrace_EVENT_RESIDUAL &&
+        (next->code >= c->log->ncodes ||
+         c->log->codes[next->code].code != c->act.code))
     {
         return 0;
     }

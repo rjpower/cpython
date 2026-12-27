@@ -4044,17 +4044,9 @@ can_optimize_super_call_impl(compiler *c, expr_ty attr)
     return 0;
 }
 
-/* Whether attr, a call of super() and an attribute, can be one
- * LOAD_SUPER_ATTR.  Its oparg, with the name index and two flags, is a
- * 12-bit field of the word, so a name from index 1,024 on is loaded from the
- * super object instead. */
 static int
-can_optimize_super_call(compiler *c, expr_ty attr)
+super_attr_name_fits(compiler *c, expr_ty attr, Py_ssize_t extra_names)
 {
-    int ret = can_optimize_super_call_impl(c, attr);
-    if (ret <= 0) {
-        return ret;
-    }
     PyObject *mangled = _PyCompile_MaybeMangle(c, attr->v.Attribute.attr);
     if (mangled == NULL) {
         return ERROR;
@@ -4066,7 +4058,7 @@ can_optimize_super_call(compiler *c, expr_ty attr)
                                  PyValue_FromObjectBorrow(mangled), &index);
     Py_DECREF(mangled);
     RETURN_IF_ERROR(found);
-    Py_ssize_t arg = PyDict_GET_SIZE(METADATA(c)->u_names);
+    Py_ssize_t arg = PyDict_GET_SIZE(METADATA(c)->u_names) + extra_names;
     if (found) {
         arg = PyValue_IsInlineInt(index) ? PyValue_InlineInt64(index)
                                          : _PyValue_IntAsSsize_t(index);
@@ -4074,6 +4066,23 @@ can_optimize_super_call(compiler *c, expr_ty attr)
     }
     RETURN_IF_ERROR(arg);
     return ((arg << 2) | 3) <= IR_FIELD_MAX;
+}
+
+/* Whether attr, a call of super() and an attribute, can be one
+ * LOAD_SUPER_ATTR.  Its oparg, with the name index and two flags, is a
+ * 12-bit field of the word, so a name from index 1,024 on is loaded from the
+ * super object instead. */
+static int
+can_optimize_super_call(compiler *c, expr_ty attr)
+{
+    int ret = can_optimize_super_call_impl(c, attr);
+    if (ret <= 0) {
+        return ret;
+    }
+    // Account for the 'super' global name that load_args_for_super() adds
+    // before LOAD_SUPER_ATTR; for 0-arg super(), __class__ and self do not
+    // enter u_names so +1 is exact.
+    return super_attr_name_fits(c, attr, 1);
 }
 
 static int
@@ -4330,11 +4339,28 @@ maybe_optimize_method_call(compiler *c, expr_ty e)
     RETURN_IF_ERROR(ret);
     if (ret) {
         RETURN_IF_ERROR(load_args_for_super(c, meth->v.Attribute.value));
-        int opcode = asdl_seq_LEN(meth->v.Attribute.value->v.Call.args) ?
-            LOAD_SUPER_METHOD : LOAD_ZERO_SUPER_METHOD;
-        ADDOP_NAME(c, loc, opcode, meth->v.Attribute.attr, names);
-        loc = update_start_location_to_match_attr(c, loc, meth);
-        ADDOP(c, loc, NOP);
+        int fits = super_attr_name_fits(c, meth, 0);
+        RETURN_IF_ERROR(fits);
+        if (fits) {
+            int opcode = asdl_seq_LEN(meth->v.Attribute.value->v.Call.args) ?
+                LOAD_SUPER_METHOD : LOAD_ZERO_SUPER_METHOD;
+            ADDOP_NAME(c, loc, opcode, meth->v.Attribute.attr, names);
+            loc = update_start_location_to_match_attr(c, loc, meth);
+            ADDOP(c, loc, NOP);
+        }
+        else {
+            // 2-arg super(type_expr, obj_expr) argument expressions grew
+            // u_names past the 12-bit LOAD_SUPER_ATTR limit; fall back to
+            // ordinary CALL 2 + LOAD_METHOD on [super, arg0, arg1].
+            assert(asdl_seq_LEN(meth->v.Attribute.value->v.Call.args) == 2);
+            location call_loc = LOC(meth->v.Attribute.value);
+            ADDOP(c, call_loc, PUSH_NULL);
+            ADDOP_I(c, call_loc, SWAP, 3);
+            ADDOP_I(c, call_loc, SWAP, 2);
+            ADDOP_I(c, call_loc, CALL, 2);
+            loc = update_start_location_to_match_attr(c, loc, meth);
+            ADDOP_NAME(c, loc, LOAD_METHOD, meth->v.Attribute.attr, names);
+        }
     } else {
         VISIT(c, expr, meth->v.Attribute.value);
         loc = update_start_location_to_match_attr(c, loc, meth);
@@ -5730,11 +5756,25 @@ codegen_visit_expr_impl(compiler *c, expr_ty e, bool result_is_unused)
             RETURN_IF_ERROR(ret);
             if (ret) {
                 RETURN_IF_ERROR(load_args_for_super(c, e->v.Attribute.value));
-                int opcode = asdl_seq_LEN(e->v.Attribute.value->v.Call.args) ?
-                    LOAD_SUPER_ATTR : LOAD_ZERO_SUPER_ATTR;
-                ADDOP_NAME(c, loc, opcode, e->v.Attribute.attr, names);
-                loc = update_start_location_to_match_attr(c, loc, e);
-                ADDOP(c, loc, NOP);
+                int fits = super_attr_name_fits(c, e, 0);
+                RETURN_IF_ERROR(fits);
+                if (fits) {
+                    int opcode = asdl_seq_LEN(e->v.Attribute.value->v.Call.args) ?
+                        LOAD_SUPER_ATTR : LOAD_ZERO_SUPER_ATTR;
+                    ADDOP_NAME(c, loc, opcode, e->v.Attribute.attr, names);
+                    loc = update_start_location_to_match_attr(c, loc, e);
+                    ADDOP(c, loc, NOP);
+                }
+                else {
+                    assert(asdl_seq_LEN(e->v.Attribute.value->v.Call.args) == 2);
+                    location call_loc = LOC(e->v.Attribute.value);
+                    ADDOP(c, call_loc, PUSH_NULL);
+                    ADDOP_I(c, call_loc, SWAP, 3);
+                    ADDOP_I(c, call_loc, SWAP, 2);
+                    ADDOP_I(c, call_loc, CALL, 2);
+                    loc = update_start_location_to_match_attr(c, loc, e);
+                    ADDOP_NAME(c, loc, LOAD_ATTR, e->v.Attribute.attr, names);
+                }
                 return SUCCESS;
             }
         }

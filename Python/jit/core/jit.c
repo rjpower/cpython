@@ -1116,7 +1116,11 @@ _PyJit_RetireUnitForUpgrade(_PyCodeExec *exec)
     if (exec == NULL) {
         return;
     }
-    if (exec->jit_unit != NULL) {
+    if (exec->jit_unit != NULL && !exec->jit_unit->superseded) {
+        PyThreadState *tstate = _PyThreadState_GET();
+        if (tstate != NULL && tstate->interp != NULL) {
+            jit_live_sub_tier1(tstate->interp, exec->jit_unit);
+        }
         exec->jit_unit->superseded = 1;
     }
     _PyJit_FreeUnits(exec);

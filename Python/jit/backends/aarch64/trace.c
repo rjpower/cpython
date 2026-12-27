@@ -622,9 +622,17 @@ _PyTraceTarget_LoadReentryPhi(_PyJitCodegen *c, uint16_t slot, _PyJitLoc dst,
         return;
     }
     if (rep == _PyJIT_REP_F64) {
+        static_assert(Py_DOUBLE_OFFSET == ((uintptr_t)1 << 49),
+                      "reentry float guard assumes Py_DOUBLE_OFFSET == 1 << 49");
+        static_assert(Py_INT_BASE == ((uintptr_t)0x7FFC << 49),
+                      "reentry float guard assumes Py_INT_BASE == 0x7FFC << 49");
+        /* Inline floats have bits [63:49] in [1, 0x7FFB].  Test without
+         * clobbering live A64_SCRATCH1 (x17): reject 0 via CBZ, then add 4
+         * and compare against 0x8000 (12-bit LSL#12 immediate). */
         a64_lsr_imm(&c->a, A64_SCRATCH0, A64_SCRATCH1, 49);
-        a64_sub_imm(&c->a, A64_SCRATCH0, A64_SCRATCH0, 1);
-        a64_cmp_imm(&c->a, A64_SCRATCH0, (int64_t)((Py_INT_BASE >> 49) - 1));
+        a64_cbz_label(&c->a, A64_SCRATCH0, fail_label);
+        a64_add_imm(&c->a, A64_SCRATCH0, A64_SCRATCH0, 4);
+        a64_cmp_imm(&c->a, A64_SCRATCH0, 0x8000);
         a64_b_cond(&c->a, A64_CC_CS, fail_label);
         a64_sub_imm(&c->a, A64_SCRATCH1, A64_SCRATCH1, (int64_t)Py_DOUBLE_OFFSET);
         int x = dst.where == _PyJIT_LOC_FPR ? dst.reg : A64_FPR_SCRATCH0;
@@ -652,9 +660,14 @@ _PyTraceTarget_LoadReentryPhi(_PyJitCodegen *c, uint16_t slot, _PyJitLoc dst,
         a64_b_cond(&c->a, A64_CC_NE, fail_label);
     }
     else if (facts & _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_FLOAT)) {
+        static_assert(Py_DOUBLE_OFFSET == ((uintptr_t)1 << 49),
+                      "reentry float guard assumes Py_DOUBLE_OFFSET == 1 << 49");
+        static_assert(Py_INT_BASE == ((uintptr_t)0x7FFC << 49),
+                      "reentry float guard assumes Py_INT_BASE == 0x7FFC << 49");
         a64_lsr_imm(&c->a, A64_SCRATCH0, A64_SCRATCH1, 49);
-        a64_sub_imm(&c->a, A64_SCRATCH0, A64_SCRATCH0, 1);
-        a64_cmp_imm(&c->a, A64_SCRATCH0, (int64_t)((Py_INT_BASE >> 49) - 1));
+        a64_cbz_label(&c->a, A64_SCRATCH0, fail_label);
+        a64_add_imm(&c->a, A64_SCRATCH0, A64_SCRATCH0, 4);
+        a64_cmp_imm(&c->a, A64_SCRATCH0, 0x8000);
         a64_b_cond(&c->a, A64_CC_CS, fail_label);
     }
     else if (facts & _PyJIT_FACT_BIT(_PyJIT_FACT_TAGGED_INDEX)) {

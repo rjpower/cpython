@@ -37,6 +37,15 @@ typedef struct {
     int index;              // element index in target order (0 .. count - 1)
 } _PyRegLazyItem;
 
+typedef struct {
+    int sp;                 // virtual stack depth at block entry
+    int ncompact;           // physical canonical slot count (= block startdepth)
+    int ncontainers;        // distinct live lazy containers at block entry
+    int *stack;             // saved virtual stack[0..sp-1]
+    int *cids;              // container ids [0..ncontainers-1]
+    int *cslots;            // canonical slot assigned to each container id
+} _PyRegLazyEntry;
+
 /* The translator's per-function working state (Python/regcfg/translate.c,
  * Python/regcfg/rules.c).  It keeps, only while translation runs, the stack
  * of value identities: the virtual register at each stack position, or a
@@ -97,6 +106,8 @@ struct _PyRegTr {
     int alazy_items;
     int nlazy_live;
     int suppress_recipe;    // nonzero while materializing below handler base
+    int cur_block;          // index of block currently being translated
+    _PyRegLazyEntry *block_lazy; // per-block lazy entry state (allocated on demand)
 };
 
 /* Whether op jumps to its target.  END_ASYNC_FOR names the SEND of its

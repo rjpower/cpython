@@ -1445,6 +1445,15 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
     {
         Py_FatalError("invalid or unsupported emitted error checkpoint");
     }
+    if (ingress == _PyIR_ERROR_INGRESS_UNWIND &&
+        checkpoint == ROP_POINT_Start_Failed)
+    {
+        /* Frame-entry RecursionError in py.Start.Frame / py.Start.Resume:
+         * the frame never started (no PY_START), so unwind like upstream
+         * exit_unwind without firing PY_UNWIND or DTRACE_FUNCTION_RETURN. */
+        ingress = _PyIR_ERROR_INGRESS_EXIT_NOTRACE;
+        checkpoint = 0;
+    }
     if (Py_UNLIKELY(fast_asyncgen_stop.frame != NULL)) {
         if (fast_asyncgen_stop.tstate == tstate &&
             fast_asyncgen_stop.frame == frame &&
@@ -1605,6 +1614,10 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
             }
             int first = found.exc_slot - found.lasti;
             error_clear_slots(frame, first);
+            /* Drain finalizers of the cleared scratch slots before
+             * monitor_handled() so callbacks armed by __del__ observe
+             * EXCEPTION_HANDLED, matching upstream exception_unwind. */
+            _PyFinalizerQueue_DrainPending(tstate);
             if (found.lasti) {
                 _PyFrame_WriteHome(frame, &frame->slots[first],
                     PyValue_TagIndex(_PyFrame_InstrOffset(frame, frame->instr_ptr)));
@@ -1631,8 +1644,6 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
             if (frame->owner == FRAME_OWNED_BY_GENERATOR) {
                 _PyGen_GetGeneratorFromFrame(frame)->gi_yield_wrapped = 0;
             }
-            /* The finalizers of the values that the handler's entry cleared */
-            _PyFinalizerQueue_DrainPending(tstate);
             return (_PyIRErrorResult){next, _PyIR_ERROR_HANDLED};
         }
         assert(_PyErr_Occurred(tstate));

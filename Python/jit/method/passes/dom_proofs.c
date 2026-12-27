@@ -143,6 +143,7 @@ mj_dom_drop_tentative_slot(MJDomFacts *cur, int slot, uint64_t bit)
                 break;
             }
         }
+        cur->slot_is_obj &= ~bit;
         cur->slot_epoch_tentative &= ~bit;
     }
 }

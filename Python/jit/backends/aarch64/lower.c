@@ -121,11 +121,9 @@ cold_call1_finish(_PyJitCodegen *c, _PyJitRef k, JitLabel cold, JitLabel done,
 static void
 load_into(_PyJitCodegen *c, int dst, _PyJitRef a)
 {
-    if (c->cur[a].where == _PyJIT_LOC_GPR) {
-        a64_mov_rr(&c->a, dst, c->cur[a].reg);
-    }
-    else {
-        use_gpr(c, a, dst);
+    int r = use_gpr(c, a, dst);
+    if (r != dst) {
+        a64_mov_rr(&c->a, dst, r);
     }
 }
 

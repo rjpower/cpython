@@ -217,6 +217,9 @@ arm py.Resume.Observed split observes gates
 family py.Start(entry: NearHead)
   exits(next, jump, unwind);
 
+// Start.Failed unwinds an unstarted frame (before PY_START); _PyEval_ProcessError
+// treats ROP_POINT_Start_Failed as _PyIR_ERROR_INGRESS_EXIT_NOTRACE so no
+// spurious PY_UNWIND or DTRACE_FUNCTION_RETURN fires for the unstarted frame.
 point py.Start.Failed(current, site, pending) keep() spent() defs();
 
 // The header fields of a frame at its Start word that follow from its code:

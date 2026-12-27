@@ -1175,10 +1175,14 @@ span_find_caller_return_slot(compiler *c, int from_k, int depth,
         if (e->depth == depth && e->event == _PyTrace_EVENT_ENTER) {
             const _PyTraceLogEntry *call_e = &c->log->entries[k - 1];
             if (call_e->depth != depth - 1 ||
-                call_e->event != _PyTrace_EVENT_NONE ||
-                call_e->code >= c->log->ncodes ||
-                c->log->codes[call_e->code].code != caller_code ||
+                call_e->event == _PyTrace_EVENT_ENTER ||
                 call_e->word >= caller_nwords)
+            {
+                return -1;
+            }
+            if (call_e->event != _PyTrace_EVENT_RESIDUAL &&
+                (call_e->code >= c->log->ncodes ||
+                 c->log->codes[call_e->code].code != caller_code))
             {
                 return -1;
             }
@@ -1218,17 +1222,18 @@ span_dst_used_as_tag(compiler *c, int dst, int want_float)
         if (e->depth < cur_depth) {
             break;
         }
-        if (e->event != _PyTrace_EVENT_NONE) {
-            if (e->event == _PyTrace_EVENT_ENTER) {
-                break;
-            }
-            continue;
+        if (e->event == _PyTrace_EVENT_ENTER) {
+            break;
         }
-        if (e->code >= c->log->ncodes ||
-            c->log->codes[e->code].code != cur_code ||
-            e->word >= cur_nwords ||
+        /* EVENT_RETURN and EVENT_RESIDUAL record real executed words in
+         * cur_code; EVENT_RESIDUAL stores the residual callee's code index in
+         * e->code rather than cur_code. */
+        if (e->word >= cur_nwords ||
             e->arm < ROP_FIRST_HANDLER ||
-            e->arm >= ROP_FIRST_HANDLER + ROP_NUM_ARMS)
+            e->arm >= ROP_FIRST_HANDLER + ROP_NUM_ARMS ||
+            (e->event != _PyTrace_EVENT_RESIDUAL &&
+             (e->code >= c->log->ncodes ||
+              c->log->codes[e->code].code != cur_code)))
         {
             break;
         }
@@ -1478,12 +1483,13 @@ trace_log_array_slot_uses_float(compiler *c, int recv_slot)
     }
     for (int k = act_lo; k < act_hi; k++) {
         const _PyTraceLogEntry *e = &c->log->entries[k];
-        if (e->depth != c->act.depth || e->event != _PyTrace_EVENT_NONE) {
+        if (e->depth != c->act.depth || e->event == _PyTrace_EVENT_ENTER) {
             continue;
         }
-        if (e->code >= c->log->ncodes ||
-            c->log->codes[e->code].code != c->act.code ||
-            e->word >= nwords)
+        if (e->word >= nwords ||
+            (e->event != _PyTrace_EVENT_RESIDUAL &&
+             (e->code >= c->log->ncodes ||
+              c->log->codes[e->code].code != c->act.code)))
         {
             continue;
         }

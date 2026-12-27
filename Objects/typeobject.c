@@ -11575,11 +11575,11 @@ inherit_slots(PyTypeObject *type, PyTypeObject *base)
          * If Py_TPFLAGS_HAVE_VECTORCALL is not inherited, then vectorcall
          * won't be used automatically.
          *
-         * Inherit tp_value_vectorcall_offset only when the subtype inherits
-         * both base's call behavior and vectorcall offset: a subtype defining
-         * its own tp_call or tp_vectorcall_offset must not dispatch through
-         * base's value-vectorcall field. */
-        if (!type->tp_call && type->tp_vectorcall_offset == 0) {
+         * Inherit tp_value_vectorcall_offset only together with
+         * tp_vectorcall_offset from the same base: a subtype (or earlier MRO
+         * base) defining its own tp_vectorcall_offset must not inherit a
+         * different base's tp_value_vectorcall_offset. */
+        if (type->tp_vectorcall_offset == 0) {
             COPYSLOT(tp_value_vectorcall_offset);
         }
         COPYSLOT(tp_vectorcall_offset);

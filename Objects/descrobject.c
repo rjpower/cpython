@@ -2475,10 +2475,11 @@ class C(object):
 [clinic start generated code]*/
 
 /* Re-initializing an existing property replaces prop_get in place without
- * modifying the owning class's __dict__.  Invalidate every non-static type
- * so specialized ATTR_PROPERTY caches and JIT type-version guards always
- * observe the new getter and never dereference a freed borrowed fget pointer,
- * even under OOM, while running type watchers outside mutation_depth. */
+ * modifying the owning class's __dict__.  Invalidate internal lookup/JIT
+ * caches and type-version tags on every non-static type (without invoking
+ * user PyType_Watch callbacks) so specialized ATTR_PROPERTY caches and JIT
+ * type-version guards always observe the new getter and never dereference a
+ * freed borrowed fget pointer, even under OOM. */
 static void
 property_invalidate_type_caches(void)
 {

@@ -529,11 +529,11 @@ class TestTypeMutationDepthAndCacheCoherence(unittest.TestCase):
             _testcapi.clear_type_watcher(wid)
 
     def test_property_reinit_watcher_sees_zero_mutation_depth(self):
-        # Re-initializing a property invalidates non-static type caches via
-        # _PyType_InvalidateAllNonStaticTypes(); type watchers (and any
-        # unraisablehook they trigger) must observe mutation_depth == 0 and
-        # re-reading/re-tagging watched classes inside the callback must not
-        # loop infinitely.
+        # Re-initializing a property invalidates internal caches on non-static
+        # types via _PyType_InvalidateAllNonStaticTypes() without emitting
+        # spurious user PyType_Watch callbacks (matching upstream CPython),
+        # while keeping watched classes' version tags armed so subsequent
+        # class mutations notify watchers with mutation_depth == 0.
         p = property(lambda self: "old")
 
         class Owner:
@@ -560,14 +560,19 @@ class TestTypeMutationDepthAndCacheCoherence(unittest.TestCase):
             _testcapi.watch_type(wid, Owner)
             sys.unraisablehook = hook
             p.__init__(lambda self: "new")
+            self.assertEqual(observed_unrelated, [])
+            self.assertEqual(observed_mid_vals, [])
+            for _ in range(50):
+                self.assertEqual(inst.val, "new")
+            # Owner's version tag remained armed: a real class mutation fires
+            # the watcher cleanly with mutation_depth == 0.
+            Owner.other = 1
         finally:
             sys.unraisablehook = prev_hook
             _testcapi.clear_type_watcher(wid)
 
         self.assertEqual(observed_unrelated, [1])
         self.assertEqual(observed_mid_vals, ["new"])
-        for _ in range(50):
-            self.assertEqual(inst.val, "new")
 
 
 class TestTupleSetItemGCTracking(unittest.TestCase):

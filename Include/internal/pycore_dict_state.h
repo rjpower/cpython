@@ -11,10 +11,13 @@ extern "C" {
 #define DICT_MAX_WATCHERS 8
 #define DICT_WATCHED_MUTATION_BITS 4
 
+typedef void (*_PyDict_DeallocHook)(PyObject *dict);
+
 struct _Py_dict_state {
     uint32_t next_keys_version;
     PyMutex watcher_mutex;          // Protects the watchers array (free-threaded builds)
     PyDict_WatchCallback watchers[DICT_MAX_WATCHERS];
+    _PyDict_DeallocHook dealloc_hook;
 };
 
 #define _dict_state_INIT \

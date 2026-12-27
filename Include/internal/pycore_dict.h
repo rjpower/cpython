@@ -541,6 +541,16 @@ static inline PyDictUnicodeEntry* DK_UNICODE_ENTRIES(PyDictKeysObject *dk) {
 #define DICT_UNIQUE_ID_SHIFT (32)
 #define DICT_UNIQUE_ID_MAX ((UINT64_C(1) << (64 - DICT_UNIQUE_ID_SHIFT)) - 1)
 
+/* Internal bit in _ma_watcher_tag for deallocation-only hooks (e.g. _ctypes).
+ * Uses bit 31, disjoint from DICT_WATCHER_MASK (bits 0..7),
+ * DICT_WATCHED_MUTATION_BITS (bits 8..11), and DICT_UNIQUE_ID_SHIFT (bits 32..63). */
+#define DICT_DEALLOC_HOOK_BIT (UINT64_C(1) << 31)
+
+/* Export for '_ctypes' shared extension */
+PyAPI_FUNC(void) _PyDict_SetDeallocHook(_PyDict_DeallocHook hook);
+PyAPI_FUNC(void) _PyDict_SetDeallocHookBit(PyObject *dict);
+PyAPI_FUNC(void) _PyDict_ClearDeallocHookBit(PyObject *dict);
+
 /* The first three dict watcher IDs are reserved for CPython,
  * so we don't need to check that they haven't been used */
 #define BUILTINS_WATCHER_ID     0

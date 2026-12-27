@@ -298,6 +298,11 @@ _PyType_GetBaseByToken_Borrow(PyTypeObject *type, void *token, PyTypeObject **re
 #define _Py_TPSLOT_BASE_GUARDED        (1u << 2)
 #define _Py_TPSLOT_DIRECT_BUFFER_STORE (1u << 3)
 #define _Py_TPSLOT_DIRECT_BUFFER_LOAD  (1u << 4)
+/* Set when this type's tp_version_tag was cleared to 0 while at least one
+ * subclass still holds a non-zero tp_version_tag (or this flag itself), e.g.
+ * after a type watcher re-armed a subclass.  Subsequent mutations of this type
+ * re-version those subclasses' lookup/JIT caches without firing extra watchers. */
+#define _Py_TPSLOT_STALE_SUBCLASS_TAGS (1u << 5)
 
 extern int _PyType_MarkBaseSlotGuarded(PyTypeObject *base_tp,
                                        unsigned int expected_ver);

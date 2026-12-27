@@ -3919,6 +3919,55 @@ insertdict_general(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value)
             break;
         }
         if (PyValue_IsNull(old_value)) {
+            if (mp->ma_keys == Py_EMPTY_KEYS && !notified &&
+                (mp->_ma_watcher_tag & DICT_WATCHER_MASK))
+            {
+                /* Match upstream insert_to_emptydict(): allocate the new keys
+                 * table before notifying (so OOM does not emit ADDED), while
+                 * keeping mp->ma_keys == Py_EMPTY_KEYS across
+                 * _PyDict_NotifyEvent so a watcher calling d.clear() sees an
+                 * empty dict and does not spuriously emit CLEARED. */
+                bool unicode = value_is_exact_unicode(key);
+                PyDictKeysObject *newkeys = new_keys_object_inline(
+                    PyDict_LOG_MINSIZE, unicode);
+                if (newkeys == NULL) {
+                    break;
+                }
+                notified = 1;
+                _PyDict_NotifyEvent(event, mp, key, value);
+                if (mp->ma_keys == Py_EMPTY_KEYS && mp->ma_values == NULL) {
+                    _PyValue_CheckHome(key);
+                    _PyValue_CheckHome(value);
+                    dictkeys_set_index(
+                        newkeys,
+                        (unicode ? (size_t)hash : _PyHash_MixIndex(hash)) &
+                        (PyDict_MINSIZE - 1),
+                        0);
+                    if (unicode) {
+                        dict_maintain_tracking_value(mp, PyValue_Borrow(value));
+                        PyDictUnicodeEntry *ep = DK_UNICODE_ENTRIES(newkeys);
+                        STORE_KEY(ep, PyValue_AsKnownObjectSteal(key));
+                        STORE_VALUE(ep, value);
+                    }
+                    else {
+                        dict_maintain_tracking(mp, PyValue_Borrow(key),
+                                               PyValue_Borrow(value));
+                        PyDictKeyEntry *ep = DK_ENTRIES(newkeys);
+                        STORE_KEY(ep, key);
+                        STORE_VALUE(ep, value);
+                        STORE_HASH(ep, hash);
+                    }
+                    STORE_KEYS_USABLE(newkeys, newkeys->dk_usable - 1);
+                    STORE_KEYS_NENTRIES(newkeys, 1);
+                    STORE_USED(mp, 1);
+                    set_keys(mp, newkeys);
+                    key = value = PyValue_NULL;
+                    status = 0;
+                    break;
+                }
+                dictkeys_decref(newkeys, false);
+                continue;
+            }
             if (_PyDict_HasSplitTable(mp) && value_is_exact_unicode(key)) {
                 if (ix == DKIX_EMPTY) {
                     ix = insert_split_key(mp->ma_keys,
@@ -7315,13 +7364,24 @@ static void
 dict_dealloc(PyObject *self)
 {
     PyDictObject *mp = (PyDictObject *)self;
-    if (Py_UNLIKELY(FT_ATOMIC_LOAD_UINT64_ACQUIRE(mp->_ma_watcher_tag) &
-                    DICT_WATCHER_MASK))
-    {
-        _PyObject_ResurrectStart(self);
-        _PyDict_NotifyEvent(PyDict_EVENT_DEALLOCATED, mp, PyValue_NULL, PyValue_NULL);
-        if (_PyObject_ResurrectEnd(self)) {
-            return;
+    uint64_t watcher_tag = FT_ATOMIC_LOAD_UINT64_ACQUIRE(mp->_ma_watcher_tag);
+    if (Py_UNLIKELY(watcher_tag & (DICT_WATCHER_MASK | DICT_DEALLOC_HOOK_BIT))) {
+        if (watcher_tag & DICT_WATCHER_MASK) {
+            _PyObject_ResurrectStart(self);
+            _PyDict_NotifyEvent(PyDict_EVENT_DEALLOCATED, mp, PyValue_NULL, PyValue_NULL);
+            if (_PyObject_ResurrectEnd(self)) {
+                return;
+            }
+        }
+        if (FT_ATOMIC_LOAD_UINT64_ACQUIRE(mp->_ma_watcher_tag) &
+            DICT_DEALLOC_HOOK_BIT)
+        {
+            PyInterpreterState *interp = _PyInterpreterState_GET();
+            _PyDict_DeallocHook hook = FT_ATOMIC_LOAD_PTR_ACQUIRE(
+                interp->dict_state.dealloc_hook);
+            if (hook != NULL) {
+                hook(self);
+            }
         }
     }
     PyDictValues *values = mp->ma_values;
@@ -11994,6 +12054,29 @@ PyDict_ClearWatcher(int watcher_id)
 done:
     FT_MUTEX_UNLOCK(&interp->dict_state.watcher_mutex);
     return res;
+}
+
+void
+_PyDict_SetDeallocHook(_PyDict_DeallocHook hook)
+{
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    FT_ATOMIC_STORE_PTR_RELEASE(interp->dict_state.dealloc_hook, hook);
+}
+
+void
+_PyDict_SetDeallocHookBit(PyObject *dict)
+{
+    assert(PyDict_Check(dict));
+    FT_ATOMIC_OR_UINT64(((PyDictObject *)dict)->_ma_watcher_tag,
+                        DICT_DEALLOC_HOOK_BIT);
+}
+
+void
+_PyDict_ClearDeallocHookBit(PyObject *dict)
+{
+    assert(PyDict_Check(dict));
+    FT_ATOMIC_AND_UINT64(((PyDictObject *)dict)->_ma_watcher_tag,
+                         ~DICT_DEALLOC_HOOK_BIT);
 }
 
 static const char *

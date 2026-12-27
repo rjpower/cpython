@@ -1,6 +1,8 @@
 #include "Python.h"
+#include "pycore_classobject.h"   // PyMethod_GET_FUNCTION()
 #include "pycore_critical_section.h"
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_PushCallback()
+#include "pycore_ir.h"            // _PyCode_GetExec()
 #include "pycore_lock.h"
 #include "pycore_modsupport.h"    // _PyArg_NoKwnames()
 #include "pycore_object.h"        // _PyObject_GET_WEAKREFS_LISTPTR()
@@ -648,6 +650,29 @@ allocate_weakref(PyTypeObject *type, PyObject *obj, PyObject *callback)
     return newref;
 }
 
+/* Best-effort pre-lower a weakref callback's code object so .pyc-loaded
+ * callbacks execute cleanly even under set_nomemory(0). */
+static void
+weakref_prelower_callback(PyObject *callback)
+{
+    if (callback == NULL) {
+        return;
+    }
+    if (PyMethod_Check(callback)) {
+        callback = PyMethod_GET_FUNCTION(callback);
+    }
+    if (PyFunction_Check(callback)) {
+        PyObject *code = PyFunction_GET_CODE(callback);
+        if (code != NULL && PyCode_Check(code) &&
+            FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyCodeObject *)code)->_co_exec) == NULL)
+        {
+            if (_PyCode_GetExec((PyCodeObject *)code) == NULL) {
+                PyErr_Clear();
+            }
+        }
+    }
+}
+
 static PyWeakReference *
 get_or_create_weakref(PyTypeObject *type, PyObject *obj, PyObject *callback)
 {
@@ -665,6 +690,9 @@ get_or_create_weakref(PyTypeObject *type, PyObject *obj, PyObject *callback)
                      "callback must be callable or None, not '%T'",
                      callback);
         return NULL;
+    }
+    if (callback != NULL) {
+        weakref_prelower_callback(callback);
     }
 
 #ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF

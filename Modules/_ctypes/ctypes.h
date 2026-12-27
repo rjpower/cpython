@@ -73,16 +73,18 @@
 #endif
 
 typedef struct _CDataPinRegSlot CDataPinRegSlot;
+typedef struct _KeepRefFrame KeepRefFrame;
 
 typedef struct _CDataPinRegistry {
     struct _CDataPinRegistry *next;
     PyInterpreterState *interp;
     PyMutex lock;
-    int watcher_id;
     CDataPinRegSlot *slots;
     size_t capacity;
     size_t used;
     size_t filled;
+    uint64_t next_gen;
+    KeepRefFrame *active_frames;
 } CDataPinRegistry;
 
 typedef struct {

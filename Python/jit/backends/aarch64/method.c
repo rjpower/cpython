@@ -1723,9 +1723,9 @@ mj_get_shared_exits(void)
         uint32_t raise_word_off = a.len;
         a64_lsr_imm(&a, A64_SCRATCH1, A64_SCRATCH0, 16);
         a64_ubfx(&a, A64_SCRATCH0, A64_SCRATCH0, 0, 16);
-        a64_load(&a, A64_X0, MJ_PIN_FRAME,
+        a64_load(&a, A64_X9, MJ_PIN_FRAME,
                  (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
-        a64_add_rr_sh(&a, A64_SCRATCH0, A64_X0, A64_SCRATCH0,
+        a64_add_rr_sh(&a, A64_SCRATCH0, A64_X9, A64_SCRATCH0,
                       A64_SHIFT_LSL, 3);
 
         uint32_t raise_off = a.len;
@@ -1733,11 +1733,11 @@ mj_get_shared_exits(void)
                   (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
         a64_mov_rr(&a, TAIL_ARG(0), MJ_PIN_TSTATE);
         a64_mov_rr(&a, TAIL_ARG(1), MJ_PIN_FRAME);
-        a64_load(&a, A64_X0, TAIL_ARG(0),
+        a64_load(&a, A64_X9, TAIL_ARG(0),
                  (int32_t)offsetof(_PyThreadStateImpl, eval_activation), 8, 0);
-        a64_store(&a, A64_SCRATCH0, A64_X0,
+        a64_store(&a, A64_SCRATCH0, A64_X9,
                   (int32_t)offsetof(_PyEvalActivation, exit_next), 8);
-        a64_store(&a, A64_SCRATCH1, A64_X0,
+        a64_store(&a, A64_SCRATCH1, A64_X9,
                   (int32_t)offsetof(_PyEvalActivation, exit_entry), 4);
         a64_mov_rr(&a, TAIL_ARG(2), A64_SCRATCH0);
         a64_mov_imm(&a, TAIL_ARG(3), 0);
@@ -2010,9 +2010,9 @@ emit_tramp_raise(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         _PyJitAsm_BindLabel(&c->a, jit_label_from_raw(tramps->tramp_raise_word));
         a64_lsr_imm(&c->a, A64_SCRATCH1, A64_SCRATCH0, 16);
         a64_ubfx(&c->a, A64_SCRATCH0, A64_SCRATCH0, 0, 16);
-        a64_load(&c->a, A64_X0, MJ_PIN_FRAME,
+        a64_load(&c->a, A64_X9, MJ_PIN_FRAME,
                  (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
-        a64_add_rr_sh(&c->a, A64_SCRATCH0, A64_X0, A64_SCRATCH0,
+        a64_add_rr_sh(&c->a, A64_SCRATCH0, A64_X9, A64_SCRATCH0,
                       A64_SHIFT_LSL, 3);
     }
     if (tramps->used & MJ_TRAMP_RAISE) {
@@ -2022,11 +2022,11 @@ emit_tramp_raise(_PyJitCodegen *c, const _PyJitMethodEmit *m,
               (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
     a64_mov_rr(&c->a, TAIL_ARG(0), MJ_PIN_TSTATE);
     a64_mov_rr(&c->a, TAIL_ARG(1), MJ_PIN_FRAME);
-    a64_load(&c->a, A64_X0, TAIL_ARG(0),
+    a64_load(&c->a, A64_X9, TAIL_ARG(0),
              (int32_t)offsetof(_PyThreadStateImpl, eval_activation), 8, 0);
-    a64_store(&c->a, A64_SCRATCH0, A64_X0,
+    a64_store(&c->a, A64_SCRATCH0, A64_X9,
               (int32_t)offsetof(_PyEvalActivation, exit_next), 8);
-    a64_store(&c->a, A64_SCRATCH1, A64_X0,
+    a64_store(&c->a, A64_SCRATCH1, A64_X9,
               (int32_t)offsetof(_PyEvalActivation, exit_entry), 4);
     if (m->has_fast_entry) {
         emit_test_fast_mode_eq(&c->a, m->fast_mode_off, 0);
@@ -3042,12 +3042,13 @@ _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             emit_fast_bail_ret(c, tramps, MJ_BAIL_TRACE);
             a64_patch_fwd(&c->a, tail);
         }
+        a64_mov_rr(&c->a, A64_X9, A64_X2);
         a64_mov_rr(&c->a, TAIL_ARG(0), MJ_PIN_TSTATE);
         a64_mov_rr(&c->a, TAIL_ARG(1), MJ_PIN_FRAME);
         a64_mov_imm(&c->a, TAIL_ARG(2), (int64_t)(uintptr_t)&m->words[se->target]);
         a64_mov_imm(&c->a, TAIL_ARG(3), 0);
         emit_mj_epilogue(c, m);
-        a64_br(&c->a, A64_X2);
+        a64_br(&c->a, A64_X9);
         emit_mj_epilogue_cfi_restore(c);
     }
     else {

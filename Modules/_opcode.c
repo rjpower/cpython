@@ -495,9 +495,19 @@ static PyValue
 _opcode_get_ir_contract_impl(PyObject *module)
 /*[clinic end generated code: output=cad532d9315c6dc9 input=d0c0e1b1885393a0]*/
 {
-    PyTypeObject *type = get_opcode_state(module)->ir_contract_type;
+    opcode_state *state = get_opcode_state(module);
+    PyTypeObject *type = state != NULL ? state->ir_contract_type : NULL;
+    PyTypeObject *owned_type = NULL;
+    if (type == NULL) {
+        owned_type = PyStructSequence_NewType(&ir_contract_desc);
+        if (owned_type == NULL) {
+            return PyValue_NULL;
+        }
+        type = owned_type;
+    }
     PyObject *contract = PyTuple_New(IR_NUM_HANDLERS);
     if (contract == NULL) {
+        Py_XDECREF(owned_type);
         return PyValue_NULL;
     }
     for (int h = 0; h < IR_NUM_HANDLERS; h++) {
@@ -505,10 +515,12 @@ _opcode_get_ir_contract_impl(PyObject *module)
                          ? ir_contract_row(type, h) : Py_NewRef(Py_None);
         if (item == NULL) {
             Py_DECREF(contract);
+            Py_XDECREF(owned_type);
             return PyValue_NULL;
         }
         PyTuple_SET_VALUE(contract, h, PyValue_PrepareOwned(item));
     }
+    Py_XDECREF(owned_type);
     return _PyValue_FromObjectResult(contract);
 }
 
@@ -691,9 +703,11 @@ _opcode_exec(PyObject *m) {
         return -1;
     }
     opcode_state *state = get_opcode_state(m);
-    state->ir_contract_type = PyStructSequence_NewType(&ir_contract_desc);
     if (state->ir_contract_type == NULL) {
-        return -1;
+        state->ir_contract_type = PyStructSequence_NewType(&ir_contract_desc);
+        if (state->ir_contract_type == NULL) {
+            return -1;
+        }
     }
     if (PyModule_AddType(m, state->ir_contract_type) < 0) {
         return -1;
@@ -775,14 +789,20 @@ static PyModuleDef_Slot module_slots[] = {
 static int
 opcode_traverse(PyObject *module, visitproc visit, void *arg)
 {
-    Py_VISIT(get_opcode_state(module)->ir_contract_type);
+    opcode_state *state = get_opcode_state(module);
+    if (state != NULL) {
+        Py_VISIT(state->ir_contract_type);
+    }
     return 0;
 }
 
 static int
 opcode_clear(PyObject *module)
 {
-    Py_CLEAR(get_opcode_state(module)->ir_contract_type);
+    opcode_state *state = get_opcode_state(module);
+    if (state != NULL) {
+        Py_CLEAR(state->ir_contract_type);
+    }
     return 0;
 }
 

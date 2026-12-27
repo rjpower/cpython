@@ -2291,7 +2291,7 @@ make_array(PyTypeObject *arraytype, const char *typecode, PyObject *items)
 /*[clinic input]
 array._array_reconstructor
 
-    arraytype: object(type="PyTypeObject *", subclass_of="&PyType_Type")
+    arraytype: object
     typecode: str
     mformat_code: int(type="enum machine_format_code")
     items: object
@@ -2301,27 +2301,31 @@ Internal. Used for pickling support.
 [clinic start generated code]*/
 
 static PyValue
-array__array_reconstructor_impl(PyObject *module, PyTypeObject *arraytype,
+array__array_reconstructor_impl(PyObject *module, PyValueBorrow arraytype,
                                 const char *typecode,
                                 enum machine_format_code mformat_code,
                                 PyValueBorrow items)
-/*[clinic end generated code: output=988fa0a235b85fbe input=79eb9f48106af3cc]*/
+/*[clinic end generated code: output=fb00128e97f15ca2 input=e320eceff14356bf]*/
 {
     array_state *state = get_array_state(module);
     PyObject *converted_items;
     PyObject *result;
     const struct arraydescr *descr;
 
-    if (!PyType_Check(arraytype)) {
+    if (!PyValue_IsObject(arraytype) ||
+        !PyType_Check(PyValue_AsKnownObjectBorrow(arraytype)))
+    {
         PyErr_Format(PyExc_TypeError,
             "first argument must be a type object, not %.200s",
-            Py_TYPE(arraytype)->tp_name);
+            PyValue_TYPE(arraytype)->tp_name);
         return PyValue_NULL;
     }
-    if (!PyType_IsSubtype(arraytype, state->ArrayType)) {
+    PyTypeObject *arraytype_obj =
+        (PyTypeObject *)PyValue_AsKnownObjectBorrow(arraytype);
+    if (!PyType_IsSubtype(arraytype_obj, state->ArrayType)) {
         PyErr_Format(PyExc_TypeError,
             "%.200s is not a subtype of %.200s",
-            arraytype->tp_name, state->ArrayType->tp_name);
+            arraytype_obj->tp_name, state->ArrayType->tp_name);
         return PyValue_NULL;
     }
     for (descr = descriptors; descr->typecode[0] != 0; descr++) {
@@ -2352,7 +2356,7 @@ array__array_reconstructor_impl(PyObject *module, PyTypeObject *arraytype,
     /* Fast path: No decoding has to be done. */
     if (mformat_code == typecode_to_mformat_code(typecode) ||
         mformat_code == UNKNOWN_FORMAT) {
-        return _PyValue_FromObjectResult(make_array(arraytype, typecode, itemso));
+        return _PyValue_FromObjectResult(make_array(arraytype_obj, typecode, itemso));
     }
 
     /* Slow path: Decode the byte string according to the given machine
@@ -2565,7 +2569,7 @@ array__array_reconstructor_impl(PyObject *module, PyTypeObject *arraytype,
         return PyValue_NULL;
     }
 
-    result = make_array(arraytype, typecode, converted_items);
+    result = make_array(arraytype_obj, typecode, converted_items);
     Py_DECREF(converted_items);
     return _PyValue_FromObjectResult(result);
 }

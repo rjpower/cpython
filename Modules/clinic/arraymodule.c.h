@@ -672,7 +672,7 @@ PyDoc_STRVAR(array__array_reconstructor__doc__,
     {"_array_reconstructor", _PyCFunction_CAST(array__array_reconstructor), METH_VALUE, array__array_reconstructor__doc__},
 
 static PyValue
-array__array_reconstructor_impl(PyObject *module, PyTypeObject *arraytype,
+array__array_reconstructor_impl(PyObject *module, PyValueBorrow arraytype,
                                 const char *typecode,
                                 enum machine_format_code mformat_code,
                                 PyValueBorrow items);
@@ -681,7 +681,7 @@ static PyValue
 array__array_reconstructor(PyValueBorrow module, const PyValue *args, Py_ssize_t nargs, PyObject *kwnames)
 {
     PyValue return_value = PyValue_NULL;
-    PyTypeObject *arraytype;
+    PyValueBorrow arraytype;
     const char *typecode;
     enum machine_format_code mformat_code;
     PyValueBorrow items;
@@ -689,11 +689,7 @@ array__array_reconstructor(PyValueBorrow module, const PyValue *args, Py_ssize_t
     if (!_PyArg_CheckPositional("_array_reconstructor", nargs, 4, 4)) {
         goto exit;
     }
-    if (!PyType_IsSubtype(PyValue_TYPE(PyValue_Borrow(args[0])), &PyType_Type)) {
-        _PyArg_BadArgumentValue("_array_reconstructor", "argument 1", (&PyType_Type)->tp_name, PyValue_Borrow(args[0]));
-        goto exit;
-    }
-    arraytype = (PyTypeObject *)PyValue_AsKnownObjectBorrow(PyValue_Borrow(args[0]));
+    arraytype = PyValue_Borrow(args[0]);
     if (!PyValue_IsObject(PyValue_Borrow(args[1]))) {
         _PyArg_BadArgumentValue("_array_reconstructor", "argument 2", "str", PyValue_Borrow(args[1]));
         goto exit;
@@ -800,4 +796,4 @@ array_arrayiterator___setstate__(PyValueBorrow self, const PyValue *args, Py_ssi
 
     return return_value;
 }
-/*[clinic end generated code: output=5c27cb4defee7a4e input=a9049054013a1b77]*/
+/*[clinic end generated code: output=b23324f036c02295 input=a9049054013a1b77]*/

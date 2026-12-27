@@ -91,9 +91,10 @@ ALLOWED: tuple[Allowed, ...] = (
     Allowed("Objects/codeobject.c",
             ("fixup_yield_from_getiter", "PyUnstable_Code_NewWithPosOnlyArgs",
              "PyUnstable_Code_New", "code_oparg", "identify_unbound_names",
-             "code_returns_only_none", "code_richcompare", "code_hash"),
-            r".", "co_code validation and comparison read the stack bytecode that "
-                  "the public API takes and returns"),
+             "code_returns_only_none", "code_richcompare", "code_hash",
+             "deopt_code"),
+            r".", "co_code validation, comparison, and cache zeroing read the "
+                  "stack bytecode that the public API takes and returns"),
     # The disassembler of the register IR names no stack instruction, except
     # to answer which one a word came from
     Allowed(DISASSEMBLER, ("origin_opcode",), r".",

@@ -135,7 +135,7 @@ pysqlite_complete_statement_impl(PyObject *module, const char *statement)
 /*[clinic input]
 _sqlite3.register_adapter as pysqlite_register_adapter
 
-    type: object(type='PyTypeObject *', subclass_of='&PyType_Type')
+    type: object
     adapter as caster: object
     /
 
@@ -143,28 +143,38 @@ Register a function to adapt Python objects to SQLite values.
 [clinic start generated code]*/
 
 static PyValue
-pysqlite_register_adapter_impl(PyObject *module, PyTypeObject *type,
+pysqlite_register_adapter_impl(PyObject *module, PyValueBorrow type,
                                PyValueBorrow caster)
-/*[clinic end generated code: output=86d88df7fe97c228 input=7c1d4596c2186e79]*/
+/*[clinic end generated code: output=540c34ae226da4fd input=85e01acbaf0dac04]*/
 {
     int rc;
 
     /* a basic type is adapted; there's a performance optimization if that's not the case
      * (99 % of all usages) */
-    if (type == &PyLong_Type || type == &PyFloat_Type
-            || type == &PyUnicode_Type || type == &PyByteArray_Type) {
-        pysqlite_state *state = pysqlite_get_state(module);
-        state->BaseTypeAdapted = 1;
+    pysqlite_state *state = pysqlite_get_state(module);
+    if (PyValue_IsObject(type)) {
+        PyObject *type_obj = PyValue_AsKnownObjectBorrow(type);
+        if (type_obj == (PyObject *)&PyLong_Type
+                || type_obj == (PyObject *)&PyFloat_Type
+                || type_obj == (PyObject *)&PyUnicode_Type
+                || type_obj == (PyObject *)&PyByteArray_Type) {
+            state->BaseTypeAdapted = 1;
+        }
     }
 
-    pysqlite_state *state = pysqlite_get_state(module);
     PyObject *protocol = (PyObject *)state->PrepareProtocolType;
-    PyObject *caster_obj = _PyValue_AsObjectAt(caster, BOX_SITE_PARSER);
-    if (caster_obj == NULL) {
+    PyObject *type_obj = _PyValue_AsObjectAt(type, BOX_SITE_PARSER);
+    if (type_obj == NULL) {
         return PyValue_NULL;
     }
-    rc = pysqlite_microprotocols_add(state, type, protocol, caster_obj);
+    PyObject *caster_obj = _PyValue_AsObjectAt(caster, BOX_SITE_PARSER);
+    if (caster_obj == NULL) {
+        Py_DECREF(type_obj);
+        return PyValue_NULL;
+    }
+    rc = pysqlite_microprotocols_add(state, (PyTypeObject *)type_obj, protocol, caster_obj);
     Py_DECREF(caster_obj);
+    Py_DECREF(type_obj);
     if (rc == -1) {
         return PyValue_NULL;
     }

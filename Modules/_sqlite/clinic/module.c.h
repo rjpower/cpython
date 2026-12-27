@@ -94,24 +94,20 @@ PyDoc_STRVAR(pysqlite_register_adapter__doc__,
     {"register_adapter", _PyCFunction_CAST(pysqlite_register_adapter), METH_VALUE, pysqlite_register_adapter__doc__},
 
 static PyValue
-pysqlite_register_adapter_impl(PyObject *module, PyTypeObject *type,
+pysqlite_register_adapter_impl(PyObject *module, PyValueBorrow type,
                                PyValueBorrow caster);
 
 static PyValue
 pysqlite_register_adapter(PyValueBorrow module, const PyValue *args, Py_ssize_t nargs, PyObject *kwnames)
 {
     PyValue return_value = PyValue_NULL;
-    PyTypeObject *type;
+    PyValueBorrow type;
     PyValueBorrow caster;
 
     if (!_PyArg_CheckPositional("register_adapter", nargs, 2, 2)) {
         goto exit;
     }
-    if (!PyType_IsSubtype(PyValue_TYPE(PyValue_Borrow(args[0])), &PyType_Type)) {
-        _PyArg_BadArgumentValue("register_adapter", "argument 1", (&PyType_Type)->tp_name, PyValue_Borrow(args[0]));
-        goto exit;
-    }
-    type = (PyTypeObject *)PyValue_AsKnownObjectBorrow(PyValue_Borrow(args[0]));
+    type = PyValue_Borrow(args[0]);
     caster = PyValue_Borrow(args[1]);
     return_value = pysqlite_register_adapter_impl(PyValue_AsKnownObjectBorrow(module), type, caster);
 
@@ -225,4 +221,4 @@ skip_optional:
 exit:
     return return_value;
 }
-/*[clinic end generated code: output=300906a07bb026a8 input=a9049054013a1b77]*/
+/*[clinic end generated code: output=99303604b2fea2d7 input=a9049054013a1b77]*/

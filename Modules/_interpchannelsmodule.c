@@ -2541,8 +2541,13 @@ channelid_richcompare(PyObject *self, PyObject *other, int op)
         equal = !overflow && (othercid >= 0) && (cidobj->cid == othercid);
     }
     else if (PyNumber_Check(other)) {
-        PyValue cmp = _PyValue_RichCompare(PyValue_FromInt64(cidobj->cid),
+        PyValue cid_val = PyValue_FromInt64(cidobj->cid);
+        if (PyValue_IsNull(cid_val)) {
+            goto done;
+        }
+        PyValue cmp = _PyValue_RichCompare(PyValue_Borrow(cid_val),
                                            PyValue_FromObjectBorrow(other), op);
+        PyValue_CLOSE(cid_val);
         if (!PyValue_IsNull(cmp)) {
             res = _PyValue_AsObjectAt(cmp, BOX_SITE_COMPARE);
             PyValue_CLOSE(cmp);

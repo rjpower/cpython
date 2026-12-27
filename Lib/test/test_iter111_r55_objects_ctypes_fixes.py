@@ -260,25 +260,40 @@ class TestCtypesReentrantOwnershipConsistency(unittest.TestCase):
 
     def test_colliding_key_eq_called_once_per_keepref(self):
         # Removing the redundant pre-set PyDict_GetValue ensures colliding key
-        # __eq__ is invoked only once per assignment (matching upstream).
+        # __eq__ is invoked only for the single PyDict_SetValue (never doubled
+        # by a pre-set PyDict_GetValue). Compare against an identical plain
+        # dict under the same PYTHONHASHSEED, because open-addressing perturb
+        # probing on a size-8 table can revisit a slot >1 time within a single
+        # dict insertion (~12.5% of hash seeds on both upstream and PyJIT).
+        h0 = hash("0")
+
+        def make_spy(counter):
+            class SpyKey:
+                def __hash__(self):
+                    return h0
+
+                def __eq__(self, other):
+                    if other == "0":
+                        counter[0] += 1
+                    return False
+
+            return SpyKey()
+
+        ref_calls = [0]
+        ref = {"0": "init"}
+        del ref["0"]
+        ref[make_spy(ref_calls)] = "trap"
+        ref["0"] = int("10000000099") + 1 - 1
+
         arr = (ctypes.py_object * 2)()
         arr[0] = "init"
-        h0 = hash("0")
         calls = [0]
-
-        class SpyKey:
-            def __hash__(self):
-                return h0
-
-            def __eq__(self, other):
-                if other == "0":
-                    calls[0] += 1
-                return False
-
         del arr._objects["0"]
-        arr._objects[SpyKey()] = "trap"
+        arr._objects[make_spy(calls)] = "trap"
         arr[0] = int("10000000099") + 1 - 1
-        self.assertEqual(calls[0], 1)
+
+        self.assertGreaterEqual(ref_calls[0], 1)
+        self.assertEqual(calls[0], ref_calls[0])
         self.assertEqual(arr[0], 10000000099)
 
     def test_prestore_watcher_oom_on_pin_reinstall_no_dangling_ptr(self):

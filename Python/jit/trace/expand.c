@@ -1101,7 +1101,7 @@ expand_branch(compiler *c, const _PyJitTplOp *op, int *block)
                         untaken_is_drain_next(c, op->aux, chosen);
         int cont = pre_deliver_cont ? 1
                    : snap_next ? -1
-                   : (((c->w.python || (c->w.published && !c->w.returned)) &&
+                   : (((c->w.python || !c->w.returned) &&
                        c->w.effect) ||
                       ((!c->w.completing || c->w.effect) &&
                        post_action_untaken(c, op->aux, 2, chosen)));

@@ -2191,12 +2191,12 @@ bounded_lru_cache_get_value_lock_held(lru_cache_object *self,
             ? PyValue_AsKnownObjectBorrow(link_val)
             : NULL;
         if (link_obj == NULL || !Py_IS_TYPE(link_obj, self->lru_list_elem_type)) {
-            PyValue_CLOSE(link_val);
-            PyValue_CLOSE(key_);
             PyErr_Format(PyExc_TypeError,
                          "corrupted lru_cache entry: expected _lru_list_elem, "
                          "got %.200s",
                          PyValue_TYPE(link_val)->tp_name);
+            PyValue_CLOSE(link_val);
+            PyValue_CLOSE(key_);
             return -1;
         }
         lru_list_elem *link = lru_list_elem_CAST(link_obj);

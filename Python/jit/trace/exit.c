@@ -456,9 +456,12 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
         /* A fallible pre-word operation (such as obj.AllocTuple for
          * Build.Tuple or inlined *args packing) exited via a non-RAISE
          * snapshot with an active exception set. Propagate the exception at
-         * info->word instead of resuming bytecode or entering a side trace. */
+         * info->word instead of resuming bytecode or entering a side trace.
+         * Note: on _PyJIT_SNAP_AT snapshots, info->raise_entry stores
+         * orig_w + 1 (not an error-ingress code), so pass 0. */
         (void)_PyTrace_TreeExit(tstate->interp, trace);
-        return raise_at(tstate, frame, info->word, info->raise_entry, state);
+        uint32_t entry = (info->kind == _PyJIT_SNAP_AT) ? 0 : info->raise_entry;
+        return raise_at(tstate, frame, info->word, entry, state);
     }
     if (observer_fence) {
         if (info->kind == _PyJIT_SNAP_AT && info->raise_entry != 0 &&

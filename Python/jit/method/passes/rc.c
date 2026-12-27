@@ -1780,6 +1780,9 @@ mj_reg_can_enter_block(const MJDomRegCtx *rc, int32_t bid)
         return 0;
     }
     JitBlockId id = jit_block_id(bid);
+    if (_PyMethodCfg_IsCold(rc->m, id)) {
+        return 0;
+    }
     if (_PyJitIR_NIns(_PyMethodCfg_BlockIR(rc->m, id)) == 0) {
         return 0;
     }

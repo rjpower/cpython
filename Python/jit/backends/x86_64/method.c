@@ -3108,6 +3108,7 @@ emit_fast_call_terminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                  (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
         x64_cmp_mem64_imm8(&c->a, R10, t2_disp, 0);
         x64_jcc(&c->a, CC_E, jit_label_from_raw(plan.box_t2_lbl));
+        _PyMethodTarget_ReloadPinnedLocalsIfDisturbed(c, m, tramps, 0);
         _PyMethodTarget_StoreTplSlot(c, b->u.dispatch.ret_tpl0, gpr_loc(RAX),
                                      _PyJIT_GPR, 8, 0, 0);
         _PyMethodTarget_StoreTplSlot(c, b->u.dispatch.ret_tpl1, gpr_loc(RDX),

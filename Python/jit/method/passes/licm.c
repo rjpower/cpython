@@ -3902,6 +3902,41 @@ mj_licm_post_lease_bail(MJMethod *m, int hoist_lease, int32_t bail_bid,
 }
 
 static int
+mj_licm_fguard_covered_by_mv2d(const MJLicmFieldGuard *fg, const MJLicmMv2d *mv)
+{
+    if (fg->slot != mv->mv_slot || fg->base_field != _PyJIT_FIELD_COUNT) {
+        return 0;
+    }
+    switch (fg->field) {
+        case _PyJIT_FIELD_MemoryView_flags:
+            return fg->cmp_op == _PyJIT_OP_arith_Eq &&
+                   fg->mask == (uint64_t)_Py_MEMORYVIEW_RELEASED &&
+                   fg->imm == 0;
+        case _PyJIT_FIELD_MemoryView_mbuf:
+        case _PyJIT_FIELD_MemoryView_format:
+        case _PyJIT_FIELD_MemoryView_shape:
+        case _PyJIT_FIELD_MemoryView_strides:
+            return fg->cmp_op == _PyJIT_OP_arith_Ne &&
+                   fg->mask == 0 && fg->imm == 0;
+        case _PyJIT_FIELD_MemoryView_readonly:
+            return mv->guard_writable &&
+                   fg->cmp_op == _PyJIT_OP_arith_Eq &&
+                   fg->mask == 0 && fg->imm == 0;
+        case _PyJIT_FIELD_MemoryView_ndim:
+            return fg->cmp_op == _PyJIT_OP_arith_Eq &&
+                   fg->mask == 0 && fg->imm == 2;
+        case _PyJIT_FIELD_MemoryView_suboffsets:
+            return fg->cmp_op == _PyJIT_OP_arith_Eq &&
+                   fg->mask == 0 && fg->imm == 0;
+        case _PyJIT_FIELD_MemoryView_itemsize:
+            return fg->cmp_op == _PyJIT_OP_arith_Eq &&
+                   fg->mask == 0 && fg->imm == (uint64_t)mv->elem_size;
+        default:
+            return 0;
+    }
+}
+
+static int
 mj_licm_emit_preheader(MJMethod *m, const MJLicmLoopInfo *li, uint64_t lws,
                        uint8_t lmh, uint64_t noobj_guard_slots,
                        int hoist_lease, int lease_slot,
@@ -3967,18 +4002,7 @@ mj_licm_emit_preheader(MJMethod *m, const MJLicmLoopInfo *li, uint64_t lws,
         }
         int covered_by_mv2d = 0;
         for (int mi = 0; mi < mv2d->nmvs; mi++) {
-            if (mv2d->mvs[mi].mv_slot == fguards[fi].slot &&
-                (fguards[fi].field == _PyJIT_FIELD_MemoryView_flags ||
-                 fguards[fi].field == _PyJIT_FIELD_MemoryView_mbuf ||
-                 (fguards[fi].field == _PyJIT_FIELD_MemoryView_readonly &&
-                  mv2d->mvs[mi].guard_writable) ||
-                 fguards[fi].field == _PyJIT_FIELD_MemoryView_ndim ||
-                 fguards[fi].field == _PyJIT_FIELD_MemoryView_suboffsets ||
-                 fguards[fi].field == _PyJIT_FIELD_MemoryView_format ||
-                 fguards[fi].field == _PyJIT_FIELD_MemoryView_itemsize ||
-                 fguards[fi].field == _PyJIT_FIELD_MemoryView_shape ||
-                 fguards[fi].field == _PyJIT_FIELD_MemoryView_strides))
-            {
+            if (mj_licm_fguard_covered_by_mv2d(&fguards[fi], &mv2d->mvs[mi])) {
                 covered_by_mv2d = 1;
                 break;
             }

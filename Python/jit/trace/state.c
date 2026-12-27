@@ -734,15 +734,8 @@ flush(compiler *c, int window)
                 if (d == c->act.depth && c->w.completing &&
                     slot == c->w.complete_slot)
                 {
-                    /* _PyTraceState_SnapshotOf(_PyJIT_SNAP_BEFORE) temporarily
-                     * placed complete_value into complete_slot for the
-                     * completion snapshot, so trace.Flush wrote complete_value
-                     * (not 0) into frame->slots[slot].  Keep it HOME_DIRTY
-                     * with its logical value 0 so the next flush, frame
-                     * retirement, or exit clears it back to PyValue_NULL. */
-                    l->flushed_nonzero[slot] = 1;
-                    l->mem_state[slot] = MEM_UNKNOWN;
-                    l->mem_val[slot] = _PyJIT_NO_REF;
+                    /* Handled unconditionally below (even if SetHome(slot, 0)
+                     * removed complete_slot from dirty_list under MEM_ZERO). */
                     continue;
                 }
                 l->dirty[slot] = HOME_COMMITTED;
@@ -761,6 +754,26 @@ flush(compiler *c, int window)
                 }
             }
         }
+    }
+    if (c->w.completing &&
+        flush_stores(c, window, c->act.depth, c->w.complete_slot))
+    {
+        /* _PyTraceState_SnapshotOf(_PyJIT_SNAP_BEFORE) temporarily placed
+         * complete_value into complete_slot for the completion snapshot, so
+         * trace.Flush wrote complete_value (not 0) into frame->slots[slot]
+         * even if SetHome(slot, 0) dropped complete_slot from dirty_list
+         * while mem_state == MEM_ZERO.  Keep it HOME_DIRTY with its logical
+         * value 0 and MEM_UNKNOWN so the next flush, frame retirement, or
+         * exit clears it back to PyValue_NULL. */
+        level *top = TOP(c);
+        int cs = c->w.complete_slot;
+        top->flushed_nonzero[cs] = 1;
+        top->mem_state[cs] = MEM_UNKNOWN;
+        top->mem_val[cs] = _PyJIT_NO_REF;
+        if (top->dirty[cs] == HOME_UNTOUCHED) {
+            top->dirty_list[top->ndirty++] = (uint16_t)cs;
+        }
+        top->dirty[cs] = HOME_DIRTY;
     }
     return failed(c) ? -1 : 0;
 }

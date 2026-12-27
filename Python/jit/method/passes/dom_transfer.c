@@ -1154,7 +1154,14 @@ mj_dom_transfer_block_ex(MJMethod *m, JitBlockId bid, const MJDomFacts *in_f,
             st.rattr_borrowed == NULL || st.rstatic_kind == NULL ||
             st.rslot == NULL || st.rgen == NULL ||
             st.rtpl == NULL || st.rtgen == NULL) {
+            m->failed = 1;
             *out_f = (MJDomFacts){0};
+            if (out_init != NULL) {
+                *out_init = (MJDomInitSet){0};
+            }
+            if (out_used_in != NULL) {
+                *out_used_in = 0;
+            }
             if (br_out != NULL) {
                 br_out->has_true = 0;
                 br_out->has_false = 0;
@@ -1174,6 +1181,16 @@ mj_dom_transfer_block_ex(MJMethod *m, JitBlockId bid, const MJDomFacts *in_f,
         if (rw == NULL) {
             m->failed = 1;
             *out_f = (MJDomFacts){0};
+            if (out_init != NULL) {
+                *out_init = (MJDomInitSet){0};
+            }
+            if (out_used_in != NULL) {
+                *out_used_in = 0;
+            }
+            if (br_out != NULL) {
+                br_out->has_true = 0;
+                br_out->has_false = 0;
+            }
             return 0;
         }
     }
@@ -1184,6 +1201,16 @@ mj_dom_transfer_block_ex(MJMethod *m, JitBlockId bid, const MJDomFacts *in_f,
         if (_PyJitRw_Commit(rw) & JIT_CHANGE_ERROR) {
             m->failed = 1;
             *out_f = (MJDomFacts){0};
+            if (out_init != NULL) {
+                *out_init = (MJDomInitSet){0};
+            }
+            if (out_used_in != NULL) {
+                *out_used_in = 0;
+            }
+            if (br_out != NULL) {
+                br_out->has_true = 0;
+                br_out->has_false = 0;
+            }
             return 0;
         }
     }
@@ -1197,6 +1224,16 @@ mj_dom_transfer_block_ex(MJMethod *m, JitBlockId bid, const MJDomFacts *in_f,
         {
             m->failed = 1;
             *out_f = (MJDomFacts){0};
+            if (out_init != NULL) {
+                *out_init = (MJDomInitSet){0};
+            }
+            if (out_used_in != NULL) {
+                *out_used_in = 0;
+            }
+            if (br_out != NULL) {
+                br_out->has_true = 0;
+                br_out->has_false = 0;
+            }
             return 0;
         }
         epoch_inserted = 1;

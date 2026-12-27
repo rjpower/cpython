@@ -8902,17 +8902,10 @@ dict_popitem_impl(PyDictObject *self)
         assert(hashpos >= 0);
         dictkeys_set_index(keys, hashpos, DKIX_DUMMY);
         keys->dk_version = 0;
-        Py_ssize_t end = keys->dk_nentries;
-        while (end > 0) {
-            PyValue tail = DK_IS_UNICODE(keys) ?
-                DK_UNICODE_ENTRIES(keys)[end - 1].me_value :
-                DK_ENTRIES(keys)[end - 1].me_value;
-            if (!PyValue_IsNull(tail)) {
-                break;
-            }
-            end--;
-        }
-        STORE_KEYS_NENTRIES(keys, end);
+        /* Match upstream dict_popitem_impl: shrink dk_nentries only to the
+         * popped slot `ix` (not past earlier deleted holes), so live dict
+         * iterators still detect subsequent inserts that change keys. */
+        STORE_KEYS_NENTRIES(keys, ix);
         STORE_USED(self, self->ma_used - 1);
         PyValue_XCLOSE(old_key);
         PyValue_XCLOSE(old_value);

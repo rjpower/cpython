@@ -13,7 +13,7 @@
 #include "pycore_object_deferred.h" // _PyObject_SetDeferredRefcount()
 #include "pycore_pystate.h"       // _PyThreadState_GET()
 #include "pycore_tuple.h"         // _PyTuple_ITEMS(), _PyTuple_FromValueArray()
-#include "pycore_typeobject.h"    // _PyType_InvalidateAllNonStaticTypes()
+#include "pycore_typeobject.h"    // _PyType_InvalidatePropertyOwners()
 #include "pycore_value.h"         // _PyObject_IsSame()
 #include "pycore_value_call.h"    // _PyValue_VectorcallTstate()
 #include "pycore_value_ops.h"     // _PyValue_GetOptionalAttr(), _PyValue_Repr()
@@ -2476,14 +2476,15 @@ class C(object):
 
 /* Re-initializing an existing property replaces prop_get in place without
  * modifying the owning class's __dict__.  Invalidate internal lookup/JIT
- * caches and type-version tags on every non-static type (without invoking
- * user PyType_Watch callbacks) so specialized ATTR_PROPERTY caches and JIT
- * type-version guards always observe the new getter and never dereference a
- * freed borrowed fget pointer, even under OOM. */
+ * caches and type-version tags on types whose tp_dict contains `prop` (and
+ * their subclasses, without invoking user PyType_Watch callbacks and without
+ * consuming global version tags on unrelated immutable types) so specialized
+ * ATTR_PROPERTY caches and JIT type-version guards always observe the new
+ * getter and never dereference a freed borrowed fget pointer, even under OOM. */
 static void
-property_invalidate_type_caches(void)
+property_invalidate_type_caches(PyObject *prop)
 {
-    _PyType_InvalidateAllNonStaticTypes();
+    _PyType_InvalidatePropertyOwners(prop);
 }
 
 static int
@@ -2499,7 +2500,7 @@ property_init_impl(propertyobject *self, PyValueBorrow fget,
     PyValue old_get = self->prop_get;
     self->prop_get = get;
     if (!PyValue_IsNull(old_get) && !PyValue_Is(old_get, get)) {
-        property_invalidate_type_caches();
+        property_invalidate_type_caches((PyObject *)self);
     }
     PyValue_XCLOSE(old_get);
     PyValue old;

@@ -1481,6 +1481,37 @@ static PyMutex watched_oom_mutex = {0};
 #define WATCHED_OOM_LOCK()   PyMutex_Lock(&watched_oom_mutex)
 #define WATCHED_OOM_UNLOCK() PyMutex_Unlock(&watched_oom_mutex)
 
+/* Active PyType_Watch notification frames on the C stack. On upstream CPython,
+ * a type's tp_version_tag remains non-zero while its own watcher callback runs,
+ * so lookups on `type` inside its watcher do not walk `type->tp_bases` and do
+ * not spuriously re-arm untagged ancestors. Tracking active notifying types
+ * reproduces that invariant without holding mutation_depth across callbacks. */
+typedef struct type_watch_notify_frame {
+    struct type_watch_notify_frame *prev;
+    PyTypeObject *type;
+    PyThreadState *tstate;
+} type_watch_notify_frame;
+
+static type_watch_notify_frame *type_watch_notify_stack = NULL;
+
+static int
+type_is_watch_notifying(PyTypeObject *type)
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    int found = 0;
+    WATCHED_OOM_LOCK();
+    for (type_watch_notify_frame *f = type_watch_notify_stack;
+         f != NULL; f = f->prev)
+    {
+        if (f->tstate == tstate && f->type == type) {
+            found = 1;
+            break;
+        }
+    }
+    WATCHED_OOM_UNLOCK();
+    return found;
+}
+
 static inline void
 watched_type_list_init(watched_type_list *list)
 {
@@ -1523,6 +1554,14 @@ notify_type_modified_watchers(PyTypeObject *type)
     if (bits == 0) {
         return;
     }
+    type_watch_notify_frame frame;
+    frame.type = type;
+    frame.tstate = _PyThreadState_GET();
+    WATCHED_OOM_LOCK();
+    frame.prev = type_watch_notify_stack;
+    FT_ATOMIC_STORE_PTR_RELEASE(type_watch_notify_stack, &frame);
+    WATCHED_OOM_UNLOCK();
+
     PyObject *exc = PyErr_GetRaisedException();
     for (int i = 0; bits != 0; i++, bits >>= 1) {
         assert(i < TYPE_MAX_WATCHERS);
@@ -1538,6 +1577,21 @@ notify_type_modified_watchers(PyTypeObject *type)
     if (exc != NULL) {
         PyErr_SetRaisedException(exc);
     }
+
+    WATCHED_OOM_LOCK();
+    type_watch_notify_frame **pp = &type_watch_notify_stack;
+    while (*pp != NULL && *pp != &frame) {
+        pp = &(*pp)->prev;
+    }
+    if (*pp == &frame) {
+        if (pp == &type_watch_notify_stack) {
+            FT_ATOMIC_STORE_PTR_RELEASE(type_watch_notify_stack, frame.prev);
+        }
+        else {
+            *pp = frame.prev;
+        }
+    }
+    WATCHED_OOM_UNLOCK();
 }
 
 static void
@@ -1677,8 +1731,10 @@ watched_type_list_drain_shared(watched_type_list *list, int lock_for_pop,
                 }
             }
             WATCHED_OOM_UNLOCK();
-            if (hit && node->tp_watched != 0) {
-                notify_type_modified_watchers(node);
+            if (hit) {
+                if (node->tp_watched != 0) {
+                    notify_type_modified_watchers(node);
+                }
                 type_clear_rearmed_self_after_watch(node, lock_for_pop);
             }
             node = next;
@@ -1763,6 +1819,9 @@ watched_type_list_drain(watched_type_list *list, int lock_for_pop)
                 type_clear_rearmed_self_after_watch(cur, lock_for_pop);
             }
         }
+        else {
+            type_clear_rearmed_self_after_watch(cur, lock_for_pop);
+        }
         Py_DECREF(cur);
     }
 
@@ -1785,15 +1844,138 @@ watched_type_list_drain(watched_type_list *list, int lock_for_pop)
 
 static void type_clear_unpaired_value_rows(PyTypeObject *type);
 
+/* Compact stack-backed open-addressed pointer hash table for O(V + E) DAG
+ * traversal deduplication on subclass diamond hierarchies under TYPE_LOCK.
+ * Each occupied slot encodes `(uintptr_t)tp | 2u | (result != 0)` (PyTypeObject
+ * is pointer-aligned so bits 0..1 are always clear). */
+#define TYPE_VISIT_INLINE_CAP 256
+
+typedef struct {
+    uintptr_t *slots;
+    size_t cap;
+    size_t used;
+    int oom;
+    uintptr_t inline_buf[TYPE_VISIT_INLINE_CAP];
+} type_visit_table;
+
+static inline void
+type_visit_init(type_visit_table *vt)
+{
+    vt->slots = vt->inline_buf;
+    vt->cap = TYPE_VISIT_INLINE_CAP;
+    vt->used = 0;
+    vt->oom = 0;
+    memset(vt->inline_buf, 0, sizeof(vt->inline_buf));
+}
+
+static inline void
+type_visit_fini(type_visit_table *vt)
+{
+    if (vt->slots != vt->inline_buf) {
+        PyMem_Free(vt->slots);
+        vt->slots = vt->inline_buf;
+    }
+}
+
+static inline size_t
+type_visit_hash(PyTypeObject *tp, size_t mask)
+{
+    uintptr_t x = (uintptr_t)tp;
+    x ^= x >> 16;
+    x *= (uintptr_t)0x9e3779b97f4a7c15ULL;
+    x ^= x >> 16;
+    return (size_t)x & mask;
+}
+
+static int
+type_visit_lookup(const type_visit_table *vt, PyTypeObject *tp, int *res_out)
+{
+    uintptr_t key = (uintptr_t)tp;
+    assert((key & (uintptr_t)3u) == 0);
+    size_t mask = vt->cap - 1;
+    size_t idx = type_visit_hash(tp, mask);
+    for (;;) {
+        uintptr_t entry = vt->slots[idx];
+        if (entry == 0) {
+            return 0;
+        }
+        if ((entry & ~(uintptr_t)3u) == key) {
+            if (res_out != NULL) {
+                *res_out = (int)(entry & (uintptr_t)1u);
+            }
+            return 1;
+        }
+        idx = (idx + 1) & mask;
+    }
+}
+
+static int
+type_visit_store(type_visit_table *vt, PyTypeObject *tp, int res)
+{
+    uintptr_t key = (uintptr_t)tp;
+    assert((key & (uintptr_t)3u) == 0);
+    if ((vt->used + 1) * 4 > vt->cap * 3) {
+        size_t new_cap = vt->cap * 2;
+        if (new_cap <= vt->cap) {
+            vt->oom = 1;
+            return 0;
+        }
+        uintptr_t *new_slots = PyMem_Calloc(new_cap, sizeof(uintptr_t));
+        if (new_slots == NULL) {
+            vt->oom = 1;
+            return 0;
+        }
+        size_t new_mask = new_cap - 1;
+        for (size_t i = 0; i < vt->cap; i++) {
+            uintptr_t entry = vt->slots[i];
+            if (entry != 0) {
+                PyTypeObject *etp = (PyTypeObject *)(entry & ~(uintptr_t)3u);
+                size_t j = type_visit_hash(etp, new_mask);
+                while (new_slots[j] != 0) {
+                    j = (j + 1) & new_mask;
+                }
+                new_slots[j] = entry;
+            }
+        }
+        if (vt->slots != vt->inline_buf) {
+            PyMem_Free(vt->slots);
+        }
+        vt->slots = new_slots;
+        vt->cap = new_cap;
+    }
+    size_t mask = vt->cap - 1;
+    size_t idx = type_visit_hash(tp, mask);
+    uintptr_t val = key | (uintptr_t)2u | (uintptr_t)(res != 0);
+    for (;;) {
+        uintptr_t entry = vt->slots[idx];
+        if (entry == 0) {
+            vt->slots[idx] = val;
+            vt->used++;
+            return 1;
+        }
+        if ((entry & ~(uintptr_t)3u) == key) {
+            vt->slots[idx] = val;
+            return 1;
+        }
+        idx = (idx + 1) & mask;
+    }
+}
+
 static int type_reversion_caches_only_tree_unlocked(
-    PyInterpreterState *interp, PyTypeObject *type, unsigned int cutoff);
+    PyInterpreterState *interp, PyTypeObject *type, unsigned int cutoff,
+    type_visit_table *vt);
 
 /* Invalidation phase (mutation_depth > 0): zero tp_version_tag and
  * detach/retire caches across the entire subclass tree without running any
  * Python or watcher callbacks.  When watched != NULL, collect watched types
- * in post-order for notification after the mutation scope closes. */
+ * (and any post-order ancestors visited after a watched type, so re-armed
+ * unwatched ancestors are cleared at the exact upstream post-order point)
+ * for notification/cleanup after the mutation scope closes. */
 static void
-type_modified_invalidate_tree(PyTypeObject *type, watched_type_list *watched)
+type_modified_invalidate_tree_with_vt(PyTypeObject *type,
+                                      watched_type_list *watched,
+                                      type_visit_table *rev_vt,
+                                      unsigned int rev_cutoff)
 {
     ASSERT_NEW_TYPE_OR_LOCKED(type);
     PyInterpreterState *interp = _PyInterpreterState_GET();
@@ -1829,7 +2011,8 @@ type_modified_invalidate_tree(PyTypeObject *type, watched_type_list *watched)
             if (child != NULL) {
                 uint8_t csf = FT_ATOMIC_LOAD_UINT8_RELAXED(child->_tp_slot_flags);
                 if (child->tp_version_tag != 0) {
-                    type_modified_invalidate_tree(child, watched);
+                    type_modified_invalidate_tree_with_vt(
+                        child, watched, rev_vt, rev_cutoff);
                     if (FT_ATOMIC_LOAD_UINT8_RELAXED(child->_tp_slot_flags) &
                         _Py_TPSLOT_STALE_SUBCLASS_TAGS)
                     {
@@ -1838,20 +2021,21 @@ type_modified_invalidate_tree(PyTypeObject *type, watched_type_list *watched)
                 }
                 else if (csf & _Py_TPSLOT_STALE_SUBCLASS_TAGS) {
                     if (watched != NULL) {
-                        unsigned int cutoff = NEXT_VERSION_TAG(interp);
-                        if (cutoff != 0) {
+                        if (rev_cutoff != 0 && rev_vt != NULL) {
                             if (type_reversion_caches_only_tree_unlocked(
-                                    interp, child, cutoff))
+                                    interp, child, rev_cutoff, rev_vt))
                             {
                                 has_stale_sub = 1;
                             }
                         }
                         else {
-                            type_modified_invalidate_tree(child, NULL);
+                            type_modified_invalidate_tree_with_vt(
+                                child, NULL, NULL, 0);
                         }
                     }
                     else {
-                        type_modified_invalidate_tree(child, NULL);
+                        type_modified_invalidate_tree_with_vt(
+                            child, NULL, NULL, 0);
                     }
                 }
                 Py_DECREF(child);
@@ -1879,9 +2063,26 @@ type_modified_invalidate_tree(PyTypeObject *type, watched_type_list *watched)
     }
     struct type_cache *retired = _PyTypeCache_Detach(type);
     _PyTypeCache_Retire(retired);
-    if (watched != NULL && type->tp_watched != 0) {
+    if (watched != NULL &&
+        (type->tp_watched != 0 || watched->len > 0 || watched->overflow))
+    {
         watched_type_list_append(watched, type);
     }
+}
+
+static void
+type_modified_invalidate_tree(PyTypeObject *type, watched_type_list *watched)
+{
+    if (watched == NULL) {
+        type_modified_invalidate_tree_with_vt(type, NULL, NULL, 0);
+        return;
+    }
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    unsigned int rev_cutoff = NEXT_VERSION_TAG(interp);
+    type_visit_table rev_vt;
+    type_visit_init(&rev_vt);
+    type_modified_invalidate_tree_with_vt(type, watched, &rev_vt, rev_cutoff);
+    type_visit_fini(&rev_vt);
 }
 
 static int
@@ -1927,9 +2128,13 @@ type_has_tagged_subclass_unlocked(PyTypeObject *type)
 static void
 type_clear_rearmed_self_after_watch(PyTypeObject *type, int lock_for_pop)
 {
-    if (FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) == 0 ||
-        (type->tp_flags & _Py_TPFLAGS_STATIC_BUILTIN))
-    {
+    if (type->tp_flags & _Py_TPFLAGS_STATIC_BUILTIN) {
+        return;
+    }
+    int tagged = (FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != 0);
+    int has_stale = ((FT_ATOMIC_LOAD_UINT8_RELAXED(type->_tp_slot_flags) &
+                      _Py_TPSLOT_STALE_SUBCLASS_TAGS) != 0);
+    if (!tagged && has_stale) {
         return;
     }
     if (lock_for_pop) {
@@ -1959,6 +2164,16 @@ type_clear_rearmed_self_after_watch(PyTypeObject *type, int lock_for_pop)
             }
         }
         _PyTypeMutation_End(&scope);
+    }
+    else if (type->tp_version_tag == 0 &&
+             !(FT_ATOMIC_LOAD_UINT8_RELAXED(type->_tp_slot_flags) &
+               _Py_TPSLOT_STALE_SUBCLASS_TAGS) &&
+             type_has_tagged_subclass_unlocked(type))
+    {
+        uint8_t sf = FT_ATOMIC_LOAD_UINT8_RELAXED(type->_tp_slot_flags);
+        FT_ATOMIC_STORE_UINT8_RELEASE(
+            type->_tp_slot_flags,
+            (uint8_t)(sf | _Py_TPSLOT_STALE_SUBCLASS_TAGS));
     }
     if (lock_for_pop) {
         END_TYPE_LOCK();
@@ -2027,12 +2242,15 @@ type_reversion_node_unlocked(PyInterpreterState *interp, PyTypeObject *tp)
 
 /* Re-version `type` (if tagged) and any tagged descendants (including those
  * reachable through untagged ancestors carrying _Py_TPSLOT_STALE_SUBCLASS_TAGS).
+ * Deduplicates visited nodes in `vt` so diamond hierarchies (including chains
+ * of untagged STALE nodes and immutable types) are always walked in O(V + E).
  * Returns 1 if `type` or any descendant still holds a non-zero tp_version_tag,
  * 0 otherwise. */
 static int
 type_reversion_caches_only_tree_unlocked(PyInterpreterState *interp,
                                          PyTypeObject *type,
-                                         unsigned int cutoff)
+                                         unsigned int cutoff,
+                                         type_visit_table *vt)
 {
     ASSERT_NEW_TYPE_OR_LOCKED(type);
     assert(interp->types.mutation_depth != 0);
@@ -2040,6 +2258,10 @@ type_reversion_caches_only_tree_unlocked(PyInterpreterState *interp,
     uint8_t sf = FT_ATOMIC_LOAD_UINT8_RELAXED(type->_tp_slot_flags);
     if (ver == 0 && (sf & _Py_TPSLOT_STALE_SUBCLASS_TAGS) == 0) {
         return 0;
+    }
+    int cached_res = 0;
+    if (vt != NULL && type_visit_lookup(vt, type, &cached_res)) {
+        return cached_res;
     }
     if (ver != 0 && !(type->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) && ver >= cutoff) {
         /* Already re-versioned in this walk (O(N) on diamond hierarchies). */
@@ -2054,6 +2276,9 @@ type_reversion_caches_only_tree_unlocked(PyInterpreterState *interp,
         {
             /* Unready type or version-tag exhaustion fallback: zero subtree. */
             type_modified_invalidate_tree(type, NULL);
+            if (vt != NULL) {
+                (void)type_visit_store(vt, type, 0);
+            }
             return 0;
         }
         any_tagged = 1;
@@ -2079,7 +2304,9 @@ type_reversion_caches_only_tree_unlocked(PyInterpreterState *interp,
                     (child->tp_version_tag == 0 &&
                      (csf & _Py_TPSLOT_STALE_SUBCLASS_TAGS) != 0))
                 {
-                    if (type_reversion_caches_only_tree_unlocked(interp, child, cutoff)) {
+                    if (type_reversion_caches_only_tree_unlocked(
+                            interp, child, cutoff, vt))
+                    {
                         sub_tagged = 1;
                     }
                 }
@@ -2106,7 +2333,14 @@ type_reversion_caches_only_tree_unlocked(PyInterpreterState *interp,
                 (uint8_t)(cur_sf & ~_Py_TPSLOT_STALE_SUBCLASS_TAGS));
         }
     }
-    return any_tagged || sub_tagged;
+    int res = any_tagged || sub_tagged;
+    if (vt != NULL && !type_visit_store(vt, type, res)) {
+        /* Visited-set growth OOM on a large diamond: fall back to zero-alloc
+         * O(V + E) subtree zeroing so traversal can never go exponential. */
+        type_modified_invalidate_tree(type, NULL);
+        return 0;
+    }
+    return res;
 }
 
 /* Re-version and clear caches for `type` and its subclasses without invoking
@@ -2131,7 +2365,10 @@ type_invalidate_caches_only_unlocked(PyTypeObject *type)
     _PyTypeMutation scope = {0};
     if (_PyTypeMutation_Begin(&scope, type) == 0) {
         if (cutoff != 0) {
-            type_reversion_caches_only_tree_unlocked(interp, type, cutoff);
+            type_visit_table vt;
+            type_visit_init(&vt);
+            type_reversion_caches_only_tree_unlocked(interp, type, cutoff, &vt);
+            type_visit_fini(&vt);
         }
         else {
             type_modified_invalidate_tree(type, NULL);
@@ -2217,10 +2454,98 @@ type_modified(PyTypeObject *type)
     END_TYPE_LOCK();
 }
 
+/* Pure C pointer-identity scan of `type->tp_dict` values. Never allocates and
+ * never invokes Python callbacks or `__eq__`. */
+static int
+type_dict_contains_obj_identity(PyTypeObject *type, PyObject *target)
+{
+    PyObject *dict = lookup_tp_dict(type);
+    if (dict == NULL || !PyDict_CheckExact(dict)) {
+        return 0;
+    }
+    Py_ssize_t pos = 0;
+    PyValueBorrow ev;
+    while (_PyDict_NextBorrowed(dict, &pos, NULL, &ev)) {
+        if (PyValue_IsObject(ev) &&
+            PyValue_AsKnownObjectBorrow(ev) == target)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void
-reversion_static_type_subclasses(PyInterpreterState *interp,
-                                 PyTypeObject *root,
-                                 unsigned int cutoff)
+invalidate_property_owners_dfs(PyInterpreterState *interp,
+                               PyTypeObject *type,
+                               PyObject *prop,
+                               unsigned int cutoff,
+                               type_visit_table *scan_vt,
+                               type_visit_table *rev_vt)
+{
+    ASSERT_TYPE_LOCK_HELD();
+    assert(!(type->tp_flags & _Py_TPFLAGS_STATIC_BUILTIN));
+    uint8_t sf = FT_ATOMIC_LOAD_UINT8_RELAXED(type->_tp_slot_flags);
+    if (type->tp_version_tag == 0 && !(sf & _Py_TPSLOT_STALE_SUBCLASS_TAGS)) {
+        return;
+    }
+    if (type_visit_lookup(scan_vt, type, NULL)) {
+        return;
+    }
+    if (!type_visit_store(scan_vt, type, 1)) {
+        /* Visited-set growth OOM: never miss a property owner under OOM!
+         * Zero mutable subtrees in O(V + E) with zero allocation; for
+         * immutable types avoid consuming/zeroing global tags unless their
+         * tp_dict literally contains `prop`, and still walk their subclasses. */
+        if (!(type->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) ||
+            type_dict_contains_obj_identity(type, prop))
+        {
+            type_modified_invalidate_tree(type, NULL);
+            return;
+        }
+    }
+    else if (type_dict_contains_obj_identity(type, prop)) {
+        if (cutoff != 0) {
+            type_reversion_caches_only_tree_unlocked(interp, type, cutoff,
+                                                     rev_vt);
+        }
+        else {
+            type_modified_invalidate_tree(type, NULL);
+        }
+        return;
+    }
+    PyObject *subclasses = lookup_tp_subclasses(type);
+    if (subclasses == NULL) {
+        return;
+    }
+    assert(PyDict_CheckExact(subclasses));
+    Py_ssize_t pos = 0;
+    PyValue ref;
+    int found;
+    while ((found = _PyDict_NextValue((PyDictObject *)subclasses, &pos,
+                                      NULL, &ref, NULL)) > 0)
+    {
+        assert(PyValue_IsObject(ref));
+        PyTypeObject *child = type_from_ref(PyValue_AsKnownObjectBorrow(ref));
+        PyValue_CLOSE(ref);
+        if (child != NULL) {
+            if (!(child->tp_flags & _Py_TPFLAGS_STATIC_BUILTIN)) {
+                invalidate_property_owners_dfs(interp, child, prop, cutoff,
+                                               scan_vt, rev_vt);
+            }
+            Py_DECREF(child);
+        }
+    }
+    assert(found == 0);
+}
+
+static void
+invalidate_property_owners_static_root(PyInterpreterState *interp,
+                                       PyTypeObject *root,
+                                       PyObject *prop,
+                                       unsigned int cutoff,
+                                       type_visit_table *scan_vt,
+                                       type_visit_table *rev_vt)
 {
     PyObject *subclasses = lookup_tp_subclasses(root);
     if (subclasses == NULL) {
@@ -2238,17 +2563,8 @@ reversion_static_type_subclasses(PyInterpreterState *interp,
         PyValue_CLOSE(ref);
         if (sub != NULL) {
             if (!(sub->tp_flags & _Py_TPFLAGS_STATIC_BUILTIN)) {
-                uint8_t sf = FT_ATOMIC_LOAD_UINT8_RELAXED(sub->_tp_slot_flags);
-                if (sub->tp_version_tag != 0 ||
-                    (sf & _Py_TPSLOT_STALE_SUBCLASS_TAGS) != 0)
-                {
-                    if (cutoff != 0) {
-                        type_reversion_caches_only_tree_unlocked(interp, sub, cutoff);
-                    }
-                    else {
-                        type_modified_invalidate_tree(sub, NULL);
-                    }
-                }
+                invalidate_property_owners_dfs(interp, sub, prop, cutoff,
+                                               scan_vt, rev_vt);
             }
             Py_DECREF(sub);
         }
@@ -2256,13 +2572,13 @@ reversion_static_type_subclasses(PyInterpreterState *interp,
     assert(found == 0);
 }
 
-/* Invalidate internal lookup/JIT caches and type-version tags on every
- * non-static type without invoking user PyType_Watch callbacks and without
- * zeroing tp_version_tag (unless version tags are exhausted), so subsequent
- * class mutations continue to notify registered type watchers and
- * property.__init__() emits zero spurious type-watcher notifications. */
+/* Invalidate internal lookup/JIT caches and type-version tags on types whose
+ * tp_dict contains `prop` (and their subclasses) without invoking user
+ * PyType_Watch callbacks and without touching unrelated immutable types (so
+ * repeated property.__init__() calls never exhaust the finite process-wide
+ * global immutable type version-tag pool). */
 void
-_PyType_InvalidateAllNonStaticTypes(void)
+_PyType_InvalidatePropertyOwners(PyObject *prop)
 {
     PyInterpreterState *interp = _PyInterpreterState_GET();
 
@@ -2273,18 +2589,26 @@ _PyType_InvalidateAllNonStaticTypes(void)
         bumped = 1;
     }
     unsigned int cutoff = NEXT_VERSION_TAG(interp);
+    type_visit_table scan_vt;
+    type_visit_table rev_vt;
+    type_visit_init(&scan_vt);
+    type_visit_init(&rev_vt);
     for (size_t i = 0; i < _Py_MAX_MANAGED_STATIC_BUILTIN_TYPES; i++) {
         PyTypeObject *bt = interp->types.builtins.initialized[i].type;
         if (bt != NULL) {
-            reversion_static_type_subclasses(interp, bt, cutoff);
+            invalidate_property_owners_static_root(
+                interp, bt, prop, cutoff, &scan_vt, &rev_vt);
         }
     }
     for (size_t i = 0; i < _Py_MAX_MANAGED_STATIC_EXT_TYPES; i++) {
         PyTypeObject *et = interp->types.for_extensions.initialized[i].type;
         if (et != NULL) {
-            reversion_static_type_subclasses(interp, et, cutoff);
+            invalidate_property_owners_static_root(
+                interp, et, prop, cutoff, &scan_vt, &rev_vt);
         }
     }
+    type_visit_fini(&rev_vt);
+    type_visit_fini(&scan_vt);
     if (bumped) {
         assert(interp->types.mutation_depth > 0);
         interp->types.mutation_depth--;
@@ -3018,10 +3342,14 @@ assign_version_tag(PyInterpreterState *interp, PyTypeObject *type)
 
     PyObject *bases = lookup_tp_bases(type);
     Py_ssize_t n = PyTuple_GET_SIZE(bases);
-    for (Py_ssize_t i = 0; i < n; i++) {
-        PyObject *b = _PyTuple_GET_OBJECT(bases, i);
-        if (!assign_version_tag(interp, _PyType_CAST(b))) {
-            return 0;
+    int notifying = (FT_ATOMIC_LOAD_PTR_ACQUIRE(type_watch_notify_stack) != NULL &&
+                     type_is_watch_notifying(type));
+    if (!notifying) {
+        for (Py_ssize_t i = 0; i < n; i++) {
+            PyObject *b = _PyTuple_GET_OBJECT(bases, i);
+            if (!assign_version_tag(interp, _PyType_CAST(b))) {
+                return 0;
+            }
         }
     }
     unsigned int version;
@@ -3045,6 +3373,19 @@ assign_version_tag(PyInterpreterState *interp, PyTypeObject *type)
     }
     type_compute_attr_flags(type);
     set_version_unlocked(type, version);
+    if (notifying) {
+        for (Py_ssize_t i = 0; i < n; i++) {
+            PyTypeObject *b = _PyType_CAST(_PyTuple_GET_OBJECT(bases, i));
+            if (b->tp_version_tag == 0) {
+                uint8_t bsf = FT_ATOMIC_LOAD_UINT8_RELAXED(b->_tp_slot_flags);
+                if (!(bsf & _Py_TPSLOT_STALE_SUBCLASS_TAGS)) {
+                    FT_ATOMIC_STORE_UINT8_RELEASE(
+                        b->_tp_slot_flags,
+                        (uint8_t)(bsf | _Py_TPSLOT_STALE_SUBCLASS_TAGS));
+                }
+            }
+        }
+    }
     return 1;
 }
 
@@ -9213,6 +9554,9 @@ _PyType_Validate(PyTypeObject *ty, _py_validate_type validate, unsigned int *tp_
     if (!err) {
         if (assign_version_tag(interp, ty)) {
             *tp_version = _PyType_GetVersionForCurrentState(interp, ty);
+            if (*tp_version == 0) {
+                err = -1;
+            }
         }
         else {
             err = -1;

@@ -51,7 +51,7 @@ class TestCtypesReentrantPinSafety(unittest.TestCase):
             def __eq__(self, other):
                 if other == "0":
                     calls[0] += 1
-                    if calls[0] == 2:
+                    if calls[0] == 1:
                         arr[0] = int("10000000003") + 1 - 1
                         raise ValueError("trigger rollback!")
                 return False
@@ -80,7 +80,7 @@ class TestCtypesReentrantPinSafety(unittest.TestCase):
             def __eq__(self, other):
                 if other == "0":
                     calls[0] += 1
-                    if calls[0] == 2:
+                    if calls[0] == 1:
                         arr[0] = float("98765.5") + 0.0
                         raise ValueError("rollback float!")
                 return False
@@ -111,13 +111,13 @@ class TestCtypesReentrantPinSafety(unittest.TestCase):
             def __eq__(self, other):
                 if other == "0":
                     depth[0] += 1
-                    if depth[0] == 2:
+                    if depth[0] == 1:
                         try:
                             arr[0] = int("10000000033") + 1 - 1
                         except ValueError:
                             pass
                         raise ValueError("outer fail")
-                    if depth[0] == 4:
+                    if depth[0] == 2:
                         raise ValueError("inner fail")
                 return False
 
@@ -133,9 +133,11 @@ class TestCtypesReentrantPinSafety(unittest.TestCase):
         del junk
 
     def test_reentrant_watcher_staged_inline_outer_noninline_inner(self):
-        # Neon BUG-02: outer stages a mortal inline int; dict watcher overwrites
-        # arr[0] = "inner_str" (popping/freeing outer's pin). Outer must not
-        # commit the freed staged pointer into C memory.
+        # Neon BUG-02 / R55 ownership consistency: dict watcher fires BEFORE
+        # PyDict_SetValue writes outer's value, so outer wins b_objects["0"]
+        # (and frees inner). Outer must re-install its pin and commit its live
+        # pointer into C memory so C memory matches b_objects["0"] with zero
+        # UAF and zero leak.
         arr = (ctypes.py_object * 2)()
         arr[0] = "init"
         d = arr._objects
@@ -155,7 +157,8 @@ class TestCtypesReentrantPinSafety(unittest.TestCase):
             arr[0] = int("9999999") + 1
             junk = [int("8888888") + i for i in range(500)]
             gc.collect()
-            self.assertEqual(arr[0], "inner_str")
+            self.assertEqual(arr._objects["0"], 10000000)
+            self.assertEqual(arr[0], 10000000)
             del junk
         finally:
             sys.unraisablehook = old
@@ -163,9 +166,9 @@ class TestCtypesReentrantPinSafety(unittest.TestCase):
             _testcapi.clear_dict_watcher(wid)
 
     def test_reentrant_watcher_noninline_outer_inline_inner(self):
-        # Reverse of Neon BUG-02: outer writes a non-inline object while watcher
-        # re-entrantly writes a mortal inline int. Outer must neither pop the
-        # inner pin nor overwrite C memory.
+        # Reverse direction: outer writes a non-inline object while pre-store
+        # watcher writes a mortal inline int. Outer wins b_objects["0"], pops
+        # inner's stale pin, and commits outer into C memory consistently.
         arr = (ctypes.py_object * 2)()
         arr[0] = "init"
         d = arr._objects
@@ -185,7 +188,8 @@ class TestCtypesReentrantPinSafety(unittest.TestCase):
             arr[0] = "outer_str"
             junk = [bytearray(40) for _ in range(5000)]
             gc.collect()
-            self.assertEqual(arr[0], 7777778)
+            self.assertEqual(arr._objects["0"], "outer_str")
+            self.assertEqual(arr[0], "outer_str")
             del junk
         finally:
             sys.unraisablehook = old
@@ -212,7 +216,8 @@ class TestCtypesReentrantPinSafety(unittest.TestCase):
             arr[0] = int("2222222") + 1
             junk = [bytearray(40) for _ in range(5000)]
             gc.collect()
-            self.assertEqual(arr[0], 3333334)
+            self.assertEqual(arr._objects["0"], 2222223)
+            self.assertEqual(arr[0], 2222223)
             del junk
         finally:
             sys.unraisablehook = old
@@ -237,7 +242,8 @@ class TestCtypesReentrantPinSafety(unittest.TestCase):
             _testcapi.watch_dict(wid, d)
             stage[0] = 1
             arr[0] = int("4444444") + 1
-            self.assertIsNone(arr[0])
+            self.assertEqual(arr._objects["0"], 4444445)
+            self.assertEqual(arr[0], 4444445)
         finally:
             sys.unraisablehook = old
             _testcapi.unwatch_dict(wid, d)

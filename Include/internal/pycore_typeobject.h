@@ -78,7 +78,7 @@ typedef struct {
 
 PyAPI_FUNC(int) _PyTypeMutation_Begin(_PyTypeMutation *, PyTypeObject *);
 PyAPI_FUNC(void) _PyTypeMutation_End(_PyTypeMutation *);
-extern void _PyType_InvalidateAllNonStaticTypes(void);
+extern void _PyType_InvalidatePropertyOwners(PyObject *prop);
 
 /* runtime lifecycle */
 

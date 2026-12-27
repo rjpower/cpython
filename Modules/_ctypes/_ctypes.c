@@ -3803,11 +3803,59 @@ unique_key(CDataObject *target, Py_ssize_t index)
     return PyUnicode_FromStringAndSize(string, cp-string);
 }
 
+/* Strictly non-re-entrant lookup of an exact ASCII str key in an exact dict.
+ * Returns 1 and writes an owning PyValue to *out if found, 0 if absent.
+ * Never invokes __eq__ or any Python code and never allocates. */
+static int
+ctypes_dict_get_exact_str_noreent(PyObject *dict, PyObject *key,
+                                  const char *kstr, size_t klen,
+                                  PyValue *out)
+{
+    assert(PyDict_CheckExact(dict));
+    assert(PyUnicode_CheckExact(key));
+    assert(PyUnicode_IS_ASCII(key));
+    *out = PyValue_NULL;
+    PyDictObject *mp = (PyDictObject *)dict;
+#ifndef Py_GIL_DISABLED
+    if (mp->ma_keys->dk_kind != DICT_KEYS_GENERAL) {
+        if (PyUnstable_Unicode_GET_CACHED_HASH(key) == -1 &&
+            PyUnicode_Type.tp_hash(key) == -1)
+        {
+            PyErr_Clear();
+            return 0;
+        }
+        return _PyDict_GetUnicodeValue(mp, key, out);
+    }
+#endif
+    int found = 0;
+    Py_BEGIN_CRITICAL_SECTION(dict);
+    Py_ssize_t pos = 0;
+    PyValueBorrow ek, ev;
+    while (_PyDict_NextBorrowed(dict, &pos, &ek, &ev)) {
+        if (PyValue_IsObject(ek)) {
+            PyObject *kobj = PyValue_AsKnownObjectBorrow(ek);
+            if (PyUnicode_CheckExact(kobj) &&
+                PyUnicode_IS_ASCII(kobj) &&
+                PyUnicode_GET_LENGTH(kobj) == (Py_ssize_t)klen &&
+                memcmp(PyUnicode_1BYTE_DATA(kobj), kstr, klen) == 0)
+            {
+                *out = PyValue_DUP(ev);
+                found = 1;
+                break;
+            }
+        }
+    }
+    Py_END_CRITICAL_SECTION();
+    return found;
+}
+
 typedef struct {
     PyObject *old_obj;
     PyValue old_entry;
     PyObject *old_pinned;
+    PyObject *extra_old_pinned;
     int superseded;
+    int clear_ptr_on_err;
 } KeepRefDeferred;
 
 static inline void
@@ -3817,7 +3865,9 @@ KeepRefDeferred_Release(KeepRefDeferred *d)
     PyValue_XCLOSE(d->old_entry);
     d->old_entry = PyValue_NULL;
     Py_CLEAR(d->old_pinned);
+    Py_CLEAR(d->extra_old_pinned);
     d->superseded = 0;
+    d->clear_ptr_on_err = 0;
 }
 
 static int
@@ -3895,12 +3945,8 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
     PyValueBorrow key_v = PyValue_FromObjectBorrow(key);
     PyValue old_entry = PyValue_NULL;
     if (deferred != NULL) {
-        int has_old_entry = PyDict_GetValue(ob->b_objects, key_v, &old_entry);
-        if (has_old_entry < 0) {
-            Py_DECREF(key);
-            Py_DECREF(keep);
-            return -1;
-        }
+        (void)ctypes_dict_get_exact_str_noreent(
+            ob->b_objects, key, kstr, (size_t)klen, &old_entry);
     }
     KeepRefFrame frame;
     keepref_frame_push(&st->pin_registry, &frame, ob->b_objects,
@@ -3908,6 +3954,7 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
     int need_inline_pin = (PyValue_IsInline(keep_v) && !_Py_IsImmortal(keep));
     if (need_inline_pin) {
         PyObject *old_pinned = NULL;
+        PyObject *extra_old_pinned = NULL;
         uint64_t pin_gen = 0, prev_gen = 0;
         if (ctypes_pin_set(&st->pin_registry, ob->b_objects,
                            kstr, (size_t)klen, keep, &old_pinned,
@@ -3931,12 +3978,49 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
             keepref_frame_mark_enclosing(&st->pin_registry, &frame,
                                          ob->b_objects, kstr, (size_t)klen);
             int superseded = keepref_frame_pop(&st->pin_registry, &frame);
+            if (superseded) {
+                /* Re-entrancy occurred during PyDict_SetValue. Check who
+                 * actually owns b_objects[key] now without invoking Python:
+                 *  - Case A (outer won, e.g. pre-store dict watcher):
+                 *    re-install outer's pin and commit outer's pointer into
+                 *    C memory (superseded = 0) so C memory matches b_objects.
+                 *  - Case B (inner won, e.g. post-store tp_dealloc):
+                 *    leave inner's pin and C memory untouched (superseded = 1). */
+                PyValue cur_val = PyValue_NULL;
+                int has_cur = ctypes_dict_get_exact_str_noreent(
+                    ob->b_objects, key, kstr, (size_t)klen, &cur_val);
+                int outer_won = (has_cur && PyValue_Is(cur_val, keep_v));
+                PyValue_XCLOSE(cur_val);
+                if (outer_won) {
+                    uint64_t re_gen = 0, re_prev = 0;
+                    if (ctypes_pin_set(&st->pin_registry, ob->b_objects,
+                                       kstr, (size_t)klen, keep,
+                                       &extra_old_pinned,
+                                       &re_gen, &re_prev) < 0)
+                    {
+                        /* Outer's PyDict_SetValue already overwrote and may
+                         * have freed inner's object, so caller must clear ptr
+                         * rather than leaving a dangling pointer to inner. */
+                        if (deferred != NULL) {
+                            deferred->clear_ptr_on_err = 1;
+                        }
+                        Py_XDECREF(old_pinned);
+                        PyValue_XCLOSE(old_entry);
+                        Py_DECREF(key);
+                        Py_DECREF(keep);
+                        return -1;
+                    }
+                    superseded = 0;
+                }
+            }
             if (deferred != NULL) {
                 deferred->old_entry = old_entry;
                 deferred->old_pinned = old_pinned;
+                deferred->extra_old_pinned = extra_old_pinned;
                 deferred->superseded = superseded;
             }
             else {
+                Py_XDECREF(extra_old_pinned);
                 Py_XDECREF(old_pinned);
                 PyValue_XCLOSE(old_entry);
             }
@@ -3952,6 +4036,19 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
         keepref_frame_mark_enclosing(&st->pin_registry, &frame,
                                      ob->b_objects, kstr, (size_t)klen);
         superseded = keepref_frame_pop(&st->pin_registry, &frame);
+        if (superseded) {
+            PyValue cur_val = PyValue_NULL;
+            int has_cur = ctypes_dict_get_exact_str_noreent(
+                ob->b_objects, key, kstr, (size_t)klen, &cur_val);
+            int outer_won = (has_cur && PyValue_Is(cur_val, keep_v));
+            PyValue_XCLOSE(cur_val);
+            if (outer_won) {
+                /* Outer won b_objects[key] (e.g. pre-store dict watcher):
+                 * pop any stale inner inline pin and commit outer's live
+                 * pointer into C memory so C memory matches b_objects[key]. */
+                superseded = 0;
+            }
+        }
         if (!superseded) {
             old_pinned = ctypes_pin_pop(&st->pin_registry, ob->b_objects,
                                         kstr, (size_t)klen);
@@ -3999,7 +4096,9 @@ KeepRef_defer(CDataObject *target, Py_ssize_t index, PyObject *keep,
     deferred->old_obj = NULL;
     deferred->old_entry = PyValue_NULL;
     deferred->old_pinned = NULL;
+    deferred->extra_old_pinned = NULL;
     deferred->superseded = 0;
+    deferred->clear_ptr_on_err = 0;
     int res;
     Py_BEGIN_CRITICAL_SECTION(target);
     res = KeepRef_lock_held(target, index, keep, deferred);
@@ -4452,6 +4551,9 @@ ctypes_setfunc_and_keepref(CDataObject *mem, SETFUNC setfunc,
            keeping any displaced b_objects entry alive until ptr is written. */
         KeepRefDeferred deferred;
         if (KeepRef_defer(mem, index, result, &deferred) < 0) {
+            if (deferred.clear_ptr_on_err) {
+                memset(ptr, 0, sizeof(void *));
+            }
             return -1;
         }
         if (!deferred.superseded) {
@@ -6975,11 +7077,16 @@ Pointer_set_contents_lock_held(PyObject *op, PyObject *value, void *closure)
         return -1;
     }
 
-    if (!deferred.superseded) {
+    int superseded = deferred.superseded;
+    if (!superseded) {
         *((void **)self->b_ptr) = dst->b_ptr;
     }
     KeepRefDeferred_Release(&deferred);
 
+    if (superseded) {
+        Py_DECREF(keep);
+        return 0;
+    }
     return KeepRef(self, 0, keep);
 }
 

@@ -67,6 +67,10 @@ static inline PyObject* _Py_FROM_GC(PyGC_Head *gc) {
  * when a container references any object that may be GC-tracked (across all
  * generations). Cleared before deduce_unreachable_vec returns. */
 #  define _PyGC_BITS_HAS_GC_REF     ((uint8_t)(1u << 6))
+/* Zero-allocation OOM finalizer-spill mark on an untracked GC object
+ * (_PyGC_BITS_TRACKED == 0). Reuses bit 6 (_PyGC_BITS_HAS_GC_REF), which is
+ * only used transiently during deduce_unreachable_vec() on tracked objects. */
+#  define _PyGC_BITS_FINALIZER_SPILL _PyGC_BITS_HAS_GC_REF
 /* Set on GC objects allocated untracked without bumping generations[0].count;
  * cleared (and counted) if the object later transitions to tracked, or
  * inspected by PyObject_GC_Del so freeing never underflows count. */
@@ -75,6 +79,11 @@ static inline PyObject* _Py_FROM_GC(PyGC_Head *gc) {
 
 PyAPI_FUNC(Py_ssize_t) _PyGC_GetHeapSize(PyInterpreterState *interp);
 PyAPI_FUNC(void) _PyGC_CountUncountedObject(PyObject *op);
+extern Py_ssize_t _PyGC_TakeSpilledFinalizers(PyInterpreterState *interp,
+                                              PyObject **buf,
+                                              Py_ssize_t capacity);
+extern int _PyGC_VisitSpilledFinalizers(PyInterpreterState *interp,
+                                        visitproc visit, void *arg);
 
 /* Decrement generations[0].count when a counted GC container is pushed onto an
  * uncounted container freelist (before bytes 0..7 are overwritten by next). */

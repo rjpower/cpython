@@ -2805,8 +2805,16 @@ cache_struct_converter(PyValueBorrow module_value, PyValueBorrow fmt_value,
             return 0;
         }
         if (!PyValue_IsNull(cached)) {
-            *ptr = PyStructObject_CAST(PyValue_AsKnownObjectSteal(cached));
-            return Py_CLEANUP_SUPPORTED;
+            PyObject *cached_obj = PyValue_IsObject(cached)
+                ? PyValue_AsKnownObjectBorrow(cached)
+                : NULL;
+            if (cached_obj != NULL &&
+                Py_IS_TYPE(cached_obj, (PyTypeObject *)state->PyStructType))
+            {
+                *ptr = PyStructObject_CAST(PyValue_AsKnownObjectSteal(cached));
+                return Py_CLEANUP_SUPPORTED;
+            }
+            PyValue_CLOSE(cached);
         }
     }
 
@@ -2837,11 +2845,16 @@ cache_struct_converter(PyValueBorrow module_value, PyValueBorrow fmt_value,
     }
     s_object = NULL;
     if (!PyValue_IsNull(cached)) {
-        s_object = _PyValue_AsObjectAt(cached, BOX_SITE_DICT);
-        PyValue_CLOSE(cached);
-        if (s_object == NULL) {
-            Py_DECREF(key);
-            return 0;
+        PyObject *cached_obj = PyValue_IsObject(cached)
+            ? PyValue_AsKnownObjectBorrow(cached)
+            : NULL;
+        if (cached_obj != NULL &&
+            Py_IS_TYPE(cached_obj, (PyTypeObject *)state->PyStructType))
+        {
+            s_object = PyValue_AsKnownObjectSteal(cached);
+        }
+        else {
+            PyValue_CLOSE(cached);
         }
     }
     if (s_object != NULL) {

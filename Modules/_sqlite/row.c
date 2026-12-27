@@ -180,7 +180,16 @@ pysqlite_row_subscript(PyObject *op, PyObject *idx)
                 return NULL;
             }
             /* a description item is a tuple (name, None, ...) */
-            PyValue name = PyTuple_GetValue(PyValue_AsKnownObjectBorrow(descr), 0);
+            PyObject *descr_obj = PyValue_IsObject(descr)
+                ? PyValue_AsKnownObjectBorrow(descr)
+                : NULL;
+            if (descr_obj == NULL || !PyTuple_Check(descr_obj)) {
+                PyValue_CLOSE(descr);
+                PyErr_SetString(PyExc_TypeError,
+                                "description item must be a tuple");
+                return NULL;
+            }
+            PyValue name = PyTuple_GetValue(descr_obj, 0);
             PyValue_CLOSE(descr);
             if (PyValue_IsNull(name)) {
                 return NULL;
@@ -253,7 +262,17 @@ pysqlite_row_keys_impl(pysqlite_Row *self)
             Py_DECREF(list);
             return PyValue_NULL;
         }
-        PyValue name = PyTuple_GetValue(PyValue_AsKnownObjectBorrow(descr), 0);
+        PyObject *descr_obj = PyValue_IsObject(descr)
+            ? PyValue_AsKnownObjectBorrow(descr)
+            : NULL;
+        if (descr_obj == NULL || !PyTuple_Check(descr_obj)) {
+            PyValue_CLOSE(descr);
+            Py_DECREF(list);
+            PyErr_SetString(PyExc_TypeError,
+                            "description item must be a tuple");
+            return PyValue_NULL;
+        }
+        PyValue name = PyTuple_GetValue(descr_obj, 0);
         PyValue_CLOSE(descr);
         if (PyValue_IsNull(name)) {
             Py_DECREF(list);

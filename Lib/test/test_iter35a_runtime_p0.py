@@ -454,30 +454,16 @@ class TestBoundedLRUSoundnessIter35(unittest.TestCase):
             return cached
 
         self.assertIs(cached(1), cached)
-        links = [
-            obj
-            for obj in gc.get_referents(cached)
-            if type(obj).__name__ == "_lru_list_elem"
-        ]
-        self.assertEqual(len(links), 1)
-        held_link = links[0]
-        self.assertTrue(gc.is_tracked(held_link))
+        refs = gc.get_referents(cached)
+        # Upstream-compatible tp_traverse visits cached keys/results directly
+        # and never exposes private _lru_list_elem nodes.
+        self.assertFalse(
+            any(type(obj).__name__ == "_lru_list_elem" for obj in refs)
+        )
+        self.assertTrue(any(obj is cached for obj in refs))
         wrapper_wr = weakref.ref(cached)
 
-        del cached, links
-        gc.collect()
-
-        # The external reference to held_link keeps wrapper reachable via
-        # link->result, so wrapper must NOT have been cleared by GC.
-        wrapper = wrapper_wr()
-        self.assertIsNotNone(wrapper)
-        info = wrapper.cache_info()
-        self.assertEqual(info.currsize, 1)
-        self.assertEqual(info.maxsize, 2)
-        self.assertIs(wrapper(1), wrapper)
-
-        # Dropping held_link and wrapper allows cyclic GC to collect both.
-        del held_link, wrapper
+        del cached, refs
         gc.collect()
         self.assertIsNone(wrapper_wr())
 

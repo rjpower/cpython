@@ -1765,28 +1765,46 @@ _textiowrapper_writeflush(textio *self)
         Py_ssize_t pos = 0;
 
         for (Py_ssize_t i = 0; i < PyList_GET_SIZE(pending); i++) {
-            /* A borrow is enough: the loop only reads the item and copies
-               its bytes, so no Python runs and nothing releases the list's
-               count of it. i is below the size read by the loop condition.
-               pending holds only str and bytes objects. */
-            PyObject *obj = PyValue_AsKnownObjectBorrow(
-                PyList_GET_VALUE(pending, i));
+            /* pending is a GC-tracked list reachable via gc.get_referents(),
+               so guard against external mutation storing inline or non-bytes/
+               non-ASCII-str entries. */
+            PyValueBorrow item_v = PyList_GET_VALUE(pending, i);
+            PyObject *obj = PyValue_IsObject(item_v)
+                ? PyValue_AsKnownObjectBorrow(item_v)
+                : NULL;
             const char *src;
             Py_ssize_t len;
-            if (PyUnicode_Check(obj)) {
-                assert(PyUnicode_IS_ASCII(obj));
+            if (obj != NULL && PyUnicode_Check(obj) && PyUnicode_IS_ASCII(obj)) {
                 src = PyUnicode_DATA(obj);
                 len = PyUnicode_GET_LENGTH(obj);
             }
-            else {
-                assert(PyBytes_Check(obj));
+            else if (obj != NULL && PyBytes_Check(obj)) {
                 src = PyBytes_AS_STRING(obj);
                 len = PyBytes_GET_SIZE(obj);
+            }
+            else {
+                PyBytesWriter_Discard(writer);
+                PyErr_Format(PyExc_TypeError,
+                             "pending_bytes item must be ascii str or bytes, "
+                             "not %.200s",
+                             PyValue_TYPE(item_v)->tp_name);
+                return -1;
+            }
+            if (len > self->pending_bytes_count - pos) {
+                PyBytesWriter_Discard(writer);
+                PyErr_SetString(PyExc_ValueError,
+                                "pending_bytes size mismatch");
+                return -1;
             }
             memcpy(buf + pos, src, len);
             pos += len;
         }
-        assert(pos == self->pending_bytes_count);
+        if (pos != self->pending_bytes_count) {
+            if (PyBytesWriter_Resize(writer, pos) < 0) {
+                PyBytesWriter_Discard(writer);
+                return -1;
+            }
+        }
 
         b = PyBytesWriter_Finish(writer);
         if (b == NULL) {

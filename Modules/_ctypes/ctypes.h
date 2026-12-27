@@ -72,9 +72,21 @@
 #include <Unknwn.h> // for IUnknown interface
 #endif
 
+typedef struct _CDataPinRegSlot CDataPinRegSlot;
+
+typedef struct _CDataPinRegistry {
+    struct _CDataPinRegistry *next;
+    PyInterpreterState *interp;
+    PyMutex lock;
+    int watcher_id;
+    CDataPinRegSlot *slots;
+    size_t capacity;
+    size_t used;
+    size_t filled;
+} CDataPinRegistry;
+
 typedef struct {
     PyTypeObject *DictRemover_Type;
-    PyTypeObject *CDataPinnedBox_Type;
     PyTypeObject *PyCArg_Type;
     PyTypeObject *PyCField_Type;
     PyTypeObject *PyCThunk_Type;
@@ -103,6 +115,7 @@ typedef struct {
     PyObject *error_object_name;  // callproc.c
     PyObject *PyExc_ArgError;
     PyObject *swapped_suffix;
+    CDataPinRegistry pin_registry;
 } ctypes_state;
 
 
@@ -191,7 +204,6 @@ struct tagCDataObject {
     Py_ssize_t b_index;         /* index of this object into base's
                                b_object list */
     PyObject *b_objects;        /* dictionary of references we need to keep, or Py_None */
-    PyObject *b_pinned_boxes;   /* private dict pinning mortal inline PyObject* boxes */
     union value b_value;
 };
 
@@ -223,7 +235,6 @@ typedef struct {
     Py_ssize_t b_index;         /* index of this object into base's
                                    b_object list */
     PyObject *b_objects;        /* list of references we need to keep */
-    PyObject *b_pinned_boxes;   /* private dict pinning mortal inline PyObject* boxes */
     union value b_value;
     /* end of tagCDataObject, additional fields follow */
 

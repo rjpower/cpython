@@ -119,8 +119,14 @@ pysqlite_close_all_blobs(pysqlite_Connection *self)
             continue;
         }
         PyObject *blob;
-        /* the list holds only weakref objects */
-        int alive = PyWeakref_GetRef(PyValue_AsKnownObjectBorrow(weakref), &blob);
+        PyObject *wr_obj = PyValue_IsObject(weakref)
+            ? PyValue_AsKnownObjectBorrow(weakref)
+            : NULL;
+        if (wr_obj == NULL || !PyWeakref_CheckRef(wr_obj)) {
+            PyValue_CLOSE(weakref);
+            continue;
+        }
+        int alive = PyWeakref_GetRef(wr_obj, &blob);
         PyValue_CLOSE(weakref);
         if (!alive) {
             continue;

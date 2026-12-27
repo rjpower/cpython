@@ -2506,6 +2506,118 @@ unfreeze_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
     return true;
 }
 
+struct gc_spill_take_args {
+    Py_ssize_t offset;
+    PyObject **buf;
+    Py_ssize_t capacity;
+    Py_ssize_t count;
+};
+
+static bool
+take_spilled_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
+                          size_t bsize, const uintptr_t *free_map, void *arg)
+{
+    (void)page;
+    struct gc_spill_take_args *a = (struct gc_spill_take_args *)arg;
+    Py_ssize_t offset = a->offset;
+    GC_FOR_EACH_USED_BLOCK(pstart, capacity, bsize, free_map, blk, {
+        PyObject *op = (PyObject *)(blk + offset);
+        if ((op->ob_flags & _Py_OBJ_HAVE_GC) &&
+            (op->ob_gc_bits & (_PyGC_BITS_TRACKED | _PyGC_BITS_FINALIZER_SPILL)) ==
+                _PyGC_BITS_FINALIZER_SPILL)
+        {
+            op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_FINALIZER_SPILL;
+            a->buf[a->count++] = op;
+            if (a->count >= a->capacity) {
+                return false;
+            }
+        }
+    });
+    return true;
+}
+
+/* Zero-allocation scan of mimalloc GC heaps to reclaim up to `capacity`
+ * dying GC objects marked with _PyGC_BITS_FINALIZER_SPILL under OOM. */
+Py_ssize_t
+_PyGC_TakeSpilledFinalizers(PyInterpreterState *interp,
+                            PyObject **buf, Py_ssize_t capacity)
+{
+    if (capacity <= 0) {
+        return 0;
+    }
+    struct gc_spill_take_args a = {
+        .offset = 0,
+        .buf = buf,
+        .capacity = capacity,
+        .count = 0,
+    };
+    mi_py_gc_visit_t visit = {
+        .page_visitor = take_spilled_page_visitor,
+        .arg = &a,
+        .gen_mask = 0,
+        .clear_empty = false,
+        .skip_free_map = false,
+        .verify_skipped_pages = false,
+    };
+    (void)gc_visit_heaps(interp, &visit, &a.offset);
+    for (Py_ssize_t i = 0; i < a.count; i++) {
+        _PyObject_GC_TRACK(a.buf[i]);
+    }
+    return a.count;
+}
+
+struct gc_spill_visit_args {
+    Py_ssize_t offset;
+    visitproc visit;
+    void *arg;
+    int err;
+};
+
+static bool
+visit_spilled_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
+                           size_t bsize, const uintptr_t *free_map, void *arg)
+{
+    (void)page;
+    struct gc_spill_visit_args *a = (struct gc_spill_visit_args *)arg;
+    Py_ssize_t offset = a->offset;
+    GC_FOR_EACH_USED_BLOCK(pstart, capacity, bsize, free_map, blk, {
+        PyObject *op = (PyObject *)(blk + offset);
+        if ((op->ob_flags & _Py_OBJ_HAVE_GC) &&
+            (op->ob_gc_bits & (_PyGC_BITS_TRACKED | _PyGC_BITS_FINALIZER_SPILL)) ==
+                _PyGC_BITS_FINALIZER_SPILL)
+        {
+            int err = a->visit(op, a->arg);
+            if (err != 0) {
+                a->err = err;
+                return false;
+            }
+        }
+    });
+    return true;
+}
+
+int
+_PyGC_VisitSpilledFinalizers(PyInterpreterState *interp,
+                             visitproc visit, void *arg)
+{
+    struct gc_spill_visit_args a = {
+        .offset = 0,
+        .visit = visit,
+        .arg = arg,
+        .err = 0,
+    };
+    mi_py_gc_visit_t v = {
+        .page_visitor = visit_spilled_page_visitor,
+        .arg = &a,
+        .gen_mask = 0,
+        .clear_empty = false,
+        .skip_free_map = false,
+        .verify_skipped_pages = false,
+    };
+    (void)gc_visit_heaps(interp, &v, &a.offset);
+    return a.err;
+}
+
 #else  // !_Py_NO_GC_HEAD
 
 #define GC_NEXT _PyGCHead_NEXT

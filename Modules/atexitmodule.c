@@ -144,9 +144,17 @@ atexit_callfuncs(struct atexit_state *state)
                                    "reading atexit callbacks");
             continue;
         }
-        // Entries are the tuples built by atexit.register().
-        PyObject *tuple_obj = PyValue_AsKnownObjectBorrow(tuple);
-        assert(PyTuple_CheckExact(tuple_obj));
+        // Entries are normally 3-tuples built by atexit.register(), but
+        // callbacks is a GC-tracked list reachable via gc.get_objects().
+        PyObject *tuple_obj = PyValue_IsObject(tuple)
+            ? PyValue_AsKnownObjectBorrow(tuple)
+            : NULL;
+        if (tuple_obj == NULL || !PyTuple_CheckExact(tuple_obj) ||
+            PyTuple_GET_SIZE(tuple_obj) != 3)
+        {
+            PyValue_CLOSE(tuple);
+            continue;
+        }
 
         PyValue func = PyTuple_GetValue(tuple_obj, 0);
         PyValue args = PyTuple_GetValue(tuple_obj, 1);
@@ -160,17 +168,34 @@ atexit_callfuncs(struct atexit_state *state)
             goto next;
         }
 
-        // register() accepts only callables, the args tuple and the kwargs
-        // dict, so all three are objects.
-        PyObject *func_obj = PyValue_AsKnownObjectBorrow(func);
+        PyObject *args_obj = PyValue_IsObject(args)
+            ? PyValue_AsKnownObjectBorrow(args)
+            : NULL;
+        PyObject *kwargs_obj = (!PyValue_IsNone(kwargs) && PyValue_IsObject(kwargs))
+            ? PyValue_AsKnownObjectBorrow(kwargs)
+            : NULL;
+        if (args_obj == NULL || !PyTuple_Check(args_obj) ||
+            (!PyValue_IsNone(kwargs) &&
+             (kwargs_obj == NULL || !PyDict_Check(kwargs_obj))))
+        {
+            PyErr_SetString(PyExc_TypeError, "invalid atexit callback entry");
+            PyErr_FormatUnraisable("Exception ignored while "
+                                   "reading atexit callbacks");
+            goto next;
+        }
+
         PyValue res = _PyValue_Call(_PyThreadState_GET(), func,
-                                    PyValue_AsKnownObjectBorrow(args),
-                                    PyValue_IsNone(kwargs)
-                                    ? NULL
-                                    : PyValue_AsKnownObjectBorrow(kwargs));
+                                    args_obj, kwargs_obj);
         if (PyValue_IsNull(res)) {
-            PyErr_FormatUnraisable(
-                "Exception ignored in atexit callback %R", func_obj);
+            PyObject *func_obj = _PyValue_AsObjectAt(func, BOX_SITE_TUPLE);
+            if (func_obj != NULL) {
+                PyErr_FormatUnraisable(
+                    "Exception ignored in atexit callback %R", func_obj);
+                Py_DECREF(func_obj);
+            }
+            else {
+                PyErr_Clear();
+            }
         }
         else {
             PyValue_CLOSE(res);
@@ -297,8 +322,15 @@ atexit_unregister_locked(PyObject *callbacks, PyObject *func)
         if (PyValue_IsNull(tuple)) {
             return -1;
         }
-        PyObject *tuple_obj = PyValue_AsKnownObjectBorrow(tuple);
-        assert(PyTuple_CheckExact(tuple_obj));
+        PyObject *tuple_obj = PyValue_IsObject(tuple)
+            ? PyValue_AsKnownObjectBorrow(tuple)
+            : NULL;
+        if (tuple_obj == NULL || !PyTuple_CheckExact(tuple_obj) ||
+            PyTuple_GET_SIZE(tuple_obj) < 1)
+        {
+            PyValue_CLOSE(tuple);
+            continue;
+        }
         PyValue to_compare = PyTuple_GetValue(tuple_obj, 0);
         if (PyValue_IsNull(to_compare)) {
             PyValue_CLOSE(tuple);

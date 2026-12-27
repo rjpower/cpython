@@ -259,6 +259,33 @@ unspill_dying(_PyFinalizerQueue *q)
     }
     return op;
 }
+#elif !defined(Py_GIL_DISABLED) && defined(_Py_NO_GC_HEAD)
+/* Headerless GC has no per-object PyGC_Head._gc_prev pointer word to chain
+ * spilled dying objects. Instead, mark each untracked dying GC object in-place
+ * with _PyGC_BITS_FINALIZER_SPILL (zero heap allocation, ob_refcnt remains 1)
+ * and use q->dying_head as a non-NULL dirty flag so _PyFinalizerQueue_Drain()
+ * and _PyFinalizerQueue_Visit() scan mimalloc GC heaps only when spilled
+ * dying objects exist. */
+static inline int
+has_spilled_dying(const _PyFinalizerQueue *q)
+{
+    return q->dying_head != NULL;
+}
+
+static inline void
+set_has_spilled_dying(_PyFinalizerQueue *q, int flag)
+{
+    q->dying_head = flag ? (PyObject *)(uintptr_t)1 : NULL;
+}
+
+static void
+spill_dying(PyThreadState *tstate, _PyFinalizerQueue *q, PyObject *op)
+{
+    _PyObject_GC_UNTRACK(op);
+    op->ob_gc_bits |= _PyGC_BITS_FINALIZER_SPILL;
+    set_has_spilled_dying(q, 1);
+    note_pending(tstate, q);
+}
 #endif
 
 static inline PyWeakReference *
@@ -288,7 +315,8 @@ spill_callback(PyThreadState *tstate, _PyFinalizerQueue *q, PyObject *ref,
 
 /* Take the next entry of the reserve, else of the spill */
 static int
-take_set_aside(_PyFinalizerQueue *q, _PyFinalizerEntry *e)
+take_set_aside(PyThreadState *tstate, _PyFinalizerQueue *q,
+               _PyFinalizerEntry *e)
 {
     if (unreserve(q, e)) {
         return 1;
@@ -298,6 +326,30 @@ take_set_aside(_PyFinalizerQueue *q, _PyFinalizerEntry *e)
     if (op != NULL) {
         *e = (_PyFinalizerEntry){.kind = _PyFinalizer_FINALIZE, .a = op};
         return 1;
+    }
+#elif !defined(Py_GIL_DISABLED) && defined(_Py_NO_GC_HEAD)
+    if (has_spilled_dying(q)) {
+        PyObject *buf[RESERVE_SIZE];
+        Py_ssize_t cap = (q->reserve != NULL) ? RESERVE_SIZE : 1;
+        Py_ssize_t n = _PyGC_TakeSpilledFinalizers(tstate->interp, buf, cap);
+        if (n < cap) {
+            set_has_spilled_dying(q, 0);
+        }
+        if (n > 0) {
+            if (n > 1) {
+                assert(q->reserve != NULL);
+                assert(q->reserve_head == 0 && q->reserve_tail == 0);
+                for (Py_ssize_t i = 1; i < n; i++) {
+                    q->reserve[q->reserve_tail++] = (_PyFinalizerEntry){
+                        .kind = _PyFinalizer_FINALIZE,
+                        .state = _PyFinalizer_WAITING,
+                        .a = buf[i],
+                    };
+                }
+            }
+            *e = (_PyFinalizerEntry){.kind = _PyFinalizer_FINALIZE, .a = buf[0]};
+            return 1;
+        }
     }
 #endif
     PyObject *ref = q->callbacks_head;
@@ -367,7 +419,7 @@ _PyFinalizerQueue_PushDying(PyThreadState *tstate, PyObject *op)
                                              .a = op});
         return;
     }
-#if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
+#if !defined(Py_GIL_DISABLED)
     if (_PyObject_IS_GC(op) && _PyObject_GC_IS_TRACKED(op)) {
         spill_dying(tstate, q, op);
         return;
@@ -498,7 +550,7 @@ _PyFinalizerQueue_Drain(PyThreadState *tstate)
                     q->items[i].state = _PyFinalizer_DONE;
                     i++;
                 }
-                else if (take_set_aside(q, &running.entry)) {
+                else if (take_set_aside(tstate, q, &running.entry)) {
                     /* A reserved or spilled entry runs from the C stack, where
                      * the tracing verifier finds it */
                     running.outer = q->running;
@@ -556,6 +608,13 @@ _PyFinalizerQueue_Visit(PyThreadState *tstate, visitproc visit, void *arg)
     for (PyObject *op = q->dying_head; op != NULL; op = dying_next(op)) {
         Py_VISIT(op);
     }
+#elif !defined(Py_GIL_DISABLED) && defined(_Py_NO_GC_HEAD)
+    if (has_spilled_dying(q)) {
+        int err = _PyGC_VisitSpilledFinalizers(tstate->interp, visit, arg);
+        if (err) {
+            return err;
+        }
+    }
 #endif
     /* A spilled callback is visited through its reference's wr_callback */
     for (PyWeakReference *wr = as_ref(q->callbacks_head); wr != NULL;
@@ -594,6 +653,11 @@ move_waiting(PyThreadState *tstate, _PyFinalizerQueue *from)
             set_dying_next(q->dying_tail, from->dying_head);
         }
         q->dying_tail = from->dying_tail;
+        note_pending(tstate, q);
+    }
+#elif !defined(Py_GIL_DISABLED) && defined(_Py_NO_GC_HEAD)
+    if (has_spilled_dying(from)) {
+        set_has_spilled_dying(q, 1);
         note_pending(tstate, q);
     }
 #endif

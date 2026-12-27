@@ -3,6 +3,7 @@
 #include "pycore_compile.h"
 #include "pycore_dict.h"          // _PyDict_NextValue()
 #include "pycore_instruction_sequence.h"
+#include "pycore_ir.h"              // _PyCode_GetExec()
 #include "pycore_long_value.h"    // _PyValue_AsInt()
 #include "pycore_opcode_utils.h"    // IS_BACKWARDS_JUMP_OPCODE
 #include "pycore_opcode_metadata.h" // is_pseudo_target, _PyOpcode_Caches
@@ -912,5 +913,16 @@ _PyAssemble_MakeCodeObject(_PyCompile_CodeUnitMetadata *umd, PyObject *const_cac
                       code_flags, filename);
     }
     assemble_free(&a);
+    if (co != NULL &&
+        PyUnicode_CheckExact(co->co_name) &&
+        PyUnicode_EqualToUTF8(co->co_name, "__del__") == 1)
+    {
+        /* Pre-lower __del__ finalizers at compile time so a first invocation
+         * under memory exhaustion (e.g. set_nomemory(0)) executes without
+         * needing lazy IR-lowering allocations, matching upstream CPython. */
+        if (_PyCode_GetExec(co) == NULL) {
+            PyErr_Clear();
+        }
+    }
     return co;
 }

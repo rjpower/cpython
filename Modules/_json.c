@@ -809,8 +809,12 @@ _parse_object_unicode(PyScannerObject *s, PyObject *memo, PyObject *pystr, Py_ss
                                         &memokey) < 0) {
                 goto bail;
             }
-            /* The memo holds only the str keys stored by this function. */
-            Py_SETREF(key, PyValue_AsKnownObjectSteal(memokey));
+            PyObject *memokey_obj = _PyValue_AsObjectStealAt(memokey,
+                                                             BOX_SITE_DICT);
+            if (memokey_obj == NULL) {
+                goto bail;
+            }
+            Py_SETREF(key, memokey_obj);
             idx = next_idx;
 
             /* skip whitespace between key and : delimiter, read :, skip whitespace */
@@ -1492,31 +1496,46 @@ static int
 update_indent_cache(PyEncoderObject *s,
                     Py_ssize_t indent_level, PyObject *indent_cache)
 {
-    assert(indent_level * 2 == PyList_GET_SIZE(indent_cache) + 1);
     assert(indent_level > 0);
-    // indent_cache is private to the encoder and holds only str objects, so
-    // the entries are never inline values and are never removed.
-    PyObject *newline_indent = PyValue_AsKnownObjectBorrow(
-        PyList_GET_VALUE(indent_cache, (indent_level - 1)*2));
-    newline_indent = PyUnicode_Concat(newline_indent, s->indent);
-    if (newline_indent == NULL) {
+    Py_ssize_t needed = indent_level * 2 + 1;
+    if (PyList_GET_SIZE(indent_cache) == 0) {
+        PyErr_SetString(PyExc_IndexError, "indent_cache unexpectedly empty");
         return -1;
     }
-    PyObject *separator_indent = PyUnicode_Concat(s->item_separator, newline_indent);
-    if (separator_indent == NULL) {
-        Py_DECREF(newline_indent);
-        return -1;
-    }
+    while (PyList_GET_SIZE(indent_cache) < needed) {
+        Py_ssize_t prev_idx = PyList_GET_SIZE(indent_cache) - 1;
+        PyValue prev_val = PyList_GetValue(indent_cache, prev_idx);
+        if (PyValue_IsNull(prev_val)) {
+            return -1;
+        }
+        PyObject *prev_obj = _PyValue_AsObjectStealAt(prev_val, BOX_SITE_LIST);
+        if (prev_obj == NULL) {
+            return -1;
+        }
+        PyObject *newline_indent = PyUnicode_Concat(prev_obj, s->indent);
+        Py_DECREF(prev_obj);
+        if (newline_indent == NULL) {
+            return -1;
+        }
+        PyObject *separator_indent = PyUnicode_Concat(s->item_separator,
+                                                      newline_indent);
+        if (separator_indent == NULL) {
+            Py_DECREF(newline_indent);
+            return -1;
+        }
 
-    if (PyList_AppendValue(indent_cache, PyValue_FromObjectBorrow(separator_indent)) < 0 ||
-        PyList_AppendValue(indent_cache, PyValue_FromObjectBorrow(newline_indent)) < 0)
-    {
+        if (PyList_AppendValue(indent_cache,
+                               PyValue_FromObjectBorrow(separator_indent)) < 0 ||
+            PyList_AppendValue(indent_cache,
+                               PyValue_FromObjectBorrow(newline_indent)) < 0)
+        {
+            Py_DECREF(separator_indent);
+            Py_DECREF(newline_indent);
+            return -1;
+        }
         Py_DECREF(separator_indent);
         Py_DECREF(newline_indent);
-        return -1;
     }
-    Py_DECREF(separator_indent);
-    Py_DECREF(newline_indent);
     return 0;
 }
 
@@ -1525,25 +1544,33 @@ get_item_separator(PyEncoderObject *s,
                    Py_ssize_t indent_level, PyObject *indent_cache)
 {
     assert(indent_level > 0);
-    if (indent_level * 2 > PyList_GET_SIZE(indent_cache)) {
+    if (indent_level * 2 >= PyList_GET_SIZE(indent_cache)) {
         if (update_indent_cache(s, indent_level, indent_cache) < 0) {
             return NULL;
         }
     }
-    assert(indent_level * 2 < PyList_GET_SIZE(indent_cache));
-    // Borrowed: the cache only holds str objects and only grows.
-    return PyValue_AsKnownObjectBorrow(
-        PyList_GET_VALUE(indent_cache, indent_level * 2 - 1));
+    PyValue sep_val = PyList_GetValue(indent_cache, indent_level * 2 - 1);
+    if (PyValue_IsNull(sep_val)) {
+        return NULL;
+    }
+    return _PyValue_AsObjectStealAt(sep_val, BOX_SITE_LIST);
 }
 
 static int
 write_newline_indent(PyUnicodeWriter *writer,
                      Py_ssize_t indent_level, PyObject *indent_cache)
 {
-    // Borrowed: the cache only holds str objects and only grows.
-    PyObject *newline_indent = PyValue_AsKnownObjectBorrow(
-        PyList_GET_VALUE(indent_cache, indent_level * 2));
-    return PyUnicodeWriter_WriteStr(writer, newline_indent);
+    PyValue nl_val = PyList_GetValue(indent_cache, indent_level * 2);
+    if (PyValue_IsNull(nl_val)) {
+        return -1;
+    }
+    PyObject *newline_indent = _PyValue_AsObjectStealAt(nl_val, BOX_SITE_LIST);
+    if (newline_indent == NULL) {
+        return -1;
+    }
+    int rv = PyUnicodeWriter_WriteStr(writer, newline_indent);
+    Py_DECREF(newline_indent);
+    return rv;
 }
 
 
@@ -2072,6 +2099,7 @@ encoder_listencode_dict(PyEncoderObject *s, PyUnicodeWriter *writer,
     /* Encode Python dict dct a JSON term */
     PyObject *dct = _PyValue_AsKnownObjectBorrowPointer(dct_value);
     PyValue ident = PyValue_NULL;
+    PyObject *separator = NULL;
     bool first = true;
 
     if (PyDict_GET_SIZE(dct) == 0) {
@@ -2097,12 +2125,14 @@ encoder_listencode_dict(PyEncoderObject *s, PyUnicodeWriter *writer,
         goto bail;
     }
 
-    PyObject *separator = s->item_separator; // borrowed reference
     if (s->indent != Py_None) {
         indent_level++;
         separator = get_item_separator(s, indent_level, indent_cache);
         if (separator == NULL)
             goto bail;
+    }
+    else {
+        separator = Py_NewRef(s->item_separator);
     }
 
     if (s->sort_keys || !PyAnyDict_CheckExact(dct)) {
@@ -2147,9 +2177,11 @@ encoder_listencode_dict(PyEncoderObject *s, PyUnicodeWriter *writer,
     if (PyUnicodeWriter_WriteChar(writer, '}')) {
         goto bail;
     }
+    Py_XDECREF(separator);
     return 0;
 
 bail:
+    Py_XDECREF(separator);
     return -1;
 }
 
@@ -2229,6 +2261,7 @@ encoder_listencode_list(PyEncoderObject *s, PyUnicodeWriter *writer,
     PyObject *seq = _PyValue_AsKnownObjectBorrowPointer(seq_value);
     PyValue ident = PyValue_NULL;
     PyObject *s_fast = NULL;
+    PyObject *separator = NULL;
 
     s_fast = _PyValue_SequenceFast(seq_value, "encoder_listencode_list needs a sequence");
     if (s_fast == NULL)
@@ -2256,7 +2289,6 @@ encoder_listencode_list(PyEncoderObject *s, PyUnicodeWriter *writer,
         goto bail;
     }
 
-    PyObject *separator = s->item_separator; // borrowed reference
     if (s->indent != Py_None) {
         indent_level++;
         separator = get_item_separator(s, indent_level, indent_cache);
@@ -2265,6 +2297,9 @@ encoder_listencode_list(PyEncoderObject *s, PyUnicodeWriter *writer,
         {
             goto bail;
         }
+    }
+    else {
+        separator = Py_NewRef(s->item_separator);
     }
     int result;
     Py_BEGIN_CRITICAL_SECTION_SEQUENCE_FAST(seq);
@@ -2289,10 +2324,12 @@ encoder_listencode_list(PyEncoderObject *s, PyUnicodeWriter *writer,
     if (PyUnicodeWriter_WriteChar(writer, ']')) {
         goto bail;
     }
+    Py_XDECREF(separator);
     Py_DECREF(s_fast);
     return 0;
 
 bail:
+    Py_XDECREF(separator);
     Py_DECREF(s_fast);
     return -1;
 }

@@ -604,10 +604,11 @@ _modules_by_index_get(PyInterpreterState *interp, Py_ssize_t index)
     if (_modules_by_index_check(interp, index) != NULL) {
         return NULL;
     }
-    // The list holds only module objects and None.
-    PyObject *res = PyValue_AsKnownObjectBorrow(
-        PyList_GET_VALUE(MODULES_BY_INDEX(interp), index));
-    return res==Py_None ? NULL : res;
+    // The list normally holds only module objects and None, but is a
+    // GC-tracked list reachable via gc.get_objects().
+    PyValueBorrow v = PyList_GET_VALUE(MODULES_BY_INDEX(interp), index);
+    PyObject *res = PyValue_IsObject(v) ? PyValue_AsKnownObjectBorrow(v) : NULL;
+    return (res == NULL || res == Py_None) ? NULL : res;
 }
 
 static int
@@ -696,12 +697,15 @@ PyState_AddModule(PyObject* module, PyModuleDef* def)
     PyInterpreterState *interp = tstate->interp;
     Py_ssize_t index = _get_module_index_from_def(def);
     if (MODULES_BY_INDEX(interp) &&
-        index < PyList_GET_SIZE(MODULES_BY_INDEX(interp)) &&
-        module == PyValue_AsKnownObjectBorrow(
-            PyList_GET_VALUE(MODULES_BY_INDEX(interp), index)))
+        index < PyList_GET_SIZE(MODULES_BY_INDEX(interp)))
     {
-        _Py_FatalErrorFormat(__func__, "module %p already added", module);
-        return -1;
+        PyValueBorrow existing = PyList_GET_VALUE(MODULES_BY_INDEX(interp), index);
+        if (PyValue_IsObject(existing) &&
+            module == PyValue_AsKnownObjectBorrow(existing))
+        {
+            _Py_FatalErrorFormat(__func__, "module %p already added", module);
+            return -1;
+        }
     }
 
     assert(def->m_slots == NULL);
@@ -733,9 +737,9 @@ _PyImport_ClearModulesByIndex(PyInterpreterState *interp)
 
     Py_ssize_t i;
     for (i = 0; i < PyList_GET_SIZE(MODULES_BY_INDEX(interp)); i++) {
-        PyObject *m = PyValue_AsKnownObjectBorrow(
-            PyList_GET_VALUE(MODULES_BY_INDEX(interp), i));
-        if (PyModule_Check(m)) {
+        PyValueBorrow mv = PyList_GET_VALUE(MODULES_BY_INDEX(interp), i);
+        PyObject *m = PyValue_IsObject(mv) ? PyValue_AsKnownObjectBorrow(mv) : NULL;
+        if (m != NULL && PyModule_Check(m)) {
             /* cleanup the saved copy of module dicts */
             PyModuleDef *md = PyModule_GetDef(m);
             if (md) {

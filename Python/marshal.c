@@ -2134,6 +2134,13 @@ r_value(RFILE *p)
             if (v == NULL) {
                 goto code_error;
             }
+            if (PyUnicode_CheckExact(((PyCodeObject *)v)->co_name) &&
+                PyUnicode_EqualToUTF8(((PyCodeObject *)v)->co_name, "__del__") == 1)
+            {
+                if (_PyCode_GetExec((PyCodeObject *)v) == NULL) {
+                    PyErr_Clear();
+                }
+            }
 
             v = r_ref_insert(v, idx, flag, p);
 

@@ -187,7 +187,9 @@ def is_value_function(f: Function, codegen: CodeGen) -> bool:
     PyGetSetDef and the slot typedefs fix.  So do the few functions with
     legacy optional groups (curses addch, ssl read, gc.set_threshold,
     syslog.syslog), whose group parser has no value form, and the functions
-    with a converter that declares has_value_form = False.
+    with a converter that declares has_value_form = False (including
+    **kwargs, which require METH_VARARGS|METH_KEYWORDS so arbitrary dict
+    keys pass through without vectorcall kwnames string validation).
     """
     eligible = (f.kind is not SLOT and f.kind not in ACCESSORS
                 and not any(p.group for p in f.parameters.values())
@@ -460,6 +462,7 @@ class ParseArgsCodeGen:
                 and not self.has_option_groups()
                 and not self.converters[0].is_optional()
                 and not self.varpos
+                and not self.var_keyword
                 and not self.requires_defining_class
                 and not self.is_new_or_init())
 
@@ -1005,10 +1008,10 @@ class ParseArgsCodeGen:
         if (self.varpos is not None
                 and isinstance(self.varpos.converter, varpos_array_converter)):
             return nargs
-        if checked and self.varpos is None:
-            return nargs
         if not self.max_pos:
             return '0'
+        if checked and self.varpos is None:
+            return nargs
         return f'Py_MIN({nargs}, {self.max_pos})'
 
     def _borrow_tuple_items(self, count: str) -> str:
@@ -2003,7 +2006,8 @@ class ParseArgsCodeGen:
         return parser_code
 
     def _value_parse_varargs(self) -> list[str]:
-        """Collect *args and **kwargs from the window."""
+        """Collect *args from the window."""
+        assert self.var_keyword is None
         code: list[str] = []
         if self.varpos:
             c = self.varpos.converter
@@ -2012,14 +2016,6 @@ class ParseArgsCodeGen:
                 c.parse_value_vararg(pos_only=self.pos_only,
                                      min_pos=self.min_pos,
                                      max_pos=self.max_pos), indent=4))
-            for include in c.get_includes():
-                self.codegen.add_include(include.filename, include.reason,
-                                         condition=include.condition)
-        if self.var_keyword:
-            c = self.var_keyword.converter
-            assert isinstance(c, libclinic.converters.VarKeywordCConverter)
-            code.append(libclinic.normalize_snippet(
-                c.parse_value_var_keyword(), indent=4))
             for include in c.get_includes():
                 self.codegen.add_include(include.filename, include.reason,
                                          condition=include.condition)
@@ -2117,8 +2113,9 @@ class ParseArgsCodeGen:
                 self.flags = "METH_VALUE"
                 self.parser_prototype = VALUE_PARSER_PROTOTYPE
 
+        assert self.var_keyword is None
         parser_code: list[str] = []
-        if not self.parameters and not self.varpos and not self.var_keyword:
+        if not self.parameters and not self.varpos:
             if self.is_new_or_init():
                 self.codegen.add_include('pycore_modsupport.h',
                                          '_PyArg_NoPositionalStack()')
@@ -2138,15 +2135,6 @@ class ParseArgsCodeGen:
             else:
                 # The vectorcall checks the keywords and the arity.
                 self.flags += "|METH_NOARGS"
-        elif self.var_keyword is not None:
-            # **kwargs takes every keyword: the parameters before it are
-            # positional-only.
-            if keywords:
-                self._value_unsupported("keyword parameters with **kwargs")
-            if not self.requires_defining_class:
-                self.flags += "|METH_KEYWORDS"
-            parser_code.extend(self._check_positional('nargs'))
-            parser_code.extend(self._value_parse_positional())
         elif self.use_meth_o():
             # The vectorcall checks the keywords and the arity.
             self.flags += "|METH_O"

@@ -6,8 +6,7 @@ preserve
 #  error "value-emission Clinic output requires Py_VALUE_CORE"
 #endif
 
-#include "pycore_modsupport.h"    // _PyArg_CheckPositional()
-#include "pycore_value_call.h"    // METH_VALUE
+#include "pycore_modsupport.h"    // _PyArg_NoPositional()
 
 PyDoc_STRVAR(namespace___replace____doc__,
 "__replace__($self, /, **changes)\n"
@@ -16,26 +15,30 @@ PyDoc_STRVAR(namespace___replace____doc__,
 "Return a copy with the specified attributes replaced.");
 
 #define NAMESPACE___REPLACE___METHODDEF    \
-    {"__replace__", _PyCFunction_CAST(namespace___replace__), METH_VALUE|METH_KEYWORDS, namespace___replace____doc__},
+    {"__replace__", _PyCFunction_CAST(namespace___replace__), METH_VARARGS|METH_KEYWORDS, namespace___replace____doc__},
 
-static PyValue
+static PyObject *
 namespace___replace___impl(_PyNamespaceObject *self, PyObject *changes);
 
-static PyValue
-namespace___replace__(PyValueBorrow self, const PyValue *args, Py_ssize_t nargs, PyObject *kwnames)
+static PyObject *
+namespace___replace__(PyObject *self, PyObject *args, PyObject *kwargs)
 {
-    PyValue return_value = PyValue_NULL;
+    PyObject *return_value = NULL;
     PyObject *changes = NULL;
 
-    if (!_PyArg_CheckPositional("__replace__", nargs, 0, 0)) {
+    if (!_PyArg_NoPositional("__replace__", args)) {
         goto exit;
     }
-    changes = kwnames == NULL ? PyDict_New()
-        : _PyValue_StackAsDict(args + nargs, kwnames);
-    if (changes == NULL) {
-        goto exit;
+    if (kwargs == NULL) {
+        changes = PyDict_New();
+        if (changes == NULL) {
+            goto exit;
+        }
     }
-    return_value = namespace___replace___impl((_PyNamespaceObject *)PyValue_AsKnownObjectBorrow(self), changes);
+    else {
+        changes = Py_NewRef(kwargs);
+    }
+    return_value = namespace___replace___impl((_PyNamespaceObject *)self, changes);
 
 exit:
     /* Cleanup for changes */
@@ -43,4 +46,4 @@ exit:
 
     return return_value;
 }
-/*[clinic end generated code: output=731349243f42e3e0 input=a9049054013a1b77]*/
+/*[clinic end generated code: output=79c4066483f08aef input=a9049054013a1b77]*/

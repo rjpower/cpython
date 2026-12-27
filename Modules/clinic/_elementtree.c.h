@@ -11,6 +11,7 @@ preserve
 #  include "pycore_runtime.h"     // _Py_ID()
 #  include "pycore_value.h"       // _PyValue_STATIC_IMMORTAL()
 #endif
+#include "pycore_borrow.h"        // _PyBorrow_TupleItems()
 #include "pycore_long_value.h"    // _PyValue_IntAsSsize_t()
 #include "pycore_modsupport.h"    // _PyArg_CheckPositional()
 #include "pycore_tuple.h"         // _PyTuple_ITEMS()
@@ -25,46 +26,54 @@ PyDoc_STRVAR(_elementtree_SubElement__doc__,
 "Create a new subelement of the parent element.");
 
 #define _ELEMENTTREE_SUBELEMENT_METHODDEF    \
-    {"SubElement", _PyCFunction_CAST(_elementtree_SubElement), METH_VALUE|METH_KEYWORDS, _elementtree_SubElement__doc__},
+    {"SubElement", _PyCFunction_CAST(_elementtree_SubElement), METH_VARARGS|METH_KEYWORDS, _elementtree_SubElement__doc__},
 
-static PyValue
+static PyObject *
 _elementtree_SubElement_impl(PyObject *module, PyObject *parent,
-                             PyValueBorrow tag, PyObject *attrib,
+                             PyObject *tag, PyObject *attrib,
                              PyObject *extra);
 
-static PyValue
-_elementtree_SubElement(PyValueBorrow module, const PyValue *args, Py_ssize_t nargs, PyObject *kwnames)
+static PyObject *
+_elementtree_SubElement(PyObject *module, PyObject *args, PyObject *kwargs)
 {
-    PyValue return_value = PyValue_NULL;
+    PyObject *return_value = NULL;
     PyObject *parent;
-    PyValueBorrow tag;
+    PyObject *tag;
     PyObject *attrib = NULL;
     PyObject *extra = NULL;
 
-    if (!_PyArg_CheckPositional("SubElement", nargs, 2, 3)) {
+    if (!_PyArg_CheckPositional("SubElement", PyTuple_GET_SIZE(args), 2, 3)) {
         goto exit;
     }
-    if (!PyType_IsSubtype(PyValue_TYPE(PyValue_Borrow(args[0])), get_elementtree_state(module)->Element_Type)) {
-        _PyArg_BadArgumentValue("SubElement", "argument 1", (get_elementtree_state(module)->Element_Type)->tp_name, PyValue_Borrow(args[0]));
+    PyObject *const *_args_items = _PyBorrow_TupleItems(args, PyTuple_GET_SIZE(args));
+    if (_args_items == NULL) {
         goto exit;
     }
-    parent = PyValue_AsKnownObjectBorrow(PyValue_Borrow(args[0]));
-    tag = PyValue_Borrow(args[1]);
-    if (nargs < 3) {
+    if (!PyObject_TypeCheck(_args_items[0], get_elementtree_state(PyValue_FromObjectBorrow(module))->Element_Type)) {
+        _PyArg_BadArgument("SubElement", "argument 1", (get_elementtree_state(PyValue_FromObjectBorrow(module))->Element_Type)->tp_name, _args_items[0]);
+        goto exit;
+    }
+    parent = _args_items[0];
+    tag = _args_items[1];
+    if (PyTuple_GET_SIZE(args) < 3) {
         goto skip_optional;
     }
-    if (!PyType_IsSubtype(PyValue_TYPE(PyValue_Borrow(args[2])), &PyDict_Type)) {
-        _PyArg_BadArgumentValue("SubElement", "argument 3", "dict", PyValue_Borrow(args[2]));
+    if (!PyDict_Check(_args_items[2])) {
+        _PyArg_BadArgument("SubElement", "argument 3", "dict", _args_items[2]);
         goto exit;
     }
-    attrib = PyValue_AsKnownObjectBorrow(PyValue_Borrow(args[2]));
+    attrib = _args_items[2];
 skip_optional:
-    extra = kwnames == NULL ? PyDict_New()
-        : _PyValue_StackAsDict(args + nargs, kwnames);
-    if (extra == NULL) {
-        goto exit;
+    if (kwargs == NULL) {
+        extra = PyDict_New();
+        if (extra == NULL) {
+            goto exit;
+        }
     }
-    return_value = _elementtree_SubElement_impl(PyValue_AsKnownObjectBorrow(module), parent, tag, attrib, extra);
+    else {
+        extra = Py_NewRef(kwargs);
+    }
+    return_value = _elementtree_SubElement_impl(module, parent, tag, attrib, extra);
 
 exit:
     /* Cleanup for extra */
@@ -1525,4 +1534,4 @@ skip_optional:
 exit:
     return return_value;
 }
-/*[clinic end generated code: output=6b176355c1fb3c4b input=a9049054013a1b77]*/
+/*[clinic end generated code: output=9a281e07d74821d9 input=a9049054013a1b77]*/

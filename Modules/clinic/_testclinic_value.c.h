@@ -10,6 +10,7 @@ preserve
 #  include "pycore_gc.h"          // PyGC_Head
 #  include "pycore_value.h"       // _PyValue_STATIC_IMMORTAL()
 #endif
+#include "pycore_borrow.h"        // _PyBorrow_TupleItems()
 #include "pycore_long_value.h"    // _PyValue_AsInt()
 #include "pycore_modsupport.h"    // _PyArg_CheckPositional()
 #include "pycore_runtime.h"       // _Py_SINGLETON()
@@ -1016,31 +1017,39 @@ PyDoc_STRVAR(kwds_with_pos_only__doc__,
 "\n");
 
 #define KWDS_WITH_POS_ONLY_METHODDEF    \
-    {"kwds_with_pos_only", _PyCFunction_CAST(kwds_with_pos_only), METH_VALUE|METH_KEYWORDS, kwds_with_pos_only__doc__},
+    {"kwds_with_pos_only", _PyCFunction_CAST(kwds_with_pos_only), METH_VARARGS|METH_KEYWORDS, kwds_with_pos_only__doc__},
 
-static PyValue
-kwds_with_pos_only_impl(PyObject *module, PyValueBorrow a, PyValueBorrow b,
+static PyObject *
+kwds_with_pos_only_impl(PyObject *module, PyObject *a, PyObject *b,
                         PyObject *kwds);
 
-static PyValue
-kwds_with_pos_only(PyValueBorrow module, const PyValue *args, Py_ssize_t nargs, PyObject *kwnames)
+static PyObject *
+kwds_with_pos_only(PyObject *module, PyObject *args, PyObject *kwargs)
 {
-    PyValue return_value = PyValue_NULL;
-    PyValueBorrow a;
-    PyValueBorrow b;
+    PyObject *return_value = NULL;
+    PyObject *a;
+    PyObject *b;
     PyObject *__clinic_kwds = NULL;
 
-    if (!_PyArg_CheckPositional("kwds_with_pos_only", nargs, 2, 2)) {
+    if (!_PyArg_CheckPositional("kwds_with_pos_only", PyTuple_GET_SIZE(args), 2, 2)) {
         goto exit;
     }
-    a = PyValue_Borrow(args[0]);
-    b = PyValue_Borrow(args[1]);
-    __clinic_kwds = kwnames == NULL ? PyDict_New()
-        : _PyValue_StackAsDict(args + nargs, kwnames);
-    if (__clinic_kwds == NULL) {
+    PyObject *const *_args_items = _PyBorrow_TupleItems(args, PyTuple_GET_SIZE(args));
+    if (_args_items == NULL) {
         goto exit;
     }
-    return_value = kwds_with_pos_only_impl(PyValue_AsKnownObjectBorrow(module), a, b, __clinic_kwds);
+    a = _args_items[0];
+    b = _args_items[1];
+    if (kwargs == NULL) {
+        __clinic_kwds = PyDict_New();
+        if (__clinic_kwds == NULL) {
+            goto exit;
+        }
+    }
+    else {
+        __clinic_kwds = Py_NewRef(kwargs);
+    }
+    return_value = kwds_with_pos_only_impl(module, a, b, __clinic_kwds);
 
 exit:
     /* Cleanup for kwds */
@@ -1270,4 +1279,4 @@ _testclinic_value_Probe_where(PyValueBorrow self, PyTypeObject *cls, const PyVal
 exit:
     return return_value;
 }
-/*[clinic end generated code: output=4a4bd7cee70de884 input=a9049054013a1b77]*/
+/*[clinic end generated code: output=090d8b54d6594769 input=a9049054013a1b77]*/

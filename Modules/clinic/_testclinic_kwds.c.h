@@ -34,10 +34,6 @@ lone_kwds(PyObject *module, PyObject *args, PyObject *kwargs)
     if (!_PyArg_NoPositional("lone_kwds", args)) {
         goto exit;
     }
-    PyObject *const *_args_items = _PyBorrow_TupleItems(args, PyTuple_GET_SIZE(args));
-    if (_args_items == NULL) {
-        goto exit;
-    }
     if (kwargs == NULL) {
         __clinic_kwds = PyDict_New();
         if (__clinic_kwds == NULL) {
@@ -247,4 +243,4 @@ exit:
 
     return return_value;
 }
-/*[clinic end generated code: output=d03962f7b7677931 input=a9049054013a1b77]*/
+/*[clinic end generated code: output=26abade290934e99 input=a9049054013a1b77]*/

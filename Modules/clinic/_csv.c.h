@@ -11,8 +11,9 @@ preserve
 #  include "pycore_runtime.h"     // _Py_ID()
 #  include "pycore_value.h"       // _PyValue_STATIC_IMMORTAL()
 #endif
+#include "pycore_borrow.h"        // _PyBorrow_TupleItems()
 #include "pycore_critical_section.h"// Py_BEGIN_CRITICAL_SECTION()
-#include "pycore_modsupport.h"    // _PyArg_CheckPositional()
+#include "pycore_modsupport.h"    // _PyArg_NoPositional()
 #include "pycore_value_call.h"    // METH_VALUE
 
 PyDoc_STRVAR(_csv_Dialect___reduce____doc__,
@@ -68,26 +69,30 @@ PyDoc_STRVAR(_csv_Dialect___replace____doc__,
 "Return a copy of the dialect with the specified options replaced.");
 
 #define _CSV_DIALECT___REPLACE___METHODDEF    \
-    {"__replace__", _PyCFunction_CAST(_csv_Dialect___replace__), METH_VALUE|METH_KEYWORDS, _csv_Dialect___replace____doc__},
+    {"__replace__", _PyCFunction_CAST(_csv_Dialect___replace__), METH_VARARGS|METH_KEYWORDS, _csv_Dialect___replace____doc__},
 
-static PyValue
+static PyObject *
 _csv_Dialect___replace___impl(DialectObj *self, PyObject *changes);
 
-static PyValue
-_csv_Dialect___replace__(PyValueBorrow self, const PyValue *args, Py_ssize_t nargs, PyObject *kwnames)
+static PyObject *
+_csv_Dialect___replace__(PyObject *self, PyObject *args, PyObject *kwargs)
 {
-    PyValue return_value = PyValue_NULL;
+    PyObject *return_value = NULL;
     PyObject *changes = NULL;
 
-    if (!_PyArg_CheckPositional("__replace__", nargs, 0, 0)) {
+    if (!_PyArg_NoPositional("__replace__", args)) {
         goto exit;
     }
-    changes = kwnames == NULL ? PyDict_New()
-        : _PyValue_StackAsDict(args + nargs, kwnames);
-    if (changes == NULL) {
-        goto exit;
+    if (kwargs == NULL) {
+        changes = PyDict_New();
+        if (changes == NULL) {
+            goto exit;
+        }
     }
-    return_value = _csv_Dialect___replace___impl((DialectObj *)PyValue_AsKnownObjectBorrow(self), changes);
+    else {
+        changes = Py_NewRef(kwargs);
+    }
+    return_value = _csv_Dialect___replace___impl((DialectObj *)self, changes);
 
 exit:
     /* Cleanup for changes */
@@ -127,35 +132,43 @@ PyDoc_STRVAR(_csv_reader__doc__,
 "of the CSV file (which can span multiple input lines).");
 
 #define _CSV_READER_METHODDEF    \
-    {"reader", _PyCFunction_CAST(_csv_reader), METH_VALUE|METH_KEYWORDS, _csv_reader__doc__},
+    {"reader", _PyCFunction_CAST(_csv_reader), METH_VARARGS|METH_KEYWORDS, _csv_reader__doc__},
 
-static PyValue
-_csv_reader_impl(PyObject *module, PyValueBorrow iterable,
-                 PyValueBorrow dialect, PyObject *fmtparams);
+static PyObject *
+_csv_reader_impl(PyObject *module, PyObject *iterable, PyObject *dialect,
+                 PyObject *fmtparams);
 
-static PyValue
-_csv_reader(PyValueBorrow module, const PyValue *args, Py_ssize_t nargs, PyObject *kwnames)
+static PyObject *
+_csv_reader(PyObject *module, PyObject *args, PyObject *kwargs)
 {
-    PyValue return_value = PyValue_NULL;
-    PyValueBorrow iterable;
-    PyValueBorrow dialect = PyValue_Borrow(PyValue_NULL);
+    PyObject *return_value = NULL;
+    PyObject *iterable;
+    PyObject *dialect = NULL;
     PyObject *fmtparams = NULL;
 
-    if (!_PyArg_CheckPositional("reader", nargs, 1, 2)) {
+    if (!_PyArg_CheckPositional("reader", PyTuple_GET_SIZE(args), 1, 2)) {
         goto exit;
     }
-    iterable = PyValue_Borrow(args[0]);
-    if (nargs < 2) {
+    PyObject *const *_args_items = _PyBorrow_TupleItems(args, PyTuple_GET_SIZE(args));
+    if (_args_items == NULL) {
+        goto exit;
+    }
+    iterable = _args_items[0];
+    if (PyTuple_GET_SIZE(args) < 2) {
         goto skip_optional;
     }
-    dialect = PyValue_Borrow(args[1]);
+    dialect = _args_items[1];
 skip_optional:
-    fmtparams = kwnames == NULL ? PyDict_New()
-        : _PyValue_StackAsDict(args + nargs, kwnames);
-    if (fmtparams == NULL) {
-        goto exit;
+    if (kwargs == NULL) {
+        fmtparams = PyDict_New();
+        if (fmtparams == NULL) {
+            goto exit;
+        }
     }
-    return_value = _csv_reader_impl(PyValue_AsKnownObjectBorrow(module), iterable, dialect, fmtparams);
+    else {
+        fmtparams = Py_NewRef(kwargs);
+    }
+    return_value = _csv_reader_impl(module, iterable, dialect, fmtparams);
 
 exit:
     /* Cleanup for fmtparams */
@@ -176,35 +189,43 @@ PyDoc_STRVAR(_csv_writer__doc__,
 "provided by the dialect.");
 
 #define _CSV_WRITER_METHODDEF    \
-    {"writer", _PyCFunction_CAST(_csv_writer), METH_VALUE|METH_KEYWORDS, _csv_writer__doc__},
+    {"writer", _PyCFunction_CAST(_csv_writer), METH_VARARGS|METH_KEYWORDS, _csv_writer__doc__},
 
-static PyValue
-_csv_writer_impl(PyObject *module, PyValueBorrow output_file,
-                 PyValueBorrow dialect, PyObject *fmtparams);
+static PyObject *
+_csv_writer_impl(PyObject *module, PyObject *output_file, PyObject *dialect,
+                 PyObject *fmtparams);
 
-static PyValue
-_csv_writer(PyValueBorrow module, const PyValue *args, Py_ssize_t nargs, PyObject *kwnames)
+static PyObject *
+_csv_writer(PyObject *module, PyObject *args, PyObject *kwargs)
 {
-    PyValue return_value = PyValue_NULL;
-    PyValueBorrow output_file;
-    PyValueBorrow dialect = PyValue_Borrow(PyValue_NULL);
+    PyObject *return_value = NULL;
+    PyObject *output_file;
+    PyObject *dialect = NULL;
     PyObject *fmtparams = NULL;
 
-    if (!_PyArg_CheckPositional("writer", nargs, 1, 2)) {
+    if (!_PyArg_CheckPositional("writer", PyTuple_GET_SIZE(args), 1, 2)) {
         goto exit;
     }
-    output_file = PyValue_Borrow(args[0]);
-    if (nargs < 2) {
+    PyObject *const *_args_items = _PyBorrow_TupleItems(args, PyTuple_GET_SIZE(args));
+    if (_args_items == NULL) {
+        goto exit;
+    }
+    output_file = _args_items[0];
+    if (PyTuple_GET_SIZE(args) < 2) {
         goto skip_optional;
     }
-    dialect = PyValue_Borrow(args[1]);
+    dialect = _args_items[1];
 skip_optional:
-    fmtparams = kwnames == NULL ? PyDict_New()
-        : _PyValue_StackAsDict(args + nargs, kwnames);
-    if (fmtparams == NULL) {
-        goto exit;
+    if (kwargs == NULL) {
+        fmtparams = PyDict_New();
+        if (fmtparams == NULL) {
+            goto exit;
+        }
     }
-    return_value = _csv_writer_impl(PyValue_AsKnownObjectBorrow(module), output_file, dialect, fmtparams);
+    else {
+        fmtparams = Py_NewRef(kwargs);
+    }
+    return_value = _csv_writer_impl(module, output_file, dialect, fmtparams);
 
 exit:
     /* Cleanup for fmtparams */
@@ -247,35 +268,43 @@ PyDoc_STRVAR(_csv_register_dialect__doc__,
 "dialect.");
 
 #define _CSV_REGISTER_DIALECT_METHODDEF    \
-    {"register_dialect", _PyCFunction_CAST(_csv_register_dialect), METH_VALUE|METH_KEYWORDS, _csv_register_dialect__doc__},
+    {"register_dialect", _PyCFunction_CAST(_csv_register_dialect), METH_VARARGS|METH_KEYWORDS, _csv_register_dialect__doc__},
 
-static PyValue
-_csv_register_dialect_impl(PyObject *module, PyValueBorrow name_obj,
-                           PyValueBorrow dialect_obj, PyObject *fmtparams);
+static PyObject *
+_csv_register_dialect_impl(PyObject *module, PyObject *name_obj,
+                           PyObject *dialect_obj, PyObject *fmtparams);
 
-static PyValue
-_csv_register_dialect(PyValueBorrow module, const PyValue *args, Py_ssize_t nargs, PyObject *kwnames)
+static PyObject *
+_csv_register_dialect(PyObject *module, PyObject *args, PyObject *kwargs)
 {
-    PyValue return_value = PyValue_NULL;
-    PyValueBorrow name_obj;
-    PyValueBorrow dialect_obj = PyValue_Borrow(PyValue_NULL);
+    PyObject *return_value = NULL;
+    PyObject *name_obj;
+    PyObject *dialect_obj = NULL;
     PyObject *fmtparams = NULL;
 
-    if (!_PyArg_CheckPositional("register_dialect", nargs, 1, 2)) {
+    if (!_PyArg_CheckPositional("register_dialect", PyTuple_GET_SIZE(args), 1, 2)) {
         goto exit;
     }
-    name_obj = PyValue_Borrow(args[0]);
-    if (nargs < 2) {
+    PyObject *const *_args_items = _PyBorrow_TupleItems(args, PyTuple_GET_SIZE(args));
+    if (_args_items == NULL) {
+        goto exit;
+    }
+    name_obj = _args_items[0];
+    if (PyTuple_GET_SIZE(args) < 2) {
         goto skip_optional;
     }
-    dialect_obj = PyValue_Borrow(args[1]);
+    dialect_obj = _args_items[1];
 skip_optional:
-    fmtparams = kwnames == NULL ? PyDict_New()
-        : _PyValue_StackAsDict(args + nargs, kwnames);
-    if (fmtparams == NULL) {
-        goto exit;
+    if (kwargs == NULL) {
+        fmtparams = PyDict_New();
+        if (fmtparams == NULL) {
+            goto exit;
+        }
     }
-    return_value = _csv_register_dialect_impl(PyValue_AsKnownObjectBorrow(module), name_obj, dialect_obj, fmtparams);
+    else {
+        fmtparams = Py_NewRef(kwargs);
+    }
+    return_value = _csv_register_dialect_impl(module, name_obj, dialect_obj, fmtparams);
 
 exit:
     /* Cleanup for fmtparams */
@@ -459,4 +488,4 @@ _csv_field_size_limit(PyValueBorrow module, const PyValue *args, Py_ssize_t narg
 exit:
     return return_value;
 }
-/*[clinic end generated code: output=505d51236adb4cb0 input=a9049054013a1b77]*/
+/*[clinic end generated code: output=e634a807214281f9 input=a9049054013a1b77]*/

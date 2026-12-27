@@ -972,30 +972,6 @@ do_string_format_map(PyObject *self, PyObject *obj)
     return do_string_format(self, NULL, obj);
 }
 
-static PyValue
-do_string_format_value(PyValueBorrow self, const PyValue *args,
-                       Py_ssize_t nargs, PyObject *kwnames)
-{
-    PyObject *positional = _PyTuple_FromValueArray(args, nargs);
-    if (positional == NULL) {
-        return PyValue_NULL;
-    }
-    PyObject *keywords = NULL;
-    if (kwnames != NULL) {
-        const PyValue *keyword_values = nargs ? args + nargs : args;
-        keywords = _PyValue_StackAsDict(keyword_values, kwnames);
-        if (keywords == NULL) {
-            Py_DECREF(positional);
-            return PyValue_NULL;
-        }
-    }
-    PyObject *result = do_string_format(PyValue_AsKnownObjectBorrow(self),
-                                        positional, keywords);
-    Py_DECREF(positional);
-    Py_XDECREF(keywords);
-    return _PyValue_FromObjectResult(result);
-}
-
 
 /************************************************************************/
 /*********** formatteriterator ******************************************/

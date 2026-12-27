@@ -415,14 +415,16 @@ _testclinic_value.kwds_with_pos_only as kwds_with_pos_only
     **kwds: dict
 [clinic start generated code]*/
 
-static PyValue
-kwds_with_pos_only_impl(PyObject *module, PyValueBorrow a, PyValueBorrow b,
+static PyObject *
+kwds_with_pos_only_impl(PyObject *module, PyObject *a, PyObject *b,
                         PyObject *kwds)
-/*[clinic end generated code: output=d238cecbf883a2e2 input=a7e5ea0ba48f2de5]*/
+/*[clinic end generated code: output=573096d3a7efcce5 input=a7e5ea0ba48f2de5]*/
 {
-    PyValue items[3] = {PyValue_DUP(a), PyValue_DUP(b),
-                        PyValue_FromObjectSteal(Py_NewRef(kwds))};
-    return pack_values(items, 3);
+    return _PyTuple_PackValues(3, (PyValueBorrow[]){
+        PyValue_FromObjectBorrow(a),
+        PyValue_FromObjectBorrow(b),
+        PyValue_FromObjectBorrow(kwds),
+    });
 }
 
 /* ---- classes ---- */

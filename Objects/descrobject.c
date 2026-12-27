@@ -95,10 +95,9 @@ static int
 descr_check_value(PyDescrObject *descr, PyValueBorrow obj)
 {
     PyTypeObject *type = PyValue_TYPE(obj);
-    /* Every object is an instance of object: the descriptors that object
-       defines (__class__, __dict__) apply without a walk of the MRO. */
-    if (type != descr->d_type && descr->d_type != &PyBaseObject_Type
-        && !_PyType_IsSubtypeFast(type, descr->d_type)) {
+    /* Custom metaclasses may override mro() to omit object, so never assume
+       every type is a subtype of &PyBaseObject_Type. */
+    if (type != descr->d_type && !_PyType_IsSubtypeFast(type, descr->d_type)) {
         PyErr_Format(PyExc_TypeError,
                      "descriptor '%V' for '%.100s' objects "
                      "doesn't apply to a '%.100s' object",
@@ -755,6 +754,46 @@ method_value_vectorcall_descr_O(PyThreadState *tstate, PyObject *func,
    This is just an excuse to say that this doesn't need to be optimized:
    we implement this simply by calling __get__ and then calling the result.
 */
+static PyObject *
+classmethoddescr_call(PyObject *_descr, PyObject *args, PyObject *kwds)
+{
+    PyMethodDescrObject *descr = (PyMethodDescrObject *)_descr;
+    Py_ssize_t argc = PyTuple_GET_SIZE(args);
+    if (argc < 1) {
+        PyErr_Format(PyExc_TypeError,
+                     "descriptor '%V' of '%.100s' "
+                     "object needs an argument",
+                     descr_name((PyDescrObject *)descr), "?",
+                     PyDescr_TYPE(descr)->tp_name);
+        return NULL;
+    }
+    PyValueBorrow first = PyTuple_GET_VALUE(args, 0);
+    if (PyValue_IsInline(first)) {
+        PyErr_Format(PyExc_TypeError,
+                     "descriptor '%V' for type '%.100s' "
+                     "needs a type, not a '%.100s' as arg 2",
+                     descr_name((PyDescrObject *)descr), "?",
+                     PyDescr_TYPE(descr)->tp_name,
+                     PyValue_TYPE(first)->tp_name);
+        return NULL;
+    }
+    PyObject *bound = classmethod_get((PyObject *)descr, NULL,
+                                      PyValue_AsKnownObjectBorrow(first));
+    if (bound == NULL) {
+        return NULL;
+    }
+    PyObject *subargs = _PyTuple_FromValueArray(_PyTuple_ITEMS(args) + 1,
+                                                argc - 1);
+    if (subargs == NULL) {
+        Py_DECREF(bound);
+        return NULL;
+    }
+    PyObject *res = PyObject_Call(bound, subargs, kwds);
+    Py_DECREF(subargs);
+    Py_DECREF(bound);
+    return res;
+}
+
 static PyValue
 classmethoddescr_value_call(PyThreadState *tstate, PyObject *callable,
                             const PyValue *args, size_t nargsf,
@@ -1167,7 +1206,7 @@ PyTypeObject PyClassMethodDescr_Type = {
     0,                                          /* tp_as_sequence */
     0,                                          /* tp_as_mapping */
     0,                                          /* tp_hash */
-    _PyValue_TpCallThunk,                       /* tp_call */
+    classmethoddescr_call,                      /* tp_call */
     0,                                          /* tp_str */
     PyObject_GenericGetAttr,                    /* tp_getattro */
     0,                                          /* tp_setattro */

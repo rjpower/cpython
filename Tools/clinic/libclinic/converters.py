@@ -1890,16 +1890,14 @@ class varpos_array_converter(VarPosCConverter):
 class VarKeywordCConverter(CConverter):
     default_type = ()
     format_unit = ''
+    # **kwargs functions must keep METH_VARARGS|METH_KEYWORDS so arbitrary
+    # dict keys pass through without vectorcall kwnames string validation.
+    has_value_form = False
 
     def parse_arg(self, argname: str, displayname: str, *, limited_capi: bool) -> str | None:
         raise AssertionError('should never be called')
 
     def parse_var_keyword(self) -> str:
-        raise NotImplementedError
-
-    def parse_value_var_keyword(self) -> str:
-        """Collect the keyword arguments: kwnames and their values, which
-        follow the positional ones in the window."""
         raise NotImplementedError
 
 
@@ -1921,16 +1919,5 @@ class var_keyword_dict_converter(VarKeywordCConverter):
             }}}}
             else {{{{
                 {param_name} = Py_NewRef(kwargs);
-            }}}}
-            """
-
-    def parse_value_var_keyword(self) -> str:
-        self.add_include('pycore_value_call.h', '_PyValue_StackAsDict()')
-        param_name = self.parser_name
-        return f"""
-            {param_name} = kwnames == NULL ? PyDict_New()
-                : _PyValue_StackAsDict(args + nargs, kwnames);
-            if ({param_name} == NULL) {{{{
-                goto exit;
             }}}}
             """

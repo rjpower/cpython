@@ -2767,24 +2767,24 @@ zoneinfo.ZoneInfo.__init_subclass__
 Function to initialize subclasses.
 [clinic start generated code]*/
 
-static PyValue
+static PyObject *
 zoneinfo_ZoneInfo___init_subclass___impl(PyTypeObject *type,
                                          PyObject *kwargs)
-/*[clinic end generated code: output=7bf6bbc8c13684ff input=fd2e4b35d6ab1397]*/
+/*[clinic end generated code: output=05b20743d42252f1 input=fd2e4b35d6ab1397]*/
 {
     PyObject *cls = (PyObject *)type;
     PyObject *weak_cache = new_weak_cache();
     if (weak_cache == NULL) {
-        return PyValue_NULL;
+        return NULL;
     }
 
     if (PyObject_SetAttrString(cls, "_weak_cache",
                                weak_cache) < 0) {
         Py_DECREF(weak_cache);
-        return PyValue_NULL;
+        return NULL;
     }
     Py_DECREF(weak_cache);
-    return PyValue_None;
+    Py_RETURN_NONE;
 }
 
 /////

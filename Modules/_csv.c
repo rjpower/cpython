@@ -694,17 +694,17 @@ _csv.Dialect.__replace__
 Return a copy of the dialect with the specified options replaced.
 [clinic start generated code]*/
 
-static PyValue
+static PyObject *
 _csv_Dialect___replace___impl(DialectObj *self, PyObject *changes)
-/*[clinic end generated code: output=28fbe8175bc5f7b9 input=154beb565fbabd4c]*/
+/*[clinic end generated code: output=8f692c2c63a61b50 input=154beb565fbabd4c]*/
 {
     PyObject *newargs = _PyTuple_PackValues(1, (PyValueBorrow[]){PyValue_FromObjectBorrow(_PyObject_CAST(self))});
     if (newargs == NULL) {
-        return PyValue_NULL;
+        return NULL;
     }
     PyObject *result = dialect_new(Py_TYPE(self), newargs, changes);
     Py_DECREF(newargs);
-    return _PyValue_FromObjectResult(result);
+    return result;
 }
 
 static struct PyMethodDef dialect_methods[] = {
@@ -762,18 +762,12 @@ PyType_Spec Dialect_Type_spec = {
  * description of the dialect
  */
 static PyObject *
-_call_dialect(_csvstate *module_state, PyValueBorrow dialect_inst,
+_call_dialect(_csvstate *module_state, PyObject *dialect_inst,
               PyObject *kwargs)
 {
     PyObject *type = (PyObject *)module_state->dialect_type;
-    if (!PyValue_IsNull(dialect_inst)) {
-        PyObject *inst = _PyValue_AsObjectAt(dialect_inst, BOX_SITE_PARSER);
-        if (inst == NULL) {
-            return NULL;
-        }
-        PyObject *res = PyObject_VectorcallDict(type, &inst, 1, kwargs);
-        Py_DECREF(inst);
-        return res;
+    if (dialect_inst != NULL) {
+        return PyObject_VectorcallDict(type, &dialect_inst, 1, kwargs);
     }
     else {
         return PyObject_VectorcallDict(type, NULL, 0, kwargs);
@@ -1227,10 +1221,10 @@ The returned object is an iterator.  Each iteration returns a row
 of the CSV file (which can span multiple input lines).
 [clinic start generated code]*/
 
-static PyValue
-_csv_reader_impl(PyObject *module, PyValueBorrow iterable,
-                 PyValueBorrow dialect, PyObject *fmtparams)
-/*[clinic end generated code: output=60a66876686e820a input=330c6d58878e33b7]*/
+static PyObject *
+_csv_reader_impl(PyObject *module, PyObject *iterable, PyObject *dialect,
+                 PyObject *fmtparams)
+/*[clinic end generated code: output=c7033323f4e82fae input=330c6d58878e33b7]*/
 {
     _csvstate *module_state = get_csv_state(module);
     ReaderObj * self = PyObject_GC_New(
@@ -1238,7 +1232,7 @@ _csv_reader_impl(PyObject *module, PyValueBorrow iterable,
         module_state->reader_type);
 
     if (!self)
-        return PyValue_NULL;
+        return NULL;
 
     self->dialect = NULL;
     self->fields = NULL;
@@ -1249,23 +1243,23 @@ _csv_reader_impl(PyObject *module, PyValueBorrow iterable,
 
     if (parse_reset(self) < 0) {
         Py_DECREF(self);
-        return PyValue_NULL;
+        return NULL;
     }
 
-    self->input_iter = _PyValue_GetIter(iterable);
+    self->input_iter = _PyValue_GetIter(PyValue_FromObjectBorrow(iterable));
     if (self->input_iter == NULL) {
         Py_DECREF(self);
-        return PyValue_NULL;
+        return NULL;
     }
     self->dialect = (DialectObj *)_call_dialect(module_state, dialect,
                                                 fmtparams);
     if (self->dialect == NULL) {
         Py_DECREF(self);
-        return PyValue_NULL;
+        return NULL;
     }
 
     PyObject_GC_Track(self);
-    return _PyValue_FromObjectResult((PyObject *)self);
+    return (PyObject *)self;
 }
 
 /*
@@ -1702,16 +1696,16 @@ also accepts optional keyword arguments which override settings
 provided by the dialect.
 [clinic start generated code]*/
 
-static PyValue
-_csv_writer_impl(PyObject *module, PyValueBorrow output_file,
-                 PyValueBorrow dialect, PyObject *fmtparams)
-/*[clinic end generated code: output=8e8a29b74befe5a6 input=18d396d2aa8138f0]*/
+static PyObject *
+_csv_writer_impl(PyObject *module, PyObject *output_file, PyObject *dialect,
+                 PyObject *fmtparams)
+/*[clinic end generated code: output=3f57919e03cca475 input=18d396d2aa8138f0]*/
 {
     _csvstate *module_state = get_csv_state(module);
     WriterObj * self = PyObject_GC_New(WriterObj, module_state->writer_type);
 
     if (!self)
-        return PyValue_NULL;
+        return NULL;
 
     self->dialect = NULL;
     self->write = NULL;
@@ -1723,33 +1717,27 @@ _csv_writer_impl(PyObject *module, PyValueBorrow output_file,
 
     self->error_obj = Py_NewRef(module_state->error_obj);
 
-    PyObject *output_file_obj = _PyValue_AsObjectAt(output_file, BOX_SITE_PARSER);
-    if (output_file_obj == NULL) {
-        Py_DECREF(self);
-        return PyValue_NULL;
-    }
-    int attr_rc = PyObject_GetOptionalAttr(output_file_obj,
+    int attr_rc = PyObject_GetOptionalAttr(output_file,
                              module_state->str_write,
                              &self->write);
-    Py_DECREF(output_file_obj);
     if (attr_rc < 0) {
         Py_DECREF(self);
-        return PyValue_NULL;
+        return NULL;
     }
     if (self->write == NULL || !PyCallable_Check(self->write)) {
         PyErr_SetString(PyExc_TypeError,
                         "argument 1 must have a \"write\" method");
         Py_DECREF(self);
-        return PyValue_NULL;
+        return NULL;
     }
     self->dialect = (DialectObj *)_call_dialect(module_state, dialect,
                                                 fmtparams);
     if (self->dialect == NULL) {
         Py_DECREF(self);
-        return PyValue_NULL;
+        return NULL;
     }
     PyObject_GC_Track(self);
-    return _PyValue_FromObjectResult((PyObject *)self);
+    return (PyObject *)self;
 }
 
 /*
@@ -1785,28 +1773,30 @@ optional keyword arguments which override settings provided by the
 dialect.
 [clinic start generated code]*/
 
-static PyValue
-_csv_register_dialect_impl(PyObject *module, PyValueBorrow name_obj,
-                           PyValueBorrow dialect_obj, PyObject *fmtparams)
-/*[clinic end generated code: output=6d204404f134c646 input=64e9180e18d88a97]*/
+static PyObject *
+_csv_register_dialect_impl(PyObject *module, PyObject *name_obj,
+                           PyObject *dialect_obj, PyObject *fmtparams)
+/*[clinic end generated code: output=b00b54de5b950472 input=64e9180e18d88a97]*/
 {
     _csvstate *module_state = get_csv_state(module);
     PyObject *dialect;
 
-    if (!(PyValue_IsObject(name_obj) && PyUnicode_Check(PyValue_AsKnownObjectBorrow(name_obj)))) {
+    if (!PyUnicode_Check(name_obj)) {
         PyErr_SetString(PyExc_TypeError,
                         "dialect name must be a string");
-        return PyValue_NULL;
+        return NULL;
     }
     dialect = _call_dialect(module_state, dialect_obj, fmtparams);
     if (dialect == NULL)
-        return PyValue_NULL;
-    if (_PyDict_SetValue((PyDictObject *)module_state->dialects, name_obj, PyValue_FromObjectBorrow(dialect)) < 0) {
+        return NULL;
+    if (_PyDict_SetValue((PyDictObject *)module_state->dialects,
+                         PyValue_FromObjectBorrow(name_obj),
+                         PyValue_FromObjectBorrow(dialect)) < 0) {
         Py_DECREF(dialect);
-        return PyValue_NULL;
+        return NULL;
     }
     Py_DECREF(dialect);
-    return PyValue_None;
+    Py_RETURN_NONE;
 }
 
 

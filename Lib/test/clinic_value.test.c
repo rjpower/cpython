@@ -1154,31 +1154,38 @@ PyDoc_STRVAR(m_p_varkw__doc__,
 "\n");
 
 #define M_P_VARKW_METHODDEF    \
-    {"p_varkw", _PyCFunction_CAST(m_p_varkw), METH_VALUE|METH_KEYWORDS, m_p_varkw__doc__},
+    {"p_varkw", _PyCFunction_CAST(m_p_varkw), METH_VARARGS|METH_KEYWORDS, m_p_varkw__doc__},
 
-static PyValue
-m_p_varkw_impl(PyObject *module, PyValueBorrow a, PyValueBorrow b,
-               PyObject *kwargs);
+static PyObject *
+m_p_varkw_impl(PyObject *module, PyObject *a, PyObject *b, PyObject *kwargs);
 
-static PyValue
-m_p_varkw(PyValueBorrow module, const PyValue *args, Py_ssize_t nargs, PyObject *kwnames)
+static PyObject *
+m_p_varkw(PyObject *module, PyObject *args, PyObject *kwargs)
 {
-    PyValue return_value = PyValue_NULL;
-    PyValueBorrow a;
-    PyValueBorrow b;
+    PyObject *return_value = NULL;
+    PyObject *a;
+    PyObject *b;
     PyObject *__clinic_kwargs = NULL;
 
-    if (!_PyArg_CheckPositional("p_varkw", nargs, 2, 2)) {
+    if (!_PyArg_CheckPositional("p_varkw", PyTuple_GET_SIZE(args), 2, 2)) {
         goto exit;
     }
-    a = PyValue_Borrow(args[0]);
-    b = PyValue_Borrow(args[1]);
-    __clinic_kwargs = kwnames == NULL ? PyDict_New()
-        : _PyValue_StackAsDict(args + nargs, kwnames);
-    if (__clinic_kwargs == NULL) {
+    PyObject *const *_args_items = _PyBorrow_TupleItems(args, PyTuple_GET_SIZE(args));
+    if (_args_items == NULL) {
         goto exit;
     }
-    return_value = m_p_varkw_impl(PyValue_AsKnownObjectBorrow(module), a, b, __clinic_kwargs);
+    a = _args_items[0];
+    b = _args_items[1];
+    if (kwargs == NULL) {
+        __clinic_kwargs = PyDict_New();
+        if (__clinic_kwargs == NULL) {
+            goto exit;
+        }
+    }
+    else {
+        __clinic_kwargs = Py_NewRef(kwargs);
+    }
+    return_value = m_p_varkw_impl(module, a, b, __clinic_kwargs);
 
 exit:
     /* Cleanup for kwargs */
@@ -1187,10 +1194,9 @@ exit:
     return return_value;
 }
 
-static PyValue
-m_p_varkw_impl(PyObject *module, PyValueBorrow a, PyValueBorrow b,
-               PyObject *kwargs)
-/*[clinic end generated code: output=a98e10fba7b84d6c input=480a6d4d37c82c03]*/
+static PyObject *
+m_p_varkw_impl(PyObject *module, PyObject *a, PyObject *b, PyObject *kwargs)
+/*[clinic end generated code: output=f70dee34fbfdfe12 input=480a6d4d37c82c03]*/
 
 
 /*[clinic input]

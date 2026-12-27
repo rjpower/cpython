@@ -435,32 +435,32 @@ structseq.__replace__
 Return a copy with new values for the specified fields.
 [clinic start generated code]*/
 
-static PyValue
+static PyObject *
 structseq___replace___impl(PyStructSequence *self, PyObject *changes)
-/*[clinic end generated code: output=466b6d234bba40e5 input=bf709d26db77afd6]*/
+/*[clinic end generated code: output=d90566015d93695f input=bf709d26db77afd6]*/
 {
     PyStructSequence *result = NULL;
     Py_ssize_t n_fields, n_unnamed_fields, i;
 
     n_fields = REAL_SIZE(self);
     if (n_fields < 0) {
-        return PyValue_NULL;
+        return NULL;
     }
     n_unnamed_fields = UNNAMED_FIELDS(self);
     if (n_unnamed_fields < 0) {
-        return PyValue_NULL;
+        return NULL;
     }
     if (n_unnamed_fields > 0) {
         PyErr_Format(PyExc_TypeError,
                      "__replace__() is not supported for %.500s "
                      "because it has unnamed field(s)",
                      Py_TYPE(self)->tp_name);
-        return PyValue_NULL;
+        return NULL;
     }
 
     result = (PyStructSequence *) PyStructSequence_New(Py_TYPE(self));
     if (!result) {
-        return PyValue_NULL;
+        return NULL;
     }
 
     // We do not support types with unnamed fields, so we can iterate over
@@ -489,11 +489,11 @@ structseq___replace___impl(PyStructSequence *self, PyObject *changes)
     }
 
     _PyObject_GC_TRACK(result);
-    return _PyValue_FromObjectResult((PyObject *)result);
+    return (PyObject *)result;
 
 error:
     Py_DECREF(result);
-    return PyValue_NULL;
+    return NULL;
 }
 
 static PyMethodDef structseq_methods[] = {

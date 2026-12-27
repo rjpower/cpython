@@ -1329,6 +1329,53 @@ extern bool _PyRop_BufferSet2D(PyValueBorrow obj, PyValueBorrow i0,
 extern bool _PyRop_BufferLeaseAcquire2D(PyValueBorrow obj);
 extern void _PyRop_BufferLeaseRelease(void);
 
+/* Snapshot of a descriptor's getter (value-native tp_value.descr_get or
+ * C tp_descr_get) captured before an intervening lookup that may run Python
+ * code and mutate descr.__class__ or type(descr).__get__.
+ *
+ * Callers performing two-phase descriptor lookup (generic_getattr_value_slow
+ * and _PyValue_GetMethod in Objects/object.c, type_getattro_slow in
+ * Objects/typeobject.c) capture this snapshot before any dict or MRO lookup
+ * that could trigger __eq__, then dispatch through _PyDescrGet_Invoke() so
+ * the lookup honors the getter observed before mutation. */
+typedef struct {
+    PyValue (*value_get)(PyObject *, PyValueBorrow, PyObject *);
+    descrgetfunc get;
+} _PyDescrGetSnapshot;
+
+PyAPI_FUNC(PyValue) _PyValue_AdaptDescrGet(descrgetfunc get, PyObject *descr,
+                                           PyValueBorrow obj,
+                                           PyTypeObject *type);
+
+static inline _PyDescrGetSnapshot
+_PyDescrGet_Snapshot(PyObject *descr)
+{
+    PyTypeObject *dt = Py_TYPE(descr);
+    PyValue (*vf)(PyObject *, PyValueBorrow, PyObject *) =
+        (PyValue (*)(PyObject *, PyValueBorrow, PyObject *))dt->tp_value.descr_get;
+    if (vf != NULL) {
+        return (_PyDescrGetSnapshot){.value_get = vf, .get = NULL};
+    }
+    return (_PyDescrGetSnapshot){.value_get = NULL, .get = dt->tp_descr_get};
+}
+
+static inline bool
+_PyDescrGet_HasGet(const _PyDescrGetSnapshot *snap)
+{
+    return snap->value_get != NULL || snap->get != NULL;
+}
+
+static inline PyValue
+_PyDescrGet_Invoke(const _PyDescrGetSnapshot *snap, PyObject *descr,
+                   PyValueBorrow obj, PyObject *type)
+{
+    if (snap->value_get != NULL) {
+        return snap->value_get(descr, obj, type);
+    }
+    assert(snap->get != NULL);
+    return _PyValue_AdaptDescrGet(snap->get, descr, obj, (PyTypeObject *)type);
+}
+
 #ifdef __cplusplus
 }
 #endif

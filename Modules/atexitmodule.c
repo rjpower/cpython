@@ -217,21 +217,20 @@ Register a function to be executed upon normal program termination
     func is returned to facilitate usage as a decorator.
 [clinic start generated code]*/
 
-static PyValue
-atexit_register_impl(PyObject *module, PyValueBorrow func, PyObject *args,
+static PyObject *
+atexit_register_impl(PyObject *module, PyObject *func, PyObject *args,
                      PyObject *kwargs)
-/*[clinic end generated code: output=10074b261955cfdc input=a682b5a343a82e4a]*/
+/*[clinic end generated code: output=c921286994bd8612 input=a682b5a343a82e4a]*/
 {
-    // Inline ints and floats are never callable.
-    if (!(PyValue_IsObject(func) && PyCallable_Check(PyValue_AsKnownObjectBorrow(func)))) {
+    if (!PyCallable_Check(func)) {
         PyErr_SetString(PyExc_TypeError,
                 "the first argument must be callable");
-        return PyValue_NULL;
+        return NULL;
     }
-    PyObject *callback = _PyTuple_PackValues(3, (PyValueBorrow[]){PyValue_Borrow(func), PyValue_FromObjectBorrow(args), PyValue_FromObjectBorrow(kwargs)});
+    PyObject *callback = _PyTuple_PackValues(3, (PyValueBorrow[]){PyValue_FromObjectBorrow(func), PyValue_FromObjectBorrow(args), PyValue_FromObjectBorrow(kwargs)});
     if (callback == NULL)
     {
-        return PyValue_NULL;
+        return NULL;
     }
 
     struct atexit_state *state = get_atexit_state();
@@ -239,11 +238,11 @@ atexit_register_impl(PyObject *module, PyValueBorrow func, PyObject *args,
     if (PyList_InsertValue(state->callbacks, 0, PyValue_FromObjectBorrow(callback)) < 0)
     {
         Py_DECREF(callback);
-        return PyValue_NULL;
+        return NULL;
     }
     Py_DECREF(callback);
 
-    return PyValue_DUP(func);
+    return Py_NewRef(func);
 }
 
 PyDoc_STRVAR(atexit_run_exitfuncs__doc__,

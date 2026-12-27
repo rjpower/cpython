@@ -869,30 +869,30 @@ Any keyword arguments are set on the corresponding config fields,
 overriding the initial values.
 [clinic start generated code]*/
 
-static PyValue
+static PyObject *
 _interpreters_new_config_impl(PyObject *module, const char *name,
                               PyObject *overrides)
-/*[clinic end generated code: output=90fe49fb55697046 input=67a5a2832894a72b]*/
+/*[clinic end generated code: output=90ca53e5c8f66e31 input=67a5a2832894a72b]*/
 {
     PyInterpreterConfig config;
     if (init_named_config(&config, name) < 0) {
-        return PyValue_NULL;
+        return NULL;
     }
 
     if (PyDict_GET_SIZE(overrides) > 0) {
         if (_PyInterpreterConfig_UpdateFromDict(&config, overrides) < 0) {
-            return PyValue_NULL;
+            return NULL;
         }
     }
 
     PyObject *dict = _PyInterpreterConfig_AsDict(&config);
     if (dict == NULL) {
-        return PyValue_NULL;
+        return NULL;
     }
 
     PyObject *configobj = _PyNamespace_New(dict);
     Py_DECREF(dict);
-    return _PyValue_FromObjectResult(configobj);
+    return configobj;
 }
 
 

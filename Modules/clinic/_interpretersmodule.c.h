@@ -11,6 +11,7 @@ preserve
 #  include "pycore_runtime.h"     // _Py_ID()
 #  include "pycore_value.h"       // _PyValue_STATIC_IMMORTAL()
 #endif
+#include "pycore_borrow.h"        // _PyBorrow_TupleItems()
 #include "pycore_modsupport.h"    // _PyArg_CheckPositional()
 #include "pycore_unicodeobject.h" // _PyUnicode_AsUTF8NoNUL()
 #include "pycore_value_call.h"    // METH_VALUE
@@ -29,44 +30,48 @@ PyDoc_STRVAR(_interpreters_new_config__doc__,
 "overriding the initial values.");
 
 #define _INTERPRETERS_NEW_CONFIG_METHODDEF    \
-    {"new_config", _PyCFunction_CAST(_interpreters_new_config), METH_VALUE|METH_KEYWORDS, _interpreters_new_config__doc__},
+    {"new_config", _PyCFunction_CAST(_interpreters_new_config), METH_VARARGS|METH_KEYWORDS, _interpreters_new_config__doc__},
 
-static PyValue
+static PyObject *
 _interpreters_new_config_impl(PyObject *module, const char *name,
                               PyObject *overrides);
 
-static PyValue
-_interpreters_new_config(PyValueBorrow module, const PyValue *args, Py_ssize_t nargs, PyObject *kwnames)
+static PyObject *
+_interpreters_new_config(PyObject *module, PyObject *args, PyObject *kwargs)
 {
-    PyValue return_value = PyValue_NULL;
+    PyObject *return_value = NULL;
     const char *name = NULL;
     PyObject *overrides = NULL;
 
-    if (!_PyArg_CheckPositional("new_config", nargs, 0, 1)) {
+    if (!_PyArg_CheckPositional("new_config", PyTuple_GET_SIZE(args), 0, 1)) {
         goto exit;
     }
-    if (nargs < 1) {
+    PyObject *const *_args_items = _PyBorrow_TupleItems(args, PyTuple_GET_SIZE(args));
+    if (_args_items == NULL) {
+        goto exit;
+    }
+    if (PyTuple_GET_SIZE(args) < 1) {
         goto skip_optional;
     }
-    if (!PyValue_IsObject(PyValue_Borrow(args[0]))) {
-        _PyArg_BadArgumentValue("new_config", "argument 1", "str", PyValue_Borrow(args[0]));
+    if (!PyUnicode_Check(_args_items[0])) {
+        _PyArg_BadArgument("new_config", "argument 1", "str", _args_items[0]);
         goto exit;
     }
-    if (!PyUnicode_Check(PyValue_AsKnownObjectBorrow(PyValue_Borrow(args[0])))) {
-        _PyArg_BadArgument("new_config", "argument 1", "str", PyValue_AsKnownObjectBorrow(PyValue_Borrow(args[0])));
-        goto exit;
-    }
-    name = _PyUnicode_AsUTF8NoNUL(PyValue_AsKnownObjectBorrow(PyValue_Borrow(args[0])));
+    name = _PyUnicode_AsUTF8NoNUL(_args_items[0]);
     if (name == NULL) {
         goto exit;
     }
 skip_optional:
-    overrides = kwnames == NULL ? PyDict_New()
-        : _PyValue_StackAsDict(args + nargs, kwnames);
-    if (overrides == NULL) {
-        goto exit;
+    if (kwargs == NULL) {
+        overrides = PyDict_New();
+        if (overrides == NULL) {
+            goto exit;
+        }
     }
-    return_value = _interpreters_new_config_impl(PyValue_AsKnownObjectBorrow(module), name, overrides);
+    else {
+        overrides = Py_NewRef(kwargs);
+    }
+    return_value = _interpreters_new_config_impl(module, name, overrides);
 
 exit:
     /* Cleanup for overrides */
@@ -1186,4 +1191,4 @@ _interpreters_capture_exception(PyValueBorrow module, const PyValue *args, Py_ss
 exit:
     return return_value;
 }
-/*[clinic end generated code: output=29a118d73d7d2546 input=a9049054013a1b77]*/
+/*[clinic end generated code: output=368caa8078da5241 input=a9049054013a1b77]*/

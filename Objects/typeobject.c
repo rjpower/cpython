@@ -8582,7 +8582,8 @@ type_getattro_slow(PyTypeObject *type, PyObject *name,
     PyValue attr_owner = PyValue_NULL;
     PyValue result = PyValue_NULL;
     int missing = 0;
-    descrgetfunc meta_get = NULL;
+    _PyDescrGetSnapshot meta_get = {0};
+    int meta_get_snapshotted = 0;
     PyInterpreterState *interp = _PyInterpreterState_GET();
 
     int meta_looked_up = 0;
@@ -8622,15 +8623,21 @@ type_getattro_slow(PyTypeObject *type, PyObject *name,
             meta_dk = _Py_TYPECACHE_DESCR_UNKNOWN;
         }
         /* Skip loading tp_descr_get / tp_descr_set when meta_attr is known to be
-         * absent or a non-data descriptor (NONE, FUNC, METHOD, WrapperDescr). */
-        if (meta_dk == _Py_TYPECACHE_DESCR_DATA ||
+         * absent or an immutable non-data descriptor (NONE, FUNC, METHOD,
+         * WrapperDescr, MethodDescr). Snapshot mutable descriptors now so a
+         * custom __eq__ during type MRO lookup cannot redirect meta_get. */
+        if (meta_dk == _Py_TYPECACHE_DESCR_NONE) {
+            meta_get_snapshotted = 1;
+        }
+        else if (meta_dk == _Py_TYPECACHE_DESCR_DATA ||
             (meta_dk == _Py_TYPECACHE_DESCR_UNKNOWN && PyValue_IsObject(meta_attr)))
         {
             PyObject *meta_obj = _PyValue_AsKnownObjectBorrowPointer(meta_attr);
             PyTypeObject *meta_tp = Py_TYPE(meta_obj);
             if (meta_tp != &PyWrapperDescr_Type && meta_tp != &PyMethodDescr_Type) {
-                meta_get = meta_tp->tp_descr_get;
-                if (meta_get != NULL &&
+                meta_get = _PyDescrGet_Snapshot(meta_obj);
+                meta_get_snapshotted = 1;
+                if (_PyDescrGet_HasGet(&meta_get) &&
                     (meta_dk == _Py_TYPECACHE_DESCR_DATA || meta_tp->tp_descr_set != NULL))
                 {
                     if (metatype_owner == NULL) {
@@ -8644,9 +8651,10 @@ type_getattro_slow(PyTypeObject *type, PyObject *name,
                             goto done;
                         }
                     }
-                    result = _PyValue_DescrGet(
-                        meta_obj, PyValue_FromObjectBorrow((PyObject *)type),
-                        metatype);
+                    result = _PyDescrGet_Invoke(
+                        &meta_get, meta_obj,
+                        PyValue_FromObjectBorrow((PyObject *)type),
+                        (PyObject *)metatype);
                     goto done;
                 }
             }
@@ -8730,10 +8738,10 @@ type_getattro_slow(PyTypeObject *type, PyObject *name,
                 attr_owner = PyValue_NULL;
                 goto done;
             }
-            descrgetfunc local_get = attr_tp->tp_descr_get;
+            _PyDescrGetSnapshot local_get = _PyDescrGet_Snapshot(attr_obj);
             PyValue_XCLOSE(meta_owner);
             meta_owner = PyValue_NULL;
-            if (local_get != NULL) {
+            if (_PyDescrGet_HasGet(&local_get)) {
                 if (attr_tp == &PyStaticMethod_Type) {
                     PyObject *callable = _PyStaticMethod_GetFunc(attr_obj);
                     if (callable != NULL) {
@@ -8744,7 +8752,9 @@ type_getattro_slow(PyTypeObject *type, PyObject *name,
                 if (PyValue_IsNull(attr_owner)) {
                     attr_owner = PyValue_DUP(attr_val);
                 }
-                result = _PyValue_DescrGet(attr_obj, PyValue_NULL, type);
+                result = _PyDescrGet_Invoke(&local_get, attr_obj,
+                                            PyValue_Borrow(PyValue_NULL),
+                                            (PyObject *)type);
                 goto done;
             }
         }
@@ -8781,12 +8791,13 @@ type_getattro_slow(PyTypeObject *type, PyObject *name,
     }
 
     if (!PyValue_IsNull(meta_attr)) {
-        if (meta_get == NULL && meta_dk != _Py_TYPECACHE_DESCR_NONE &&
+        if (!meta_get_snapshotted && meta_dk != _Py_TYPECACHE_DESCR_NONE &&
             PyValue_IsObject(meta_attr))
         {
-            meta_get = Py_TYPE(_PyValue_AsKnownObjectBorrowPointer(meta_attr))->tp_descr_get;
+            meta_get = _PyDescrGet_Snapshot(
+                _PyValue_AsKnownObjectBorrowPointer(meta_attr));
         }
-        if (meta_get != NULL) {
+        if (_PyDescrGet_HasGet(&meta_get)) {
             PyObject *meta_obj = _PyValue_AsKnownObjectBorrowPointer(meta_attr);
             if (metatype_owner == NULL) {
                 metatype_owner = Py_NewRef((PyObject *)metatype);
@@ -8794,15 +8805,10 @@ type_getattro_slow(PyTypeObject *type, PyObject *name,
             if (PyValue_IsNull(meta_owner)) {
                 meta_owner = PyValue_DUP(meta_attr);
             }
-            if (Py_TYPE(meta_obj)->tp_descr_get != NULL) {
-                result = _PyValue_DescrGet(
-                    meta_obj, PyValue_FromObjectBorrow((PyObject *)type),
-                    metatype);
-            }
-            else {
-                result = _PyValue_FromObjectResult(
-                    meta_get(meta_obj, (PyObject *)type, (PyObject *)metatype));
-            }
+            result = _PyDescrGet_Invoke(
+                &meta_get, meta_obj,
+                PyValue_FromObjectBorrow((PyObject *)type),
+                (PyObject *)metatype);
             goto done;
         }
         result = PyValue_IsNull(meta_owner) ? PyValue_DUP(meta_attr) : meta_owner;

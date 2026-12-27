@@ -262,33 +262,33 @@ namespace.__replace__
 Return a copy with the specified attributes replaced.
 [clinic start generated code]*/
 
-static PyValue
+static PyObject *
 namespace___replace___impl(_PyNamespaceObject *self, PyObject *changes)
-/*[clinic end generated code: output=1d7b1a8ed42e3d7b input=c34d09667d34e300]*/
+/*[clinic end generated code: output=16bc56d7900c95ba input=c34d09667d34e300]*/
 {
     PyObject *result = PyObject_CallNoArgs((PyObject *)Py_TYPE(self));
     if (!result) {
-        return PyValue_NULL;
+        return NULL;
     }
     if (!_PyNamespace_Check(result)) {
         PyErr_Format(PyExc_TypeError,
                      "expect %N type, but %T() returned '%T' object",
                      &_PyNamespace_Type, self, result);
         Py_DECREF(result);
-        return PyValue_NULL;
+        return NULL;
     }
 
     if (PyDict_Update(((_PyNamespaceObject*)result)->ns_dict,
                       ((_PyNamespaceObject*)self)->ns_dict) < 0)
     {
         Py_DECREF(result);
-        return PyValue_NULL;
+        return NULL;
     }
     if (PyDict_Update(((_PyNamespaceObject*)result)->ns_dict, changes) < 0) {
         Py_DECREF(result);
-        return PyValue_NULL;
+        return NULL;
     }
-    return _PyValue_FromObjectResult(result);
+    return result;
 }
 
 

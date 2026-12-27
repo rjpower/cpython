@@ -6257,7 +6257,8 @@ class ValueEmissionTests(unittest.TestCase):
                 /
                 **kwargs: dict
         """)
-        self.assertIn('_PyValue_StackAsDict(args + nargs, kwnames)', generated)
+        self.assertIn('METH_VARARGS|METH_KEYWORDS', generated)
+        self.assertNotIn('METH_VALUE', generated)
 
     def test_typed_return_converters(self):
         for ctype, call in [

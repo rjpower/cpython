@@ -614,8 +614,7 @@ framelocalsproxy_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
     PyValueBorrow item_value = PyTuple_GET_VALUE(args, 0);
     if (!PyValue_IsObject(item_value) ||
         !PyFrame_Check(PyValue_AsKnownObjectBorrow(item_value))) {
-        PyErr_Format(PyExc_TypeError, "expect frame, not %.200s",
-                     PyValue_TYPE(item_value)->tp_name);
+        PyErr_Format(PyExc_TypeError, "expect frame, not %vT", item_value);
         return NULL;
     }
     PyObject *item = PyValue_AsKnownObjectBorrow(item_value);

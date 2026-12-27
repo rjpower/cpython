@@ -426,27 +426,31 @@ PyDoc_STRVAR(zoneinfo_ZoneInfo___init_subclass____doc__,
 "Function to initialize subclasses.");
 
 #define ZONEINFO_ZONEINFO___INIT_SUBCLASS___METHODDEF    \
-    {"__init_subclass__", _PyCFunction_CAST(zoneinfo_ZoneInfo___init_subclass__), METH_VALUE|METH_KEYWORDS|METH_CLASS, zoneinfo_ZoneInfo___init_subclass____doc__},
+    {"__init_subclass__", _PyCFunction_CAST(zoneinfo_ZoneInfo___init_subclass__), METH_VARARGS|METH_KEYWORDS|METH_CLASS, zoneinfo_ZoneInfo___init_subclass____doc__},
 
-static PyValue
+static PyObject *
 zoneinfo_ZoneInfo___init_subclass___impl(PyTypeObject *type,
                                          PyObject *kwargs);
 
-static PyValue
-zoneinfo_ZoneInfo___init_subclass__(PyValueBorrow type, const PyValue *args, Py_ssize_t nargs, PyObject *kwnames)
+static PyObject *
+zoneinfo_ZoneInfo___init_subclass__(PyObject *type, PyObject *args, PyObject *kwargs)
 {
-    PyValue return_value = PyValue_NULL;
+    PyObject *return_value = NULL;
     PyObject *__clinic_kwargs = NULL;
 
-    if (!_PyArg_CheckPositional("__init_subclass__", nargs, 0, 0)) {
+    if (!_PyArg_NoPositional("__init_subclass__", args)) {
         goto exit;
     }
-    __clinic_kwargs = kwnames == NULL ? PyDict_New()
-        : _PyValue_StackAsDict(args + nargs, kwnames);
-    if (__clinic_kwargs == NULL) {
-        goto exit;
+    if (kwargs == NULL) {
+        __clinic_kwargs = PyDict_New();
+        if (__clinic_kwargs == NULL) {
+            goto exit;
+        }
     }
-    return_value = zoneinfo_ZoneInfo___init_subclass___impl((PyTypeObject *)PyValue_AsKnownObjectBorrow(type), __clinic_kwargs);
+    else {
+        __clinic_kwargs = Py_NewRef(kwargs);
+    }
+    return_value = zoneinfo_ZoneInfo___init_subclass___impl((PyTypeObject *)type, __clinic_kwargs);
 
 exit:
     /* Cleanup for kwargs */
@@ -454,4 +458,4 @@ exit:
 
     return return_value;
 }
-/*[clinic end generated code: output=59e6ba0af0725f94 input=a9049054013a1b77]*/
+/*[clinic end generated code: output=57af7916585b0938 input=a9049054013a1b77]*/

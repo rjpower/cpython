@@ -639,7 +639,7 @@ element_get_tail(ElementObject* self)
 /*[clinic input]
 _elementtree.SubElement
 
-    parent: object(subclass_of='get_elementtree_state(module)->Element_Type')
+    parent: object(subclass_of='get_elementtree_state(PyValue_FromObjectBorrow(module))->Element_Type')
     tag: object
     attrib: object(subclass_of='&PyDict_Type', c_default='NULL') = {}
     /
@@ -648,11 +648,11 @@ _elementtree.SubElement
 Create a new subelement of the parent element.
 [clinic start generated code]*/
 
-static PyValue
+static PyObject *
 _elementtree_SubElement_impl(PyObject *module, PyObject *parent,
-                             PyValueBorrow tag, PyObject *attrib,
+                             PyObject *tag, PyObject *attrib,
                              PyObject *extra)
-/*[clinic end generated code: output=9072991d7129454f input=8588fc68283cdaa0]*/
+/*[clinic end generated code: output=42e8a4ebc5db08aa input=c5c94301f121f9b6]*/
 {
     PyObject* elem;
 
@@ -663,37 +663,31 @@ _elementtree_SubElement_impl(PyObject *module, PyObject *parent,
         /* attrib passed as positional arg */
         attrib = PyDict_Copy(attrib);
         if (!attrib)
-            return PyValue_NULL;
+            return NULL;
         if (PyDict_Update(attrib, extra) < 0) {
             Py_DECREF(attrib);
-            return PyValue_NULL;
+            return NULL;
         }
     } else if (PyDict_GET_SIZE(extra)) {
         /* have keyword args */
         attrib = get_attrib_from_keywords(extra);
         if (!attrib)
-            return PyValue_NULL;
+            return NULL;
     } else {
         /* no attrib arg, no kwds, so no attribute */
     }
 
-    PyObject *tag_obj = _PyValue_AsObjectAt(tag, BOX_SITE_PARSER);
-    if (tag_obj == NULL) {
-        Py_XDECREF(attrib);
-        return PyValue_NULL;
-    }
-    elem = create_new_element(st, tag_obj, attrib);
-    Py_DECREF(tag_obj);
+    elem = create_new_element(st, tag, attrib);
     Py_XDECREF(attrib);
     if (elem == NULL)
-        return PyValue_NULL;
+        return NULL;
 
     if (element_add_subelement(st, parent_elem, elem) < 0) {
         Py_DECREF(elem);
-        return PyValue_NULL;
+        return NULL;
     }
 
-    return _PyValue_FromObjectResult(elem);
+    return elem;
 }
 
 static int

@@ -559,16 +559,46 @@ partial_vectorcall(PyThreadState *tstate, PyObject *self,
         Py_ssize_t pos = 0, i = 0;
         PyObject *keyword_dict = n_merges ? pto_kw_merged : partial_keywords;
         int status;
+        int has_non_str_key = 0;
         Py_BEGIN_CRITICAL_SECTION(keyword_dict);
         PyValue key_value, val_value;
         while ((status = PyDict_NextValue(keyword_dict, &pos, &key_value, &val_value)) > 0) {
             assert(i < pto_nkwds);
+            if (!PyValue_IsObject(key_value) ||
+                !PyUnicode_Check(PyValue_AsKnownObjectBorrow(key_value))) {
+                has_non_str_key = 1;
+                PyValue_CLOSE(key_value);
+                PyValue_CLOSE(val_value);
+                break;
+            }
             PyTuple_SET_VALUE(tot_kwnames, i, key_value);
             stack[tot_nargs + i] = val_value;
             i++;
         }
         Py_END_CRITICAL_SECTION();
         Py_XDECREF(pto_kw_merged);
+        if (has_non_str_key) {
+            Py_DECREF(tot_kwnames);
+            /* Vectorcall kwnames require str objects; fall back to tp_call
+             * when partial.keywords holds a non-str or inline-value key. */
+            PyObject *args_tuple = _PyTuple_FromValueArray(args, nargs);
+            if (args_tuple == NULL) {
+                goto clean_stack;
+            }
+            PyObject *kw_dict = NULL;
+            if (nkwds != 0) {
+                kw_dict = _PyValue_StackAsDict(args + nargs, kwnames);
+                if (kw_dict == NULL) {
+                    Py_DECREF(args_tuple);
+                    goto clean_stack;
+                }
+            }
+            PyObject *obj_res = partial_call(self, args_tuple, kw_dict);
+            Py_XDECREF(kw_dict);
+            Py_DECREF(args_tuple);
+            result = _PyValue_FromObjectResult(obj_res);
+            goto clean_stack;
+        }
         if (status < 0) {
             Py_DECREF(tot_kwnames);
             goto clean_stack;
@@ -2530,8 +2560,17 @@ lru_cache_new(PyTypeObject *type, PyObject *args, PyObject *kw)
     obj->root.prev = &obj->root;
     obj->root.next = &obj->root;
     obj->wrapper = wrapper;
-    obj->vectorcall = _PyValue_VectorcallThunk;
-    obj->value_vectorcall = value_vectorcall;
+    if (PyVectorcall_Function(func) == NULL) {
+        /* Keep tp_call dispatch when the wrapped callable does not use
+         * vectorcall so raw kwargs dicts (including non-str keys) pass
+         * straight through to self->wrapper across all maxsize modes. */
+        obj->vectorcall = NULL;
+        obj->value_vectorcall = NULL;
+    }
+    else {
+        obj->vectorcall = _PyValue_VectorcallThunk;
+        obj->value_vectorcall = value_vectorcall;
+    }
     obj->typed = typed;
     obj->cache = cachedict;
     obj->func = Py_NewRef(func);

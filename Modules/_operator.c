@@ -1817,6 +1817,20 @@ typedef struct {
 
 #define methodcallerobject_CAST(op) ((methodcallerobject *)(op))
 
+static int
+dict_has_non_unicode_key(PyObject *kwds)
+{
+    Py_ssize_t pos = 0;
+    PyValueBorrow key, val;
+    while (_PyDict_NextBorrowed(kwds, &pos, &key, &val)) {
+        if (!PyValue_IsObject(key) ||
+            !PyUnicode_Check(PyValue_AsKnownObjectBorrow(key))) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static PyValue
 methodcaller_value_vectorcall(PyThreadState *tstate, PyObject *op,
                               const PyValue *args, size_t nargsf,
@@ -1826,6 +1840,21 @@ methodcaller_value_vectorcall(PyThreadState *tstate, PyObject *op,
     if (!_PyArg_CheckPositional("methodcaller", PyVectorcall_NARGS(nargsf), 1, 1)
         || !_PyArg_NoKwnames("methodcaller", kwnames)) {
         return PyValue_NULL;
+    }
+    if (mc->kwds != NULL && PyDict_GET_SIZE(mc->kwds) != 0 &&
+        dict_has_non_unicode_key(mc->kwds))
+    {
+        /* Forward raw mc->kwds through _PyValue_Call when it holds non-str
+         * keys so tp_call methods (such as str.format) accept them instead
+         * of failing early in vectorcall kwnames unpacking. */
+        PyValue method = _PyValue_GetAttr(args[0], mc->name);
+        if (PyValue_IsNull(method)) {
+            return PyValue_NULL;
+        }
+        PyValue result = _PyValue_Call(tstate, PyValue_Borrow(method),
+                                       mc->args, mc->kwds);
+        PyValue_CLOSE(method);
+        return result;
     }
     Py_ssize_t npos = PyTuple_GET_SIZE(mc->args) + 1;
     if (npos < 1 || (size_t)npos > PY_SSIZE_T_MAX / sizeof(PyValue) - 1) {

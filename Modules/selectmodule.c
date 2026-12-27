@@ -356,7 +356,8 @@ select_select_impl(PyObject *module, PyValueBorrow rlist,
         if (rfd2obj) PyMem_Free(rfd2obj);
         if (wfd2obj) PyMem_Free(wfd2obj);
         if (efd2obj) PyMem_Free(efd2obj);
-        return PyErr_NoMemory();
+        PyErr_NoMemory();
+        return PyValue_NULL;
     }
 #endif /* SELECT_USES_HEAP */
 
@@ -694,11 +695,11 @@ select_poll_poll_impl(pollObject *self, PyValueBorrow timeout_obj)
 #else
     PyTime_t ms = -1;
 
-    if (timeout_obj != Py_None) {
+    if (!PyValue_IsNone(timeout_obj)) {
         ms = _PyTime_AsMilliseconds(timeout, _PyTime_ROUND_TIMEOUT);
         if (ms < INT_MIN || ms > INT_MAX) {
             PyErr_SetString(PyExc_OverflowError, "timeout is too large");
-            return NULL;
+            return PyValue_NULL;
         }
     }
 
@@ -955,7 +956,7 @@ select_devpoll_register_impl(devpollObject *self, int fd,
                              unsigned short eventmask)
 /*[clinic end generated code: output=e823f57b8712a082 input=8d48bd2653a61c42]*/
 {
-    return internal_devpoll_register(self, fd, eventmask, 0);
+    return _PyValue_FromObjectResult(internal_devpoll_register(self, fd, eventmask, 0));
 }
 
 /*[clinic input]
@@ -977,7 +978,7 @@ select_devpoll_modify_impl(devpollObject *self, int fd,
                            unsigned short eventmask)
 /*[clinic end generated code: output=309a366f9cd88130 input=773b37e9abca2460]*/
 {
-    return internal_devpoll_register(self, fd, eventmask, 1);
+    return _PyValue_FromObjectResult(internal_devpoll_register(self, fd, eventmask, 1));
 }
 
 /*[clinic input]
@@ -995,17 +996,17 @@ select_devpoll_unregister_impl(devpollObject *self, int fd)
 /*[clinic end generated code: output=72988b79249f7d69 input=6052d368368d4d05]*/
 {
     if (self->fd_devpoll < 0)
-        return devpoll_err_closed();
+        return _PyValue_FromObjectResult(devpoll_err_closed());
 
     self->fds[self->n_fds].fd = fd;
     self->fds[self->n_fds].events = POLLREMOVE;
 
     if (++self->n_fds == self->max_n_fds) {
         if (devpoll_flush(self))
-            return NULL;
+            return PyValue_NULL;
     }
 
-    Py_RETURN_NONE;
+    return PyValue_None;
 }
 
 /*[clinic input]
@@ -1029,37 +1030,43 @@ select_devpoll_poll_impl(devpollObject *self, PyValueBorrow timeout_obj)
     struct dvpoll dvp;
     PyObject *result_list = NULL;
     int poll_result, i;
-    PyObject *value, *num1, *num2;
+    PyObject *value;
     PyTime_t timeout, ms, deadline = 0;
 
     if (self->fd_devpoll < 0)
-        return devpoll_err_closed();
+        return _PyValue_FromObjectResult(devpoll_err_closed());
 
     /* Check values for timeout */
-    if (timeout_obj == Py_None) {
+    if (PyValue_IsNone(timeout_obj)) {
         timeout = -1;
         ms = -1;
     }
     else {
-        if (_PyTime_FromMillisecondsObject(&timeout, timeout_obj,
+        PyObject *timeout_arg = _PyValue_AsObjectAt(timeout_obj, BOX_SITE_PARSER);
+        if (timeout_arg == NULL) {
+            return PyValue_NULL;
+        }
+        if (_PyTime_FromMillisecondsObject(&timeout, timeout_arg,
                                            _PyTime_ROUND_TIMEOUT) < 0) {
             if (PyErr_ExceptionMatches(PyExc_TypeError)) {
                 PyErr_Format(PyExc_TypeError,
                              "timeout must be a real number or None, not %T",
-                             timeout_obj);
+                             timeout_arg);
             }
-            return NULL;
+            Py_DECREF(timeout_arg);
+            return PyValue_NULL;
         }
+        Py_DECREF(timeout_arg);
 
         ms = _PyTime_AsMilliseconds(timeout, _PyTime_ROUND_TIMEOUT);
         if (ms < -1 || ms > INT_MAX) {
             PyErr_SetString(PyExc_OverflowError, "timeout is too large");
-            return NULL;
+            return PyValue_NULL;
         }
     }
 
     if (devpoll_flush(self))
-        return NULL;
+        return PyValue_NULL;
 
     dvp.dp_fds = self->fds;
     dvp.dp_nfds = self->max_n_fds;
@@ -1081,7 +1088,7 @@ select_devpoll_poll_impl(devpollObject *self, PyValueBorrow timeout_obj)
 
         /* devpoll() was interrupted by a signal */
         if (PyErr_CheckSignals())
-            return NULL;
+            return PyValue_NULL;
 
         if (timeout >= 0) {
             timeout = _PyDeadline_Get(deadline);
@@ -1097,33 +1104,33 @@ select_devpoll_poll_impl(devpollObject *self, PyValueBorrow timeout_obj)
 
     if (poll_result < 0) {
         PyErr_SetFromErrno(PyExc_OSError);
-        return NULL;
+        return PyValue_NULL;
     }
 
     /* build the result list */
     result_list = PyList_New(poll_result);
     if (!result_list)
-        return NULL;
+        return PyValue_NULL;
 
     for (i = 0; i < poll_result; i++) {
-        num1 = PyLong_FromLong(self->fds[i].fd);
-        num2 = PyLong_FromLong(self->fds[i].revents);
-        if ((num1 == NULL) || (num2 == NULL)) {
-            Py_XDECREF(num1);
-            Py_XDECREF(num2);
+        PyValue v1 = PyValue_FromInt64(self->fds[i].fd);
+        PyValue v2 = PyValue_FromInt64(self->fds[i].revents);
+        if (PyValue_IsNull(v1) || PyValue_IsNull(v2)) {
+            PyValue_XCLOSE(v1);
+            PyValue_XCLOSE(v2);
             goto error;
         }
-        value = _PyTuple_FromPairSteal(num1, num2);
+        value = _PyTuple_FromPairTakeValue(v1, v2);
         if (value == NULL)
             goto error;
-        PyList_SET_ITEM(result_list, i, value);
+        PyList_SET_VALUE(result_list, i, PyValue_PrepareOwned(value));
     }
 
-    return result_list;
+    return _PyValue_FromObjectResult(result_list);
 
   error:
     Py_DECREF(result_list);
-    return NULL;
+    return PyValue_NULL;
 }
 
 static int
@@ -1158,9 +1165,9 @@ select_devpoll_close_impl(devpollObject *self)
     if (err != 0) {
         errno = err;
         PyErr_SetFromErrno(PyExc_OSError);
-        return NULL;
+        return PyValue_NULL;
     }
-    Py_RETURN_NONE;
+    return PyValue_None;
 }
 
 static PyObject *
@@ -1185,8 +1192,8 @@ select_devpoll_fileno_impl(devpollObject *self)
 /*[clinic end generated code: output=c8b4b39a3d83f9c0 input=8c9db2efa1ade538]*/
 {
     if (self->fd_devpoll < 0)
-        return devpoll_err_closed();
-    return PyLong_FromLong(self->fd_devpoll);
+        return _PyValue_FromObjectResult(devpoll_err_closed());
+    return PyValue_FromInt64(self->fd_devpoll);
 }
 
 static PyGetSetDef devpoll_getsetlist[] = {
@@ -1300,7 +1307,7 @@ static PyValue
 select_devpoll_impl(PyObject *module)
 /*[clinic end generated code: output=b5cb4fa87b09daad input=4c2ac27d10248526]*/
 {
-    return (PyObject *)newDevPollObject(module);
+    return _PyValue_FromObjectResult((PyObject *)newDevPollObject(module));
 }
 #endif
 
@@ -2003,7 +2010,8 @@ kqueue_event_init(PyObject *op, PyObject *args, PyObject *kwds)
     }
 
     if (PyIndex_Check(pfd)) {
-        Py_ssize_t bytes = PyLong_AsNativeBytes(pfd,
+        Py_ssize_t bytes = _PyValue_AsNativeBytes(
+                PyValue_FromObjectBorrow(pfd),
                 &self->e.ident, sizeof(self->e.ident),
                 Py_ASNATIVEBYTES_NATIVE_ENDIAN |
                 Py_ASNATIVEBYTES_ALLOW_INDEX |
@@ -2281,7 +2289,7 @@ static PyValue
 select_kqueue_impl(PyTypeObject *type)
 /*[clinic end generated code: output=7b95bd1d38b227f3 input=cf625e49218366e8]*/
 {
-    return newKqueue_Object(type, -1);
+    return _PyValue_FromObjectResult(newKqueue_Object(type, -1));
 }
 
 static void
@@ -2310,9 +2318,9 @@ select_kqueue_close_impl(kqueue_queue_Object *self)
     if (err != 0) {
         errno = err;
         PyErr_SetFromErrno(PyExc_OSError);
-        return NULL;
+        return PyValue_NULL;
     }
-    Py_RETURN_NONE;
+    return PyValue_None;
 }
 
 static PyObject *
@@ -2336,8 +2344,8 @@ select_kqueue_fileno_impl(kqueue_queue_Object *self)
 /*[clinic end generated code: output=8969f1a1b8c34e7d input=41911c539ca2b0ca]*/
 {
     if (self->kqfd < 0)
-        return kqueue_queue_err_closed();
-    return PyLong_FromLong(self->kqfd);
+        return _PyValue_FromObjectResult(kqueue_queue_err_closed());
+    return PyValue_FromInt64(self->kqfd);
 }
 
 /*[clinic input]
@@ -2356,7 +2364,7 @@ select_kqueue_fromfd_impl(PyTypeObject *type, int fd)
 {
     SOCKET s_fd = (SOCKET)fd;
 
-    return newKqueue_Object(type, s_fd);
+    return _PyValue_FromObjectResult(newKqueue_Object(type, s_fd));
 }
 
 /*[clinic input]
@@ -2384,7 +2392,7 @@ select_kqueue_control_impl(kqueue_queue_Object *self,
     int gotevents = 0;
     int nchanges = 0;
     int i = 0;
-    PyObject *seq = NULL, *ei = NULL;
+    PyObject *seq = NULL;
     PyObject *result = NULL;
     struct kevent *evl = NULL;
     struct kevent *chl = NULL;
@@ -2394,44 +2402,50 @@ select_kqueue_control_impl(kqueue_queue_Object *self,
     _selectstate *state = _selectstate_by_type(Py_TYPE(self));
 
     if (self->kqfd < 0)
-        return kqueue_queue_err_closed();
+        return _PyValue_FromObjectResult(kqueue_queue_err_closed());
 
     if (maxevents < 0) {
         PyErr_Format(PyExc_ValueError,
             "Length of eventlist must be 0 or positive, got %d",
             maxevents);
-        return NULL;
+        return PyValue_NULL;
     }
 
-    if (otimeout == Py_None) {
+    if (PyValue_IsNone(otimeout)) {
         ptimeoutspec = NULL;
     }
     else {
+        PyObject *timeout_arg = _PyValue_AsObjectAt(otimeout, BOX_SITE_PARSER);
+        if (timeout_arg == NULL) {
+            return PyValue_NULL;
+        }
         if (_PyTime_FromSecondsObject(&timeout,
-                                      otimeout, _PyTime_ROUND_TIMEOUT) < 0) {
+                                      timeout_arg, _PyTime_ROUND_TIMEOUT) < 0) {
             if (PyErr_ExceptionMatches(PyExc_TypeError)) {
                 PyErr_Format(PyExc_TypeError,
                              "timeout must be a real number or None, not %T",
-                             otimeout);
+                             timeout_arg);
             }
-            return NULL;
+            Py_DECREF(timeout_arg);
+            return PyValue_NULL;
         }
+        Py_DECREF(timeout_arg);
 
         if (_PyTime_AsTimespec(timeout, &timeoutspec) == -1)
-            return NULL;
+            return PyValue_NULL;
 
         if (timeoutspec.tv_sec < 0) {
             PyErr_SetString(PyExc_ValueError,
                             "timeout must be positive or None");
-            return NULL;
+            return PyValue_NULL;
         }
         ptimeoutspec = &timeoutspec;
     }
 
-    if (changelist != Py_None) {
-        seq = PySequence_Fast(changelist, "changelist is not iterable");
+    if (!PyValue_IsNone(changelist)) {
+        seq = _PyValue_SequenceFast(changelist, "changelist is not iterable");
         if (seq == NULL) {
-            return NULL;
+            return PyValue_NULL;
         }
         if (PySequence_Fast_GET_SIZE(seq) > INT_MAX) {
             PyErr_SetString(PyExc_OverflowError,
@@ -2445,21 +2459,22 @@ select_kqueue_control_impl(kqueue_queue_Object *self,
             PyErr_NoMemory();
             goto error;
         }
-        _selectstate *state = _selectstate_by_type(Py_TYPE(self));
         for (i = 0; i < nchanges; ++i) {
-            ei = PySequence_GetItem(seq, i);
-            if (ei == NULL) {
+            PyValue ei_val = _PyValue_SequenceGetItem(
+                PyValue_FromObjectBorrow(seq), i);
+            if (PyValue_IsNull(ei_val)) {
                 goto error;
             }
-            if (!kqueue_event_Check(ei, state)) {
+            if (!PyValue_IsObject(ei_val) ||
+                !kqueue_event_Check(PyValue_AsKnownObjectBorrow(ei_val), state)) {
                 PyErr_SetString(PyExc_TypeError,
                     "changelist must be an iterable of "
                     "select.kevent objects");
-                Py_DECREF(ei);
+                PyValue_CLOSE(ei_val);
                 goto error;
             }
-            chl[i] = ((kqueue_event_Object *)ei)->e;
-            Py_DECREF(ei);
+            chl[i] = ((kqueue_event_Object *)PyValue_AsKnownObjectBorrow(ei_val))->e;
+            PyValue_CLOSE(ei_val);
         }
         Py_CLEAR(seq);
     }
@@ -2521,18 +2536,18 @@ select_kqueue_control_impl(kqueue_queue_Object *self,
             goto error;
         }
         ch->e = evl[i];
-        PyList_SET_ITEM(result, i, (PyObject *)ch);
+        PyList_SET_VALUE(result, i, PyValue_PrepareOwned((PyObject *)ch));
     }
     PyMem_Free(chl);
     PyMem_Free(evl);
-    return result;
+    return _PyValue_FromObjectResult(result);
 
     error:
     PyMem_Free(chl);
     PyMem_Free(evl);
     Py_XDECREF(result);
     Py_XDECREF(seq);
-    return NULL;
+    return PyValue_NULL;
 }
 
 static PyGetSetDef kqueue_queue_getsetlist[] = {

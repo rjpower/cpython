@@ -624,6 +624,12 @@ _opcode_get_ir_word_length(PyObject *module, PyObject *arg)
     if (!PyArg_Parse(arg, "K:get_ir_word_length", &word)) {
         return NULL;
     }
+    int handler = IR_HANDLER((_PyIRWord)word);
+    if (handler < 0 || handler >= IR_NUM_HANDLERS ||
+        !(_PyIR_Formats[handler].flags & _PyIR_VALID)) {
+        PyErr_Format(PyExc_ValueError, "invalid IR handler id: %d", handler);
+        return NULL;
+    }
     return PyLong_FromLong(_PyIR_WordLength((_PyIRWord)word));
 }
 

@@ -242,9 +242,11 @@ class TestWatchedTypeListOOMDrain(unittest.TestCase):
 
         for c in outer_subs + [OuterBase] + inner_subs + [InnerBase]:
             self.assertIn(c, events)
-        # outer_subs[25] was invalidated by both OuterBase.x = 2 and its own
-        # nested OOM mutation outer_subs[25].x = 99, so it is notified twice.
-        self.assertGreaterEqual(events.count(outer_subs[25]), 2)
+        # Upstream-exact single-phase post-order: outer_subs[25] is notified
+        # once by its own nested mutation outer_subs[25].x = 99 (which clears
+        # its tp_version_tag to 0), so the outer walk skips it rather than
+        # double-notifying (matching upstream CPython).
+        self.assertEqual(events.count(outer_subs[25]), 1)
         self.assertEqual(outer_subs[25].x, 99)
         self.assertEqual(outer_subs[0].x, 2)
         self.assertEqual(inner_subs[0].y, 2)

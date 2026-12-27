@@ -33,6 +33,21 @@ def delegate(n):
     yield from inner
 
 
+def chain_step(inner):
+    yield from inner
+
+
+def chain_leaf():
+    yield 1
+
+
+def make_chain(depth):
+    g = chain_leaf()
+    for _ in range(depth):
+        g = chain_step(g)
+    return g
+
+
 def arms(code):
     return [word[0] for word in _testinternalcapi.get_ir(code, True)]
 
@@ -87,13 +102,29 @@ class RecursionLimitTest(unittest.TestCase):
         self.check_traceback(error, "general", "return general(n + 1)")
 
     def test_generator_send(self):
+        # Pre-built generator chain exercises Send.Gen's own recursion check
+        # without hitting Call.Generator's recursion check first.
+        self.assertIn("Send.Gen", " ".join(self.warm(lambda n: next(make_chain(n)), LIMIT + 20)
+                                            + arms(chain_step.__code__)))
+        error = self.overflow(lambda: next(make_chain(LIMIT + 20)))
+        self.check_traceback(error, "chain_step", "yield from inner")
+
+    def test_generator_call_and_unwind(self):
+        # Calling a generator checks the recursion budget (matching upstream),
+        # so the innermost frame fails at `inner = delegate(n + 1)` while all
+        # outer frames are at `yield from inner` and every created generator is
+        # closed on unwind.
         self.assertIn("Send.Gen", " ".join(self.warm(lambda n: next(delegate(n)), 0)
                                             + arms(delegate.__code__)))
         made.clear()
         error = self.overflow(lambda: next(delegate(0)))
-        self.check_traceback(error, "delegate", "yield from inner")
-        # The generator that the limit refused was claimed, then closed with
-        # its delegators
+        self.assertEqual(str(error), "maximum recursion depth exceeded")
+        frames = [(f.name, f.line) for f in
+                  traceback.extract_tb(error.__traceback__)]
+        self.assertEqual(frames[0][0], "overflow")
+        self.assertEqual(frames[1][0], "<lambda>")
+        self.assertEqual(set(frames[2:-1]), {("delegate", "yield from inner")})
+        self.assertEqual(frames[-1], ("delegate", "inner = delegate(n + 1)"))
         self.assertEqual({inspect.getgeneratorstate(g) for g in made},
                          {"GEN_CLOSED"})
 

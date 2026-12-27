@@ -5929,8 +5929,10 @@ dict_selection_matches(PyDictObject *mp, PyDictKeysObject *saved_keys,
         /* A Unicode table holds its keys as objects, and a word rebuilt from
            one tags it if it is immortal now. The key may have become
            immortal (interned) since it was selected and retained, so compare
-           the objects, not the words. */
-        if (DK_UNICODE_ENTRIES(keys)[ix].me_key
+           the objects, not the words. If saved_keys was freed and reused as a
+           Unicode table while key was an inline value, it cannot match. */
+        if (!PyValue_IsObject(key) ||
+            DK_UNICODE_ENTRIES(keys)[ix].me_key
                 != PyValue_AsKnownObjectBorrow(key)) {
             return 0;
         }

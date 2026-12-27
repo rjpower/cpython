@@ -440,7 +440,8 @@ class TestWatchedTypeListOOMGCAndNestedNotify(unittest.TestCase):
         outer_kids = [type(f"O{i}", (Root2,), {}) for i in range(20)]
         mid_kids = [type(f"M{i}", (Mid,), {}) for i in range(20)]
         all_kids = outer_kids + mid_kids
-        counts = {k.__name__: 0 for k in all_kids}
+        names = {k: k.__name__ for k in all_kids}
+        counts = {names[k]: 0 for k in all_kids}
         nested_done = [False]
         after_inner_zero = []
 
@@ -448,8 +449,9 @@ class TestWatchedTypeListOOMGCAndNestedNotify(unittest.TestCase):
             _testcapi.remove_mem_hooks()
             msg = u.err_msg or ""
             for k in all_kids:
-                if f".{k.__name__}'" in msg or f"'{k.__name__}'" in msg:
-                    counts[k.__name__] += 1
+                nm = names[k]
+                if f".{nm}'" in msg or f"'{nm}'" in msg:
+                    counts[nm] += 1
                     break
             if not nested_done[0]:
                 nested_done[0] = True
@@ -463,7 +465,7 @@ class TestWatchedTypeListOOMGCAndNestedNotify(unittest.TestCase):
                 finally:
                     _testcapi.remove_mem_hooks()
                 after_inner_zero.extend(
-                    sorted(k.__name__ for k in mid_kids if counts[k.__name__] == 0)
+                    sorted(names[k] for k in mid_kids if counts[names[k]] == 0)
                 )
 
         wid = _testcapi.add_type_watcher(1)
@@ -488,8 +490,13 @@ class TestWatchedTypeListOOMGCAndNestedNotify(unittest.TestCase):
         self.assertEqual(after_inner_zero, [])
         for k in outer_kids:
             self.assertEqual(counts[k.__name__], 1)
-        for k in mid_kids:
-            self.assertEqual(counts[k.__name__], 2)
+        # Upstream-exact single-phase post-order: Root2 visits Mid -> M0 first,
+        # whose watcher triggers Mid.y = 1 (notifying M0 a second time and
+        # M1..M19 once, clearing Mid and M0..M19 tags to 0 so outer Mid skips
+        # M1..M19).
+        self.assertEqual(counts[mid_kids[0].__name__], 2)
+        for k in mid_kids[1:]:
+            self.assertEqual(counts[k.__name__], 1)
 
     def test_nested_oom_multi_depth_no_lost_notifications(self):
         # R52-N02: nested OOM notifications at depth 3 and depth 6 must deliver
@@ -564,8 +571,9 @@ class TestWatchedTypeListOOMGCAndNestedNotify(unittest.TestCase):
         a_kids = [type(f"AK{i}", (BranchA,), {}) for i in range(20)]
         b_kids = [type(f"BK{i}", (BranchB,), {}) for i in range(20)]
         all_kids = pad_kids + a_kids + b_kids
+        names = {k: k.__name__ for k in all_kids}
 
-        counts = {k.__name__: 0 for k in all_kids}
+        counts = {names[k]: 0 for k in all_kids}
         stage = [0]
         a_seen_during_f2 = []
         a_zero_after_f1 = []
@@ -575,8 +583,9 @@ class TestWatchedTypeListOOMGCAndNestedNotify(unittest.TestCase):
             _testcapi.remove_mem_hooks()
             msg = u.err_msg or ""
             for k in all_kids:
-                if f".{k.__name__}'" in msg or f"'{k.__name__}'" in msg:
-                    counts[k.__name__] += 1
+                nm = names[k]
+                if f".{nm}'" in msg or f"'{nm}'" in msg:
+                    counts[nm] += 1
                     break
             if stage[0] == 0:
                 stage[0] = 1
@@ -590,11 +599,11 @@ class TestWatchedTypeListOOMGCAndNestedNotify(unittest.TestCase):
                 finally:
                     _testcapi.remove_mem_hooks()
                 a_zero_after_f1.extend(
-                    k.__name__ for k in a_kids if counts[k.__name__] == 0
+                    names[k] for k in a_kids if counts[names[k]] == 0
                 )
             elif stage[0] == 1:
                 stage[0] = 2
-                a_before = {k.__name__: counts[k.__name__] for k in a_kids}
+                a_before = {names[k]: counts[names[k]] for k in a_kids}
                 for k in b_kids:
                     _ = k.b
                 _testcapi.set_nomemory(0, 1)
@@ -605,10 +614,11 @@ class TestWatchedTypeListOOMGCAndNestedNotify(unittest.TestCase):
                 finally:
                     _testcapi.remove_mem_hooks()
                 for k in a_kids:
-                    if counts[k.__name__] != a_before[k.__name__]:
-                        a_seen_during_f2.append(k.__name__)
+                    nm = names[k]
+                    if counts[nm] != a_before[nm]:
+                        a_seen_during_f2.append(nm)
                 b_zero_after_f2.extend(
-                    k.__name__ for k in b_kids if counts[k.__name__] == 0
+                    names[k] for k in b_kids if counts[names[k]] == 0
                 )
 
         wid = _testcapi.add_type_watcher(1)
@@ -633,10 +643,15 @@ class TestWatchedTypeListOOMGCAndNestedNotify(unittest.TestCase):
         self.assertEqual(a_zero_after_f1, [])
         for k in pad_kids:
             self.assertEqual(counts[k.__name__], 1)
-        for k in a_kids:
-            self.assertEqual(counts[k.__name__], 2)
+        # Upstream-exact single-phase post-order: Root visits BranchA -> AK0
+        # first, whose watcher runs BranchA.a = 1 (re-notifying AK0 and
+        # triggering BranchB.b = 1); inner mutations clear BranchA/BranchB tags
+        # so AK1..AK19 and BK0..BK19 are notified once synchronously.
+        self.assertEqual(counts[a_kids[0].__name__], 2)
+        for k in a_kids[1:]:
+            self.assertEqual(counts[k.__name__], 1)
         for k in b_kids:
-            self.assertEqual(counts[k.__name__], 2)
+            self.assertEqual(counts[k.__name__], 1)
 
 
 class TestDictPopitemIteratorSafety(unittest.TestCase):

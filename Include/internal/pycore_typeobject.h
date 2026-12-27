@@ -303,6 +303,11 @@ _PyType_GetBaseByToken_Borrow(PyTypeObject *type, void *token, PyTypeObject **re
  * after a type watcher re-armed a subclass.  Subsequent mutations of this type
  * re-version those subclasses' lookup/JIT caches without firing extra watchers. */
 #define _Py_TPSLOT_STALE_SUBCLASS_TAGS (1u << 5)
+/* Temporary TYPE_LOCK-only visited marks used exclusively when a stack-backed
+ * type_visit_table hits OOM on >192 diamond merge nodes; always cleared before
+ * releasing TYPE_LOCK. */
+#define _Py_TPSLOT_SCAN_VISITED        (1u << 6)
+#define _Py_TPSLOT_REV_VISITED         (1u << 7)
 
 extern int _PyType_MarkBaseSlotGuarded(PyTypeObject *base_tp,
                                        unsigned int expected_ver);

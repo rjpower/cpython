@@ -3805,10 +3805,20 @@ unique_key(CDataObject *target, Py_ssize_t index)
 
 /* Strictly non-re-entrant lookup of an exact ASCII str key in an exact dict.
  * Returns 1 and writes an owning PyValue to *out if found, 0 if absent.
- * Never invokes __eq__ or any Python code and never allocates. */
+ * Never invokes __eq__ or any Python code and never allocates.
+ *
+ * When dict has DICT_KEYS_GENERAL (e.g. contains str subclasses or custom keys
+ * with matching hash), probes entries by matching hash in priority order:
+ *   1. Exact ASCII str matching (kstr, klen) (definitive).
+ *   2. Non-exact str subclass matching _PyUnicode_Equal(ekey, key) (preferring
+ *      one whose value is identical to `expected` when `expected` is non-NULL).
+ *   3. Arbitrary custom key with matching hash whose value is identical to
+ *      `expected` (when `expected` is non-NULL), or the unique matching-hash
+ *      entry (when `expected` is NULL, for deferring displaced old_entry). */
 static int
 ctypes_dict_get_exact_str_noreent(PyObject *dict, PyObject *key,
                                   const char *kstr, size_t klen,
+                                  PyValueBorrow expected,
                                   PyValue *out)
 {
     assert(PyDict_CheckExact(dict));
@@ -3816,32 +3826,112 @@ ctypes_dict_get_exact_str_noreent(PyObject *dict, PyObject *key,
     assert(PyUnicode_IS_ASCII(key));
     *out = PyValue_NULL;
     PyDictObject *mp = (PyDictObject *)dict;
-#ifndef Py_GIL_DISABLED
-    if (mp->ma_keys->dk_kind != DICT_KEYS_GENERAL) {
-        if (PyUnstable_Unicode_GET_CACHED_HASH(key) == -1 &&
-            PyUnicode_Type.tp_hash(key) == -1)
-        {
+    Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(key);
+    if (hash == -1) {
+        hash = PyUnicode_Type.tp_hash(key);
+        if (hash == -1) {
             PyErr_Clear();
             return 0;
         }
+    }
+#ifndef Py_GIL_DISABLED
+    if (DK_IS_UNICODE(mp->ma_keys)) {
         return _PyDict_GetUnicodeValue(mp, key, out);
     }
 #endif
     int found = 0;
     Py_BEGIN_CRITICAL_SECTION(dict);
-    Py_ssize_t pos = 0;
-    PyValueBorrow ek, ev;
-    while (_PyDict_NextBorrowed(dict, &pos, &ek, &ev)) {
-        if (PyValue_IsObject(ek)) {
-            PyObject *kobj = PyValue_AsKnownObjectBorrow(ek);
-            if (PyUnicode_CheckExact(kobj) &&
-                PyUnicode_IS_ASCII(kobj) &&
-                PyUnicode_GET_LENGTH(kobj) == (Py_ssize_t)klen &&
-                memcmp(PyUnicode_1BYTE_DATA(kobj), kstr, klen) == 0)
-            {
-                *out = PyValue_DUP(ev);
+    PyDictKeysObject *dk = mp->ma_keys;
+    if (DK_IS_UNICODE(dk)) {
+        Py_ssize_t pos = 0;
+        PyValueBorrow ek, ev;
+        while (_PyDict_NextBorrowed(dict, &pos, &ek, &ev)) {
+            if (PyValue_IsObject(ek)) {
+                PyObject *kobj = PyValue_AsKnownObjectBorrow(ek);
+                if (PyUnicode_CheckExact(kobj) &&
+                    PyUnicode_IS_ASCII(kobj) &&
+                    PyUnicode_GET_LENGTH(kobj) == (Py_ssize_t)klen &&
+                    memcmp(PyUnicode_1BYTE_DATA(kobj), kstr, klen) == 0)
+                {
+                    *out = PyValue_DUP(ev);
+                    found = 1;
+                    break;
+                }
+            }
+        }
+    }
+    else {
+        assert(mp->ma_values == NULL);
+        PyDictKeyEntry *entries = DK_ENTRIES(dk);
+        Py_ssize_t n = dk->dk_nentries;
+        PyValueBorrow sub_val = PyValue_Borrow(PyValue_NULL);
+        int sub_matched_expected = 0;
+        PyValueBorrow hash_val = PyValue_Borrow(PyValue_NULL);
+        int hash_matches = 0;
+        int hash_matched_expected = 0;
+        for (Py_ssize_t i = 0; i < n; i++) {
+            PyDictKeyEntry *ep = &entries[i];
+            if (PyValue_IsNull(ep->me_key) || PyValue_IsNull(ep->me_value)) {
+                continue;
+            }
+            if (ep->me_hash != hash) {
+                continue;
+            }
+            if (PyValue_IsObject(ep->me_key)) {
+                PyObject *kobj = PyValue_AsKnownObjectBorrow(ep->me_key);
+                if (PyUnicode_CheckExact(kobj)) {
+                    if (PyUnicode_IS_ASCII(kobj) &&
+                        PyUnicode_GET_LENGTH(kobj) == (Py_ssize_t)klen &&
+                        memcmp(PyUnicode_1BYTE_DATA(kobj), kstr, klen) == 0)
+                    {
+                        *out = PyValue_DUP(ep->me_value);
+                        found = 1;
+                        break;
+                    }
+                    continue;
+                }
+                if (PyUnicode_Check(kobj) && _PyUnicode_Equal(kobj, key)) {
+                    if (!PyValue_IsNull(expected) &&
+                        PyValue_Is(ep->me_value, expected))
+                    {
+                        sub_val = PyValue_Borrow(ep->me_value);
+                        sub_matched_expected = 1;
+                    }
+                    else if (PyValue_IsNull(sub_val)) {
+                        sub_val = PyValue_Borrow(ep->me_value);
+                    }
+                    continue;
+                }
+            }
+            if (!PyValue_IsNull(expected)) {
+                if (PyValue_Is(ep->me_value, expected)) {
+                    hash_val = PyValue_Borrow(ep->me_value);
+                    hash_matched_expected = 1;
+                }
+            }
+            else {
+                hash_matches++;
+                if (hash_matches == 1) {
+                    hash_val = PyValue_Borrow(ep->me_value);
+                }
+            }
+        }
+        if (!found) {
+            if (sub_matched_expected) {
+                *out = PyValue_DUP(sub_val);
                 found = 1;
-                break;
+            }
+            else if (hash_matched_expected) {
+                *out = PyValue_DUP(hash_val);
+                found = 1;
+            }
+            else if (!PyValue_IsNull(sub_val)) {
+                *out = PyValue_DUP(sub_val);
+                found = 1;
+            }
+            else if (PyValue_IsNull(expected) && hash_matches == 1) {
+                *out = PyValue_DUP(hash_val);
+                found = 1;
             }
         }
     }
@@ -3946,7 +4036,8 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
     PyValue old_entry = PyValue_NULL;
     if (deferred != NULL) {
         (void)ctypes_dict_get_exact_str_noreent(
-            ob->b_objects, key, kstr, (size_t)klen, &old_entry);
+            ob->b_objects, key, kstr, (size_t)klen,
+            PyValue_Borrow(PyValue_NULL), &old_entry);
     }
     KeepRefFrame frame;
     keepref_frame_push(&st->pin_registry, &frame, ob->b_objects,
@@ -3988,7 +4079,7 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
                  *    leave inner's pin and C memory untouched (superseded = 1). */
                 PyValue cur_val = PyValue_NULL;
                 int has_cur = ctypes_dict_get_exact_str_noreent(
-                    ob->b_objects, key, kstr, (size_t)klen, &cur_val);
+                    ob->b_objects, key, kstr, (size_t)klen, keep_v, &cur_val);
                 int outer_won = (has_cur && PyValue_Is(cur_val, keep_v));
                 PyValue_XCLOSE(cur_val);
                 if (outer_won) {
@@ -4039,7 +4130,7 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
         if (superseded) {
             PyValue cur_val = PyValue_NULL;
             int has_cur = ctypes_dict_get_exact_str_noreent(
-                ob->b_objects, key, kstr, (size_t)klen, &cur_val);
+                ob->b_objects, key, kstr, (size_t)klen, keep_v, &cur_val);
             int outer_won = (has_cur && PyValue_Is(cur_val, keep_v));
             PyValue_XCLOSE(cur_val);
             if (outer_won) {

@@ -3235,8 +3235,25 @@ unique_key(CDataObject *target, Py_ssize_t index)
     return PyUnicode_FromStringAndSize(string, cp-string);
 }
 
+typedef struct {
+    PyObject *old_obj;
+    PyValue old_entry;
+    PyValue old_pinned;
+} KeepRefDeferred;
+
+static inline void
+KeepRefDeferred_Release(KeepRefDeferred *d)
+{
+    Py_CLEAR(d->old_obj);
+    PyValue_XCLOSE(d->old_entry);
+    d->old_entry = PyValue_NULL;
+    PyValue_XCLOSE(d->old_pinned);
+    d->old_pinned = PyValue_NULL;
+}
+
 static int
-KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep)
+KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
+                  KeepRefDeferred *deferred)
 {
     _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(target);
     int result;
@@ -3255,7 +3272,14 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep)
     }
     ctypes_state *st = get_module_state_by_def(Py_TYPE(ob));
     if (ob->b_objects == NULL || !Py_IS_TYPE(ob->b_objects, st->CDataObjectsDict_Type)) {
-        Py_XSETREF(ob->b_objects, keep); /* refcount consumed */
+        PyObject *old_obj = ob->b_objects;
+        ob->b_objects = keep; /* refcount consumed */
+        if (deferred != NULL) {
+            deferred->old_obj = old_obj;
+        }
+        else {
+            Py_XDECREF(old_obj);
+        }
         return 0;
     }
     key = unique_key(target, index);
@@ -3266,10 +3290,20 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep)
     CDataObjectsDictObject *objects = (CDataObjectsDictObject *)ob->b_objects;
     PyValueBorrow keep_v = PyValue_FromObjectBorrow(keep);
     PyValueBorrow key_v = PyValue_FromObjectBorrow(key);
+    PyValue old_entry = PyValue_NULL;
+    if (deferred != NULL) {
+        int has_old_entry = PyDict_GetValue(ob->b_objects, key_v, &old_entry);
+        if (has_old_entry < 0) {
+            Py_DECREF(key);
+            Py_DECREF(keep);
+            return -1;
+        }
+    }
     if (PyValue_IsInline(keep_v) && !_Py_IsImmortal(keep)) {
         if (objects->pinned_boxes == NULL) {
             objects->pinned_boxes = PyDict_New();
             if (objects->pinned_boxes == NULL) {
+                PyValue_XCLOSE(old_entry);
                 Py_DECREF(key);
                 Py_DECREF(keep);
                 return -1;
@@ -3277,6 +3311,7 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep)
         }
         PyObject *capsule = PyCapsule_New(keep, NULL, cdata_pinned_box_destructor);
         if (capsule == NULL) {
+            PyValue_XCLOSE(old_entry);
             Py_DECREF(key);
             Py_DECREF(keep);
             return -1;
@@ -3285,6 +3320,7 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep)
         PyValue old_capsule_v = PyValue_NULL;
         int has_old = PyDict_GetValue(objects->pinned_boxes, key_v, &old_capsule_v);
         if (has_old < 0) {
+            PyValue_XCLOSE(old_entry);
             Py_DECREF(capsule);
             Py_DECREF(key);
             return -1;
@@ -3295,6 +3331,7 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep)
         Py_DECREF(capsule);
         if (result < 0) {
             PyValue_XCLOSE(old_capsule_v);
+            PyValue_XCLOSE(old_entry);
             Py_DECREF(key);
             return -1;
         }
@@ -3314,16 +3351,36 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep)
                 }
             }
             PyErr_SetRaisedException(exc);
+            PyValue_XCLOSE(old_capsule_v);
+            PyValue_XCLOSE(old_entry);
         }
-        PyValue_XCLOSE(old_capsule_v);
+        else if (deferred != NULL) {
+            deferred->old_entry = old_entry;
+            deferred->old_pinned = old_capsule_v;
+        }
+        else {
+            PyValue_XCLOSE(old_capsule_v);
+            PyValue_XCLOSE(old_entry);
+        }
         Py_DECREF(key);
         return result;
     }
     result = PyDict_SetValue(ob->b_objects, key_v, keep_v);
+    PyValue old_capsule_v = PyValue_NULL;
     if (result == 0 && objects->pinned_boxes != NULL) {
-        if (PyDict_PopValue(objects->pinned_boxes, key_v, NULL) < 0) {
+        if (PyDict_PopValue(objects->pinned_boxes, key_v,
+                            deferred != NULL ? &old_capsule_v : NULL) < 0) {
             PyErr_Clear();
+            old_capsule_v = PyValue_NULL;
         }
+    }
+    if (result == 0 && deferred != NULL) {
+        deferred->old_entry = old_entry;
+        deferred->old_pinned = old_capsule_v;
+    }
+    else {
+        PyValue_XCLOSE(old_capsule_v);
+        PyValue_XCLOSE(old_entry);
     }
     Py_DECREF(key);
     Py_DECREF(keep);
@@ -3349,11 +3406,25 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep)
  * fails!
  */
 static int
+KeepRef_defer(CDataObject *target, Py_ssize_t index, PyObject *keep,
+              KeepRefDeferred *deferred)
+{
+    deferred->old_obj = NULL;
+    deferred->old_entry = PyValue_NULL;
+    deferred->old_pinned = PyValue_NULL;
+    int res;
+    Py_BEGIN_CRITICAL_SECTION(target);
+    res = KeepRef_lock_held(target, index, keep, deferred);
+    Py_END_CRITICAL_SECTION();
+    return res;
+}
+
+static int
 KeepRef(CDataObject *target, Py_ssize_t index, PyObject *keep)
 {
     int res;
     Py_BEGIN_CRITICAL_SECTION(target);
-    res = KeepRef_lock_held(target, index, keep);
+    res = KeepRef_lock_held(target, index, keep, NULL);
     Py_END_CRITICAL_SECTION();
     return res;
 }
@@ -3789,11 +3860,14 @@ ctypes_setfunc_and_keepref(CDataObject *mem, SETFUNC setfunc,
         if (result == NULL) {
             return -1;
         }
-        /* KeepRef steals a refcount from its last argument. */
-        if (KeepRef(mem, index, result) < 0) {
+        /* KeepRef_defer steals a refcount from its third argument while
+           keeping any displaced b_objects entry alive until ptr is written. */
+        KeepRefDeferred deferred;
+        if (KeepRef_defer(mem, index, result, &deferred) < 0) {
             return -1;
         }
         memcpy(ptr, &staged, sizeof(void *));
+        KeepRefDeferred_Release(&deferred);
         return 0;
     }
 
@@ -3874,12 +3948,14 @@ _PyCData_set(ctypes_state *st,
         if (keep == NULL) {
             return -1;
         }
-        if (KeepRef(dst, index, keep) < 0) {
+        KeepRefDeferred deferred;
+        if (KeepRef_defer(dst, index, keep, &deferred) < 0) {
             return -1;
         }
         Py_BEGIN_CRITICAL_SECTION(src);
         memmove(ptr, src->b_ptr, (size_t)size);
         Py_END_CRITICAL_SECTION();
+        KeepRefDeferred_Release(&deferred);
         return 0;
     }
 
@@ -3929,10 +4005,12 @@ _PyCData_set(ctypes_state *st,
         if (keep_tuple == NULL) {
             return -1;
         }
-        if (KeepRef(dst, index, keep_tuple) < 0) {
+        KeepRefDeferred deferred;
+        if (KeepRef_defer(dst, index, keep_tuple, &deferred) < 0) {
             return -1;
         }
         memcpy(ptr, &src_ptr, sizeof(void *));
+        KeepRefDeferred_Release(&deferred);
         return 0;
     }
     PyErr_Format(PyExc_TypeError,
@@ -6295,10 +6373,12 @@ Pointer_set_contents_lock_held(PyObject *op, PyObject *value, void *closure)
        'value' itself as the second item of the b_objects list, additionally.
     */
     Py_INCREF(value);
-    if (-1 == KeepRef(self, 1, value))
+    KeepRefDeferred deferred;
+    if (-1 == KeepRef_defer(self, 1, value, &deferred))
         return -1;
 
     *((void **)self->b_ptr) = dst->b_ptr;
+    KeepRefDeferred_Release(&deferred);
 
     Py_INCREF(keep);
     return KeepRef(self, 0, keep);
@@ -6759,7 +6839,9 @@ cast_lock_held(void *ptr, PyObject *src, PyObject *ctype)
                 goto failed;
         }
         result->b_objects = Py_XNewRef(obj->b_objects);
-        if (result->b_objects && PyDict_Check(result->b_objects)) {
+        if (result->b_objects &&
+            (PyDict_CheckExact(result->b_objects) ||
+             Py_IS_TYPE(result->b_objects, st->CDataObjectsDict_Type))) {
             PyObject *index;
             int rc;
             index = PyLong_FromVoidPtr((void *)src);

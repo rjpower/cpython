@@ -6341,6 +6341,7 @@ build_bound_bind_plan(MJMethod *m, uint32_t w, int handler,
     }
     uint32_t kw_const_idx = _PyIR_CallKwConstIndex(m->code, &m->words[w]);
     if (m->code->co_consts == NULL ||
+        !PyTuple_CheckExact(m->code->co_consts) ||
         kw_const_idx >= (uint32_t)PyTuple_GET_SIZE(m->code->co_consts)) {
         return 0;
     }
@@ -6365,8 +6366,12 @@ build_bound_bind_plan(MJMethod *m, uint32_t w, int handler,
     }
     uint16_t dests[_Py_CALL_BIND_KEYWORD_CAPACITY];
     for (Py_ssize_t k = 0; k < nkw; k++) {
-        PyObject *kn = _PyTuple_GET_OBJECT(kwnames, k);
-        if (kn == NULL || !PyUnicode_CheckExact(kn)) {
+        PyValueBorrow knv = PyTuple_GET_VALUE(kwnames, k);
+        if (!PyValue_IsObject(knv)) {
+            return 0;
+        }
+        PyObject *kn = PyValue_AsKnownObjectBorrow(knv);
+        if (!PyUnicode_CheckExact(kn)) {
             return 0;
         }
         int found = -1;

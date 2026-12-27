@@ -2558,6 +2558,9 @@ s_pack_internal(PyStructObject *soself, const PyValue *args,
                     memcpy(res, &fval, sizeof(float));
                 }
                 else if (PyFloat_Pack4(x, res, PY_LITTLE_ENDIAN) < 0) {
+                    if (PyValue_LongCheck(v) && PyErr_ExceptionMatches(PyExc_OverflowError))
+                        PyErr_SetString(state->StructError,
+                                        "int too large to convert");
                     return -1;
                 }
                 res += sizeof(float);

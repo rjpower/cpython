@@ -819,6 +819,10 @@ PyOS_AfterFork_Child(void)
     _PyJitUnwind_AfterFork_Child();
 #endif
 
+    // Clear any type-mutation depth inherited from threads that do not survive
+    // fork() before destructors or child Python code run.
+    tstate->interp->types.mutation_depth = 0;
+
     // Thread-state cleanup can run finalizers that issue warnings.
     _PyWarnings_AfterFork(tstate->interp);
 

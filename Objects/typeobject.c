@@ -1560,6 +1560,85 @@ type_modified(PyTypeObject *type)
     END_TYPE_LOCK();
 }
 
+static void
+invalidate_static_type_subclasses(PyTypeObject *root, watched_type_list *watched)
+{
+    PyObject *subclasses = lookup_tp_subclasses(root);
+    if (subclasses == NULL) {
+        return;
+    }
+    assert(PyDict_CheckExact(subclasses));
+    Py_ssize_t pos = 0;
+    PyValue ref;
+    int found;
+    while ((found = _PyDict_NextValue((PyDictObject *)subclasses, &pos,
+                                      NULL, &ref, NULL)) > 0)
+    {
+        assert(PyValue_IsObject(ref));
+        PyTypeObject *sub = type_from_ref(PyValue_AsKnownObjectBorrow(ref));
+        PyValue_CLOSE(ref);
+        if (sub != NULL) {
+            if (!(sub->tp_flags & _Py_TPFLAGS_STATIC_BUILTIN) &&
+                sub->tp_version_tag != 0)
+            {
+                type_modified_invalidate_tree(sub, watched);
+            }
+            Py_DECREF(sub);
+        }
+    }
+    assert(found == 0);
+}
+
+/* Invalidate every non-static type (all non-static subclasses of every
+ * initialized static builtin or extension type) using the same two-phase
+ * invalidation as _PyType_Modified_Unlocked(): Phase 1 zeroes version tags
+ * and retires caches under mutation_depth with no allocations (unless >16
+ * watched types need heap growth), and Phase 2 invokes type watchers outside
+ * mutation_depth so watchers never observe mutation_depth > 0 and re-tagging
+ * inside a watcher cannot loop. */
+void
+_PyType_InvalidateAllNonStaticTypes(void)
+{
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    watched_type_list watched;
+    watched.items = watched.inline_buf;
+    watched.len = 0;
+    watched.cap = Py_ARRAY_LENGTH(watched.inline_buf);
+
+    BEGIN_TYPE_LOCK();
+    int bumped = 0;
+    if (interp->types.mutation_depth < UINT_MAX) {
+        interp->types.mutation_depth++;
+        bumped = 1;
+    }
+    for (size_t i = 0; i < _Py_MAX_MANAGED_STATIC_BUILTIN_TYPES; i++) {
+        PyTypeObject *bt = interp->types.builtins.initialized[i].type;
+        if (bt != NULL) {
+            invalidate_static_type_subclasses(bt, &watched);
+        }
+    }
+    for (size_t i = 0; i < _Py_MAX_MANAGED_STATIC_EXT_TYPES; i++) {
+        PyTypeObject *et = interp->types.for_extensions.initialized[i].type;
+        if (et != NULL) {
+            invalidate_static_type_subclasses(et, &watched);
+        }
+    }
+    if (bumped) {
+        assert(interp->types.mutation_depth > 0);
+        interp->types.mutation_depth--;
+    }
+    END_TYPE_LOCK();
+
+    for (Py_ssize_t i = 0; i < watched.len; i++) {
+        PyTypeObject *watched_type = watched.items[i];
+        notify_type_modified_watchers(watched_type);
+        Py_DECREF(watched_type);
+    }
+    if (watched.items != watched.inline_buf) {
+        PyMem_Free(watched.items);
+    }
+}
+
 /* CHA slot-shadow helpers for GetAttr/StoreAttr BaseSlot PIC soundness.
  * All dict inspections below are non-allocating and never execute Python;
  * general/non-unicode dicts fall back conservatively to marking a shadow. */

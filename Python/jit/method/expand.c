@@ -4005,24 +4005,27 @@ mj_try_elide_clear_counted(PyValue range_word)
 #else
     for (int s = nslots - 1; s >= first_clear; s--) {
         PyValueBorrow v = PyValue_Borrow(frame->slots[s]);
-        if (PyValue_RefcountOnObject(v)) {
-            PyObject *obj = PyValue_AsKnownObjectBorrow(v);
-            if (!_Py_IsImmortal(obj)) {
-                if (Py_REFCNT(obj) <= 1) {
-                    for (int j = nslots - 1; j > s; j--) {
-                        PyValueBorrow prev = PyValue_Borrow(frame->slots[j]);
-                        if (PyValue_RefcountOnObject(prev)) {
-                            PyObject *pobj = PyValue_AsKnownObjectBorrow(prev);
-                            if (!_Py_IsImmortal(pobj)) {
-                                Py_INCREF(pobj);
-                            }
-                        }
-                    }
-                    return PyValue_NULL;
-                }
-                Py_DECREF(obj);
-            }
+        if (!PyValue_RefcountOnObject(v)) {
+            continue;
         }
+        PyObject *obj = PyValue_AsKnownObjectBorrow(v);
+        if (_Py_IsImmortal(obj)) {
+            continue;
+        }
+        if (Py_REFCNT(obj) <= 1) {
+            for (int j = nslots - 1; j > s; j--) {
+                PyValueBorrow prev = PyValue_Borrow(frame->slots[j]);
+                if (!PyValue_RefcountOnObject(prev)) {
+                    continue;
+                }
+                PyObject *pobj = PyValue_AsKnownObjectBorrow(prev);
+                if (!_Py_IsImmortal(pobj)) {
+                    Py_INCREF(pobj);
+                }
+            }
+            return PyValue_NULL;
+        }
+        Py_DECREF(obj);
     }
 #endif
     for (int s = nslots - 1; s >= first_clear; s--) {

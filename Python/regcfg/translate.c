@@ -866,11 +866,117 @@ static int new_op(_PyRegTr *t, const _PyRegOp *src, int nuses, int ndefs,
  * entries and distinct live lazy containers, then recording target_b's entry
  * layout so target_b restores the same lazy sentinels without materializing
  * thousands of untouched elements. */
+typedef struct {
+    int **ptrs;
+    int *cslots;
+    int **mv_ptrs;
+    int ncompact;
+    int cap;
+} LazyEdgePlan;
+
+static int
+lazy_edge_plan_push(LazyEdgePlan *p, int *ptr, int cslot)
+{
+    if (p->ncompact >= p->cap) {
+        int ncap = p->cap * 2;
+        int **np = PyMem_Realloc(p->ptrs, (size_t)ncap * sizeof(int *));
+        int *nc = PyMem_Realloc(p->cslots, (size_t)ncap * sizeof(int));
+        int **nm = PyMem_Realloc(p->mv_ptrs, (size_t)ncap * sizeof(int *));
+        if (np != NULL) {
+            p->ptrs = np;
+        }
+        if (nc != NULL) {
+            p->cslots = nc;
+        }
+        if (nm != NULL) {
+            p->mv_ptrs = nm;
+        }
+        if (np == NULL || nc == NULL || nm == NULL) {
+            PyErr_NoMemory();
+            return ERROR;
+        }
+        p->cap = ncap;
+    }
+    p->ptrs[p->ncompact] = ptr;
+    p->cslots[p->ncompact] = cslot;
+    p->ncompact++;
+    return SUCCESS;
+}
+
+static int
+bind_edge_lazy_emit_moves(_PyRegTr *t, const _PyRegOp *src,
+                          const LazyEdgePlan *p)
+{
+    _PyRegCfg *cfg = t->cfg;
+    const RegTrStackBuf *sbuf = (const RegTrStackBuf *)t->sbuf;
+    if (p->ncompact > t->apos) {
+        RETURN_IF_ERROR(tr_ensure_pos(t, p->ncompact));
+    }
+    RETURN_IF_ERROR(tr_grow((void **)&t->mv, &t->amv,
+                            Py_MAX(2 * p->ncompact, 1), sizeof(int), sbuf->mv));
+    t->nmv = 0;
+    for (int i = 0; i < p->ncompact; i++) {
+        int cs = p->cslots[i];
+        if (_PyRegTr_MaybeAbsent(t, *p->ptrs[i])) {
+            t->maybe_pos[cs] = 1;
+        }
+        if (!rename_param_to(t, p->ptrs[i], cs, 1)) {
+            t->mv[2 * t->nmv] = *p->ptrs[i];
+            t->mv[2 * t->nmv + 1] = cs;
+            p->mv_ptrs[t->nmv] = p->ptrs[i];
+            t->nmv++;
+        }
+    }
+    int nmv = t->nmv;
+    if (nmv == 0) {
+        return SUCCESS;
+    }
+    t->nrec = 0;
+    if (src->except >= 0) {
+        RETURN_IF_ERROR(handler_recipe(t, src->except));
+    }
+    int nrec = t->nrec;
+    for (int q = 0; q < nmv; q++) {
+        int pos = t->mv[2 * q + 1];
+        tr_note_canon(t, pos);
+        *p->mv_ptrs[q] = _PyReg_CANON(cfg, pos);
+    }
+    _PyRegOp *op;
+    RETURN_IF_ERROR(new_op(t, src, nmv + nrec, nmv, &op));
+    _PyRegOpCold *cold = _PyRegTr_OpCold(t, op);
+    if (nrec) {
+        RETURN_IF_ERROR(_PyRegCfg_AddOperandsFast(cfg, nrec, &cold->recipe));
+    }
+    op->opcode = SWAP;
+    op->oparg = 0;
+    op->flags = _PyReg_MOVES;
+    op->target = -1;
+    op->dst = -1;
+    cold->reader = -1;
+    cold->completion = 0;
+    cold->kwnames = 0;
+    op->nread = op->npop = 0;
+    op->nimplicit = (int16_t)nmv;
+    int *in = _PyReg_IN(cfg, op);
+    int *out = _PyReg_OUT(cfg, op);
+    for (int q = 0; q < nmv; q++) {
+        in[q] = t->mv[2 * q];
+        out[q] = _PyReg_CANON(cfg, t->mv[2 * q + 1]);
+    }
+    _PyRegTr_NoteOp(t, op);
+    for (int q = 0; q < nrec; q++) {
+        in[nmv + q] = t->rec[2 * q];
+        cfg->operands[cold->recipe + q] = t->rec[2 * q + 1];
+    }
+    op->nimplicit = (int16_t)(nmv + nrec);
+    op->nrecipe = (int16_t)nrec;
+    return SUCCESS;
+}
+
 static int
 bind_edge_lazy(_PyRegTr *t, int n, const _PyRegOp *src, int target_b)
 {
     _PyRegCfg *cfg = t->cfg;
-    const RegTrStackBuf *sbuf = (const RegTrStackBuf *)t->sbuf;
     if (t->block_lazy == NULL) {
         t->block_lazy = PyMem_Calloc((size_t)cfg->nblocks,
                                      sizeof(_PyRegLazyEntry));
@@ -882,13 +988,14 @@ bind_edge_lazy(_PyRegTr *t, int n, const _PyRegOp *src, int target_b)
     _PyRegLazyEntry *entry = &t->block_lazy[target_b];
     int first_visit = (entry->stack == NULL);
 
-    int cap = t->nlazy_containers_live + (n - t->nlazy_live) + 8;
-    if (cap < 16) {
-        cap = 16;
-    }
-    int **ptrs = PyMem_Malloc((size_t)cap * sizeof(int *));
-    int *cslots = PyMem_Malloc((size_t)cap * sizeof(int));
-    int **mv_ptrs = PyMem_Malloc((size_t)cap * sizeof(int *));
+    int cap = Py_MAX(t->nlazy_containers_live + (n - t->nlazy_live) + 8, 16);
+    LazyEdgePlan plan = {
+        .ptrs = PyMem_Malloc((size_t)cap * sizeof(int *)),
+        .cslots = PyMem_Malloc((size_t)cap * sizeof(int)),
+        .mv_ptrs = PyMem_Malloc((size_t)cap * sizeof(int *)),
+        .ncompact = 0,
+        .cap = cap,
+    };
     int *seen_cids = NULL;
     int *seen_cslots = NULL;
     if (first_visit) {
@@ -896,12 +1003,12 @@ bind_edge_lazy(_PyRegTr *t, int n, const _PyRegOp *src, int target_b)
         seen_cids = PyMem_Malloc((size_t)ccap * sizeof(int));
         seen_cslots = PyMem_Malloc((size_t)ccap * sizeof(int));
     }
-    if (ptrs == NULL || cslots == NULL || mv_ptrs == NULL ||
+    if (plan.ptrs == NULL || plan.cslots == NULL || plan.mv_ptrs == NULL ||
         (first_visit && (seen_cids == NULL || seen_cslots == NULL)))
     {
-        PyMem_Free(ptrs);
-        PyMem_Free(cslots);
-        PyMem_Free(mv_ptrs);
+        PyMem_Free(plan.ptrs);
+        PyMem_Free(plan.cslots);
+        PyMem_Free(plan.mv_ptrs);
         PyMem_Free(seen_cids);
         PyMem_Free(seen_cslots);
         PyErr_NoMemory();
@@ -909,221 +1016,74 @@ bind_edge_lazy(_PyRegTr *t, int n, const _PyRegOp *src, int target_b)
     }
 
     int err = SUCCESS;
-    int ncompact = 0;
     int ncont = 0;
 
     if (first_visit) {
-        for (int k = 0; k < n; k++) {
+        for (int k = 0; k < n && err == SUCCESS; k++) {
             int v = t->stack[k];
             if (v >= 0) {
-                if (ncompact >= IR_MAX_SLOTS) {
-                    err = stack_error(v, ncompact);
+                if (plan.ncompact >= IR_MAX_SLOTS) {
+                    err = stack_error(v, plan.ncompact);
                     break;
                 }
-                if (ncompact >= cap) {
-                    int ncap = cap * 2;
-                    int **np = PyMem_Realloc(ptrs, (size_t)ncap * sizeof(int *));
-                    int *nc = PyMem_Realloc(cslots, (size_t)ncap * sizeof(int));
-                    int **nm = PyMem_Realloc(mv_ptrs, (size_t)ncap * sizeof(int *));
-                    if (np == NULL || nc == NULL || nm == NULL) {
-                        if (np != NULL) { ptrs = np; }
-                        if (nc != NULL) { cslots = nc; }
-                        if (nm != NULL) { mv_ptrs = nm; }
-                        PyErr_NoMemory();
-                        err = ERROR;
-                        break;
-                    }
-                    ptrs = np;
-                    cslots = nc;
-                    mv_ptrs = nm;
-                    cap = ncap;
-                }
-                ptrs[ncompact] = &t->stack[k];
-                cslots[ncompact] = ncompact;
-                ncompact++;
+                err = lazy_edge_plan_push(&plan, &t->stack[k], plan.ncompact);
+                continue;
             }
-            else {
-                int idx = -(v + 1);
-                assert(idx >= 0 && idx < t->nlazy_items);
-                int cid = t->lazy_items[idx].cid;
-                int found = 0;
-                for (int m = 0; m < ncont; m++) {
-                    if (seen_cids[m] == cid) {
-                        found = 1;
-                        break;
-                    }
-                }
-                if (!found) {
-                    if (ncompact >= IR_MAX_SLOTS) {
-                        err = stack_error(t->lazy_containers[cid].container,
-                                          ncompact);
-                        break;
-                    }
-                    if (ncompact >= cap) {
-                        int ncap = cap * 2;
-                        int **np = PyMem_Realloc(ptrs, (size_t)ncap * sizeof(int *));
-                        int *nc = PyMem_Realloc(cslots, (size_t)ncap * sizeof(int));
-                        int **nm = PyMem_Realloc(mv_ptrs, (size_t)ncap * sizeof(int *));
-                        if (np == NULL || nc == NULL || nm == NULL) {
-                            if (np != NULL) { ptrs = np; }
-                            if (nc != NULL) { cslots = nc; }
-                            if (nm != NULL) { mv_ptrs = nm; }
-                            PyErr_NoMemory();
-                            err = ERROR;
-                            break;
-                        }
-                        ptrs = np;
-                        cslots = nc;
-                        mv_ptrs = nm;
-                        cap = ncap;
-                    }
-                    seen_cids[ncont] = cid;
-                    seen_cslots[ncont] = ncompact;
-                    ptrs[ncompact] = &t->lazy_containers[cid].container;
-                    cslots[ncompact] = ncompact;
-                    ncompact++;
-                    ncont++;
+            int idx = -(v + 1);
+            assert(idx >= 0 && idx < t->nlazy_items);
+            int cid = t->lazy_items[idx].cid;
+            int found = 0;
+            for (int m = 0; m < ncont; m++) {
+                if (seen_cids[m] == cid) {
+                    found = 1;
+                    break;
                 }
             }
+            if (found) {
+                continue;
+            }
+            if (plan.ncompact >= IR_MAX_SLOTS) {
+                err = stack_error(t->lazy_containers[cid].container,
+                                  plan.ncompact);
+                break;
+            }
+            seen_cids[ncont] = cid;
+            seen_cslots[ncont] = plan.ncompact;
+            ncont++;
+            err = lazy_edge_plan_push(&plan,
+                                      &t->lazy_containers[cid].container,
+                                      plan.ncompact);
         }
     }
+    else if (entry->sp != n) {
+        err = stack_error(n, entry->sp);
+    }
     else {
-        if (entry->sp != n) {
-            err = stack_error(n, entry->sp);
+        for (int k = 0; k < n && err == SUCCESS; k++) {
+            int ev = entry->stack[k];
+            int tv = t->stack[k];
+            if (ev < 0) {
+                if (tv != ev) {
+                    err = stack_error(tv, k);
+                }
+                continue;
+            }
+            if (tv < 0) {
+                err = stack_error(tv, k);
+                break;
+            }
+            err = lazy_edge_plan_push(&plan, &t->stack[k],
+                                      ev - cfg->nlocalsplus);
         }
-        else {
-            for (int k = 0; k < n; k++) {
-                int ev = entry->stack[k];
-                int tv = t->stack[k];
-                if (ev < 0) {
-                    if (tv != ev) {
-                        err = stack_error(tv, k);
-                        break;
-                    }
-                }
-                else {
-                    if (tv < 0) {
-                        err = stack_error(tv, k);
-                        break;
-                    }
-                    if (ncompact >= cap) {
-                        int ncap = cap * 2;
-                        int **np = PyMem_Realloc(ptrs, (size_t)ncap * sizeof(int *));
-                        int *nc = PyMem_Realloc(cslots, (size_t)ncap * sizeof(int));
-                        int **nm = PyMem_Realloc(mv_ptrs, (size_t)ncap * sizeof(int *));
-                        if (np == NULL || nc == NULL || nm == NULL) {
-                            if (np != NULL) { ptrs = np; }
-                            if (nc != NULL) { cslots = nc; }
-                            if (nm != NULL) { mv_ptrs = nm; }
-                            PyErr_NoMemory();
-                            err = ERROR;
-                            break;
-                        }
-                        ptrs = np;
-                        cslots = nc;
-                        mv_ptrs = nm;
-                        cap = ncap;
-                    }
-                    ptrs[ncompact] = &t->stack[k];
-                    cslots[ncompact] = ev - cfg->nlocalsplus;
-                    ncompact++;
-                }
-            }
-            for (int m = 0; err == SUCCESS && m < entry->ncontainers; m++) {
-                if (ncompact >= cap) {
-                    int ncap = cap * 2;
-                    int **np = PyMem_Realloc(ptrs, (size_t)ncap * sizeof(int *));
-                    int *nc = PyMem_Realloc(cslots, (size_t)ncap * sizeof(int));
-                    int **nm = PyMem_Realloc(mv_ptrs, (size_t)ncap * sizeof(int *));
-                    if (np == NULL || nc == NULL || nm == NULL) {
-                        if (np != NULL) { ptrs = np; }
-                        if (nc != NULL) { cslots = nc; }
-                        if (nm != NULL) { mv_ptrs = nm; }
-                        PyErr_NoMemory();
-                        err = ERROR;
-                        break;
-                    }
-                    ptrs = np;
-                    cslots = nc;
-                    mv_ptrs = nm;
-                    cap = ncap;
-                }
-                ptrs[ncompact] = &t->lazy_containers[entry->cids[m]].container;
-                cslots[ncompact] = entry->cslots[m];
-                ncompact++;
-            }
+        for (int m = 0; err == SUCCESS && m < entry->ncontainers; m++) {
+            err = lazy_edge_plan_push(
+                &plan, &t->lazy_containers[entry->cids[m]].container,
+                entry->cslots[m]);
         }
     }
 
-    if (err == SUCCESS && ncompact > t->apos) {
-        err = tr_ensure_pos(t, ncompact);
-    }
     if (err == SUCCESS) {
-        err = tr_grow((void **)&t->mv, &t->amv, Py_MAX(2 * ncompact, 1),
-                      sizeof(int), sbuf->mv);
-    }
-    if (err == SUCCESS) {
-        t->nmv = 0;
-        for (int i = 0; i < ncompact; i++) {
-            int cs = cslots[i];
-            if (_PyRegTr_MaybeAbsent(t, *ptrs[i])) {
-                t->maybe_pos[cs] = 1;
-            }
-            if (!rename_param_to(t, ptrs[i], cs, 1)) {
-                t->mv[2 * t->nmv] = *ptrs[i];
-                t->mv[2 * t->nmv + 1] = cs;
-                mv_ptrs[t->nmv] = ptrs[i];
-                t->nmv++;
-            }
-        }
-        int nmv = t->nmv;
-        if (nmv > 0) {
-            t->nrec = 0;
-            if (src->except >= 0) {
-                err = handler_recipe(t, src->except);
-            }
-            if (err == SUCCESS) {
-                int nrec = t->nrec;
-                for (int q = 0; q < nmv; q++) {
-                    int pos = t->mv[2 * q + 1];
-                    tr_note_canon(t, pos);
-                    *mv_ptrs[q] = _PyReg_CANON(cfg, pos);
-                }
-                _PyRegOp *op;
-                err = new_op(t, src, nmv + nrec, nmv, &op);
-                if (err == SUCCESS) {
-                    _PyRegOpCold *cold = _PyRegTr_OpCold(t, op);
-                    if (nrec) {
-                        err = _PyRegCfg_AddOperandsFast(cfg, nrec, &cold->recipe);
-                    }
-                    if (err == SUCCESS) {
-                        op->opcode = SWAP;
-                        op->oparg = 0;
-                        op->flags = _PyReg_MOVES;
-                        op->target = -1;
-                        op->dst = -1;
-                        cold->reader = -1;
-                        cold->completion = 0;
-                        cold->kwnames = 0;
-                        op->nread = op->npop = 0;
-                        op->nimplicit = (int16_t)nmv;
-                        int *in = _PyReg_IN(cfg, op);
-                        int *out = _PyReg_OUT(cfg, op);
-                        for (int q = 0; q < nmv; q++) {
-                            in[q] = t->mv[2 * q];
-                            out[q] = _PyReg_CANON(cfg, t->mv[2 * q + 1]);
-                        }
-                        _PyRegTr_NoteOp(t, op);
-                        for (int q = 0; q < nrec; q++) {
-                            in[nmv + q] = t->rec[2 * q];
-                            cfg->operands[cold->recipe + q] = t->rec[2 * q + 1];
-                        }
-                        op->nimplicit = (int16_t)(nmv + nrec);
-                        op->nrecipe = (int16_t)nrec;
-                    }
-                }
-            }
-        }
+        err = bind_edge_lazy_emit_moves(t, src, &plan);
     }
 
     if (err == SUCCESS && first_visit) {
@@ -1147,14 +1107,14 @@ bind_edge_lazy(_PyRegTr *t, int n, const _PyRegOp *src, int target_b)
                 memcpy(entry->cslots, seen_cslots, (size_t)ncont * sizeof(int));
             }
             entry->sp = n;
-            entry->ncompact = ncompact;
+            entry->ncompact = plan.ncompact;
             entry->ncontainers = ncont;
         }
     }
 
-    PyMem_Free(ptrs);
-    PyMem_Free(cslots);
-    PyMem_Free(mv_ptrs);
+    PyMem_Free(plan.ptrs);
+    PyMem_Free(plan.cslots);
+    PyMem_Free(plan.mv_ptrs);
     PyMem_Free(seen_cids);
     PyMem_Free(seen_cslots);
     return err;
@@ -2281,6 +2241,60 @@ translate_test_branch(_PyRegTr *t, const _PyRegOp *cmp, const _PyRegOp *jump)
     return _PyRegTr_Pop(t, 2, NULL);
 }
 
+static int
+restore_lazy_block_entry(_PyRegTr *t, _PyRegBlock *blk, int b)
+{
+    _PyRegCfg *cfg = t->cfg;
+    _PyRegLazyEntry *entry = &t->block_lazy[b];
+    int extra = blk->startdepth - entry->sp;
+    if (extra < 0 ||
+        (blk->is_handler && extra != 1 + blk->preserve_lasti))
+    {
+        PyErr_Format(PyExc_SystemError,
+                     "inconsistent lazy stack depth at block %d", b);
+        return ERROR;
+    }
+    int new_startdepth = entry->ncompact + extra;
+    blk->startdepth = new_startdepth;
+    int used = Py_MIN(Py_MAX(t->touched, new_startdepth) + 1, IR_MAX_SLOTS);
+    if (used > t->apos) {
+        RETURN_IF_ERROR(tr_ensure_pos(t, used));
+    }
+    for (int k = 0; k < used; k++) {
+        t->held[k] = k < new_startdepth;
+        t->free_since[k] = -1;
+    }
+    if (new_startdepth > t->maxpos) {
+        t->maxpos = new_startdepth;
+    }
+    t->sp = 0;
+    for (int k = 0; k < entry->sp; k++) {
+        RETURN_IF_ERROR(_PyRegTr_Push(t, entry->stack[k]));
+    }
+    for (int j = 0; j < extra; j++) {
+        RETURN_IF_ERROR(_PyRegTr_Push(t, _PyReg_CANON(cfg, entry->ncompact + j)));
+    }
+    for (int cid = 0; cid < t->nlazy_containers; cid++) {
+        t->lazy_containers[cid].refcnt = 0;
+    }
+    for (int m = 0; m < entry->ncontainers; m++) {
+        t->lazy_containers[entry->cids[m]].container =
+            _PyReg_CANON(cfg, entry->cslots[m]);
+    }
+    for (int k = 0; k < t->sp; k++) {
+        if (t->stack[k] < 0) {
+            int idx = -(t->stack[k] + 1);
+            int cid = t->lazy_items[idx].cid;
+            if (t->lazy_containers[cid].refcnt == 0) {
+                t->nlazy_containers_live++;
+            }
+            t->lazy_containers[cid].refcnt++;
+            t->nlazy_live++;
+        }
+    }
+    return SUCCESS;
+}
+
 int
 _PyRegCfg_Translate(_PyRegCfg *cfg)
 {
@@ -2359,57 +2373,9 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
             t.nlazy_live = 0;
             t.nlazy_containers_live = 0;
             if (t.block_lazy != NULL && t.block_lazy[b].stack != NULL) {
-                _PyRegLazyEntry *entry = &t.block_lazy[b];
-                int extra = blk->startdepth - entry->sp;
-                if (extra < 0 ||
-                    (blk->is_handler && extra != 1 + blk->preserve_lasti))
-                {
-                    PyErr_Format(PyExc_SystemError,
-                                 "inconsistent lazy stack depth at block %d", b);
-                    err = ERROR;
+                err = restore_lazy_block_entry(&t, blk, b);
+                if (err != SUCCESS) {
                     break;
-                }
-                int new_startdepth = entry->ncompact + extra;
-                blk->startdepth = new_startdepth;
-                int used = Py_MIN(Py_MAX(t.touched, new_startdepth) + 1,
-                                  IR_MAX_SLOTS);
-                if (used > t.apos) {
-                    err = tr_ensure_pos(&t, used);
-                    if (err != SUCCESS) {
-                        break;
-                    }
-                }
-                for (int k = 0; k < used; k++) {
-                    t.held[k] = k < new_startdepth;
-                    t.free_since[k] = -1;
-                }
-                if (new_startdepth > t.maxpos) {
-                    t.maxpos = new_startdepth;
-                }
-                t.sp = 0;
-                for (int k = 0; err == SUCCESS && k < entry->sp; k++) {
-                    err = _PyRegTr_Push(&t, entry->stack[k]);
-                }
-                for (int j = 0; err == SUCCESS && j < extra; j++) {
-                    err = _PyRegTr_Push(&t, _PyReg_CANON(cfg, entry->ncompact + j));
-                }
-                for (int cid = 0; cid < t.nlazy_containers; cid++) {
-                    t.lazy_containers[cid].refcnt = 0;
-                }
-                for (int m = 0; m < entry->ncontainers; m++) {
-                    t.lazy_containers[entry->cids[m]].container =
-                        _PyReg_CANON(cfg, entry->cslots[m]);
-                }
-                for (int k = 0; k < t.sp; k++) {
-                    if (t.stack[k] < 0) {
-                        int idx = -(t.stack[k] + 1);
-                        int cid = t.lazy_items[idx].cid;
-                        if (t.lazy_containers[cid].refcnt == 0) {
-                            t.nlazy_containers_live++;
-                        }
-                        t.lazy_containers[cid].refcnt++;
-                        t.nlazy_live++;
-                    }
                 }
             }
             else {

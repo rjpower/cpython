@@ -934,7 +934,7 @@ cfunction_value_vectorcall_checked(PyThreadState *tstate, PyObject *func,
         }
         return PyValue_NULL;
     }
-    return cfunction_value_call(tstate, func, args, nargsf, kwnames);
+    return cfunction_value_call(tstate, func, args, nargsf, NULL);
 }
 
 static PyValue

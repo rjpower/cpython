@@ -723,7 +723,7 @@ method_value_vectorcall_descr_checked(PyThreadState *tstate, PyObject *func,
         }
         return PyValue_NULL;
     }
-    return method_value_invoke(tstate, func, args, nargs, kwnames);
+    return method_value_invoke(tstate, func, args, nargs, NULL);
 }
 
 static PyValue

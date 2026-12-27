@@ -1411,11 +1411,14 @@ _PyTypeMutation_End(_PyTypeMutation *scope)
     interp->types.mutation_depth--;
 }
 
-/* Bit in PyTypeObject._tp_slot_pad marking a watched type whose modification
+/* Bits in PyTypeObject._tp_slot_pad tracking a watched type whose modification
  * notification overflowed watched_type_list under OOM during the invalidation
- * phase and must be drained in bounded stack batches after mutation_depth
- * drops back to 0. */
-#define TYPE_WATCH_PENDING_BIT ((uint8_t)1u)
+ * phase and is linked onto the call's intrusive overflow queue via the unused
+ * internal PyTypeObject.tp_cache field.  RENOTIFY records a nested OOM
+ * invalidation while the type is already linked in an enclosing drain so the
+ * outer drain never loses its intrusive link or the second notification. */
+#define TYPE_WATCH_PENDING_BIT  ((uint8_t)1u)
+#define TYPE_WATCH_RENOTIFY_BIT ((uint8_t)2u)
 #define WATCHED_TYPE_INLINE_CAP 16
 
 typedef struct {
@@ -1423,8 +1426,21 @@ typedef struct {
     Py_ssize_t len;
     Py_ssize_t cap;
     int overflow;
+    PyTypeObject *overflow_head;
+    PyTypeObject *overflow_tail;
     PyTypeObject *inline_buf[WATCHED_TYPE_INLINE_CAP];
 } watched_type_list;
+
+static inline void
+watched_type_list_init(watched_type_list *list)
+{
+    list->items = list->inline_buf;
+    list->len = 0;
+    list->cap = Py_ARRAY_LENGTH(list->inline_buf);
+    list->overflow = 0;
+    list->overflow_head = NULL;
+    list->overflow_tail = NULL;
+}
 
 static void
 notify_type_modified_watchers(PyTypeObject *type)
@@ -1433,6 +1449,10 @@ notify_type_modified_watchers(PyTypeObject *type)
     // failures are reported unraisable. Note that PyErr_FormatUnraisable is
     // potentially re-entrant and the watcher callback might be too.
     int bits = type->tp_watched;
+    if (bits == 0) {
+        return;
+    }
+    PyObject *exc = PyErr_GetRaisedException();
     for (int i = 0; bits != 0; i++, bits >>= 1) {
         assert(i < TYPE_MAX_WATCHERS);
         if (bits & 1) {
@@ -1443,6 +1463,9 @@ notify_type_modified_watchers(PyTypeObject *type)
                     i, type);
             }
         }
+    }
+    if (exc != NULL) {
+        PyErr_SetRaisedException(exc);
     }
 }
 
@@ -1474,100 +1497,92 @@ watched_type_list_append(watched_type_list *list, PyTypeObject *type)
         }
         if (list->overflow) {
             /* Never run watcher callbacks while mutation_depth > 0 and
-             * _PyDict_NextValue is walking tp_subclasses: mark the type for
-             * allocation-free batched delivery once invalidation completes. */
+             * _PyDict_NextValue is walking tp_subclasses: enqueue onto the
+             * intrusive overflow list via the unused internal tp_cache slot so
+             * draining is O(N), allocation-free, and immune to diamond
+             * hierarchies and watcher reparenting. */
             uint8_t pad = FT_ATOMIC_LOAD_UINT8_RELAXED(type->_tp_slot_pad);
+            if (pad & TYPE_WATCH_PENDING_BIT) {
+                FT_ATOMIC_STORE_UINT8_RELAXED(
+                    type->_tp_slot_pad, (uint8_t)(pad | TYPE_WATCH_RENOTIFY_BIT));
+                return;
+            }
+            assert(type->tp_cache == NULL);
             FT_ATOMIC_STORE_UINT8_RELAXED(
                 type->_tp_slot_pad, (uint8_t)(pad | TYPE_WATCH_PENDING_BIT));
+            Py_INCREF(type);
+            if (list->overflow_tail != NULL) {
+                assert(list->overflow_tail->tp_cache == NULL);
+                list->overflow_tail->tp_cache = (PyObject *)type;
+            }
+            else {
+                list->overflow_head = type;
+            }
+            list->overflow_tail = type;
             return;
         }
     }
     list->items[list->len++] = (PyTypeObject *)Py_NewRef((PyObject *)type);
 }
 
-/* Collect up to WATCHED_TYPE_INLINE_CAP overflow-marked watched types from
- * type's subclass tree in post-order without heap allocation, clearing their
- * pending bit before returning so watcher callbacks never run mid-traversal. */
 static void
-collect_pending_watched_tree(PyTypeObject *type,
-                             PyTypeObject *batch[WATCHED_TYPE_INLINE_CAP],
-                             Py_ssize_t *count, int *more)
+watched_type_list_drain(watched_type_list *list, int lock_for_pop)
 {
-    PyObject *subclasses = lookup_tp_subclasses(type);
-    if (subclasses != NULL) {
-        assert(PyDict_CheckExact(subclasses));
-        Py_ssize_t pos = 0;
-        PyValue ref;
-        int found;
-        while ((found = _PyDict_NextValue((PyDictObject *)subclasses, &pos,
-                                          NULL, &ref, NULL)) > 0)
-        {
-            assert(PyValue_IsObject(ref));
-            PyTypeObject *child = type_from_ref(PyValue_AsKnownObjectBorrow(ref));
-            PyValue_CLOSE(ref);
-            if (child != NULL) {
-                collect_pending_watched_tree(child, batch, count, more);
-                Py_DECREF(child);
-                if (*more) {
-                    return;
-                }
-            }
-        }
-        assert(found == 0);
+    for (Py_ssize_t i = 0; i < list->len; i++) {
+        PyTypeObject *watched_type = list->items[i];
+        notify_type_modified_watchers(watched_type);
+        Py_DECREF(watched_type);
     }
-    uint8_t pad = FT_ATOMIC_LOAD_UINT8_RELAXED(type->_tp_slot_pad);
-    if (pad & TYPE_WATCH_PENDING_BIT) {
-        if (*count == WATCHED_TYPE_INLINE_CAP) {
-            *more = 1;
-            return;
-        }
-        FT_ATOMIC_STORE_UINT8_RELAXED(
-            type->_tp_slot_pad, (uint8_t)(pad & ~TYPE_WATCH_PENDING_BIT));
-        if (type->tp_watched != 0) {
-            batch[(*count)++] = (PyTypeObject *)Py_NewRef((PyObject *)type);
-        }
+    if (list->items != list->inline_buf) {
+        PyMem_Free(list->items);
+        list->items = list->inline_buf;
     }
-}
+    list->len = 0;
+    list->cap = Py_ARRAY_LENGTH(list->inline_buf);
 
-static void
-collect_pending_watched_static_subclasses(
-    PyTypeObject *root,
-    PyTypeObject *batch[WATCHED_TYPE_INLINE_CAP],
-    Py_ssize_t *count, int *more)
-{
-    PyObject *subclasses = lookup_tp_subclasses(root);
-    if (subclasses == NULL) {
-        return;
-    }
-    assert(PyDict_CheckExact(subclasses));
-    Py_ssize_t pos = 0;
-    PyValue ref;
-    int found;
-    while ((found = _PyDict_NextValue((PyDictObject *)subclasses, &pos,
-                                      NULL, &ref, NULL)) > 0)
-    {
-        assert(PyValue_IsObject(ref));
-        PyTypeObject *sub = type_from_ref(PyValue_AsKnownObjectBorrow(ref));
-        PyValue_CLOSE(ref);
-        if (sub != NULL) {
-            if (!(sub->tp_flags & _Py_TPFLAGS_STATIC_BUILTIN)) {
-                collect_pending_watched_tree(sub, batch, count, more);
-            }
-            Py_DECREF(sub);
-            if (*more) {
-                return;
+    PyTypeObject *cur = list->overflow_head;
+    list->overflow_head = NULL;
+    list->overflow_tail = NULL;
+    while (cur != NULL) {
+        PyTypeObject *next;
+        uint8_t renotify;
+        if (lock_for_pop) {
+            BEGIN_TYPE_LOCK();
+            next = (PyTypeObject *)cur->tp_cache;
+            cur->tp_cache = NULL;
+            uint8_t pad = FT_ATOMIC_LOAD_UINT8_RELAXED(cur->_tp_slot_pad);
+            renotify = pad & TYPE_WATCH_RENOTIFY_BIT;
+            FT_ATOMIC_STORE_UINT8_RELAXED(
+                cur->_tp_slot_pad,
+                (uint8_t)(pad & ~(TYPE_WATCH_PENDING_BIT | TYPE_WATCH_RENOTIFY_BIT)));
+            END_TYPE_LOCK();
+        }
+        else {
+            next = (PyTypeObject *)cur->tp_cache;
+            cur->tp_cache = NULL;
+            uint8_t pad = FT_ATOMIC_LOAD_UINT8_RELAXED(cur->_tp_slot_pad);
+            renotify = pad & TYPE_WATCH_RENOTIFY_BIT;
+            FT_ATOMIC_STORE_UINT8_RELAXED(
+                cur->_tp_slot_pad,
+                (uint8_t)(pad & ~(TYPE_WATCH_PENDING_BIT | TYPE_WATCH_RENOTIFY_BIT)));
+        }
+        if (cur->tp_watched != 0) {
+            notify_type_modified_watchers(cur);
+            if (renotify && cur->tp_watched != 0) {
+                notify_type_modified_watchers(cur);
             }
         }
+        Py_DECREF(cur);
+        cur = next;
     }
-    assert(found == 0);
 }
 
 static void type_clear_unpaired_value_rows(PyTypeObject *type);
 
 /* Invalidation phase (mutation_depth > 0): zero tp_version_tag and
  * detach/retire caches across the entire subclass tree without running any
- * Python or watcher callbacks, collecting watched types in post-order for
- * notification after the mutation scope closes. */
+ * Python or watcher callbacks.  When watched != NULL, collect watched types
+ * in post-order for notification after the mutation scope closes. */
 static void
 type_modified_invalidate_tree(PyTypeObject *type, watched_type_list *watched)
 {
@@ -1612,9 +1627,34 @@ type_modified_invalidate_tree(PyTypeObject *type, watched_type_list *watched)
     }
     struct type_cache *retired = _PyTypeCache_Detach(type);
     _PyTypeCache_Retire(retired);
-    if (type->tp_watched != 0) {
+    if (watched != NULL && type->tp_watched != 0) {
         watched_type_list_append(watched, type);
     }
+}
+
+/* Invalidate tp_version_tag, specialization caches, and type caches for type
+ * and its subclasses without invoking type watchers or running Python code.
+ * Used after a dict write when a pre-write type_modified() already notified
+ * watchers and re-entrant Python (a watcher or str-subclass __eq__) re-tagged
+ * the type before the write finished. */
+static void
+type_invalidate_caches_only(PyTypeObject *type)
+{
+    if (type == &PyType_Type || type == &PyBaseObject_Type) {
+        _PyInterpreterState_GET()->types.pytype_data_descr_bloom0 = 0;
+    }
+    if (FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) == 0) {
+        return;
+    }
+    BEGIN_TYPE_LOCK();
+    if (type->tp_version_tag != 0) {
+        _PyTypeMutation scope = {0};
+        if (_PyTypeMutation_Begin(&scope, type) == 0) {
+            type_modified_invalidate_tree(type, NULL);
+        }
+        _PyTypeMutation_End(&scope);
+    }
+    END_TYPE_LOCK();
 }
 
 void
@@ -1627,10 +1667,7 @@ _PyType_Modified_Unlocked(PyTypeObject *type)
         return;
     }
     watched_type_list watched;
-    watched.items = watched.inline_buf;
-    watched.len = 0;
-    watched.cap = Py_ARRAY_LENGTH(watched.inline_buf);
-    watched.overflow = 0;
+    watched_type_list_init(&watched);
 
     _PyTypeMutation scope = {0};
     if (_PyTypeMutation_Begin(&scope, type) == 0) {
@@ -1638,27 +1675,7 @@ _PyType_Modified_Unlocked(PyTypeObject *type)
     }
     _PyTypeMutation_End(&scope);
 
-    for (Py_ssize_t i = 0; i < watched.len; i++) {
-        PyTypeObject *watched_type = watched.items[i];
-        notify_type_modified_watchers(watched_type);
-        Py_DECREF(watched_type);
-    }
-    if (watched.items != watched.inline_buf) {
-        PyMem_Free(watched.items);
-    }
-    while (watched.overflow) {
-        PyTypeObject *batch[WATCHED_TYPE_INLINE_CAP];
-        Py_ssize_t count = 0;
-        int more = 0;
-        collect_pending_watched_tree(type, batch, &count, &more);
-        for (Py_ssize_t i = 0; i < count; i++) {
-            notify_type_modified_watchers(batch[i]);
-            Py_DECREF(batch[i]);
-        }
-        if (!more) {
-            break;
-        }
-    }
+    watched_type_list_drain(&watched, 0);
 }
 
 /* The interpreter's own invalidation.  Its slot changes go through
@@ -1703,18 +1720,15 @@ invalidate_static_type_subclasses(PyTypeObject *root, watched_type_list *watched
 /* Invalidate every non-static type (all non-static subclasses of every
  * initialized static builtin or extension type) using two-phase invalidation:
  * first zero version tags and retire caches under mutation_depth with no
- * watcher callbacks (marking any OOM overflow in _tp_slot_pad), then invoke
- * type watchers outside mutation_depth so watchers never observe
- * mutation_depth > 0 and re-tagging inside a watcher cannot loop. */
+ * watcher callbacks (enqueuing any OOM overflow onto the intrusive tp_cache
+ * list), then invoke type watchers outside mutation_depth so watchers never
+ * observe mutation_depth > 0 and re-tagging inside a watcher cannot loop. */
 void
 _PyType_InvalidateAllNonStaticTypes(void)
 {
     PyInterpreterState *interp = _PyInterpreterState_GET();
     watched_type_list watched;
-    watched.items = watched.inline_buf;
-    watched.len = 0;
-    watched.cap = Py_ARRAY_LENGTH(watched.inline_buf);
-    watched.overflow = 0;
+    watched_type_list_init(&watched);
 
     BEGIN_TYPE_LOCK();
     int bumped = 0;
@@ -1740,40 +1754,7 @@ _PyType_InvalidateAllNonStaticTypes(void)
     }
     END_TYPE_LOCK();
 
-    for (Py_ssize_t i = 0; i < watched.len; i++) {
-        PyTypeObject *watched_type = watched.items[i];
-        notify_type_modified_watchers(watched_type);
-        Py_DECREF(watched_type);
-    }
-    if (watched.items != watched.inline_buf) {
-        PyMem_Free(watched.items);
-    }
-    while (watched.overflow) {
-        PyTypeObject *batch[WATCHED_TYPE_INLINE_CAP];
-        Py_ssize_t count = 0;
-        int more = 0;
-        BEGIN_TYPE_LOCK();
-        for (size_t i = 0; i < _Py_MAX_MANAGED_STATIC_BUILTIN_TYPES && !more; i++) {
-            PyTypeObject *bt = interp->types.builtins.initialized[i].type;
-            if (bt != NULL) {
-                collect_pending_watched_static_subclasses(bt, batch, &count, &more);
-            }
-        }
-        for (size_t i = 0; i < _Py_MAX_MANAGED_STATIC_EXT_TYPES && !more; i++) {
-            PyTypeObject *et = interp->types.for_extensions.initialized[i].type;
-            if (et != NULL) {
-                collect_pending_watched_static_subclasses(et, batch, &count, &more);
-            }
-        }
-        END_TYPE_LOCK();
-        for (Py_ssize_t i = 0; i < count; i++) {
-            notify_type_modified_watchers(batch[i]);
-            Py_DECREF(batch[i]);
-        }
-        if (!more) {
-            break;
-        }
-    }
+    watched_type_list_drain(&watched, 1);
 }
 
 /* CHA slot-shadow helpers for GetAttr/StoreAttr BaseSlot PIC soundness.
@@ -2717,18 +2698,18 @@ type_set_module(PyObject *tp, PyObject *value, void *Py_UNUSED(closure))
         return -1;
     }
     type_modified(type);
+    int result = -1;
     PyObject *dict = type_mutation_borrow_dict(type);
     if (dict == NULL) {
-        return -1;
+        goto done;
     }
-    int result = -1;
     if (_PyDict_PopValue((PyDictObject *)dict, _PyValue_FromObjectKnown(&_Py_ID(__firstlineno__)), NULL) < 0) {
         goto done;
     }
     result = _PyDict_SetValue((PyDictObject *)dict, _PyValue_FromObjectKnown(&_Py_ID(__module__)), PyValue_FromObjectBorrow(value));
 done:
     if (FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != 0) {
-        type_modified(type);
+        type_invalidate_caches_only(type);
     }
     return result;
 }
@@ -2811,7 +2792,6 @@ type_set_abstractmethods(PyObject *tp, PyObject *value, void *Py_UNUSED(closure)
             return -1;
         }
     }
-    type_modified(type);
     dict = type_mutation_borrow_dict(type);
     if (dict == NULL) {
         return -1;
@@ -2826,12 +2806,10 @@ type_set_abstractmethods(PyObject *tp, PyObject *value, void *Py_UNUSED(closure)
             result = -1;
         }
     }
-    if (FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != 0) {
-        type_modified(type);
-    }
     if (result < 0) {
         return -1;
     }
+    type_modified(type);
     pinned_mutexes_t pinned;
     BEGIN_TYPE_LOCK();
     type_lock_prevent_release(&pinned);
@@ -3233,13 +3211,13 @@ type_set_doc(PyObject *tp, PyObject *value, void *Py_UNUSED(closure))
         return -1;
     }
     type_modified(type);
+    int result = -1;
     PyObject *dict = type_mutation_borrow_dict(type);
-    if (dict == NULL) {
-        return -1;
+    if (dict != NULL) {
+        result = _PyDict_SetValue((PyDictObject *)dict, _PyValue_FromObjectKnown(&_Py_ID(__doc__)), PyValue_FromObjectBorrow(value));
     }
-    int result = _PyDict_SetValue((PyDictObject *)dict, _PyValue_FromObjectKnown(&_Py_ID(__doc__)), PyValue_FromObjectBorrow(value));
     if (FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != 0) {
-        type_modified(type);
+        type_invalidate_caches_only(type);
     }
     return result;
 }
@@ -3273,12 +3251,8 @@ type_get_annotate(PyObject *tp, void *Py_UNUSED(closure))
     }
     else {
         annotate = Py_NewRef(Py_None);
-        type_modified(type);
         if (_PyDict_SetValue((PyDictObject *)dict, _PyValue_FromObjectKnown(&_Py_ID(__annotate_func__)), PyValue_FromObjectBorrow(annotate)) < 0) {
             Py_CLEAR(annotate);
-        }
-        if (FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != 0) {
-            type_modified(type);
         }
     }
 done:
@@ -3292,6 +3266,7 @@ type_set_annotate(PyObject *tp, PyObject *value, void *Py_UNUSED(closure))
     PyTypeObject *type = PyTypeObject_CAST(tp);
     PyObject *dict = NULL;
     int result = -1;
+    int modified = 0;
     if (value == NULL) {
         PyErr_SetString(PyExc_TypeError, "cannot delete __annotate__ attribute");
         return -1;
@@ -3306,12 +3281,12 @@ type_set_annotate(PyObject *tp, PyObject *value, void *Py_UNUSED(closure))
         PyErr_SetString(PyExc_TypeError, "__annotate__ must be callable or None");
         return -1;
     }
-    type_modified(type);
     dict = type_mutation_get_dict(type);
     if (dict == NULL ||
         _PyDict_SetValue((PyDictObject *)dict, _PyValue_FromObjectKnown(&_Py_ID(__annotate_func__)), PyValue_FromObjectBorrow(value)) < 0) {
         goto done;
     }
+    modified = 1;
     if (!Py_IsNone(value) &&
         _PyDict_PopValue((PyDictObject *)dict, _PyValue_FromObjectKnown(&_Py_ID(__annotations_cache__)), NULL) < 0) {
         goto done;
@@ -3319,7 +3294,7 @@ type_set_annotate(PyObject *tp, PyObject *value, void *Py_UNUSED(closure))
     result = 0;
 done:
     Py_CLEAR(dict);
-    if (FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != 0) {
+    if (modified) {
         type_modified(type);
     }
     return result;
@@ -3374,11 +3349,10 @@ type_get_annotations(PyObject *tp, void *Py_UNUSED(closure))
                 goto done;
             }
         }
-        type_modified(type);
         if (_PyDict_SetValue((PyDictObject *)dict, _PyValue_FromObjectKnown(&_Py_ID(__annotations_cache__)), PyValue_FromObjectBorrow(annotations)) < 0) {
             Py_CLEAR(annotations);
         }
-        if (FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != 0) {
+        else {
             type_modified(type);
         }
     }
@@ -3394,13 +3368,13 @@ type_set_annotations(PyObject *tp, PyObject *value, void *Py_UNUSED(closure))
     PyTypeObject *type = PyTypeObject_CAST(tp);
     PyObject *dict = NULL;
     int result = -1;
+    int modified = 0;
     if (_PyType_HasFeature(type, Py_TPFLAGS_IMMUTABLETYPE)) {
         PyErr_Format(PyExc_TypeError,
                      "cannot set '__annotations__' attribute of immutable type '%s'",
                      type->tp_name);
         return -1;
     }
-    type_modified(type);
     dict = type_mutation_get_dict(type);
     if (dict == NULL) {
         goto done;
@@ -3423,6 +3397,7 @@ type_set_annotations(PyObject *tp, PyObject *value, void *Py_UNUSED(closure))
     if (result < 0) {
         goto done;
     }
+    modified = 1;
     result = -1;
     if (explicit &&
         _PyDict_PopValue((PyDictObject *)dict, _PyValue_FromObjectKnown(&_Py_ID(__annotations_cache__)), NULL) < 0) {
@@ -3435,7 +3410,7 @@ type_set_annotations(PyObject *tp, PyObject *value, void *Py_UNUSED(closure))
     result = 0;
 done:
     Py_CLEAR(dict);
-    if (FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != 0) {
+    if (modified) {
         type_modified(type);
     }
     return result;
@@ -3463,13 +3438,12 @@ type_set_type_params(PyObject *tp, PyObject *value, void *Py_UNUSED(closure))
     if (!check_set_special_type_attr(type, value, "__type_params__")) {
         return -1;
     }
-    type_modified(type);
     PyObject *dict = type_mutation_borrow_dict(type);
     if (dict == NULL) {
         return -1;
     }
     int result = _PyDict_SetValue((PyDictObject *)dict, _PyValue_FromObjectKnown(&_Py_ID(__type_params__)), PyValue_FromObjectBorrow(value));
-    if (FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != 0) {
+    if (result == 0) {
         type_modified(type);
     }
     return result;
@@ -9416,13 +9390,13 @@ type_setattro_value(PyValueBorrow self_value, PyObject *name, PyValueBorrow valu
     END_TYPE_DICT_LOCK();
 
 done:
+    if (mutated && FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != 0) {
+        type_invalidate_caches_only(type);
+    }
     Py_CLEAR(candidate);
     PyValue_XCLOSE(descr);
     PyValue_XCLOSE(old_value);
     Py_CLEAR(name);
-    if (mutated && FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag) != 0) {
-        type_modified(type);
-    }
     return res;
 
 }

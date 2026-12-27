@@ -3654,6 +3654,11 @@ makeuniversal(XMLParserObject* self, const char* string)
     /* convert a UTF-8 tag/attribute name from the expat parser
        to a universal name string */
 
+    if (self->names == NULL) {
+        PyErr_BadInternalCall();
+        return NULL;
+    }
+
     /* look the 'raw' name up in the names table. A document repeats a few
        names many times, and a hit allocates nothing. */
     PyObject *cached = _Py_hashtable_get(self->names, string);
@@ -4275,126 +4280,181 @@ _elementtree_XMLParser___init___impl(XMLParserObject *self,
                                      const char *encoding)
 /*[clinic end generated code: output=2b4866dfe88c3abd input=a77eb075d276d487]*/
 {
-    self->entity = PyDict_New();
-    if (!self->entity)
-        return -1;
+    /* Allocate all resources into locals before mutating `self` so an OOM or
+       attribute lookup failure on re-init never leaves `self->names == NULL`
+       or leaks the previous parser/target/handles while the parser stays live. */
+    PyObject *new_entity = NULL;
+    _Py_hashtable_t *new_names = NULL;
+    XML_Parser new_parser = NULL;
+    PyObject *target_obj = NULL;
+    PyObject *handle_start_ns = NULL;
+    PyObject *handle_end_ns = NULL;
+    PyObject *handle_start = NULL;
+    PyObject *handle_data = NULL;
+    PyObject *handle_end = NULL;
+    PyObject *handle_comment = NULL;
+    PyObject *handle_pi = NULL;
+    PyObject *handle_close = NULL;
+    PyObject *handle_doctype = NULL;
 
-    names_clear(self);
-    self->names = names_new();
-    if (!self->names) {
-        Py_CLEAR(self->entity);
-        PyErr_NoMemory();
-        return -1;
-    }
     elementtreestate *st = self->state;
-    self->parser = EXPAT(st, ParserCreate_MM)(encoding, &ExpatMemoryHandler, "}");
-    if (!self->parser) {
-        Py_CLEAR(self->entity);
-        names_clear(self);
+
+    new_entity = PyDict_New();
+    if (!new_entity) {
+        goto error;
+    }
+
+    new_names = names_new();
+    if (!new_names) {
         PyErr_NoMemory();
-        return -1;
+        goto error;
+    }
+
+    new_parser = EXPAT(st, ParserCreate_MM)(encoding, &ExpatMemoryHandler, "}");
+    if (!new_parser) {
+        PyErr_NoMemory();
+        goto error;
     }
     // Prefer 16-byte entropy, only expat >= 2.8.0. See gh-149018
     if (EXPAT(st, SetHashSalt16Bytes) != NULL) {
-        EXPAT(st, SetHashSalt16Bytes)(self->parser,
+        EXPAT(st, SetHashSalt16Bytes)(new_parser,
                                       _Py_HashSecret.expat.hashsalt16);
     }
     else if (EXPAT(st, SetHashSalt) != NULL) {
-        EXPAT(st, SetHashSalt)(self->parser,
+        EXPAT(st, SetHashSalt)(new_parser,
                            (unsigned long)_Py_HashSecret.expat.hashsalt);
     }
 
-    PyObject *target_obj;
     if (!PyValue_IsNone(target)) {
         target_obj = _PyValue_AsObjectAt(target, BOX_SITE_FIELD);
     } else {
         target_obj = treebuilder_new(st->TreeBuilder_Type, NULL, NULL);
     }
     if (!target_obj) {
-        Py_CLEAR(self->entity);
-        names_clear(self);
-        return -1;
+        goto error;
     }
-    self->target = target_obj;
 
-    self->handle_start_ns = PyObject_GetAttrString(target_obj, "start_ns");
-    if (ignore_attribute_error(self->handle_start_ns)) {
-        return -1;
+    handle_start_ns = PyObject_GetAttrString(target_obj, "start_ns");
+    if (ignore_attribute_error(handle_start_ns)) {
+        goto error;
     }
-    self->handle_end_ns = PyObject_GetAttrString(target_obj, "end_ns");
-    if (ignore_attribute_error(self->handle_end_ns)) {
-        return -1;
+    handle_end_ns = PyObject_GetAttrString(target_obj, "end_ns");
+    if (ignore_attribute_error(handle_end_ns)) {
+        goto error;
     }
-    self->handle_start = PyObject_GetAttrString(target_obj, "start");
-    if (ignore_attribute_error(self->handle_start)) {
-        return -1;
+    handle_start = PyObject_GetAttrString(target_obj, "start");
+    if (ignore_attribute_error(handle_start)) {
+        goto error;
     }
-    self->handle_data = PyObject_GetAttrString(target_obj, "data");
-    if (ignore_attribute_error(self->handle_data)) {
-        return -1;
+    handle_data = PyObject_GetAttrString(target_obj, "data");
+    if (ignore_attribute_error(handle_data)) {
+        goto error;
     }
-    self->handle_end = PyObject_GetAttrString(target_obj, "end");
-    if (ignore_attribute_error(self->handle_end)) {
-        return -1;
+    handle_end = PyObject_GetAttrString(target_obj, "end");
+    if (ignore_attribute_error(handle_end)) {
+        goto error;
     }
-    self->handle_comment = PyObject_GetAttrString(target_obj, "comment");
-    if (ignore_attribute_error(self->handle_comment)) {
-        return -1;
+    handle_comment = PyObject_GetAttrString(target_obj, "comment");
+    if (ignore_attribute_error(handle_comment)) {
+        goto error;
     }
-    self->handle_pi = PyObject_GetAttrString(target_obj, "pi");
-    if (ignore_attribute_error(self->handle_pi)) {
-        return -1;
+    handle_pi = PyObject_GetAttrString(target_obj, "pi");
+    if (ignore_attribute_error(handle_pi)) {
+        goto error;
     }
-    self->handle_close = PyObject_GetAttrString(target_obj, "close");
-    if (ignore_attribute_error(self->handle_close)) {
-        return -1;
+    handle_close = PyObject_GetAttrString(target_obj, "close");
+    if (ignore_attribute_error(handle_close)) {
+        goto error;
     }
-    self->handle_doctype = PyObject_GetAttrString(target_obj, "doctype");
-    if (ignore_attribute_error(self->handle_doctype)) {
-        return -1;
+    handle_doctype = PyObject_GetAttrString(target_obj, "doctype");
+    if (ignore_attribute_error(handle_doctype)) {
+        goto error;
     }
 
     /* configure parser */
-    EXPAT(st, SetUserData)(self->parser, self);
-    if (self->handle_start_ns || self->handle_end_ns)
+    EXPAT(st, SetUserData)(new_parser, self);
+    if (handle_start_ns || handle_end_ns)
         EXPAT(st, SetNamespaceDeclHandler)(
-            self->parser,
+            new_parser,
             (XML_StartNamespaceDeclHandler) expat_start_ns_handler,
             (XML_EndNamespaceDeclHandler) expat_end_ns_handler
             );
     EXPAT(st, SetElementHandler)(
-        self->parser,
+        new_parser,
         (XML_StartElementHandler) expat_start_handler,
         (XML_EndElementHandler) expat_end_handler
         );
     EXPAT(st, SetDefaultHandlerExpand)(
-        self->parser,
+        new_parser,
         (XML_DefaultHandler) expat_default_handler
         );
     EXPAT(st, SetCharacterDataHandler)(
-        self->parser,
+        new_parser,
         (XML_CharacterDataHandler) expat_data_handler
         );
-    if (self->handle_comment)
+    if (handle_comment)
         EXPAT(st, SetCommentHandler)(
-            self->parser,
+            new_parser,
             (XML_CommentHandler) expat_comment_handler
             );
-    if (self->handle_pi)
+    if (handle_pi)
         EXPAT(st, SetProcessingInstructionHandler)(
-            self->parser,
+            new_parser,
             (XML_ProcessingInstructionHandler) expat_pi_handler
             );
     EXPAT(st, SetStartDoctypeDeclHandler)(
-        self->parser,
+        new_parser,
         (XML_StartDoctypeDeclHandler) expat_start_doctype_handler
         );
     EXPAT(st, SetUnknownEncodingHandler)(
-        self->parser,
+        new_parser,
         EXPAT(st, DefaultUnknownEncodingHandler), NULL
         );
 
+    /* Commit newly initialized state atomically, releasing prior resources. */
+    XML_Parser old_parser = self->parser;
+    _Py_hashtable_t *old_names = self->names;
+    self->parser = new_parser;
+    self->names = new_names;
+    Py_XSETREF(self->entity, new_entity);
+    Py_XSETREF(self->target, target_obj);
+    Py_XSETREF(self->handle_start_ns, handle_start_ns);
+    Py_XSETREF(self->handle_end_ns, handle_end_ns);
+    Py_XSETREF(self->handle_start, handle_start);
+    Py_XSETREF(self->handle_data, handle_data);
+    Py_XSETREF(self->handle_end, handle_end);
+    Py_XSETREF(self->handle_comment, handle_comment);
+    Py_XSETREF(self->handle_pi, handle_pi);
+    Py_XSETREF(self->handle_close, handle_close);
+    Py_XSETREF(self->handle_doctype, handle_doctype);
+    if (old_parser != NULL) {
+        EXPAT(st, ParserFree)(old_parser);
+    }
+    if (old_names != NULL) {
+        _Py_hashtable_destroy(old_names);
+    }
+
     return 0;
+
+error:
+    if (new_parser != NULL) {
+        EXPAT(st, ParserFree)(new_parser);
+    }
+    if (new_names != NULL) {
+        _Py_hashtable_destroy(new_names);
+    }
+    Py_XDECREF(new_entity);
+    Py_XDECREF(target_obj);
+    Py_XDECREF(handle_start_ns);
+    Py_XDECREF(handle_end_ns);
+    Py_XDECREF(handle_start);
+    Py_XDECREF(handle_data);
+    Py_XDECREF(handle_end);
+    Py_XDECREF(handle_comment);
+    Py_XDECREF(handle_pi);
+    Py_XDECREF(handle_close);
+    Py_XDECREF(handle_doctype);
+    return -1;
 }
 
 static int

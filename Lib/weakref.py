@@ -17,7 +17,8 @@ from _weakref import (
      CallableProxyType,
      ProxyType,
      ReferenceType,
-     _remove_dead_weakref)
+     _remove_dead_weakref,
+     _prelower)
 
 from _weakrefset import WeakSet
 
@@ -547,6 +548,14 @@ class finalize:
             finalize._registered_with_atexit = True
         info = self._Info()
         info.weakref = ref(obj, self)
+        _prelower(func)
+        for arg in args:
+            if callable(arg):
+                _prelower(arg)
+        if kwargs:
+            for val in kwargs.values():
+                if callable(val):
+                    _prelower(val)
         info.func = func
         info.args = args
         info.kwargs = kwargs or None

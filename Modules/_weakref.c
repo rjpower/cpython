@@ -4,6 +4,7 @@
 #define Py_VALUE_CORE 1
 #include "Python.h"
 #include "pycore_dict.h"              // _PyDict_DelItemIfValue()
+#include "pycore_ir.h"                // _PyCode_PrelowerCallableGraph()
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_object.h"            // _PyObject_GET_WEAKREFS_LISTPTR()
 #include "pycore_value.h"            // PyValue_AsKnownObjectBorrow(), _PyValue_AsObjectAt()
@@ -167,12 +168,33 @@ _weakref_proxy_impl(PyObject *module, PyValueBorrow object,
 }
 
 
+/*[clinic input]
+
+_weakref._prelower
+    callable: object
+    /
+
+Best-effort pre-lowering of a finalizer callable graph.
+[clinic start generated code]*/
+
+static PyValue
+_weakref__prelower_impl(PyObject *module, PyValueBorrow callable)
+/*[clinic end generated code: output=dd7e0708b7c99aff input=7b0dc953370494e5]*/
+{
+    if (PyValue_IsObject(callable)) {
+        _PyCode_PrelowerCallableGraph(PyValue_AsKnownObjectBorrow(callable), NULL);
+    }
+    return PyValue_None;
+}
+
+
 static PyMethodDef
 weakref_functions[] =  {
     _WEAKREF_GETWEAKREFCOUNT_METHODDEF
     _WEAKREF__REMOVE_DEAD_WEAKREF_METHODDEF
     _WEAKREF_GETWEAKREFS_METHODDEF
     _WEAKREF_PROXY_METHODDEF
+    _WEAKREF__PRELOWER_METHODDEF
     {NULL, NULL, 0, NULL}
 };
 

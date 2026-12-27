@@ -468,6 +468,7 @@ mj_elide_redundant_and_block(MJMethod *m, const MJDomTree *dt,
         jit_block_is_valid(and_s0) &&
         _PyMethodCfg_NumGuards(m, and_id) == expected_guards &&
         _PyMethodCfg_FastRet(m, and_id).kind == 0 &&
+        !_PyMethodCfg_FastDrainAfter(m, and_id) &&
         !_PyMethodCfg_HasAuxEdges(m, and_id) &&
         _PyJitIR_NIns(bir) + asp.n + 4u < _PyJIT_MAX_INS)
     {
@@ -594,6 +595,12 @@ mj_scan_mul_uses(const _PyJitIR *ir, JitInsSpan sp, uint32_t mul_k,
             out->guard_after_mul = 1;
         }
         if (out->store_k >= 0) {
+            int rsl = -1;
+            if ((mj_is_cur_frame_slot_load(ir, u, &rsl) && rsl == out->tmp_slot) ||
+                mj_is_frame_slot_addr(u))
+            {
+                out->guard_after_mul = 1;
+            }
             const _PyJitOpInfo *uinfo = &_PyJit_Ops[u->op];
             if ((uinfo->effects & (_PyJIT_EFFECT_raises |
                                    _PyJIT_EFFECT_runs_python |
@@ -699,10 +706,11 @@ mj_fuse_mul_and_mask(MJMethod *m, const MJDomTree *dt)
             if (and_k >= 0 && mask >= 0) {
                 int slot_safe = (tmp_slot < 0);
                 if (!slot_safe && sc.store_k >= 0) {
+                    int32_t load_k = -1;
                     int32_t clear_k = -1;
                     slot_safe = _PyMethodOpt_SlotConsumedBeforeGuard(
                         m, bid, tmp_slot, (uint32_t)sc.store_k + 1u, -1,
-                        NULL, &clear_k);
+                        &load_k, &clear_k) && load_k < 0;
                 }
                 if (slot_safe) {
                     int r = mj_rewrite_mul_checked_masked(
@@ -720,7 +728,8 @@ mj_fuse_mul_and_mask(MJMethod *m, const MJDomTree *dt)
             /* Case 2: Cross-block `MulChecked -> Frame.slots[tmp_slot] -> jump`
              * followed by `[pure fb.Tick] -> And(slots[tmp_slot], mask)`. */
             int32_t next_bid = _PyMethodCfg_Succ(m, bid, 0).v;
-            if (guard_after_mul || _PyMethodCfg_TermKind(m, bid) != MJ_TERM_JUMP ||
+            if (guard_after_mul || _PyMethodCfg_FastDrainAfter(m, bid) ||
+                _PyMethodCfg_TermKind(m, bid) != MJ_TERM_JUMP ||
                 next_bid < 0 || (uint32_t)next_bid >= nb ||
                 tmp_slot < 0 || from_k < 0)
             {
@@ -748,6 +757,11 @@ mj_fuse_mul_and_mask(MJMethod *m, const MJDomTree *dt)
             if (!mj_block_consumes_slot_and_mask(m, jit_block_id(and_bid),
                                                  tmp_slot, &mi))
             {
+                continue;
+            }
+            /* If the multiply also has a surviving same-block `And(mul, mask)`,
+             * ensure Case 2's mask preserves every bit required by `mask`. */
+            if (and_k >= 0 && (mask & ~mi.mask) != 0) {
                 continue;
             }
             int r = mj_rewrite_mul_checked_masked(

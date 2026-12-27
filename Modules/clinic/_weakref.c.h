@@ -135,4 +135,28 @@ skip_optional:
 exit:
     return return_value;
 }
-/*[clinic end generated code: output=2e1ca427d24fb7ad input=a9049054013a1b77]*/
+
+PyDoc_STRVAR(_weakref__prelower__doc__,
+"_prelower($module, callable, /)\n"
+"--\n"
+"\n"
+"Best-effort pre-lowering of a finalizer callable graph.");
+
+#define _WEAKREF__PRELOWER_METHODDEF    \
+    {"_prelower", _PyCFunction_CAST(_weakref__prelower), METH_VALUE|METH_O, _weakref__prelower__doc__},
+
+static PyValue
+_weakref__prelower_impl(PyObject *module, PyValueBorrow callable);
+
+static PyValue
+_weakref__prelower(PyValueBorrow module, const PyValue *args, Py_ssize_t nargs, PyObject *kwnames)
+{
+    PyValue return_value = PyValue_NULL;
+    PyValueBorrow callable;
+
+    callable = PyValue_Borrow(args[0]);
+    return_value = _weakref__prelower_impl(PyValue_AsKnownObjectBorrow(module), callable);
+
+    return return_value;
+}
+/*[clinic end generated code: output=00038aab87512be1 input=a9049054013a1b77]*/

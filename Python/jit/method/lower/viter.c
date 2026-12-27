@@ -521,8 +521,7 @@ viter_emit_adj_zip_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl
     _PyMethodJit_BeStoreHome(&be, vl->cur_slot, scur);
     _PyMethodCfg_SetJump(be.m, jit_block_id(be.bid), jit_block_id(header_bid));
 
-    _PyMethodCfg_SetExitRaise(m, jit_block_id(err_bid), vl->prologue_w,
-                              ROP_POINT_ForIter_Failed, 0);
+    _PyMethodCfg_SetExitRaise(m, jit_block_id(err_bid), vl->prologue_w, 0, 0);
     return m->failed ? -1 : 0;
 }
 
@@ -628,8 +627,7 @@ viter_emit_slice_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl,
     _PyMethodJit_BeStoreHome(&be, vl->cur_slot, snap_cur);
     _PyMethodCfg_SetJump(be.m, jit_block_id(be.bid), jit_block_id(header_bid));
 
-    _PyMethodCfg_SetExitRaise(m, jit_block_id(err_bid), vl->prologue_w,
-                              ROP_POINT_ForIter_Failed, 0);
+    _PyMethodCfg_SetExitRaise(m, jit_block_id(err_bid), vl->prologue_w, 0, 0);
 
     _PyMethodJit_BeInit(&be, m, tup_bid, w, MJ_FRAME_LIVE, NULL);
     _PyJitRef to = mj_emit_node(

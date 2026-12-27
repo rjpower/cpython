@@ -223,9 +223,10 @@ call_vector_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyObject *names = NULL;
     size_t positional = (size_t)nargs;
     if (keywords) {
+        PyCodeObject *caller_co = _PyFrame_GetCode(frame);
         names = PyValue_AsKnownObjectBorrow(PyTuple_GET_VALUE(
-            _PyFrame_GetCode(frame)->co_consts,
-            _PyIR_CallOperand(head, (int)IR_C(word) - 1)));
+            caller_co->co_consts,
+            _PyIR_CallKwConstIndex(caller_co, head)));
         positional -= (size_t)PyTuple_GET_SIZE(names);
     }
     PyValue result = _PyValue_VectorcallTstate(tstate, callable, args,

@@ -80,9 +80,47 @@ read_field(_PyIRWord word, int loc)
             return IR_AB(word);
         case _PyIR_LOC_BC:
             return IR_BC(word);
+        case _PyIR_LOC_ABC:
+            return (uint32_t)(word >> 16);
         default:
             Py_UNREACHABLE();
     }
+}
+
+uint32_t
+_PyIR_LookupWideKwNames(const PyCodeObject *co, const _PyIRWord *head)
+{
+    assert(co != NULL);
+    const _PyCodeIR *ir = co->_co_ir;
+    assert(ir != NULL && ir->wide_kwnames != NULL && ir->nwide_kwnames > 0);
+    uint32_t wi = UINT32_MAX;
+    const _PyCodeExec *exec = co->_co_exec;
+    if (exec != NULL && head >= exec->words &&
+        head < exec->words + exec->nwords)
+    {
+        wi = (uint32_t)(head - exec->words);
+    }
+    else if (head >= ir->words && head < ir->words + ir->nwords) {
+        wi = (uint32_t)(head - ir->words);
+    }
+    else {
+        Py_UNREACHABLE();
+    }
+    uint32_t lo = 0, hi = ir->nwide_kwnames;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        uint32_t mw = ir->wide_kwnames[mid].word;
+        if (mw == wi) {
+            return ir->wide_kwnames[mid].const_idx;
+        }
+        if (mw < wi) {
+            lo = mid + 1;
+        }
+        else {
+            hi = mid;
+        }
+    }
+    Py_UNREACHABLE();
 }
 
 int
@@ -1670,7 +1708,8 @@ pyc_ir_write_tree(pyc_ir_writer *w, PyInterpreterState *interp,
 
     pyc_ir_const_desc const_descs[PYC_IR_MAX_CONST_SLOTS];
     int can_emit = (ir != NULL && ir->nwords > 0 &&
-                    ir->nconst <= PYC_IR_MAX_CONST_SLOTS);
+                    ir->nconst <= PYC_IR_MAX_CONST_SLOTS &&
+                    ir->nwide_kwnames == 0);
     if (can_emit && ir->nconst > 0) {
         for (uint32_t j = 0; j < ir->nconst; j++) {
             if (pyc_ir_encode_const(interp, co, ir->const_values[j],
@@ -2323,7 +2362,7 @@ pyc_ir_validate_words(const uint8_t *raw_words, const uint8_t *raw_fb,
                        raw_words + (size_t)(i + 1u + (uint32_t)(kw_k / IR_OPERANDS_PER_WORD)) * sizeof(_PyIRWord),
                        sizeof(kw_word));
                 uint32_t kw_idx = (uint32_t)((kw_word >> (16 + 12 * (kw_k % IR_OPERANDS_PER_WORD))) & IR_FIELD_MAX);
-                if ((Py_ssize_t)kw_idx >= nco_consts) {
+                if (kw_idx == IR_FIELD_MAX || (Py_ssize_t)kw_idx >= nco_consts) {
                     ok = 0;
                     break;
                 }
@@ -3642,6 +3681,8 @@ pyc_ir_attach_tree(pyc_ir_reader *r, PyInterpreterState *interp,
                     ir->nrecords = eh.nrecords;
                     ir->nrecipes = eh.nrecipes;
                     ir->nscopes = eh.nscopes;
+                    ir->wide_kwnames = NULL;
+                    ir->nwide_kwnames = 0;
                     ir->nbytes = (uint32_t)alloc_size;
                     ir->exec_words = NULL;
                     co->_co_ir = ir;

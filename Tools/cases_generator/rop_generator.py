@@ -886,7 +886,9 @@ def arm_format(program: Program, arm: Arm) -> ir_arms.ArmFormat:
                 fb_schema = "Unary"
         elif pl.kind is FieldKind.target:
             has_target = True
-            target = "_PyIR_LOC_AB" if len(pl.slots) == 2 else LOC_NAMES[pl.slots[0]]
+            target = ("_PyIR_LOC_ABC" if len(pl.slots) == 3 else
+                      "_PyIR_LOC_AB" if len(pl.slots) == 2 else
+                      LOC_NAMES[pl.slots[0]])
         if not in_head:
             continue
         first = pl.slots[0]

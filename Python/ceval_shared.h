@@ -93,7 +93,7 @@ typedef struct {
  * co_consts, which the code keeps alive. */
 #define IR_CALL_KWNAMES() \
     _PyIR_AdoptTemp(PyTuple_GET_VALUE(FRAME_CO_CONSTS, \
-        _PyIR_CallOperand(this_instr, (int)IR_C(ir_word) - 1)))
+        _PyIR_CallKwConstIndex(_PyFrame_GetCode(frame), this_instr)))
 
 typedef enum {
     CALL_SELF_ABSENT,

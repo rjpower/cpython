@@ -1574,7 +1574,7 @@ static const _PyRopOperand _PyRop_Operands_IterOpen[] = {
     {"mode", ROP_FIELD_IMM, ROP_ROLE_NONE, 0, 2, 52, 0},  /* Enum<IterMode> */
 };
 static const _PyRopOperand _PyRop_Operands_Jump[] = {
-    {"target", ROP_FIELD_TARGET, ROP_ROLE_NONE, 0, 24, 16, 0},  /* FarHead */
+    {"target", ROP_FIELD_TARGET, ROP_ROLE_NONE, 0, 32, 16, 0},  /* FarHead */
 };
 static const _PyRopOperand _PyRop_Operands_Length[] = {
     {"dst", ROP_FIELD_HOME, ROP_ROLE_DST, 0, 12, 16, IR_F_LOCAL_A},  /* Dst */

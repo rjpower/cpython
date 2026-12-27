@@ -579,14 +579,22 @@ def pack(family: str, params: Iterable[Param], enums: Mapping[str, EnumDecl]
             i += 1
             continue
         second = SLOT_ORDER[i + 1] if i + 1 < len(SLOT_ORDER) else None
-        if second is None or second.word != first.word or (
-                first.width + second.width < bits):
-            problems.append((p, f"operand {p.name}:{type_text(p.type)} needs {bits} "
-                             f"bits; field {first.name} and the next field of its word "
-                             "cannot hold it"))
+        if second is not None and second.word == first.word and (
+                first.width + second.width >= bits):
+            placements.append(Placement(p.name, kind, bits, (first, second)))
+            i += 2
             continue
-        placements.append(Placement(p.name, kind, bits, (first, second)))
-        i += 2
+        third = SLOT_ORDER[i + 2] if i + 2 < len(SLOT_ORDER) else None
+        if (second is not None and third is not None
+                and second.word == first.word and third.word == first.word
+                and first.width + second.width + third.width >= bits):
+            placements.append(Placement(p.name, kind, bits, (first, second, third)))
+            i += 3
+            continue
+        problems.append((p, f"operand {p.name}:{type_text(p.type)} needs {bits} "
+                         f"bits; field {first.name} and the next field of its word "
+                         "cannot hold it"))
+        continue
     words = max((s.word for pl in placements for s in pl.slots), default=0)
     elements = tuple(s for s in SLOT_ORDER[i:] if s.word == 0) if spans else ()
     return Encoding(family, tuple(placements), words, elements), problems

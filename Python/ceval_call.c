@@ -1349,9 +1349,10 @@ _PyEval_call_bind_kwargs(_PyInterpreterFrame *frame, PyValue *slots, _PyInstr *h
     PyValue values[_Py_CALL_BIND_KEYWORD_CAPACITY];
     int count = 0;
     if (kwcount > 0) {
+        PyCodeObject *caller_co = _PyFrame_GetCode(frame);
         PyObject *names = PyValue_AsKnownObjectBorrow(PyTuple_GET_VALUE(
-            _PyFrame_GetCode(frame)->co_consts,
-            _PyIR_CallOperand(head, (int)IR_C(word) - 1)));
+            caller_co->co_consts,
+            _PyIR_CallKwConstIndex(caller_co, head)));
         for (int i = 0; i < kwcount; i++) {
             if (destinations[i] == _Py_CALL_BIND_TO_KWARGS) {
                 keys[count] = _PyTuple_ITEMS(names)[i];
@@ -2216,9 +2217,10 @@ _PyEval_call_push_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyObject *names = NULL;
     int positional = count;
     if (keywords) {
+        PyCodeObject *caller_co = _PyFrame_GetCode(frame);
         names = PyValue_AsKnownObjectBorrow(PyTuple_GET_VALUE(
-            _PyFrame_GetCode(frame)->co_consts,
-            _PyIR_CallOperand(head, (int)IR_C(word) - 1)));
+            caller_co->co_consts,
+            _PyIR_CallKwConstIndex(caller_co, head)));
         positional -= (int)PyTuple_GET_SIZE(names);
     }
     PyValue function;
@@ -2726,7 +2728,6 @@ _PyRop_PushPythonSnap(PyThreadState *tstate, _PyInterpreterFrame *frame,
                       _PyInstr *site, PyValue snap)
 {
     _PyInstr *head = site;
-    _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*head);
     PyTupleObject *tup = (PyTupleObject *)PyValue_AsKnownObjectBorrow(snap);
     PyValueBorrow callable = PyValue_Borrow(tup->ob_item[0]);
     Py_ssize_t count = Py_SIZE(tup) - 2;
@@ -2734,9 +2735,10 @@ _PyRop_PushPythonSnap(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyObject *names = NULL;
     Py_ssize_t positional = count;
     if (keywords) {
+        PyCodeObject *caller_co = _PyFrame_GetCode(frame);
         names = PyValue_AsKnownObjectBorrow(PyTuple_GET_VALUE(
-            _PyFrame_GetCode(frame)->co_consts,
-            _PyIR_CallOperand(head, (int)IR_C(word) - 1)));
+            caller_co->co_consts,
+            _PyIR_CallKwConstIndex(caller_co, head)));
         positional -= PyTuple_GET_SIZE(names);
     }
     PyFunctionObject *func =
@@ -2793,7 +2795,6 @@ call_native_snap_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
                       _PyInstr *site, PyValue snap, int observed)
 {
     _PyInstr *head = site;
-    _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*head);
     PyTupleObject *tup = (PyTupleObject *)PyValue_AsKnownObjectBorrow(snap);
     PyValueBorrow callable = PyValue_Borrow(tup->ob_item[0]);
     Py_ssize_t count = Py_SIZE(tup) - 2;
@@ -2801,9 +2802,10 @@ call_native_snap_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyObject *names = NULL;
     Py_ssize_t positional = count;
     if (keywords) {
+        PyCodeObject *caller_co = _PyFrame_GetCode(frame);
         names = PyValue_AsKnownObjectBorrow(PyTuple_GET_VALUE(
-            _PyFrame_GetCode(frame)->co_consts,
-            _PyIR_CallOperand(head, (int)IR_C(word) - 1)));
+            caller_co->co_consts,
+            _PyIR_CallKwConstIndex(caller_co, head)));
         positional -= PyTuple_GET_SIZE(names);
     }
     PyValue first = (observed && count > 0) ? tup->ob_item[2] : PyValue_NULL;

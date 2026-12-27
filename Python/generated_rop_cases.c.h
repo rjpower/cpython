@@ -72022,7 +72022,7 @@ IR_OUTLINED_FN(Cold_BranchTruth_Observed_truth_at_origin2_Failed) {
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Jump_Direct);
-            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 16), 32)));
         }
 
         TARGET(Jump_Trailing) {
@@ -72033,7 +72033,7 @@ IR_OUTLINED_FN(Cold_BranchTruth_Observed_truth_at_origin2_Failed) {
             (void)this_instr;
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Jump_Trailing);
-            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 16), 32)));
         }
 
 IR_OUTLINED_FN(Cold_Jump_Poll_events_pending1_Pending);
@@ -72051,7 +72051,7 @@ IR_OUTLINED_FN(Cold_Jump_Poll_events_pending1_Pending) {
     int ret1;
     goto rop_Jump_Poll_events_pending1_Pending;
     rop_Jump_Poll_Go:
-    IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
+    IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 16), 32)));
     rop_Jump_Poll_events_pending1_Pending:
     IR_PUBLISH_IP();
     ret1 = _PyRop_Extern(0, "frame.Poll", _PyRop_Poll(tstate, frame, this_instr));
@@ -72086,7 +72086,7 @@ IR_OUTLINED_FN(Cold_Jump_Poll_events_pending1_Pending) {
             if (Py_UNLIKELY(events_pending1_any)) {
                 goto rop_Jump_Poll_events_pending1_Pending;
             }
-            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 16), 32)));
             rop_Jump_Poll_events_pending1_Pending:
             IR_OUTLINE_GOTO(Cold_Jump_Poll_events_pending1_Pending);
         }
@@ -72107,7 +72107,7 @@ IR_OUTLINED_FN(Cold_Jump_Warm_events_pending1_Pending) {
     _PyInstr * h;
     goto rop_Jump_Warm_events_pending1_Pending;
     rop_Jump_Warm_Go:
-    ROP_OUTLINE_JIT_WARM((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
+    ROP_OUTLINE_JIT_WARM((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 16), 32)));
     rop_Jump_Warm_events_pending1_Pending:
     ret1 = _PyRop_Extern(0, "frame.Poll", _PyRop_Poll(tstate, frame, this_instr));
     ROP_LEAF_DRAIN();
@@ -72142,7 +72142,7 @@ IR_OUTLINED_FN(Cold_Jump_Warm_events_pending1_Pending) {
             if (Py_UNLIKELY(events_pending1_any)) {
                 goto rop_Jump_Warm_events_pending1_Pending;
             }
-            ROP_JIT_WARM((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
+            ROP_JIT_WARM((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 16), 32)));
             rop_Jump_Warm_events_pending1_Pending:
             IR_OUTLINE_GOTO(Cold_Jump_Warm_events_pending1_Pending);
         }
@@ -72172,7 +72172,7 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
     if (Py_UNLIKELY(ret1 < 0)) {
         goto rop_Jump_Observed_EventFailed;
     }
-    IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
+    IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 16), 32)));
     rop_Jump_Observed_events_pending1_Pending:
     ret2 = _PyRop_Extern(0, "frame.Poll", _PyRop_Poll(tstate, frame, this_instr));
     ROP_LEAF_DRAIN();
@@ -72206,7 +72206,7 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
             bool events_pending1_any;
             int ret1;
             int ret2;
-            goes_back = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.GoesBack", _PyRop_GoesBack(this_instr, (this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40))));
+            goes_back = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.GoesBack", _PyRop_GoesBack(this_instr, (this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 16), 32))));
             if (goes_back) {
                 goto rop_Jump_Observed_Back;
             }
@@ -72227,7 +72227,7 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_Jump_Observed_EventFailed;
             }
-            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 16), 32)));
             rop_Jump_Observed_events_pending1_Pending:
             IR_OUTLINE_GOTO(Cold_Jump_Observed_events_pending1_Pending);
             rop_Jump_Observed_EventFailed:

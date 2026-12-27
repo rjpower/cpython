@@ -920,7 +920,7 @@ _PyRop_ClassifyCallKw(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
             int nargs = (int)IR_C(word) - 1 - self_slot;
             PyCodeObject *caller = _PyFrame_GetCode(current_frame());
             PyValueBorrow names = PyTuple_GET_VALUE(
-                caller->co_consts, _PyIR_CallOperand(head, (int)IR_C(word) - 1));
+                caller->co_consts, _PyIR_CallKwConstIndex(caller, head));
             specialize_keyword_binding(func, &staged, nargs + self_present,
                                        self_slot && !self_present, names);
             chosen = _PySpec_CodeCreatesGenerator(code)

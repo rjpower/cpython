@@ -4716,10 +4716,10 @@ decode_code(PyCodeObject *co, cfg_builder *g, lower_arena *arena)
             PyErr_NoMemory();
             return ERROR;
         }
-        instrs = (decoded_instr *)unit_slab;
-        block_of_unit = (basicblock **)(unit_slab + sz_instrs);
-        instr_of_unit = (int *)(unit_slab + sz_instrs + sz_bou);
-        leader = (uint8_t *)(unit_slab + sz_instrs + sz_bou + sz_iou);
+        block_of_unit = (basicblock **)unit_slab;
+        instrs = (decoded_instr *)(unit_slab + sz_bou);
+        instr_of_unit = (int *)(unit_slab + sz_bou + sz_instrs);
+        leader = (uint8_t *)(unit_slab + sz_bou + sz_instrs + sz_iou);
     }
 
     handler_info *handlers = handlers_buf;

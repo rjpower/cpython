@@ -890,7 +890,7 @@ class CheckTests(unittest.TestCase):
         ("""family py.F(a: Src, b: Src, c: Src, u: FarHead)
   exits(next);
 """,
-         [(1, 37, "operand u:FarHead needs 24 bits; field D and the next field of its "
+         [(1, 37, "operand u:FarHead needs 32 bits; field D and the next field of its "
            "word cannot hold it")]),
         ("""family py.F(t: NearHead, u: FarHead)
   exits(branch, jump);
@@ -1061,11 +1061,12 @@ arm py.F.A inline
   exits(next);
 """, 1,
          [("t", "A"), ("m", "B"), ("a", "C"), ("b", "D"), ("w", "P0+P1")]),
-        # A near target takes one field, a far one two of the same word
+        # A near target takes one field, a far one (32-bit) three of the head
+        # or two 16-bit payload fields of the same operand word
         ("""family py.F(t: NearHead, u: FarHead, s: Src)
   exits(next);
-""", 0,
-         [("t", "A"), ("u", "B+C"), ("s", "D")]),
+""", 1,
+         [("t", "A"), ("u", "B+C+D"), ("s", "P0")]),
         ("""family py.F(a: Src, b: Src, c: Src, d: Src, u: FarHead)
   exits(next);
 """, 1,

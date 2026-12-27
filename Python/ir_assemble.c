@@ -60,6 +60,7 @@ struct assembler {
     buffer a_records;          /* recovery events of the source-only spans */
     buffer a_positions;        /* the position of each */
     buffer a_recipes;          /* the ingress recipes, int32_t entries */
+    buffer a_wide_kwnames;     /* wide CallKw kwnames (_PyIRWideKwNames) */
     _PyIRScope *a_scopes;      /* structured lexical scopes, or NULL */
     uint32_t a_nscopes;
     uint32_t *a_pcmap;
@@ -86,6 +87,7 @@ assemble_init(struct assembler *a)
     a->a_records = (buffer){0};
     a->a_positions = (buffer){0};
     a->a_recipes = (buffer){0};
+    a->a_wide_kwnames = (buffer){0};
     a->a_scopes = NULL;
     a->a_nscopes = 0;
 }
@@ -154,6 +156,7 @@ assemble_free(struct assembler *a)
     buffer_free(&a->a_records);
     buffer_free(&a->a_positions);
     buffer_free(&a->a_recipes);
+    buffer_free(&a->a_wide_kwnames);
     PyMem_Free(a->a_scopes);
 }
 
@@ -503,13 +506,18 @@ call_noperands(const _PyRegOp *op)
 }
 
 /* The field of operand k of op: a slot, or for the names of a CALL_KW the
- * index of their tuple in co_consts. */
+ * index of their tuple in co_consts (or IR_FIELD_MAX sentinel when >= 4095,
+ * resolved via _PyCodeIR.wide_kwnames). */
 static uint32_t
 call_operand_field(_PyRegCfg *cfg, const _PyRegOp *op, int k, int n)
 {
     if (op->opcode == ROP_OP_CallKw_Generic && k == n - 1) {
         int kwnames = _PyRegCfg_OpCold(cfg, op)->kwnames;
-        return kwnames > 0 ? (uint32_t)(kwnames - 1) : 0;
+        if (kwnames <= 0) {
+            return 0;
+        }
+        uint32_t idx = (uint32_t)(kwnames - 1);
+        return idx < IR_FIELD_MAX ? idx : IR_FIELD_MAX;
     }
     const int *in = _PyReg_IN(cfg, op);
     int first = op->opcode == ROP_OP_CallEx_Generic ? 2 : 2 - call_has_self(op);
@@ -644,6 +652,12 @@ encode_spans(_PyRegCfg *cfg, _PyRegOp *op, const _PyIRFormat *fmt,
     for (int f = 0; f < 4; f++) {
         int role = fmt->roles[f];
         if (role == _PyIR_ROLE_COUNT) {
+            if (counts[c] < 0 || counts[c] > IR_FIELD_MAX) {
+                if (elems != elems_buf) {
+                    PyMem_Free(elems);
+                }
+                return too_large("span count", counts[c]);
+            }
             fields[f] = (uint32_t)counts[c++];
         }
         else if (role == _PyIR_ROLE_ELEMENT) {
@@ -665,11 +679,23 @@ encode_spans(_PyRegCfg *cfg, _PyRegOp *op, const _PyIRFormat *fmt,
                 (fmt->imm == _PyIR_LOC_BC && f == 1) ||
                 (fmt->imm == _PyIR_LOC_AB && f == 0))
             {
+                if (op->oparg < 0 || op->oparg > IR_CD_MAX) {
+                    if (elems != elems_buf) {
+                        PyMem_Free(elems);
+                    }
+                    return too_large("oparg", op->oparg);
+                }
                 fields[f] = (uint32_t)op->oparg & IR_FIELD_MAX;
                 fields[f + 1] = (uint32_t)op->oparg >> 12;
                 f++;
             }
             else {
+                if (op->oparg < 0 || op->oparg > IR_FIELD_MAX) {
+                    if (elems != elems_buf) {
+                        PyMem_Free(elems);
+                    }
+                    return too_large("oparg", op->oparg);
+                }
                 fields[f] = (uint32_t)op->oparg;
             }
         }
@@ -1132,12 +1158,14 @@ static int
 prepare_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
               int code_flags, fb_site **fb_sites, fb_site *fb_sites_buf,
               int *n_fb_sites, int *fb_sites_cap, int *has_back_edge,
-              int *has_source_only, int *has_delegated, int *has_except)
+              int *has_source_only, int *has_delegated, int *has_except,
+              int *has_wide_kwnames)
 {
     RETURN_IF_ERROR(lower_completions(cfg));
     int src_only = 0;
     int delegated = 0;
     int any_exc = 0;
+    int wide_kw = 0;
     int back_edge = 0;
     int check_loops = (code_flags & CO_OPTIMIZED) != 0;
     int word = START_WORDS;
@@ -1196,15 +1224,15 @@ prepare_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
                 if (op->opcode == ROP_OP_CallKw_Generic &&
                     op_cold[i].kwnames - 1 >= IR_FIELD_MAX)
                 {
-                    return too_large("call keyword names constant",
-                                     op_cold[i].kwnames - 1);
+                    wide_kw = 1;
                 }
                 op->noperands = (int16_t)nops;
                 nw += operand_word_count(nops);
             }
             else if (fmt->operands == _PyIR_OPERANDS_SPANS) {
                 int n = span_nelems(cfg, op);
-                if (n < 0 || n > 2 * IR_FIELD_MAX) {
+                int max_n = _PyIR_SpanCountFields(fmt) * IR_FIELD_MAX;
+                if (n < 0 || n > max_n) {
                     return too_large("parallel move", n);
                 }
                 nw = span_word_count(fmt, n);
@@ -1227,6 +1255,7 @@ prepare_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
     *has_source_only = src_only;
     *has_delegated = delegated;
     *has_except = any_exc;
+    *has_wide_kwnames = wide_kw;
     return SUCCESS;
 }
 
@@ -1531,17 +1560,29 @@ encode(_PyRegCfg *cfg, _PyRegOp *op, const _PyIRFormat *fmt, _PyIRWord *word)
         // its encoding gives it; the oparg, if any, has its own field
         // A relaxed branch takes the second jump, which follows the
         // operand words and the first jump
-        int distance = op->nwords > 1 + fmt->fixed_words
-            ? 1 + fmt->fixed_words : jump_target(cfg, op) - (op->word + 1);
-        int bits = fmt->target == _PyIR_LOC_AB ? 24 : 12;
-        if (distance < -(1 << (bits - 1)) || distance >= (1 << (bits - 1))) {
-            return too_large("distance", distance);
+        int64_t distance = op->nwords > 1 + fmt->fixed_words
+            ? (int64_t)(1 + fmt->fixed_words)
+            : (int64_t)jump_target(cfg, op) - (int64_t)(op->word + 1);
+        if (fmt->target == _PyIR_LOC_ABC) {
+            if (distance < INT32_MIN || distance > INT32_MAX) {
+                return too_large("distance", (int)distance);
+            }
+            uint32_t u = (uint32_t)(int32_t)distance;
+            fields[0] = u & IR_FIELD_MAX;
+            fields[1] = (u >> 12) & IR_FIELD_MAX;
+            fields[2] = (u >> 24) & 0xFF;
         }
-        if (fmt->target == _PyIR_LOC_AB) {
+        else if (fmt->target == _PyIR_LOC_AB) {
+            if (distance < -(1 << 23) || distance >= (1 << 23)) {
+                return too_large("distance", (int)distance);
+            }
             fields[0] = (uint32_t)distance & IR_FIELD_MAX;
             fields[1] = ((uint32_t)distance >> 12) & IR_FIELD_MAX;
         }
         else {
+            if (distance < -(1 << 11) || distance >= (1 << 11)) {
+                return too_large("distance", (int)distance);
+            }
             fields[fmt->target - _PyIR_LOC_A] = (uint32_t)distance & IR_FIELD_MAX;
         }
         if (fmt->imm >= _PyIR_LOC_A && fmt->imm <= _PyIR_LOC_D) {
@@ -1583,14 +1624,19 @@ encode(_PyRegCfg *cfg, _PyRegOp *op, const _PyIRFormat *fmt, _PyIRWord *word)
 }
 
 /* The trailing jump at word index `at` to word index `target`: a signed
- * distance from the next word, in the fields A and B as every Jump arm
- * has it */
-static inline _PyIRWord
-jump_word(int at, int target)
+ * 32-bit distance from the next word, in fields A, B, and the low byte of C
+ * (FarHead, _PyIR_LOC_ABC) as every Jump arm has it. */
+static inline int
+jump_word(int at, int target, _PyIRWord *out)
 {
-    int distance = target - (at + 1);
-    return IR_WORD(ROP_HANDLER_Jump_Trailing, distance & IR_FIELD_MAX,
-                   (distance >> 12) & IR_FIELD_MAX, 0, 0);
+    int64_t distance = (int64_t)target - (int64_t)(at + 1);
+    if (distance < INT32_MIN || distance > INT32_MAX) {
+        return too_large("distance", (int)distance);
+    }
+    uint32_t u = (uint32_t)(int32_t)distance;
+    *out = IR_WORD(ROP_HANDLER_Jump_Trailing, u & IR_FIELD_MAX,
+                   (u >> 12) & IR_FIELD_MAX, (u >> 24) & 0xFF, 0);
+    return SUCCESS;
 }
 
 /* The words, pcmap and the feedback table, in a->a_words, a->a_pcmap and
@@ -1611,11 +1657,13 @@ assemble_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
     int n_fb_sites = 0;
     int fb_sites_cap = ASM_FB_STACK;
     int has_back_edge = 0;
+    int has_wide_kwnames = 0;
     int prep_err = prepare_words(a, cfg, consts, code_flags,
                                  &fb_sites, fb_sites_buf,
                                  &n_fb_sites, &fb_sites_cap,
                                  &has_back_edge, has_source_only,
-                                 has_delegated, has_except);
+                                 has_delegated, has_except,
+                                 &has_wide_kwnames);
     if (prep_err == SUCCESS) {
         prep_err = place_entries(a, cfg, fb_sites, n_fb_sites, has_back_edge);
     }
@@ -1628,7 +1676,9 @@ assemble_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
     }
 
     int nwords = Py_MAX(a->a_nwords, 1);
-    if (!*has_except && !*has_source_only && !cfg->has_save_local) {
+    if (!*has_except && !*has_source_only && !cfg->has_save_local &&
+        !has_wide_kwnames)
+    {
         size_t snwords = (size_t)nwords;
         size_t nfb = (size_t)a->a_nfb;
         size_t nconst = (size_t)cfg->nconst;
@@ -1658,6 +1708,8 @@ assemble_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
         ir->recipes = (int32_t *)p;
         ir->scopes = NULL;
         ir->nscopes = 0;
+        ir->wide_kwnames = NULL;
+        ir->nwide_kwnames = 0;
         ir->nbytes = (uint32_t)ir_size;
         a->a_direct_ir = ir;
         a->a_words = ir->words;
@@ -1729,6 +1781,17 @@ assemble_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
             }
             if (_PyIR_CALL_SHAPED(fmt->operands)) {
                 encode_operand_words(cfg, op, &words[w + 1]);
+                if (op->opcode == ROP_OP_CallKw_Generic) {
+                    int kw = _PyRegCfg_OpCold(cfg, op)->kwnames;
+                    if (kw > 0 && (uint32_t)(kw - 1) >= IR_FIELD_MAX) {
+                        struct _PyIRWideKwNames entry = {
+                            .word = (uint32_t)w,
+                            .const_idx = (uint32_t)(kw - 1),
+                        };
+                        RETURN_IF_ERROR(buffer_write(&a->a_wide_kwnames, &entry,
+                                                     sizeof(entry)));
+                    }
+                }
             }
             else if (fmt->fixed_words) {
                 // P0 of the first operand word is the feedback entry
@@ -1737,26 +1800,31 @@ assemble_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
                     // A relaxed branch: its fall-through word jumps over
                     // the second jump, which goes to the target
                     int k = fmt->fixed_words;
-                    words[w + 1 + k] = jump_word(w + 1 + k, w + RELAXED_BRANCH_WORDS + k);
-                    words[w + 2 + k] = jump_word(w + 2 + k, jump_target(cfg, op));
+                    RETURN_IF_ERROR(jump_word(w + 1 + k, w + RELAXED_BRANCH_WORDS + k,
+                                              &words[w + 1 + k]));
+                    RETURN_IF_ERROR(jump_word(w + 2 + k, jump_target(cfg, op),
+                                              &words[w + 2 + k]));
                 }
             }
             else if (nw > 1) {
                 int exit = jump_target(cfg, op);
                 if (IS_FOR_ITER(op)) {
-                    words[w + 1] = jump_word(w + 1, w + RELAXED_FOR_ITER_WORDS);
-                    words[w + 2] = jump_word(w + 2, exit);
+                    RETURN_IF_ERROR(jump_word(w + 1, w + RELAXED_FOR_ITER_WORDS,
+                                              &words[w + 1]));
+                    RETURN_IF_ERROR(jump_word(w + 2, exit, &words[w + 2]));
                 }
                 else if (fmt->target != _PyIR_LOC_NONE) {
                     // The branch reaches the second jump; the word after the
                     // branch skips it
-                    words[w + 1] = jump_word(w + 1, w + RELAXED_BRANCH_WORDS);
-                    words[w + 2] = jump_word(w + 2, exit);
+                    RETURN_IF_ERROR(jump_word(w + 1, w + RELAXED_BRANCH_WORDS,
+                                              &words[w + 1]));
+                    RETURN_IF_ERROR(jump_word(w + 2, exit, &words[w + 2]));
                 }
                 else {
                     assert(IS_SEND(op));
-                    words[w + 1] = jump_word(w + 1, w + RELAXED_SEND_WORDS);
-                    words[w + 2] = jump_word(w + 2, exit);
+                    RETURN_IF_ERROR(jump_word(w + 1, w + RELAXED_SEND_WORDS,
+                                              &words[w + 1]));
+                    RETURN_IF_ERROR(jump_word(w + 2, exit, &words[w + 2]));
                 }
             }
         }
@@ -1777,10 +1845,12 @@ make_ir(struct assembler *a, _PyRegCfg *cfg, int nfixed, int nslots,
     size_t nrecords = a->a_records.size / _PyIR_RECOVERY_RECORD;
     size_t nrecipes = a->a_recipes.size / sizeof(int32_t);
     size_t nscopes = (size_t)a->a_nscopes;
+    size_t nwide_kw = a->a_wide_kwnames.size / sizeof(struct _PyIRWideKwNames);
     _PyCodeIR *ir;
     size_t size;
     if (a->a_direct_ir != NULL) {
-        assert(nexc == 0 && nrecords == 0 && nrecipes == 0 && nscopes == 0);
+        assert(nexc == 0 && nrecords == 0 && nrecipes == 0 &&
+               nscopes == 0 && nwide_kw == 0);
         ir = a->a_direct_ir;
         size = (size_t)ir->nbytes;
         if (nconst) {
@@ -1801,7 +1871,8 @@ make_ir(struct assembler *a, _PyRegCfg *cfg, int nfixed, int nslots,
             + ALIGN8(nrecords * _PyIR_RECOVERY_RECORD)
             + ALIGN8(nrecords * _PyIR_POSITION_RECORD)
             + ALIGN8(nrecipes * sizeof(int32_t))
-            + ALIGN8(nscopes * sizeof(_PyIRScope));
+            + ALIGN8(nscopes * sizeof(_PyIRScope))
+            + ALIGN8(nwide_kw * sizeof(struct _PyIRWideKwNames));
         char *block = PyMem_Malloc(size);
         if (block == NULL) {
             PyErr_NoMemory();
@@ -1848,12 +1919,22 @@ make_ir(struct assembler *a, _PyRegCfg *cfg, int nfixed, int nslots,
         if (nscopes) {
             ir->scopes = (_PyIRScope *)p;
             memcpy(p, a->a_scopes, nscopes * sizeof(_PyIRScope));
+            p += ALIGN8(nscopes * sizeof(_PyIRScope));
         }
         else {
             ir->scopes = NULL;
         }
+        if (nwide_kw) {
+            ir->wide_kwnames = (struct _PyIRWideKwNames *)p;
+            memcpy(p, a->a_wide_kwnames.data,
+                   nwide_kw * sizeof(struct _PyIRWideKwNames));
+        }
+        else {
+            ir->wide_kwnames = NULL;
+        }
     }
     ir->nscopes = (uint32_t)nscopes;
+    ir->nwide_kwnames = (uint32_t)nwide_kw;
     ir->nrecipes = (uint32_t)nrecipes;
     ir->nwords = (uint32_t)nwords;
     ir->nfixed = (uint32_t)nfixed;

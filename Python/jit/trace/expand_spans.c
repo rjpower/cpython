@@ -1154,11 +1154,12 @@ span_logged_mv_fmt(compiler *c)
 }
 
 /* Find the caller's destination slot for the inlined call that entered
- * `depth` prior to log entry `from_k`, and return its words array in
- * `*out_words`.  Returns the caller's destination slot (>= 0), or -1 if
- * no enclosing call entry exists in the log. */
+ * `depth` prior to log entry `from_k`, and return its code object and words
+ * array in `*out_code` and `*out_words`.  Returns the caller's destination
+ * slot (>= 0), or -1 if no enclosing call entry exists in the log. */
 static int
 span_find_caller_return_slot(compiler *c, int from_k, int depth,
+                             PyCodeObject **out_code,
                              const _PyIRWord **out_words)
 {
     if (depth <= 0 || depth > c->act.depth) {
@@ -1168,14 +1169,21 @@ span_find_caller_return_slot(compiler *c, int from_k, int depth,
     if (caller_code == NULL || caller_code->_co_exec == NULL) {
         return -1;
     }
+    uint32_t caller_nwords = caller_code->_co_exec->nwords;
     for (int k = from_k; k > 0; k--) {
         const _PyTraceLogEntry *e = &c->log->entries[k];
         if (e->depth == depth && e->event == _PyTrace_EVENT_ENTER) {
             const _PyTraceLogEntry *call_e = &c->log->entries[k - 1];
-            if (call_e->depth != depth - 1) {
+            if (call_e->depth != depth - 1 ||
+                call_e->event != _PyTrace_EVENT_NONE ||
+                call_e->code >= c->log->ncodes ||
+                c->log->codes[call_e->code].code != caller_code ||
+                call_e->word >= caller_nwords)
+            {
                 return -1;
             }
             const _PyIRWord *words = caller_code->_co_exec->words;
+            *out_code = caller_code;
             *out_words = words;
             return (int)IR_A(words[call_e->word]);
         }
@@ -1189,9 +1197,14 @@ span_find_caller_return_slot(compiler *c, int from_k, int depth,
 static int
 span_dst_used_as_tag(compiler *c, int dst, int want_float)
 {
+    if (c->act.code == NULL || c->act.code->_co_exec == NULL) {
+        return 0;
+    }
     int cur_slot = dst;
     int cur_depth = c->act.depth;
+    PyCodeObject *cur_code = c->act.code;
     const _PyIRWord *cur_words = c->act.words;
+    uint32_t cur_nwords = cur_code->_co_exec->nwords;
     int steps = 0;
     int limit = c->w.k + 128;
     if (limit > c->log->nentries) {
@@ -1205,19 +1218,36 @@ span_dst_used_as_tag(compiler *c, int dst, int want_float)
         if (e->depth < cur_depth) {
             break;
         }
+        if (e->event != _PyTrace_EVENT_NONE) {
+            if (e->event == _PyTrace_EVENT_ENTER) {
+                break;
+            }
+            continue;
+        }
+        if (e->code >= c->log->ncodes ||
+            c->log->codes[e->code].code != cur_code ||
+            e->word >= cur_nwords ||
+            e->arm < ROP_FIRST_HANDLER ||
+            e->arm >= ROP_FIRST_HANDLER + ROP_NUM_ARMS)
+        {
+            break;
+        }
         steps++;
         _PyIRWord w = cur_words[e->word];
         int arm = _PyIR_DeclaredArm(e->arm);
         int family = _PyRop_Arms[e->arm - ROP_FIRST_HANDLER].family;
         if (family == ROP_FAMILY_Return) {
             if ((int)IR_A(w) == cur_slot && cur_depth > 0) {
+                PyCodeObject *caller_code = NULL;
                 const _PyIRWord *caller_words = NULL;
                 int ret_slot = span_find_caller_return_slot(
-                    c, k, cur_depth, &caller_words);
+                    c, k, cur_depth, &caller_code, &caller_words);
                 if (ret_slot >= 0) {
                     cur_slot = ret_slot;
                     cur_depth--;
+                    cur_code = caller_code;
                     cur_words = caller_words;
+                    cur_nwords = caller_code->_co_exec->nwords;
                     continue;
                 }
             }
@@ -1409,18 +1439,52 @@ trace_classify_const_array_fmt(compiler *c, _PyJitRef ref, PyTypeObject *ltp,
     return _PyJIT_BUF_FMT_ANY;
 }
 
-/* Check whether any SetItem/GetItem in the current loop log touches a float
- * value on the same receiver slot (handles integer-literal stores like
- * a[i] = 0 into an array.array('d') that is read as float elsewhere). */
+/* Check whether any SetItem/GetItem in the current activation's log slice
+ * touches a float value on the same receiver slot (handles integer-literal
+ * stores like a[i] = 0 into an array.array('d') that is read as float
+ * elsewhere). */
 static int
 trace_log_array_slot_uses_float(compiler *c, int recv_slot)
 {
-    if (recv_slot < 0) {
+    if (recv_slot < 0 || c->act.code == NULL || c->act.code->_co_exec == NULL) {
         return 0;
     }
-    for (int k = 0; k < c->log->nentries; k++) {
+    uint32_t nwords = c->act.code->_co_exec->nwords;
+    int act_lo = 0;
+    int act_hi = c->log->nentries;
+    if (c->act.depth > 0) {
+        act_lo = c->w.k;
+        while (act_lo > 0) {
+            const _PyTraceLogEntry *pe = &c->log->entries[act_lo];
+            if (pe->depth == c->act.depth && pe->event == _PyTrace_EVENT_ENTER) {
+                break;
+            }
+            if (c->log->entries[act_lo - 1].depth < c->act.depth) {
+                break;
+            }
+            act_lo--;
+        }
+        act_hi = c->w.k + 1;
+        while (act_hi < c->log->nentries &&
+               c->log->entries[act_hi].depth >= c->act.depth)
+        {
+            if (c->log->entries[act_hi].depth == c->act.depth &&
+                c->log->entries[act_hi].event == _PyTrace_EVENT_ENTER)
+            {
+                break;
+            }
+            act_hi++;
+        }
+    }
+    for (int k = act_lo; k < act_hi; k++) {
         const _PyTraceLogEntry *e = &c->log->entries[k];
         if (e->depth != c->act.depth || e->event != _PyTrace_EVENT_NONE) {
+            continue;
+        }
+        if (e->code >= c->log->ncodes ||
+            c->log->codes[e->code].code != c->act.code ||
+            e->word >= nwords)
+        {
             continue;
         }
         _PyIRWord w = c->act.words[e->word];

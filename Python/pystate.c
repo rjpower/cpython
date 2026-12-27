@@ -1927,6 +1927,23 @@ tstate_delete_common(PyThreadState *tstate, int release_gil, int is_unlinked)
         PyMutex_Unlock(&tstate->interp->asyncio_tasks_lock);
     }
     assert(llist_empty(&tstate_impl->asyncio_tasks_head));
+
+    /* Free raw heap buffers belonging to this cleared thread state on both
+     * linked and unlinked (_PyThreadState_DeleteList / fork / finalize) paths. */
+    PyMem_RawFree(tstate_impl->eval_switches.items);
+    tstate_impl->eval_switches.items = NULL;
+    tstate_impl->eval_switches.count = tstate_impl->eval_switches.size = 0;
+
+    PyMem_RawFree(tstate_impl->pending_call_disables.heap_entries);
+    tstate_impl->pending_call_disables.heap_entries = NULL;
+    tstate_impl->pending_call_disables.count = 0;
+    tstate_impl->pending_call_disables.cap = 0;
+
+    PyMem_RawFree(tstate_impl->binary_saved.heap_entries);
+    tstate_impl->binary_saved.heap_entries = NULL;
+    tstate_impl->binary_saved.count = 0;
+    tstate_impl->binary_saved.cap = 0;
+
     if (is_unlinked) {
         return;
     }
@@ -1984,20 +2001,6 @@ tstate_delete_common(PyThreadState *tstate, int release_gil, int is_unlinked)
 
     // XXX Move to PyThreadState_Clear()?
     clear_datastack(tstate);
-    /* The switch entries name frames of the stack that is gone */
-    PyMem_RawFree(tstate_impl->eval_switches.items);
-    tstate_impl->eval_switches.items = NULL;
-    tstate_impl->eval_switches.count = tstate_impl->eval_switches.size = 0;
-
-    PyMem_RawFree(tstate_impl->pending_call_disables.heap_entries);
-    tstate_impl->pending_call_disables.heap_entries = NULL;
-    tstate_impl->pending_call_disables.count = 0;
-    tstate_impl->pending_call_disables.cap = 0;
-
-    PyMem_RawFree(tstate_impl->binary_saved.heap_entries);
-    tstate_impl->binary_saved.heap_entries = NULL;
-    tstate_impl->binary_saved.count = 0;
-    tstate_impl->binary_saved.cap = 0;
 
     if (release_gil) {
         _PyEval_ReleaseLock(tstate->interp, tstate, 1);

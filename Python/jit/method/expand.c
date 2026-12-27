@@ -3981,6 +3981,16 @@ _PyMethodJit_FindTryHandler(const MJMethod *m, uint32_t py_word,
     return NULL;
 }
 
+static PyValue
+mj_try_elide_set_exc(PyValue exc_type_val)
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (!_PyErr_Occurred(tstate)) {
+        PyErr_SetNone(PyValue_AsKnownObjectBorrow(exc_type_val));
+    }
+    return PyValue_NULL;
+}
+
 int32_t
 _PyMethodJit_EmitTryElideBlock(MJMethod *m, uint32_t py_word, MJFramePhase phase,
                                const MJTryHandlerInfo *th, int32_t fallback_bid)
@@ -4040,13 +4050,50 @@ _PyMethodJit_EmitTryElideBlock(MJMethod *m, uint32_t py_word, MJFramePhase phase
     }
 
     /* Clear scratch slots [first_clear, nslots) in reverse order identically
-     * to error_clear_slots() in ceval.c before jumping to target_w. */
+     * to error_clear_slots() in ceval.c using nodrain closes, then fence on
+     * queued finalizers / observer switch before eliding the except block.
+     * If any retired temporary queued a __del__ or weakref callback, divert to
+     * a cold block that drains finalizers and raises exc_type into the
+     * interpreter's normal exception handler so monitoring/tracing/globals
+     * mutations inside __del__ are observed on the except/handler lines. */
     _PyJitRef zero_w = _PyMethodJit_BeConst(&ebe, _PyJIT_REP_WORD, 0);
     int nslots = _PyFrame_NumSlotsForCodeObject(m->code);
-    for (int s = nslots - 1; s >= (int)th->first_clear; s--) {
-        _PyJitRef oldv = _PyMethodJit_BeLoadHome(&ebe, s);
-        _PyMethodJit_BeStoreHome(&ebe, s, zero_w);
-        _PyMethodJit_BeCloseEx(&ebe, oldv, 0);
+    if ((int)th->first_clear < nslots) {
+        for (int s = nslots - 1; s >= (int)th->first_clear; s--) {
+            _PyJitRef oldv = _PyMethodJit_BeLoadHome(&ebe, s);
+            _PyMethodJit_BeStoreHome(&ebe, s, zero_w);
+            _PyMethodJit_BeCloseEx(&ebe, oldv, 1);
+        }
+        int32_t cold_raise_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
+        int32_t err_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
+        if (cold_raise_bid < 0 || err_bid < 0) {
+            return -1;
+        }
+        if (_PyMethodJit_BeEmitDrainFence(&ebe, cold_raise_bid, 1) < 0) {
+            return -1;
+        }
+
+        MJBlockEmit rbe;
+        _PyMethodJit_BeInit(&rbe, m, cold_raise_bid, py_word, phase, NULL);
+        _PyMethodJit_BePublishIp(&rbe);
+        _PyJitRef r_ts = _PyMethodJit_BeThread(&rbe);
+        (void)_PyMethodJit_BeEmitOp(&rbe, _PyJIT_OP_frame_DrainFinalizers,
+                                    _PyJIT_REP_NONE, 0, 0, &r_ts, 1);
+        _PyJitRef call_args[2] = {
+            _PyMethodJit_BeConst(&rbe, _PyJIT_REP_PTR,
+                                 (int64_t)(uintptr_t)mj_try_elide_set_exc),
+            _PyMethodJit_BeConst(
+                &rbe, _PyJIT_REP_WORD,
+                (int64_t)_PyValue_Word(
+                    PyValue_FromObjectBorrow((PyObject *)th->exc_type))),
+        };
+        int32_t succs[2] = { err_bid, err_bid };
+        int16_t pslots[2] = { -1, -1 };
+        _PyMethodCfg_SetCases(m, jit_block_id(cold_raise_bid),
+                              _PyJIT_OP_call_CValue0,
+                              call_args, 2, _PyJIT_NO_REF, 2, 0,
+                              succs, pslots, NULL);
+        _PyMethodCfg_SetExitRaise(m, jit_block_id(err_bid), py_word, 0, 0);
     }
     if (th->copy_dst >= 0) {
         _PyJitRef srcv = _PyMethodJit_BeLoadHome(&ebe, th->copy_src);
@@ -6226,9 +6273,9 @@ build_bound_bind_plan(MJMethod *m, uint32_t w, int handler,
     if (total_c < 1 + has_self) {
         return 0;
     }
-    int kw_const_idx = _PyIR_CallOperand(&m->words[w], total_c - 1);
+    uint32_t kw_const_idx = _PyIR_CallKwConstIndex(m->code, &m->words[w]);
     if (m->code->co_consts == NULL ||
-        kw_const_idx < 0 || kw_const_idx >= PyTuple_GET_SIZE(m->code->co_consts)) {
+        kw_const_idx >= (uint32_t)PyTuple_GET_SIZE(m->code->co_consts)) {
         return 0;
     }
     PyValueBorrow kwv = PyTuple_GET_VALUE(m->code->co_consts, kw_const_idx);

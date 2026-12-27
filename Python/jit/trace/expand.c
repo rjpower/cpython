@@ -563,7 +563,9 @@ close_origin_word(const compiler *c)
         return c->w.entry->word;
     }
     for (int i = c->w.k - 1; i >= 0; i--) {
-        if (c->log->entries[i].depth == c->act.depth) {
+        if (c->log->entries[i].depth == c->act.depth &&
+            c->log->entries[i].event == _PyTrace_EVENT_NONE)
+        {
             return c->log->entries[i].word;
         }
     }
@@ -1552,6 +1554,15 @@ check_destinations(compiler *c)
         return 0;
     }
     const _PyTraceLogEntry *next = &c->log->entries[c->w.knext];
+    if (next->depth != c->act.depth ||
+        next->event != _PyTrace_EVENT_NONE ||
+        next->code >= c->log->ncodes ||
+        c->log->codes[next->code].code != c->act.code ||
+        c->act.code == NULL || c->act.code->_co_exec == NULL ||
+        next->word >= c->act.code->_co_exec->nwords)
+    {
+        return 0;
+    }
     const _PyJitTpl *t = template_of(next->arm);
     if (t != NULL && t->noperands == 0 && t->ncands > 0) {
         /* A generic arm's template is not walked: its candidates share its

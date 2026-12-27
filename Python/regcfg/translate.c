@@ -1182,8 +1182,14 @@ _PyRegTr_MaterializePos(_PyRegTr *t, const _PyRegOp *src, int pos)
     }
     t->stack[pos] = val_reg;
     t->nlazy_live--;
-    if (pos < IR_MAX_SLOTS && val_reg >= _PyReg_FRESH0(t->cfg)) {
-        t->natural[val_reg - _PyReg_FRESH0(t->cfg)] = pos;
+    if (pos < IR_MAX_SLOTS) {
+        if (pos + 1 > t->apos) {
+            RETURN_IF_ERROR(tr_ensure_pos(t, pos + 1));
+        }
+        t->touched = Py_MAX(t->touched, pos + 1);
+        if (val_reg >= _PyReg_FRESH0(t->cfg)) {
+            t->natural[val_reg - _PyReg_FRESH0(t->cfg)] = pos;
+        }
     }
     return SUCCESS;
 }
@@ -1402,7 +1408,49 @@ _PyRegTr_Stack(_PyRegTr *t, const _PyRegOp *instr)
     if (jumps) {
         // The target finds its parameters.  The window of FOR_ITER and
         // SEND is the stack they leave there.
-        RETURN_IF_ERROR(bind_edge(t, window ? depth : depth - popped, instr));
+        int edge_depth = window ? depth : depth - popped;
+        if (!window) {
+            // A non-window jump reads its popped operands above edge_depth
+            // AFTER bind_edge() writes CANON(0..edge_depth-1) and renames
+            // fresh identities below edge_depth.  Move any conflicting
+            // operand into a fresh temporary first so bind_edge() cannot
+            // clobber or invalidate it.
+            for (int j = edge_depth; j < depth; j++) {
+                int v = t->stack[j];
+                int clobbered = _PyReg_IS_CANON(cfg, v) &&
+                                v - cfg->nlocalsplus < edge_depth;
+                int aliased = 0;
+                for (int k = 0; k < edge_depth; k++) {
+                    if (t->stack[k] == v) {
+                        aliased = 1;
+                        break;
+                    }
+                }
+                if (clobbered || aliased) {
+                    int tmp;
+                    _PyRegOp *mv;
+                    RETURN_IF_ERROR(_PyRegTr_Fresh(t, &tmp));
+                    if (aliased) {
+                        RETURN_IF_ERROR(_PyRegTr_EmitTaking(
+                            t, instr, ROP_SELECT_Move_copy,
+                            &v, 1, 0, &tmp, 1, &mv));
+                    }
+                    else {
+                        RETURN_IF_ERROR(_PyRegTr_Emit(
+                            t, instr, ROP_OP_Move_Transfer,
+                            &v, 1, &tmp, 1, &mv));
+                    }
+                    mv->oparg = 0;
+                    mv->target = -1;
+                    mv->flags = 0;
+                    if (j < IR_MAX_SLOTS) {
+                        t->natural[tmp - _PyReg_FRESH0(cfg)] = j;
+                    }
+                    t->stack[j] = tmp;
+                }
+            }
+        }
+        RETURN_IF_ERROR(bind_edge(t, edge_depth, instr));
     }
     t->nrec = 0;
     if (instr->except >= 0) {
@@ -1559,7 +1607,18 @@ translate_instr(_PyRegTr *t, const _PyRegOp *instr)
         rule = _PyRegCfg_RuleRefuse;
     }
     if (t->nlazy_live > 0) {
-        RETURN_IF_ERROR(materialize_instr_inputs(t, instr));
+        if (instr->except >= 0) {
+            int hbase = Py_MIN(_PyRegCfg_HandlerBase(t->cfg, instr->except),
+                               t->sp);
+            for (int k = 0; k < hbase; k++) {
+                if (t->stack[k] < 0) {
+                    RETURN_IF_ERROR(_PyRegTr_MaterializePos(t, instr, k));
+                }
+            }
+        }
+        if (t->nlazy_live > 0) {
+            RETURN_IF_ERROR(materialize_instr_inputs(t, instr));
+        }
     }
     t->src_sp = t->sp;
     // The edges of instr: its handler's, and its jump's

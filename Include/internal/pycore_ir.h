@@ -268,6 +268,7 @@ enum {
     _PyIR_LOC_AB,       // A and B, 24 bits
     _PyIR_LOC_FBARG,    // the oparg, in the arg field of the feedback entry
     _PyIR_LOC_BC,       // B and C, 24 bits
+    _PyIR_LOC_ABC,      // A, B and C low byte, 32 bits
 };
 
 /* _PyIRFormat.flags: the format, shared by a family and the IR-only
@@ -431,6 +432,8 @@ _PyIR_FormatDistance(const _PyIRFormat *fmt, _PyIRWord word)
             return (int)(IR_C(word) ^ 0x800) - 0x800;
         case _PyIR_LOC_AB:
             return (int)(((uint32_t)(word >> 16) & 0xFFFFFF) ^ 0x800000) - 0x800000;
+        case _PyIR_LOC_ABC:
+            return (int)(int32_t)(uint32_t)(word >> 16);
         default:
             return IR_DS(word);
     }
@@ -656,6 +659,14 @@ typedef struct _PyCodeIR {
      * NULL with nscopes == 0 when the code object has no scopes. */
     _PyIRScope *scopes;
     uint32_t nscopes;
+    /* Out-of-line co_consts indices for CallKw sites whose kwnames constant
+     * index >= IR_FIELD_MAX (4095), sorted by head word index.  NULL with
+     * nwide_kwnames == 0 when all CallKw sites fit in 12 bits. */
+    struct _PyIRWideKwNames {
+        uint32_t word;
+        uint32_t const_idx;
+    } *wide_kwnames;
+    uint32_t nwide_kwnames;
 } _PyCodeIR;
 
 static inline bool
@@ -1382,6 +1393,23 @@ static inline int
 _PyIR_CallSlotOperands(_PyIRWord word)
 {
     return (int)IR_C(word) - IR_IS_KW_WORD(word);
+}
+
+/* Out-of-line lookup for CallKw kwnames constant index >= IR_FIELD_MAX. */
+PyAPI_FUNC(uint32_t) _PyIR_LookupWideKwNames(const PyCodeObject *co,
+                                             const _PyIRWord *head);
+
+/* Return the co_consts index of a CallKw instruction's kwnames tuple.
+ * Fast path reads the 12-bit trailing operand directly; sentinel IR_FIELD_MAX
+ * falls back to _PyCodeIR.wide_kwnames for huge code objects (>= 4095 consts). */
+static inline uint32_t
+_PyIR_CallKwConstIndex(const PyCodeObject *co, const _PyIRWord *head)
+{
+    uint32_t idx = (uint32_t)_PyIR_CallOperand(head, (int)IR_C(head[0]) - 1);
+    if (Py_UNLIKELY(idx == IR_FIELD_MAX)) {
+        return _PyIR_LookupWideKwNames(co, head);
+    }
+    return idx;
 }
 
 /* Whether operand k of the call whose head is at head names a local (its

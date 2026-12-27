@@ -92,6 +92,14 @@ extern PyTypeObject **_PyGC_TraceStaticTypes(PyInterpreterState *interp,
  * static type, and the heap type of a non-GC instance. */
 extern int _PyGC_TraceTraverse(PyObject *op, visitproc visit, void *arg);
 
+/* Register an internal verifier-only traverse hook paired with a type's
+ * public tp_traverse function. Used so the tracing verifier marks private
+ * non-cyclic internal buffers (e.g. StringIO's writer buffer, Pickler's
+ * output_buffer, CData's b_pinned_boxes) without exposing them through
+ * public tp_traverse / gc.get_referents(). */
+PyAPI_FUNC(void) _PyGC_RegisterTraceTraverse(traverseproc public_traverse,
+                                             traverseproc extra_traverse);
+
 /* Store the callee-saved registers in regs[24].  regs is passed in a
  * register that is not callee-saved, so that computing it cannot overwrite
  * one.  Inlined, so that the registers are the caller's. */

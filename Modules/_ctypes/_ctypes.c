@@ -110,6 +110,8 @@ bytes(cdata)
 #include "pycore_call.h"          // _PyObject_CallNoArgs()
 #include "pycore_ceval.h"         // _Py_EnterRecursiveCall()
 #include "pycore_dict.h"          // PyDict_ContainsValue()
+#include "pycore_gc_verify.h"     // _PyGC_RegisterTraceTraverse()
+#include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_unicodeobject.h" // _PyUnicode_EqualToASCIIString()
 #include "pycore_pyatomic_ft_wrappers.h"
 #include "pycore_object.h"
@@ -3062,117 +3064,115 @@ static PyType_Spec pycfuncptr_type_spec = {
  * Code to keep needed objects alive
  */
 
+_Static_assert(offsetof(CDataObject, b_pinned_boxes) ==
+               offsetof(PyCFuncPtrObject, b_pinned_boxes),
+               "CDataObject and PyCFuncPtrObject b_pinned_boxes offset mismatch");
+_Static_assert(offsetof(CDataObject, b_value) ==
+               offsetof(PyCFuncPtrObject, b_value),
+               "CDataObject and PyCFuncPtrObject b_value offset mismatch");
+
+/* Private non-GC wrapper owning a mortal PyObject* box when the corresponding
+   value stored in an exact-dict b_objects unboxes to an inline PyValue
+   (int51 or non-NaN float). Keeps raw PyObject* pointers stored in C buffers
+   (e.g. py_object arrays/structs/pointers) alive until the entry is
+   overwritten or the owning CDataObject is deallocated. Never exposed via
+   public tp_traverse / gc.get_referents(); traced only via gc_verify hooks. */
 typedef struct {
-    PyDictObject dict;
-    /* Maps key -> PyCapsule owning the original mortal PyObject* box when
-       the corresponding value stored in the dict unboxes to an inline
-       PyValue (int51 or non-NaN float). Keeps raw PyObject* pointers stored
-       in C buffers (e.g. py_object arrays/structs/pointers) alive until the
-       entry is overwritten or the container dict is deallocated. */
-    PyObject *pinned_boxes;
-} CDataObjectsDictObject;
-
-static void
-cdata_pinned_box_destructor(PyObject *capsule)
-{
-    PyObject *box = (PyObject *)PyCapsule_GetPointer(capsule, NULL);
-    Py_XDECREF(box);
-}
+    PyObject_HEAD
+    PyObject *box;
+} CDataPinnedBoxObject;
 
 static int
-cdata_objects_dict_traverse(PyObject *op, visitproc visit, void *arg)
+cdata_pinned_box_traverse(PyObject *op, visitproc visit, void *arg)
 {
-    CDataObjectsDictObject *self = (CDataObjectsDictObject *)op;
-    Py_VISIT(Py_TYPE(op));
-    Py_VISIT(self->pinned_boxes);
-    return PyDict_Type.tp_traverse(op, visit, arg);
-}
-
-static int
-cdata_objects_dict_clear(PyObject *op)
-{
-    CDataObjectsDictObject *self = (CDataObjectsDictObject *)op;
-    Py_CLEAR(self->pinned_boxes);
-    return PyDict_Type.tp_clear(op);
+    CDataPinnedBoxObject *self = (CDataPinnedBoxObject *)op;
+    Py_VISIT(self->box);
+    return 0;
 }
 
 static void
-cdata_objects_dict_dealloc(PyObject *op)
+cdata_pinned_box_dealloc(PyObject *op)
 {
-    CDataObjectsDictObject *self = (CDataObjectsDictObject *)op;
+    CDataPinnedBoxObject *self = (CDataPinnedBoxObject *)op;
     PyTypeObject *tp = Py_TYPE(op);
-    PyObject_GC_UnTrack(op);
-    Py_CLEAR(self->pinned_boxes);
-    PyDict_Type.tp_dealloc(op);
+    Py_CLEAR(self->box);
+    tp->tp_free(op);
     Py_DECREF(tp);
 }
 
-static PyObject *
-cdata_objects_dict_copy(PyObject *self, PyObject *Py_UNUSED(ignored))
-{
-    return PyDict_Copy(self);
-}
-
-static PyObject *
-cdata_objects_dict_reduce(PyObject *self, PyObject *Py_UNUSED(ignored))
-{
-    PyObject *items = PyObject_CallMethodNoArgs(self, &_Py_ID(items));
-    if (items == NULL) {
-        return NULL;
-    }
-    PyObject *iter = _PyValue_GetIter(PyValue_FromObjectBorrow(items));
-    Py_DECREF(items);
-    if (iter == NULL) {
-        return NULL;
-    }
-    PyObject *empty = PyTuple_New(0);
-    if (empty == NULL) {
-        Py_DECREF(iter);
-        return NULL;
-    }
-    PyValueBorrow parts[5] = {
-        _PyValue_FromObjectKnown(_PyObject_CAST(&PyDict_Type)),
-        _PyValue_FromObjectKnown(empty),
-        PyValue_Borrow(PyValue_None),
-        PyValue_Borrow(PyValue_None),
-        _PyValue_FromObjectKnown(iter),
-    };
-    PyObject *res = _PyTuple_PackValues(5, parts);
-    Py_DECREF(empty);
-    Py_DECREF(iter);
-    return res;
-}
-
-static PyMethodDef cdata_objects_dict_methods[] = {
-    {"__copy__", cdata_objects_dict_copy, METH_NOARGS, NULL},
-    {"__reduce__", cdata_objects_dict_reduce, METH_NOARGS, NULL},
-    {NULL, NULL},
-};
-
-static PyType_Slot cdata_objects_dict_slots[] = {
-    {Py_tp_dealloc, cdata_objects_dict_dealloc},
-    {Py_tp_traverse, cdata_objects_dict_traverse},
-    {Py_tp_clear, cdata_objects_dict_clear},
-    {Py_tp_methods, cdata_objects_dict_methods},
+static PyType_Slot cdata_pinned_box_slots[] = {
+    {Py_tp_dealloc, cdata_pinned_box_dealloc},
+    {Py_tp_traverse, cdata_pinned_box_traverse},
     {0, NULL},
 };
 
-static PyType_Spec cdata_objects_dict_spec = {
-    .name = "_ctypes._CDataObjectsDict",
-    .basicsize = sizeof(CDataObjectsDictObject),
-    .flags = (Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC |
-              Py_TPFLAGS_DISALLOW_INSTANTIATION | Py_TPFLAGS_IMMUTABLETYPE),
-    .slots = cdata_objects_dict_slots,
+static PyType_Spec cdata_pinned_box_spec = {
+    .name = "_ctypes._CDataPinnedBox",
+    .basicsize = sizeof(CDataPinnedBoxObject),
+    .flags = (Py_TPFLAGS_DEFAULT | Py_TPFLAGS_DISALLOW_INSTANTIATION |
+              Py_TPFLAGS_IMMUTABLETYPE),
+    .slots = cdata_pinned_box_slots,
 };
 
+/* Create a new CDataPinnedBoxObject stealing a reference to box on success. */
 static PyObject *
-cdata_objects_dict_new(ctypes_state *st)
+cdata_pinned_box_new(ctypes_state *st, PyObject *box)
 {
-    PyObject *res = PyDict_Type.tp_new(st->CDataObjectsDict_Type, NULL, NULL);
-    if (res != NULL) {
-        ((CDataObjectsDictObject *)res)->pinned_boxes = NULL;
+    CDataPinnedBoxObject *self = PyObject_New(CDataPinnedBoxObject,
+                                              st->CDataPinnedBox_Type);
+    if (self == NULL) {
+        return NULL;
     }
-    return res;
+    self->box = box;
+    return (PyObject *)self;
+}
+
+/* Snapshot all CDataPinnedBoxObjects stored in pinned_dict into a flat,
+   cycle-free immutable tuple so copying a CDataObject's b_objects tree
+   preserves its pinned boxes even after the source CDataObject is freed. */
+static PyObject *
+cdata_snapshot_pinned_boxes(PyObject *pinned_dict)
+{
+    PyObject *list = PyList_New(0);
+    if (list == NULL) {
+        return NULL;
+    }
+    Py_ssize_t pos = 0;
+    PyValue val;
+    int rc;
+    while ((rc = PyDict_NextValue(pinned_dict, &pos, NULL, &val)) > 0) {
+        if (PyValue_IsObject(val)) {
+            PyObject *obj = PyValue_AsKnownObjectBorrow(val);
+            if (PyTuple_CheckExact(obj)) {
+                Py_ssize_t n = PyTuple_GET_SIZE(obj);
+                for (Py_ssize_t i = 0; i < n; i++) {
+                    PyValue item = PyTuple_GetValue(obj, i);
+                    if (PyValue_IsObject(item)) {
+                        if (PyList_AppendValue(list, PyValue_Borrow(item)) < 0) {
+                            PyValue_CLOSE(item);
+                            PyValue_CLOSE(val);
+                            Py_DECREF(list);
+                            return NULL;
+                        }
+                    }
+                    PyValue_XCLOSE(item);
+                }
+            }
+            else if (PyList_AppendValue(list, PyValue_Borrow(val)) < 0) {
+                PyValue_CLOSE(val);
+                Py_DECREF(list);
+                return NULL;
+            }
+        }
+        PyValue_CLOSE(val);
+    }
+    if (rc < 0) {
+        Py_DECREF(list);
+        return NULL;
+    }
+    PyObject *tup = PyList_AsTuple(list);
+    Py_DECREF(list);
+    return tup;
 }
 
 static CDataObject *
@@ -3187,8 +3187,7 @@ PyCData_GetContainer(CDataObject *self)
     // needs to be released before returning
     if (self->b_objects == NULL) {
         if (self->b_length) {
-            ctypes_state *st = get_module_state_by_def(Py_TYPE(self));
-            self->b_objects = cdata_objects_dict_new(st);
+            self->b_objects = PyDict_New();
             if (self->b_objects == NULL) {
                 res = NULL;
                 goto exit;
@@ -3253,7 +3252,7 @@ KeepRefDeferred_Release(KeepRefDeferred *d)
 
 static int
 KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
-                  KeepRefDeferred *deferred)
+                  PyObject *keep_pinned, KeepRefDeferred *deferred)
 {
     _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(target);
     int result;
@@ -3261,7 +3260,7 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
     PyObject *key;
 
 /* Optimization: no need to store None */
-    if (keep == Py_None) {
+    if (keep == Py_None && keep_pinned == NULL) {
         Py_DECREF(Py_None);
         return 0;
     }
@@ -3270,8 +3269,7 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
         Py_DECREF(keep);
         return -1;
     }
-    ctypes_state *st = get_module_state_by_def(Py_TYPE(ob));
-    if (ob->b_objects == NULL || !Py_IS_TYPE(ob->b_objects, st->CDataObjectsDict_Type)) {
+    if (ob->b_objects == NULL || !PyDict_CheckExact(ob->b_objects)) {
         PyObject *old_obj = ob->b_objects;
         ob->b_objects = keep; /* refcount consumed */
         if (deferred != NULL) {
@@ -3280,6 +3278,18 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
         else {
             Py_XDECREF(old_obj);
         }
+        if (keep_pinned != NULL || ob->b_pinned_boxes != NULL) {
+            PyObject *old_pinned = ob->b_pinned_boxes;
+            ob->b_pinned_boxes = Py_XNewRef(keep_pinned);
+            if (deferred != NULL) {
+                deferred->old_pinned = (old_pinned != NULL)
+                    ? PyValue_FromObjectSteal(old_pinned)
+                    : PyValue_NULL;
+            }
+            else {
+                Py_XDECREF(old_pinned);
+            }
+        }
         return 0;
     }
     key = unique_key(target, index);
@@ -3287,7 +3297,7 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
         Py_DECREF(keep);
         return -1;
     }
-    CDataObjectsDictObject *objects = (CDataObjectsDictObject *)ob->b_objects;
+    ctypes_state *st = get_module_state_by_def(Py_TYPE(ob));
     PyValueBorrow keep_v = PyValue_FromObjectBorrow(keep);
     PyValueBorrow key_v = PyValue_FromObjectBorrow(key);
     PyValue old_entry = PyValue_NULL;
@@ -3299,87 +3309,103 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
             return -1;
         }
     }
-    if (PyValue_IsInline(keep_v) && !_Py_IsImmortal(keep)) {
-        if (objects->pinned_boxes == NULL) {
-            objects->pinned_boxes = PyDict_New();
-            if (objects->pinned_boxes == NULL) {
+    int need_inline_pin = (PyValue_IsInline(keep_v) && !_Py_IsImmortal(keep));
+    if (need_inline_pin || keep_pinned != NULL) {
+        if (ob->b_pinned_boxes == NULL) {
+            ob->b_pinned_boxes = PyDict_New();
+            if (ob->b_pinned_boxes == NULL) {
                 PyValue_XCLOSE(old_entry);
                 Py_DECREF(key);
                 Py_DECREF(keep);
                 return -1;
             }
         }
-        PyObject *capsule = PyCapsule_New(keep, NULL, cdata_pinned_box_destructor);
-        if (capsule == NULL) {
-            PyValue_XCLOSE(old_entry);
-            Py_DECREF(key);
-            Py_DECREF(keep);
-            return -1;
+        PyObject *pinned_val;
+        if (need_inline_pin) {
+            /* pinned_val steals reference to keep on success */
+            pinned_val = cdata_pinned_box_new(st, keep);
+            if (pinned_val == NULL) {
+                PyValue_XCLOSE(old_entry);
+                Py_DECREF(key);
+                Py_DECREF(keep);
+                return -1;
+            }
         }
-        /* capsule now owns the reference to keep (stolen from caller) */
-        PyValue old_capsule_v = PyValue_NULL;
-        int has_old = PyDict_GetValue(objects->pinned_boxes, key_v, &old_capsule_v);
+        else {
+            pinned_val = Py_NewRef(keep_pinned);
+        }
+        PyValue old_pinned_v = PyValue_NULL;
+        int has_old = PyDict_GetValue(ob->b_pinned_boxes, key_v, &old_pinned_v);
         if (has_old < 0) {
             PyValue_XCLOSE(old_entry);
-            Py_DECREF(capsule);
+            Py_DECREF(pinned_val);
+            if (!need_inline_pin) {
+                Py_DECREF(keep);
+            }
             Py_DECREF(key);
             return -1;
         }
-        result = PyDict_SetValue(objects->pinned_boxes,
+        result = PyDict_SetValue(ob->b_pinned_boxes,
                                  key_v,
-                                 PyValue_FromObjectBorrow(capsule));
-        Py_DECREF(capsule);
+                                 PyValue_FromObjectBorrow(pinned_val));
+        Py_DECREF(pinned_val);
         if (result < 0) {
-            PyValue_XCLOSE(old_capsule_v);
+            PyValue_XCLOSE(old_pinned_v);
             PyValue_XCLOSE(old_entry);
+            if (!need_inline_pin) {
+                Py_DECREF(keep);
+            }
             Py_DECREF(key);
             return -1;
         }
         result = PyDict_SetValue(ob->b_objects, key_v, keep_v);
         if (result < 0) {
             PyObject *exc = PyErr_GetRaisedException();
-            if (!PyValue_IsNull(old_capsule_v)) {
-                if (PyDict_SetValue(objects->pinned_boxes,
+            if (!PyValue_IsNull(old_pinned_v)) {
+                if (PyDict_SetValue(ob->b_pinned_boxes,
                                     key_v,
-                                    PyValue_Borrow(old_capsule_v)) < 0) {
+                                    PyValue_Borrow(old_pinned_v)) < 0) {
                     PyErr_Clear();
                 }
             }
             else {
-                if (PyDict_PopValue(objects->pinned_boxes, key_v, NULL) < 0) {
+                if (PyDict_PopValue(ob->b_pinned_boxes, key_v, NULL) < 0) {
                     PyErr_Clear();
                 }
             }
             PyErr_SetRaisedException(exc);
-            PyValue_XCLOSE(old_capsule_v);
+            PyValue_XCLOSE(old_pinned_v);
             PyValue_XCLOSE(old_entry);
         }
         else if (deferred != NULL) {
             deferred->old_entry = old_entry;
-            deferred->old_pinned = old_capsule_v;
+            deferred->old_pinned = old_pinned_v;
         }
         else {
-            PyValue_XCLOSE(old_capsule_v);
+            PyValue_XCLOSE(old_pinned_v);
             PyValue_XCLOSE(old_entry);
+        }
+        if (!need_inline_pin) {
+            Py_DECREF(keep);
         }
         Py_DECREF(key);
         return result;
     }
     result = PyDict_SetValue(ob->b_objects, key_v, keep_v);
-    PyValue old_capsule_v = PyValue_NULL;
-    if (result == 0 && objects->pinned_boxes != NULL) {
-        if (PyDict_PopValue(objects->pinned_boxes, key_v,
-                            deferred != NULL ? &old_capsule_v : NULL) < 0) {
+    PyValue old_pinned_v = PyValue_NULL;
+    if (result == 0 && ob->b_pinned_boxes != NULL) {
+        if (PyDict_PopValue(ob->b_pinned_boxes, key_v,
+                            deferred != NULL ? &old_pinned_v : NULL) < 0) {
             PyErr_Clear();
-            old_capsule_v = PyValue_NULL;
+            old_pinned_v = PyValue_NULL;
         }
     }
     if (result == 0 && deferred != NULL) {
         deferred->old_entry = old_entry;
-        deferred->old_pinned = old_capsule_v;
+        deferred->old_pinned = old_pinned_v;
     }
     else {
-        PyValue_XCLOSE(old_capsule_v);
+        PyValue_XCLOSE(old_pinned_v);
         PyValue_XCLOSE(old_entry);
     }
     Py_DECREF(key);
@@ -3406,17 +3432,24 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
  * fails!
  */
 static int
-KeepRef_defer(CDataObject *target, Py_ssize_t index, PyObject *keep,
-              KeepRefDeferred *deferred)
+KeepRef_defer_ex(CDataObject *target, Py_ssize_t index, PyObject *keep,
+                 PyObject *keep_pinned, KeepRefDeferred *deferred)
 {
     deferred->old_obj = NULL;
     deferred->old_entry = PyValue_NULL;
     deferred->old_pinned = PyValue_NULL;
     int res;
     Py_BEGIN_CRITICAL_SECTION(target);
-    res = KeepRef_lock_held(target, index, keep, deferred);
+    res = KeepRef_lock_held(target, index, keep, keep_pinned, deferred);
     Py_END_CRITICAL_SECTION();
     return res;
+}
+
+static int
+KeepRef_defer(CDataObject *target, Py_ssize_t index, PyObject *keep,
+              KeepRefDeferred *deferred)
+{
+    return KeepRef_defer_ex(target, index, keep, NULL, deferred);
 }
 
 static int
@@ -3424,7 +3457,7 @@ KeepRef(CDataObject *target, Py_ssize_t index, PyObject *keep)
 {
     int res;
     Py_BEGIN_CRITICAL_SECTION(target);
-    res = KeepRef_lock_held(target, index, keep, NULL);
+    res = KeepRef_lock_held(target, index, keep, NULL, NULL);
     Py_END_CRITICAL_SECTION();
     return res;
 }
@@ -3452,10 +3485,22 @@ PyCData_traverse(PyObject *op, visitproc visit, void *arg)
 }
 
 static int
+PyCData_trace_traverse(PyObject *op, visitproc visit, void *arg)
+{
+    CDataObject *self = _CDataObject_CAST(op);
+    /* b_pinned_boxes is a private non-cyclic dict holding CDataPinnedBox
+       wrappers (or flat tuples thereof) for mortal inline PyObject* boxes.
+       Mark it only for the tracing verifier, never via public tp_traverse. */
+    Py_VISIT(self->b_pinned_boxes);
+    return 0;
+}
+
+static int
 PyCData_clear(PyObject *op)
 {
     CDataObject *self = _CDataObject_CAST(op);
     Py_CLEAR(self->b_objects);
+    Py_CLEAR(self->b_pinned_boxes);
     if ((self->b_needsfree)
         && _CDataObject_HasExternalBuffer(self))
         PyMem_Free(self->b_ptr);
@@ -3940,18 +3985,32 @@ _PyCData_set(ctypes_state *st,
     if (err == -1)
         return -1;
     if (err) {
-        PyObject *keep;
+        PyObject *keep = NULL;
+        PyObject *keep_pinned = NULL;
         Py_BEGIN_CRITICAL_SECTION(src);
-        keep = GetKeepedObjects(src);
-        Py_XINCREF(keep);
+        CDataObject *src_container = PyCData_GetContainer(src);
+        if (src_container != NULL) {
+            keep = Py_XNewRef(src_container->b_objects);
+            if (keep != NULL && src_container->b_pinned_boxes != NULL &&
+                PyDict_GET_SIZE(src_container->b_pinned_boxes) > 0)
+            {
+                keep_pinned = cdata_snapshot_pinned_boxes(
+                    src_container->b_pinned_boxes);
+                if (keep_pinned == NULL) {
+                    Py_CLEAR(keep);
+                }
+            }
+        }
         Py_END_CRITICAL_SECTION();
         if (keep == NULL) {
             return -1;
         }
         KeepRefDeferred deferred;
-        if (KeepRef_defer(dst, index, keep, &deferred) < 0) {
+        if (KeepRef_defer_ex(dst, index, keep, keep_pinned, &deferred) < 0) {
+            Py_XDECREF(keep_pinned);
             return -1;
         }
+        Py_XDECREF(keep_pinned);
         Py_BEGIN_CRITICAL_SECTION(src);
         memmove(ptr, src->b_ptr, (size_t)size);
         Py_END_CRITICAL_SECTION();
@@ -4077,6 +4136,7 @@ generic_pycdata_new(ctypes_state *st,
     obj->b_base = NULL;
     obj->b_index = 0;
     obj->b_objects = NULL;
+    obj->b_pinned_boxes = NULL;
     obj->b_length = info->length;
 
     if (-1 == PyCData_MallocBuffer(obj, info)) {
@@ -6838,14 +6898,12 @@ cast_lock_held(void *ptr, PyObject *src, PyObject *ctype)
         /* But we need a dictionary! */
         if (obj->b_objects == Py_None) {
             Py_DECREF(Py_None);
-            obj->b_objects = cdata_objects_dict_new(st);
+            obj->b_objects = PyDict_New();
             if (obj->b_objects == NULL)
                 goto failed;
         }
         result->b_objects = Py_XNewRef(obj->b_objects);
-        if (result->b_objects &&
-            (PyDict_CheckExact(result->b_objects) ||
-             Py_IS_TYPE(result->b_objects, st->CDataObjectsDict_Type))) {
+        if (result->b_objects && PyDict_CheckExact(result->b_objects)) {
             PyObject *index;
             int rc;
             index = PyLong_FromVoidPtr((void *)src);
@@ -6856,6 +6914,14 @@ cast_lock_held(void *ptr, PyObject *src, PyObject *ctype)
             if (rc == -1)
                 goto failed;
         }
+        if (container->b_pinned_boxes == NULL &&
+            result->b_objects && PyDict_CheckExact(result->b_objects))
+        {
+            container->b_pinned_boxes = PyDict_New();
+            if (container->b_pinned_boxes == NULL)
+                goto failed;
+        }
+        result->b_pinned_boxes = Py_XNewRef(container->b_pinned_boxes);
     }
     /* Should we assert that result is a pointer type? */
     memcpy(result->b_ptr, &ptr, sizeof(void *));
@@ -6993,8 +7059,9 @@ _ctypes_add_types(PyObject *mod)
      */
 
     CREATE_TYPE(st->DictRemover_Type, &dictremover_spec, NULL, NULL);
-    CREATE_TYPE(st->CDataObjectsDict_Type, &cdata_objects_dict_spec, NULL, &PyDict_Type);
+    CREATE_TYPE(st->CDataPinnedBox_Type, &cdata_pinned_box_spec, NULL, NULL);
     CREATE_TYPE(st->StructParam_Type, &structparam_spec, NULL, NULL);
+    _PyGC_RegisterTraceTraverse(PyCData_traverse, PyCData_trace_traverse);
 
 #ifdef MS_WIN32
     CREATE_TYPE(st->PyComError_Type, &comerror_spec, NULL, PyExc_Exception);
@@ -7212,7 +7279,7 @@ module_traverse(PyObject *module, visitproc visit, void *arg) {
     Py_VISIT(st->swapped_suffix);
 
     Py_VISIT(st->DictRemover_Type);
-    Py_VISIT(st->CDataObjectsDict_Type);
+    Py_VISIT(st->CDataPinnedBox_Type);
     Py_VISIT(st->PyCArg_Type);
     Py_VISIT(st->PyCField_Type);
     Py_VISIT(st->PyCThunk_Type);
@@ -7247,7 +7314,7 @@ module_clear(PyObject *module) {
     Py_CLEAR(st->swapped_suffix);
 
     Py_CLEAR(st->DictRemover_Type);
-    Py_CLEAR(st->CDataObjectsDict_Type);
+    Py_CLEAR(st->CDataPinnedBox_Type);
     Py_CLEAR(st->PyCArg_Type);
     Py_CLEAR(st->PyCField_Type);
     Py_CLEAR(st->PyCThunk_Type);

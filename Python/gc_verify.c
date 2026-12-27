@@ -791,6 +791,45 @@ mark_visit(PyObject *op, void *arg)
     return 0;
 }
 
+/* Internal verifier-only extra traverse hooks registered by core/extension
+ * types whose private non-cyclic buffers must not be exposed via public
+ * tp_traverse / gc.get_referents(). Keyed by the public tp_traverse function
+ * pointer (static .text address), so entries remain valid across subinterpreters
+ * and automatically cover subclasses via the tp_base chain. */
+#define MAX_EXTRA_TRACE_TRAVERSERS 16
+
+typedef struct {
+    traverseproc public_traverse;
+    traverseproc extra_traverse;
+} extra_trace_traverser;
+
+static extra_trace_traverser extra_trace_traversers[MAX_EXTRA_TRACE_TRAVERSERS];
+static size_t n_extra_trace_traversers = 0;
+
+void
+_PyGC_RegisterTraceTraverse(traverseproc public_traverse,
+                            traverseproc extra_traverse)
+{
+    assert(public_traverse != NULL && extra_traverse != NULL);
+    HEAD_LOCK(&_PyRuntime);
+    for (size_t i = 0; i < n_extra_trace_traversers; i++) {
+        if (extra_trace_traversers[i].public_traverse == public_traverse) {
+            extra_trace_traversers[i].extra_traverse = extra_traverse;
+            HEAD_UNLOCK(&_PyRuntime);
+            return;
+        }
+    }
+    assert(n_extra_trace_traversers < MAX_EXTRA_TRACE_TRAVERSERS);
+    if (n_extra_trace_traversers < MAX_EXTRA_TRACE_TRAVERSERS) {
+        extra_trace_traversers[n_extra_trace_traversers].public_traverse =
+            public_traverse;
+        extra_trace_traversers[n_extra_trace_traversers].extra_traverse =
+            extra_traverse;
+        n_extra_trace_traversers++;
+    }
+    HEAD_UNLOCK(&_PyRuntime);
+}
+
 int
 _PyGC_TraceTraverse(PyObject *op, visitproc visit, void *arg)
 {
@@ -817,6 +856,24 @@ _PyGC_TraceTraverse(PyObject *op, visitproc visit, void *arg)
         /* bytearray has no tp_traverse (it cannot form reference cycles),
            but its backing buffer is a bytes object that tracing must mark. */
         Py_VISIT(((PyByteArrayObject *)op)->ob_bytes_object);
+    }
+    if (n_extra_trace_traversers > 0 && tp->tp_traverse != NULL) {
+        for (PyTypeObject *base = tp; base != NULL; base = base->tp_base) {
+            traverseproc pub = base->tp_traverse;
+            if (pub == NULL) {
+                continue;
+            }
+            for (size_t i = 0; i < n_extra_trace_traversers; i++) {
+                if (extra_trace_traversers[i].public_traverse == pub) {
+                    int err = extra_trace_traversers[i].extra_traverse(
+                        op, visit, arg);
+                    if (err) {
+                        return err;
+                    }
+                    break;
+                }
+            }
+        }
     }
     if (tp->tp_traverse != NULL) {
         return tp->tp_traverse(op, visit, arg);
@@ -2152,6 +2209,12 @@ _PyGC_AddRoot(_PyGCRoot *root, PyObject **objs, Py_ssize_t n)
 
 void
 _PyGC_RemoveRoot(_PyGCRoot *root)
+{
+}
+
+void
+_PyGC_RegisterTraceTraverse(traverseproc public_traverse,
+                            traverseproc extra_traverse)
 {
 }
 

@@ -4,6 +4,7 @@
 #define Py_VALUE_CORE 1
 #include "Python.h"
 #include <stddef.h>               // offsetof()
+#include "pycore_gc_verify.h"     // _PyGC_RegisterTraceTraverse()
 #include "pycore_long_value.h"    // _PyValue_AsLong()
 #include "pycore_object.h"
 #include "pycore_tuple.h"         // PyTuple_GetValue()
@@ -650,8 +651,16 @@ stringio_traverse(PyObject *op, visitproc visit, void *arg)
     Py_VISIT(self->writenl);
     Py_VISIT(self->decoder);
     Py_VISIT(self->dict);
-    // The accumulating writer lives in PyMem memory, which the tracing
-    // mark does not scan; the string it builds is not a cycle member.
+    return 0;
+}
+
+static int
+stringio_trace_traverse(PyObject *op, visitproc visit, void *arg)
+{
+    stringio *self = stringio_CAST(op);
+    /* The accumulating writer lives in PyMem memory and owns a private
+       over-allocated mutable str buffer (refcnt == 1 invariant). Mark it
+       only for the tracing verifier, never through public tp_traverse. */
     if (self->writer != NULL) {
         Py_VISIT(((_PyUnicodeWriter *)self->writer)->buffer);
     }
@@ -691,6 +700,12 @@ static PyObject *
 stringio_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
 {
     stringio *self;
+
+    static int trace_registered = 0;
+    if (!trace_registered) {
+        _PyGC_RegisterTraceTraverse(stringio_traverse, stringio_trace_traverse);
+        trace_registered = 1;
+    }
 
     assert(type != NULL && type->tp_alloc != NULL);
     self = (stringio *)type->tp_alloc(type, 0);

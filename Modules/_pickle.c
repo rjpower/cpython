@@ -15,6 +15,7 @@
 #include "pycore_critical_section.h" // Py_BEGIN_CRITICAL_SECTION()
 #include "pycore_dict.h"          // _PyDict_SetItem_Take2()
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending()
+#include "pycore_gc_verify.h"     // _PyGC_RegisterTraceTraverse()
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_long.h"          // _PyLong_AsByteArray()
 #include "pycore_long_value.h"    // _PyValue_AsLong()
@@ -5794,7 +5795,6 @@ Pickler_traverse(PyObject *op, visitproc visit, void *arg)
     Py_VISIT(self->fast_memo);
     Py_VISIT(self->reducer_override);
     Py_VISIT(self->buffer_callback);
-    Py_VISIT(self->output_buffer);
     PyMemoTable *memo = self->memo;
     if (memo && memo->mt_table) {
         Py_ssize_t i = (Py_ssize_t)PyMemoTable_Allocated(memo);
@@ -5803,6 +5803,17 @@ Pickler_traverse(PyObject *op, visitproc visit, void *arg)
         }
     }
 
+    return 0;
+}
+
+static int
+Pickler_trace_traverse(PyObject *op, visitproc visit, void *arg)
+{
+    PicklerObject *self = PicklerObject_CAST(op);
+    /* output_buffer is a private mutable bytes staging buffer resized in
+       place via _PyBytes_Resize(). Mark it only for the tracing verifier,
+       never through public tp_traverse / gc.get_referents(). */
+    Py_VISIT(self->output_buffer);
     return 0;
 }
 
@@ -9390,6 +9401,7 @@ _pickle_exec(PyObject *m)
     CREATE_TYPE(m, st->UnpicklerMemoProxyType, &unpickler_memoproxy_spec);
     CREATE_TYPE(m, st->Pickler_Type, &pickler_type_spec);
     CREATE_TYPE(m, st->Unpickler_Type, &unpickler_type_spec);
+    _PyGC_RegisterTraceTraverse(Pickler_traverse, Pickler_trace_traverse);
 
 #undef CREATE_TYPE
 

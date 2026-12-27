@@ -74,7 +74,7 @@
 
 typedef struct {
     PyTypeObject *DictRemover_Type;
-    PyTypeObject *CDataObjectsDict_Type;
+    PyTypeObject *CDataPinnedBox_Type;
     PyTypeObject *PyCArg_Type;
     PyTypeObject *PyCField_Type;
     PyTypeObject *PyCThunk_Type;
@@ -191,6 +191,7 @@ struct tagCDataObject {
     Py_ssize_t b_index;         /* index of this object into base's
                                b_object list */
     PyObject *b_objects;        /* dictionary of references we need to keep, or Py_None */
+    PyObject *b_pinned_boxes;   /* private dict pinning mortal inline PyObject* boxes */
     union value b_value;
 };
 
@@ -222,6 +223,7 @@ typedef struct {
     Py_ssize_t b_index;         /* index of this object into base's
                                    b_object list */
     PyObject *b_objects;        /* list of references we need to keep */
+    PyObject *b_pinned_boxes;   /* private dict pinning mortal inline PyObject* boxes */
     union value b_value;
     /* end of tagCDataObject, additional fields follow */
 

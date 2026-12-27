@@ -22,10 +22,10 @@ family py.Return(value: Src, nlocals: U12, nconst: U12)
 // The caller goes on here when the child returns: the child's value is dst
 point py.Call.Returned(caller, next_head, clear) keep() spent(fn, args) defs(dst);
 
-// A native call's result, or the end poll's failure after it was published
+// A native call's result after any end poll succeeds
 point py.Call.Done(current, next_head, clear) keep() spent(fn, args) defs(dst);
 
-point py.Call.PollFailed(current, site, pending) keep() spent(fn, args) defs(dst);
+point py.Call.PollFailed(current, site, pending) keep() spent(fn, args) defs();
 
 // The call failed before it entered a frame or returned
 point py.Call.Failed(current, site, pending) keep() spent(fn, args) defs();
@@ -1599,9 +1599,29 @@ arm py.Call.Generic split inlines(call.ClassifyLogged: exact -> py.Call.Exact, b
       ok ^WeakResult,
       cold err ^Failed
 ^WeakResult(%wz: O):
-  frame.Publish {dst = %wz} retire [old dst] at py.Call.Done
   %wpolls = arith.Polls %interrupt : Bool
-  cf.Branch %wpolls -> ^Poll, ^CheckSwitch
+  cf.Branch %wpolls -> ^WeakPoll, ^WeakCheckSwitch
+^WeakCheckSwitch:
+  frame.SwitchPending %thread -> cold pending ^WeakEndPoll, quiet ^WeakPublish(%wz)
+^WeakPoll:
+  frame.EventsPending %thread -> cold pending ^WeakEndPoll, quiet ^WeakPublish(%wz)
+^WeakPublish(%wfz: O):
+  frame.Publish {dst = %wfz} retire [old dst] at py.Call.Done
+  cf.Exit next
+^WeakEndPoll:
+  frame.EndPoll %thread, %frame, %next_head ->
+      ok ^WeakEndPollPublish,
+      cold moved ^WeakPollSwitched(%wz),
+      cold err ^WeakPollFailed
+^WeakEndPollPublish:
+  frame.Publish {dst = %wz} retire [old dst] at py.Call.Done
+  cf.Exit next
+^WeakPollSwitched(%wps: Route, %wmz: O):
+  frame.Publish {dst = %wmz} retire [old dst] at py.Call.Done
+  cf.Exit redirect(%wps)
+^WeakPollFailed(%wpe: Err):
+  own.Close %wz
+  cf.Raise py.Call.PollFailed, %wpe
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.Call.Returned
 ^Failed(%e: Err):
@@ -1610,26 +1630,32 @@ arm py.Call.Generic split inlines(call.ClassifyLogged: exact -> py.Call.Exact, b
   %fn_call_native = frame.Use fn : B
   call.Native %thread, %frame, %fn_call_native, args -> ok ^Result, cold err ^NativeFailed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^CheckSwitch
 ^CheckSwitch:
-  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
 ^Poll:
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.Call.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.Call.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.Call.PollFailed, %psaved
 ^NativeFailed(%ne: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %ne : Err
   cf.Raise py.Call.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit redirect(%ps)
 }
 
@@ -1658,23 +1684,28 @@ arm py.Call.Observed split observes
       ok ^Result,
       cold err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^CheckSwitch
 ^CheckSwitch:
-  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
 ^Poll:
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [old dst] at py.Call.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [old dst] at py.Call.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
+  own.Close %z
   cf.Raise py.Call.PollFailed, %pe
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [old dst] at py.Call.Done
   cf.Exit redirect(%ps)
 }
 
@@ -1891,7 +1922,7 @@ point py.CallKw.Returned(caller, next_head, clear) keep() spent(fn, args) defs(d
 
 point py.CallKw.Done(current, next_head, clear) keep() spent(fn, args) defs(dst);
 
-point py.CallKw.PollFailed(current, site, pending) keep() spent(fn, args) defs(dst);
+point py.CallKw.PollFailed(current, site, pending) keep() spent(fn, args) defs();
 
 point py.CallKw.Failed(current, site, pending) keep() spent(fn, args) defs();
 
@@ -1899,7 +1930,7 @@ point py.CallEx.Returned(caller, next_head, clear) keep() spent(fn, args) defs(d
 
 point py.CallEx.Done(current, next_head, clear) keep() spent(fn, args) defs(dst);
 
-point py.CallEx.PollFailed(current, site, pending) keep() spent(fn, args) defs(dst);
+point py.CallEx.PollFailed(current, site, pending) keep() spent(fn, args) defs();
 
 point py.CallEx.Failed(current, site, pending) keep() spent(fn, args) defs();
 
@@ -2310,26 +2341,32 @@ arm py.Call.Str1(args: [obj: Src]) split
   %x = frame.Use obj : B
   call.Str1 %x -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^CheckSwitch
 ^CheckSwitch:
-  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
 ^Poll:
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.Call.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.Call.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.Call.PollFailed, %psaved
 ^Failed(%e: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %e : Err
   cf.Raise py.Call.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit redirect(%ps)
 }
 
@@ -2347,26 +2384,32 @@ arm py.Call.Tuple1(args: [obj: Src]) split
   %x = frame.Use obj : B
   call.Tuple1 %x -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^CheckSwitch
 ^CheckSwitch:
-  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
 ^Poll:
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.Call.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.Call.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.Call.PollFailed, %psaved
 ^Failed(%e: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %e : Err
   cf.Raise py.Call.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit redirect(%ps)
 }
 
@@ -2384,26 +2427,32 @@ arm py.Call.BuiltinClass split
   %fn_call_class_values = frame.Use fn : B
   call.ClassValues %thread, %frame, %fn_call_class_values, args -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^CheckSwitch
 ^CheckSwitch:
-  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
 ^Poll:
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.Call.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.Call.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.Call.PollFailed, %psaved
 ^Failed(%e: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %e : Err
   cf.Raise py.Call.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit redirect(%ps)
 }
 
@@ -2421,26 +2470,32 @@ arm py.Call.BuiltinO split
   %fn_call_builtin_o = frame.Use fn : B
   call.BuiltinO %thread, %frame, %fn_call_builtin_o, args -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^CheckSwitch
 ^CheckSwitch:
-  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
 ^Poll:
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.Call.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.Call.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.Call.PollFailed, %psaved
 ^Failed(%e: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %e : Err
   cf.Raise py.Call.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit redirect(%ps)
 }
 
@@ -2523,26 +2578,32 @@ arm py.Call.BuiltinFast split over(locals: LT, TT; rest)
   %fn_fb = frame.Use fn : B
   call.BuiltinValues %thread, %frame, %fn_fb, args -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^CheckSwitch
 ^CheckSwitch:
-  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
 ^Poll:
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.Call.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.Call.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.Call.PollFailed, %psaved
 ^Failed(%e: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %e : Err
   cf.Raise py.Call.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit redirect(%ps)
 }
 
@@ -2606,26 +2667,32 @@ arm py.Call.BuiltinFastKeywords split
   %fn_fb = frame.Use fn : B
   call.BuiltinValues %thread, %frame, %fn_fb, args -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^CheckSwitch
 ^CheckSwitch:
-  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
 ^Poll:
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.Call.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.Call.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.Call.PollFailed, %psaved
 ^Failed(%e: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %e : Err
   cf.Raise py.Call.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit redirect(%ps)
 }
 
@@ -2775,26 +2842,32 @@ arm py.Call.DescriptorO split
   %meth = obj.LoadField %ml, MethodDef.meth : Obj<Raw>
   call.MethodDescrO %thread, %meth, %recv, %arg -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^CheckSwitch
 ^CheckSwitch:
-  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
 ^Poll:
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.Call.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.Call.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.Call.PollFailed, %psaved
 ^Failed(%e: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %e : Err
   cf.Raise py.Call.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit redirect(%ps)
 }
 
@@ -2863,26 +2936,32 @@ arm py.Call.DescriptorFast split over(locals: TT, LT; rest)
   %fn_fb = frame.Use fn : B
   call.DescriptorValues %thread, %frame, %fn_fb, args -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^CheckSwitch
 ^CheckSwitch:
-  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
 ^Poll:
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.Call.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.Call.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.Call.PollFailed, %psaved
 ^Failed(%e: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %e : Err
   cf.Raise py.Call.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit redirect(%ps)
 }
 
@@ -2948,26 +3027,32 @@ arm py.Call.DescriptorFastKeywords split
   %fn_fb = frame.Use fn : B
   call.DescriptorValues %thread, %frame, %fn_fb, args -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^CheckSwitch
 ^CheckSwitch:
-  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
 ^Poll:
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.Call.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.Call.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.Call.PollFailed, %psaved
 ^Failed(%e: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %e : Err
   cf.Raise py.Call.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit redirect(%ps)
 }
 
@@ -3024,26 +3109,32 @@ arm py.Call.DescriptorNoargs split
   %meth = obj.LoadField %ml, MethodDef.meth : Obj<Raw>
   call.MethodDescrNoargs %thread, %meth, %recv -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^CheckSwitch
 ^CheckSwitch:
-  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
 ^Poll:
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.Call.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.Call.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.Call.PollFailed, %psaved
 ^Failed(%e: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %e : Err
   cf.Raise py.Call.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit redirect(%ps)
 }
 
@@ -3105,26 +3196,32 @@ arm py.Call.BuiltinVarargs split
   %fn_fb = frame.Use fn : B
   call.Native %thread, %frame, %fn_fb, args -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^CheckSwitch
 ^CheckSwitch:
-  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
 ^Poll:
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.Call.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.Call.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.Call.PollFailed, %psaved
 ^Failed(%e: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %e : Err
   cf.Raise py.Call.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit redirect(%ps)
 }
 
@@ -3193,26 +3290,32 @@ arm py.Call.DescriptorVarargs split
   %fn_fb = frame.Use fn : B
   call.Native %thread, %frame, %fn_fb, args -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^CheckSwitch
 ^CheckSwitch:
-  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
 ^Poll:
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.Call.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.Call.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.Call.PollFailed, %psaved
 ^Failed(%e: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %e : Err
   cf.Raise py.Call.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit redirect(%ps)
 }
 
@@ -3290,21 +3393,27 @@ arm py.CallKw.NonPy split
   %fn_call_native = frame.Use fn : B
   call.Native %thread, %frame, %fn_call_native, args -> ok ^Result, cold err ^NativeFailed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallKw.Done
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.CallKw.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallKw.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.CallKw.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.CallKw.PollFailed, %psaved
 ^NativeFailed(%ne: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %ne : Err
   cf.Raise py.CallKw.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.CallKw.Done
   cf.Exit redirect(%ps)
 }
 
@@ -3348,8 +3457,24 @@ arm py.CallKw.Generic split
       ok ^WeakResult,
       cold err ^Failed
 ^WeakResult(%wz: O):
+  frame.EventsPending %thread -> cold pending ^WeakEndPoll, quiet ^WeakPublish(%wz)
+^WeakPublish(%wfz: O):
+  frame.Publish {dst = %wfz} retire [old dst] at py.CallKw.Done
+  cf.Exit next
+^WeakEndPoll:
+  frame.EndPoll %thread, %frame, %next_head ->
+      ok ^WeakEndPollPublish,
+      cold moved ^WeakPollSwitched(%wz),
+      cold err ^WeakPollFailed
+^WeakEndPollPublish:
   frame.Publish {dst = %wz} retire [old dst] at py.CallKw.Done
-  cf.Goto ^Poll
+  cf.Exit next
+^WeakPollSwitched(%wps: Route, %wmz: O):
+  frame.Publish {dst = %wmz} retire [old dst] at py.CallKw.Done
+  cf.Exit redirect(%wps)
+^WeakPollFailed(%wpe: Err):
+  own.Close %wz
+  cf.Raise py.CallKw.PollFailed, %wpe
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.CallKw.Returned
 ^Failed(%e: Err):
@@ -3358,23 +3483,27 @@ arm py.CallKw.Generic split
   %fn_call_native = frame.Use fn : B
   call.Native %thread, %frame, %fn_call_native, args -> ok ^Result, cold err ^NativeFailed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallKw.Done
-  cf.Goto ^Poll
-^Poll:
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.CallKw.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallKw.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.CallKw.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.CallKw.PollFailed, %psaved
 ^NativeFailed(%ne: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %ne : Err
   cf.Raise py.CallKw.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.CallKw.Done
   cf.Exit redirect(%ps)
 }
 
@@ -3400,18 +3529,23 @@ arm py.CallKw.Observed split observes
       ok ^Result,
       cold err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [old dst] at py.CallKw.Done
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [old dst] at py.CallKw.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [old dst] at py.CallKw.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
+  own.Close %z
   cf.Raise py.CallKw.PollFailed, %pe
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [old dst] at py.CallKw.Done
   cf.Exit redirect(%ps)
 }
 
@@ -3511,21 +3645,27 @@ arm py.CallEx.Generic split
       ok ^Result,
       cold err ^NativeFailed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallEx.Done
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.CallEx.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallEx.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.CallEx.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.CallEx.PollFailed, %psaved
 ^NativeFailed(%ne: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %ne : Err
   cf.Raise py.CallEx.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.CallEx.Done
   cf.Exit redirect(%ps)
 }
 
@@ -3566,21 +3706,27 @@ arm py.CallEx.Py split in_place
       ok ^Result,
       cold err ^NativeFailed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallEx.Done
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.CallEx.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallEx.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.CallEx.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.CallEx.PollFailed, %psaved
 ^NativeFailed(%ne: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %ne : Err
   cf.Raise py.CallEx.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.CallEx.Done
   cf.Exit redirect(%ps)
 }
 
@@ -3622,21 +3768,27 @@ arm py.CallEx.NonPy split
       ok ^Result,
       cold err ^NativeFailed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallEx.Done
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.CallEx.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallEx.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.CallEx.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.CallEx.PollFailed, %psaved
 ^NativeFailed(%ne: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %ne : Err
   cf.Raise py.CallEx.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.CallEx.Done
   cf.Exit redirect(%ps)
 }
 
@@ -3680,21 +3832,27 @@ arm py.CallEx.Observed split observes
       ok ^Result,
       cold err ^NativeFailed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallEx.Done
-  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Publish(%z)
+^Publish(%fz: O):
+  frame.Publish {dst = %fz} retire [spent args, spent fn, old dst] at py.CallEx.Done
+  cf.Exit next
 ^EndPoll:
   frame.EndPoll %thread, %frame, %next_head ->
-      ok ^Next,
-      cold moved ^PollSwitched,
+      ok ^EndPollPublish,
+      cold moved ^PollSwitched(%z),
       cold err ^PollFailed
-^Next:
+^EndPollPublish:
+  frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallEx.Done
   cf.Exit next
 ^PollFailed(%pe: Err):
-  cf.Raise py.CallEx.PollFailed, %pe
+  own.Close %z
+  %psaved = own.RetireFailedArgs %frame, fn, args, %pe : Err
+  cf.Raise py.CallEx.PollFailed, %psaved
 ^NativeFailed(%ne: Err):
   %saved = own.RetireFailedArgs %frame, fn, args, %ne : Err
   cf.Raise py.CallEx.Failed, %saved
-^PollSwitched(%ps: Route):
+^PollSwitched(%ps: Route, %mz: O):
+  frame.Publish {dst = %mz} retire [spent args, spent fn, old dst] at py.CallEx.Done
   cf.Exit redirect(%ps)
 }
 

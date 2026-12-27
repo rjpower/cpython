@@ -2043,8 +2043,29 @@ inl_cfg_visit_nested_call(MJInlinePlan *plan, uint32_t cw, int h, uint32_t len,
                                       &nested) &&
         ((!nested.use_owned && (nested.commit_start_w < 0 || owned_mode)) ||
          (allow_nested_owned && nested.use_owned))) {
+        /* Refuse nested inlining cleanly before committing when cumulative EBB
+         * template-slot demand across the outer frame and nested callee chain
+         * would exceed MJ_EBB_MAX_TPL. */
+        uint32_t outer_own_tpl;
+        if (owned_mode) {
+            outer_own_tpl = (uint32_t)plan->nslots + 2u +
+                (plan->call_kind == MJ_INL_INIT ? 1u : 0u) + 1u;
+        }
+        else if (plan->has_branches || nested.has_branches ||
+                 nested.use_owned || plan->nreturns > 1) {
+            outer_own_tpl = (uint32_t)plan->nslots + 2u;
+        }
+        else {
+            outer_own_tpl = 0u;
+        }
+        if (outer_own_tpl + (uint32_t)nested.max_tpl_slots > MJ_EBB_MAX_TPL) {
+            return inl_mark_mat_only(plan, cw, owned_mode);
+        }
         plan->is_nested_call[cw] = 1;
         plan->eff_handler[cw] = (uint16_t)h;
+        if (nested.max_tpl_slots > plan->nested_max_tpl_slots) {
+            plan->nested_max_tpl_slots = nested.max_tpl_slots;
+        }
         if (nested.has_branches || nested.use_owned) {
             plan->has_branches = 1;
         }
@@ -3013,6 +3034,20 @@ inl_check_byte_budget(MJInlinePlan *plan, int owned_mode, int depth,
            cold_b <= MJ_INLINE_NONLOOP_MAX_COLD_BYTES;
 }
 
+static uint32_t
+inl_plan_own_tpl_slots(const MJInlinePlan *plan, int owned_mode)
+{
+    if (owned_mode) {
+        return (uint32_t)plan->nslots + 2u +
+            (plan->call_kind == MJ_INL_INIT ? 1u : 0u) +
+            (plan->nreturns > 1 ? 1u : 0u);
+    }
+    if (plan->has_branches || plan->nreturns > 1) {
+        return (uint32_t)plan->nslots + 2u;
+    }
+    return 0u;
+}
+
 static int
 inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode, int depth)
 {
@@ -3024,10 +3059,16 @@ inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode, int depth)
     }
     uint8_t raw_live[MJ_INLINE_MAX_WORDS];
     inl_compute_raw_live_words(plan, raw_live);
+    uint32_t own_tpl = inl_plan_own_tpl_slots(plan, owned_mode);
+    uint32_t body_peak_tpl = own_tpl + 10u;
+    uint32_t nested_peak_tpl = own_tpl + (uint32_t)plan->nested_max_tpl_slots;
+    uint32_t peak_tpl = body_peak_tpl > nested_peak_tpl
+        ? body_peak_tpl : nested_peak_tpl;
+    if (peak_tpl > MJ_EBB_MAX_TPL) {
+        return 0;
+    }
+    plan->max_tpl_slots = (uint16_t)peak_tpl;
     if (owned_mode) {
-        if ((uint32_t)plan->nslots + 12u > MJ_EBB_MAX_TPL) {
-            return 0;
-        }
         if (!inl_prune_cold_error_words(plan, raw_live)) {
             return 0;
         }
@@ -3238,6 +3279,8 @@ inl_reset_plan_cfg_state(MJInlinePlan *plan, int owned_mode, int reuse_heads)
         plan->vslot_touched[plan->free_base + i] = 1;
     }
     plan->max_mat_slots = (uint16_t)(plan->nslots + FRAME_SPECIALS_SIZE);
+    plan->max_tpl_slots = 0;
+    plan->nested_max_tpl_slots = 0;
     return 1;
 }
 

@@ -106,6 +106,8 @@ typedef struct {
     uint16_t free_base;         /* co_nlocalsplus - co_nfreevars */
     uint16_t nslots;
     uint16_t max_mat_slots;     /* max datastack slots needed to materialize chain */
+    uint16_t max_tpl_slots;     /* peak EBB tpl slots needed by plan + nested callees */
+    uint16_t nested_max_tpl_slots; /* max nested.max_tpl_slots across accepted nested calls */
     uint16_t hot_words;         /* sum of wlen for non-mat_only reachable words */
     uint16_t est_hot_bytes;     /* estimated native hot bytes for inlined body */
     uint16_t est_cold_bytes;    /* estimated native cold bytes (guards + mat stubs) */
@@ -259,6 +261,10 @@ inl_is_return_handler(const MJInlinePlan *plan, int h)
 static inline int16_t
 inl_alloc_tpl(MJInlineCtx *ic)
 {
+    if (*ic->next_tpl_slot >= MJ_EBB_MAX_TPL) {
+        ic->m->failed = 1;
+        return 0;
+    }
     uint16_t s = (*ic->next_tpl_slot)++;
     if ((uint32_t)s + 1u > ic->m->plan.max_tpl_slots) {
         ic->m->plan.max_tpl_slots = (uint32_t)s + 1u;

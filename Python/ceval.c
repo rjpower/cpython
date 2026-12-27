@@ -511,7 +511,7 @@ static PyValue
 match_class_attr(PyThreadState *tstate, PyValueBorrow subject, PyObject *type,
                  PyObject *name, PyObject *seen)
 {
-    assert(PyUnicode_CheckExact(name));
+    assert(PyUnicode_Check(name));
     // Only check for duplicates if seen is not NULL.
     if (seen != NULL) {
         assert(PySet_CheckExact(seen));
@@ -635,7 +635,15 @@ PyObject*
     }
     // Finally, the keyword subpatterns:
     for (Py_ssize_t i = 0; i < nkwargs; i++) {
-        PyObject *name = _PyTuple_GET_OBJECT(kwargs, i);
+        PyValueBorrow name_value = PyTuple_GET_VALUE(kwargs, i);
+        if (!PyValue_IsObject(name_value) ||
+            !PyUnicode_Check(PyValue_AsKnownObjectBorrow(name_value))) {
+            _PyErr_Format(tstate, PyExc_TypeError,
+                          "attribute name must be string, not '%.200s'",
+                          PyValue_TYPE(name_value)->tp_name);
+            goto fail;
+        }
+        PyObject *name = PyValue_AsKnownObjectBorrow(name_value);
         PyValue attr = match_class_attr(tstate, subject, type, name, seen);
         if (PyValue_IsNull(attr)) {
             goto fail;

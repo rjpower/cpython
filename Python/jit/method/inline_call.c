@@ -3332,7 +3332,8 @@ inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw,
     MJInlinePlan nested;
     if (!_PyMethodInline_AnalyzeCallee(outer_exec->words, cw, h, outer_ic->depth + 1,
                                        allow_nested_owned, anc, &nested) ||
-        (nested.use_owned && !allow_nested_owned)) {
+        (nested.use_owned && !allow_nested_owned) ||
+        (uint32_t)*outer_ic->next_tpl_slot + (uint32_t)nested.max_tpl_slots > MJ_EBB_MAX_TPL) {
         outer_ic->m->failed = 1;
         return -1;
     }

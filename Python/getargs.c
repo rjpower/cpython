@@ -1895,9 +1895,13 @@ find_keyword_str(PyObject *kwnames, PyObject *const *kwstack, const char *key)
 {
     Py_ssize_t nkwargs = PyTuple_GET_SIZE(kwnames);
     for (Py_ssize_t i = 0; i < nkwargs; i++) {
-        /* Vectorcall kwnames hold only str. */
-        PyObject *kwname = _PyTuple_GET_OBJECT(kwnames, i);
-        assert(PyUnicode_Check(kwname));
+        PyValueBorrow name = PyTuple_GET_VALUE(kwnames, i);
+        if (!PyValue_IsObject(name) ||
+            !PyUnicode_Check(PyValue_AsKnownObjectBorrow(name))) {
+            PyErr_SetString(PyExc_TypeError, "keywords must be strings");
+            return NULL;
+        }
+        PyObject *kwname = PyValue_AsKnownObjectBorrow(name);
         if (PyUnicode_EqualToUTF8(kwname, key)) {
             return Py_NewRef(kwstack[i]);
         }
@@ -2117,9 +2121,12 @@ vgetargskeywords_impl(PyObject *const *args, PyObject *tuple, Py_ssize_t nargs,
                 else {
                     /* The caller's kwstack owns the value. */
                     current_arg = find_keyword_str(kwnames, kwstack, kwlist[i]);
-                    Py_XDECREF(current_arg);
                     if (current_arg != NULL) {
+                        Py_DECREF(current_arg);
                         --nkwargs;
+                    }
+                    else if (PyErr_Occurred()) {
+                        return cleanreturn(0, &freelist);
                     }
                 }
             }
@@ -2212,6 +2219,9 @@ vgetargskeywords_impl(PyObject *const *args, PyObject *tuple, Py_ssize_t nargs,
                 PyObject *current_arg = find_keyword_str(kwnames, kwstack, kwlist[i]);
                 present = current_arg != NULL;
                 Py_XDECREF(current_arg);
+                if (!present && PyErr_Occurred()) {
+                    return cleanreturn(0, &freelist);
+                }
             }
             if (present) {
                 /* arg present in tuple and in dict */
@@ -2248,12 +2258,18 @@ vgetargskeywords_impl(PyObject *const *args, PyObject *tuple, Py_ssize_t nargs,
                 }
             }
             else {
-                if (j >= nkwargs) {
+                if (j >= PyTuple_GET_SIZE(kwnames)) {
                     break;
                 }
-                /* Vectorcall kwnames hold only str. */
-                key = _PyTuple_GET_OBJECT(kwnames, j);
+                PyValueBorrow name = PyTuple_GET_VALUE(kwnames, j);
                 j++;
+                if (!PyValue_IsObject(name) ||
+                    !PyUnicode_Check(PyValue_AsKnownObjectBorrow(name))) {
+                    PyErr_SetString(PyExc_TypeError,
+                                    "keywords must be strings");
+                    return cleanreturn(0, &freelist);
+                }
+                key = PyValue_AsKnownObjectBorrow(name);
             }
 
             int match = 0;

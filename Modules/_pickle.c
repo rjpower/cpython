@@ -7314,8 +7314,12 @@ load_pop(PickleState *state, UnpicklerObject *self)
         return Pdata_stack_underflow(state, self->stack);
     else {
         len--;
-        PyValue_CLOSE(self->stack->data[len]);
+        /* Detach the popped slot before closing it so Pdata_traverse cannot
+           visit a closing/freed value if its finalizer triggers GC. */
+        PyValue old = self->stack->data[len];
+        self->stack->data[len] = PyValue_NULL;
         Py_SET_SIZE(self->stack, len);
+        PyValue_CLOSE(old);
     }
     return 0;
 }
@@ -7635,9 +7639,13 @@ do_append(PickleState *state, UnpicklerObject *self, Py_ssize_t x)
     {
         PyListObject *lp = (PyListObject *)PyValue_AsKnownObjectBorrow(list_view);
         for (i = x; i < len; i++) {
-            /* _PyList_AppendTakeValueInline consumes self->stack->data[i]
+            /* Clear the slot before stealing it so Pdata_traverse never
+               visits a stolen/freed element if GC runs on an error path. */
+            PyValue item = self->stack->data[i];
+            self->stack->data[i] = PyValue_NULL;
+            /* _PyList_AppendTakeValueInline consumes item
                on both success and failure. */
-            if (_PyList_AppendTakeValueInline(lp, self->stack->data[i]) < 0) {
+            if (_PyList_AppendTakeValueInline(lp, item) < 0) {
                 Pdata_clear(self->stack, i + 1);
                 Py_SET_SIZE(self->stack, x);
                 return -1;
@@ -7685,9 +7693,11 @@ do_append(PickleState *state, UnpicklerObject *self, Py_ssize_t x)
                 return -1;
             }
             for (i = x; i < len; i++) {
-                /* The call consumes the stack's reference to the item. */
-                value = _PyValue_AsObjectStealAt(self->stack->data[i],
-                                                 BOX_SITE_FIELD);
+                /* Clear the slot before stealing it so Pdata_traverse never
+                   visits a stolen/freed item if append() triggers GC. */
+                PyValue item = self->stack->data[i];
+                self->stack->data[i] = PyValue_NULL;
+                value = _PyValue_AsObjectStealAt(item, BOX_SITE_FIELD);
                 result = value == NULL ? NULL
                                        : _Pickle_FastCall(append_func, value);
                 if (result == NULL) {
@@ -7818,9 +7828,11 @@ load_additems(PickleState *state, UnpicklerObject *self)
             return -1;
         for (i = mark; i < len; i++) {
             PyObject *result;
-            /* The call consumes the stack's reference to the item. */
-            PyObject *item = _PyValue_AsObjectStealAt(self->stack->data[i],
-                                                      BOX_SITE_FIELD);
+            /* Clear the slot before stealing it so Pdata_traverse never
+               visits a stolen/freed item if add() triggers GC. */
+            PyValue item_v = self->stack->data[i];
+            self->stack->data[i] = PyValue_NULL;
+            PyObject *item = _PyValue_AsObjectStealAt(item_v, BOX_SITE_FIELD);
             result = item == NULL ? NULL : _Pickle_FastCall(add_func, item);
             if (result == NULL) {
                 Pdata_clear(self->stack, i + 1);

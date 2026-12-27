@@ -381,18 +381,11 @@ chunk_reback_as_thp(size_t c, JitChunk *chunk)
         chunk_restore_4k_protections(c);
         return -1;
     }
-    if (_PyJitOs_DiscardPages(base, THP_CHUNK_SIZE) < 0) {
-        PyMem_RawFree(backup);
-        if (_PyJitOs_Protect(base, THP_CHUNK_SIZE, JIT_PROT_RX) < 0) {
-            PyMutex_Unlock(&memory.lock);
-            Py_FatalError("jit memory: failed to restore RX permissions after THP fallback");
-        }
-        chunk->thp_advised = (_PyJitOs_PromoteThp(base, THP_CHUNK_SIZE) == 0) ? 1 : 0;
-        chunk->is_thp = 1;
-        chunk->thp_is_rx = 1;
-        return 1;
-    }
+    int discarded = (_PyJitOs_DiscardPages(base, THP_CHUNK_SIZE) == 0);
     int advised = (_PyJitOs_PromoteThp(base, THP_CHUNK_SIZE) == 0) ? 1 : 0;
+    /* Always restore every live page from backup, even if DiscardPages failed:
+       Linux madvise(MADV_DONTNEED) is non-atomic across VMAs and zeroes leading
+       unlocked pages before failing with EINVAL on a locked tail page. */
     _PyJitOs_CodeWriteBegin();
     size_t restored = 0;
     for (size_t p = p_start; p < p_end; p++) {
@@ -408,7 +401,9 @@ chunk_reback_as_thp(size_t c, JitChunk *chunk)
     PyMem_RawFree(backup);
     if (_PyJitOs_Protect(base, THP_CHUNK_SIZE, JIT_PROT_RX) < 0) {
         PyMutex_Unlock(&memory.lock);
-        Py_FatalError("jit memory: failed to restore RX permissions after THP promotion");
+        Py_FatalError(discarded
+                      ? "jit memory: failed to restore RX permissions after THP promotion"
+                      : "jit memory: failed to restore RX permissions after THP fallback");
     }
     chunk->thp_advised = (uint8_t)advised;
     chunk->is_thp = 1;

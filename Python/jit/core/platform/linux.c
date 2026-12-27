@@ -26,6 +26,13 @@
 #  define MAP_FIXED_NOREPLACE 0x100000
 #endif
 
+/* Linux 5.18+ ABI (asm-generic/mman-common.h): define when building against
+ * older glibc headers (e.g. manylinux_2_34) so Linux >= 5.18 kernels still
+ * drop mlock()'d pages cleanly. */
+#ifndef MADV_DONTNEED_LOCKED
+#  define MADV_DONTNEED_LOCKED 24
+#endif
+
 /* ---- Text and virtual-memory primitives ---- */
 
 size_t

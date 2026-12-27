@@ -32,6 +32,7 @@
 #include "pycore_ir_source.h"        // _PyIR_POSITION_RECORD
 #include "pycore_jit.h"              // _PyJit_FreeUnits()
 #include "pycore_jit_trace.h"        // _PyTrace_CodeObserved()
+#include "pycore_moduleobject.h"    // PyModuleObject
 #include "pycore_object.h"          // _PyObject_GetManagedDict(), _PyObject_InlineValues()
 #include "pycore_opcode_metadata.h" // _PyOpcode_Deopt
 #include "pycore_pyatomic_ft_wrappers.h"
@@ -42,6 +43,7 @@
 #include "pycore_typeobject.h"      // _PyType_GetDict()
 #include "pycore_unicodeobject.h"   // _PyUnicode_Equal()
 #include "pycore_value.h"
+#include "pycore_weakref.h"         // _PyWeakref_GET_REF()
 
 #include <math.h>                   // isnan()
 #include <string.h>                 // strcmp()
@@ -1253,15 +1255,30 @@ _PyCode_GetIR(PyCodeObject *co)
     return co->_co_ir;
 }
 
-#define PRELOWER_MAX_VISITED 128
+#define PRELOWER_MAX_VISITED 256
 #define PRELOWER_MAX_DEPTH 16
 #define PRELOWER_MAX_MRO 32
+#define PRELOWER_MAX_CONTAINERS_PER_FUNC 32
+
+typedef struct {
+    PyObject *obj;
+    PyTypeObject *owner_type;
+} PrelowerObjKey;
+
+typedef struct {
+    PyObject *callable;
+    PyTypeObject *owner_type;
+    int depth;
+} PrelowerQueueItem;
 
 typedef struct {
     PyCodeObject *codes[PRELOWER_MAX_VISITED];
     int ncodes;
-    PyObject *objs[PRELOWER_MAX_VISITED];
+    PrelowerObjKey objs[PRELOWER_MAX_VISITED];
     int nobjs;
+    PrelowerQueueItem queue[PRELOWER_MAX_VISITED];
+    int qhead;
+    int qtail;
 } PrelowerState;
 
 static int
@@ -1280,17 +1297,17 @@ prelower_visit_code(PyCodeObject *co, PrelowerState *st)
 }
 
 static int
-prelower_visit_obj(PyObject *obj, PrelowerState *st)
+prelower_visit_obj(PyObject *obj, PyTypeObject *owner_type, PrelowerState *st)
 {
     for (int i = 0; i < st->nobjs; i++) {
-        if (st->objs[i] == obj) {
+        if (st->objs[i].obj == obj && st->objs[i].owner_type == owner_type) {
             return 0;
         }
     }
     if (st->nobjs >= PRELOWER_MAX_VISITED) {
         return 0;
     }
-    st->objs[st->nobjs++] = obj;
+    st->objs[st->nobjs++] = (PrelowerObjKey){obj, owner_type};
     return 1;
 }
 
@@ -1492,26 +1509,52 @@ prelower_code_rec(PyCodeObject *co, PrelowerState *st, int depth)
     Py_DECREF(co);
 }
 
-static void prelower_callable_rec(PyObject *callable, PyTypeObject *owner_type,
-                                  PrelowerState *st, int depth);
+static void
+prelower_enqueue(PyObject *callable, PyTypeObject *owner_type,
+                 PrelowerState *st, int depth)
+{
+    if (callable == NULL || depth > PRELOWER_MAX_DEPTH ||
+        st->ncodes >= PRELOWER_MAX_VISITED ||
+        st->qtail >= PRELOWER_MAX_VISITED)
+    {
+        return;
+    }
+    /* Fast reject common non-callable built-ins without consuming visit slots. */
+    if (callable == Py_None || PyLong_CheckExact(callable) ||
+        PyUnicode_CheckExact(callable) || PyBytes_CheckExact(callable) ||
+        PyFloat_CheckExact(callable) || PyBool_Check(callable) ||
+        PyTuple_CheckExact(callable) || PyList_CheckExact(callable) ||
+        PyDict_CheckExact(callable) || PyAnySet_CheckExact(callable))
+    {
+        return;
+    }
+    if (!prelower_visit_obj(callable, owner_type, st)) {
+        return;
+    }
+    st->queue[st->qtail++] = (PrelowerQueueItem){
+        .callable = Py_NewRef(callable),
+        .owner_type = (PyTypeObject *)Py_XNewRef((PyObject *)owner_type),
+        .depth = depth,
+    };
+}
 
 static void
 prelower_walk_tuple_items(PyObject *tup, PyTypeObject *owner_type,
                           PrelowerState *st, int depth)
 {
     if (tup == NULL || !PyTuple_CheckExact(tup) ||
-        depth > PRELOWER_MAX_DEPTH || st->ncodes >= PRELOWER_MAX_VISITED)
+        depth > PRELOWER_MAX_DEPTH || st->qtail >= PRELOWER_MAX_VISITED)
     {
         return;
     }
     Py_INCREF(tup);
     Py_ssize_t n = PyTuple_GET_SIZE(tup);
-    for (Py_ssize_t i = 0; i < n && st->ncodes < PRELOWER_MAX_VISITED; i++) {
+    for (Py_ssize_t i = 0; i < n && st->qtail < PRELOWER_MAX_VISITED; i++) {
         PyValueBorrow dv = PyTuple_GET_VALUE(tup, i);
         if (PyValue_IsObject(dv)) {
             PyValue owned = PyValue_DUP(dv);
-            prelower_callable_rec(PyValue_AsKnownObjectBorrow(owned),
-                                  owner_type, st, depth);
+            prelower_enqueue(PyValue_AsKnownObjectBorrow(owned),
+                             owner_type, st, depth);
             PyValue_CLOSE(owned);
         }
     }
@@ -1523,20 +1566,20 @@ prelower_walk_dict_values(PyObject *dict_obj, PyTypeObject *owner_type,
                           PrelowerState *st, int depth)
 {
     if (dict_obj == NULL || !PyDict_CheckExact(dict_obj) ||
-        depth > PRELOWER_MAX_DEPTH || st->ncodes >= PRELOWER_MAX_VISITED)
+        depth > PRELOWER_MAX_DEPTH || st->qtail >= PRELOWER_MAX_VISITED)
     {
         return;
     }
     Py_INCREF(dict_obj);
     Py_ssize_t pos = 0;
     PyValueBorrow k, v;
-    while (st->ncodes < PRELOWER_MAX_VISITED &&
+    while (st->qtail < PRELOWER_MAX_VISITED &&
            _PyDict_NextBorrowed(dict_obj, &pos, &k, &v))
     {
         if (PyValue_IsObject(v)) {
             PyValue owned = PyValue_DUP(v);
-            prelower_callable_rec(PyValue_AsKnownObjectBorrow(owned),
-                                  owner_type, st, depth);
+            prelower_enqueue(PyValue_AsKnownObjectBorrow(owned),
+                             owner_type, st, depth);
             PyValue_CLOSE(owned);
         }
     }
@@ -1551,7 +1594,7 @@ prelower_walk_instance_attrs(PyObject *obj, PyTypeObject *owner_type,
                              PrelowerState *st, int depth)
 {
     if (obj == NULL || depth > PRELOWER_MAX_DEPTH ||
-        st->ncodes >= PRELOWER_MAX_VISITED)
+        st->qtail >= PRELOWER_MAX_VISITED)
     {
         return;
     }
@@ -1566,14 +1609,13 @@ prelower_walk_instance_attrs(PyObject *obj, PyTypeObject *owner_type,
             if (values != NULL && values->valid) {
                 uint8_t cap = values->capacity;
                 for (uint8_t i = 0;
-                     i < cap && st->ncodes < PRELOWER_MAX_VISITED; i++)
+                     i < cap && st->qtail < PRELOWER_MAX_VISITED; i++)
                 {
                     PyValueBorrow v = PyValue_Borrow(values->values[i]);
                     if (!PyValue_IsNull(v) && PyValue_IsObject(v)) {
                         PyValue owned = PyValue_DUP(v);
-                        prelower_callable_rec(
-                            PyValue_AsKnownObjectBorrow(owned),
-                            owner_type, st, depth);
+                        prelower_enqueue(PyValue_AsKnownObjectBorrow(owned),
+                                         owner_type, st, depth);
                         PyValue_CLOSE(owned);
                     }
                 }
@@ -1596,7 +1638,7 @@ prelower_walk_instance_attrs(PyObject *obj, PyTypeObject *owner_type,
     if (nmro > PRELOWER_MAX_MRO) {
         nmro = PRELOWER_MAX_MRO;
     }
-    for (Py_ssize_t j = 0; j < nmro && st->ncodes < PRELOWER_MAX_VISITED; j++) {
+    for (Py_ssize_t j = 0; j < nmro && st->qtail < PRELOWER_MAX_VISITED; j++) {
         PyValueBorrow bv = PyTuple_GET_VALUE(mro, j);
         if (!PyValue_IsObject(bv)) {
             continue;
@@ -1614,7 +1656,7 @@ prelower_walk_instance_attrs(PyObject *obj, PyTypeObject *owner_type,
         int is_partial = (bt->tp_name != NULL &&
                           strcmp(bt->tp_name, "functools.partial") == 0);
         for (const PyMemberDef *m = bt->tp_members;
-             m->name != NULL && st->ncodes < PRELOWER_MAX_VISITED; m++)
+             m->name != NULL && st->qtail < PRELOWER_MAX_VISITED; m++)
         {
             if ((m->flags & Py_RELATIVE_OFFSET) != 0 ||
                 m->offset < (Py_ssize_t)sizeof(PyObject))
@@ -1638,7 +1680,7 @@ prelower_walk_instance_attrs(PyObject *obj, PyTypeObject *owner_type,
                     prelower_walk_dict_values(field, owner_type, st, depth);
                 }
                 else {
-                    prelower_callable_rec(field, owner_type, st, depth);
+                    prelower_enqueue(field, owner_type, st, depth);
                 }
                 Py_DECREF(field);
             }
@@ -1647,8 +1689,8 @@ prelower_walk_instance_attrs(PyObject *obj, PyTypeObject *owner_type,
                     *(PyValue *)((char *)obj + m->offset));
                 if (!PyValue_IsNull(fv) && PyValue_IsObject(fv)) {
                     PyValue owned = PyValue_DUP(fv);
-                    prelower_callable_rec(PyValue_AsKnownObjectBorrow(owned),
-                                          owner_type, st, depth);
+                    prelower_enqueue(PyValue_AsKnownObjectBorrow(owned),
+                                     owner_type, st, depth);
                     PyValue_CLOSE(owned);
                 }
             }
@@ -1657,28 +1699,183 @@ prelower_walk_instance_attrs(PyObject *obj, PyTypeObject *owner_type,
     Py_DECREF(mro);
 }
 
+/* Probe co_names attributes on a global class, module, or dict/heap-type
+ * instance using strictly zero-callback lookups so calls like
+ * Registry.release(), mod.helper(), or holder.cleanup() are pre-lowered. */
 static void
-prelower_callable_rec(PyObject *callable, PyTypeObject *owner_type,
-                      PrelowerState *st, int depth)
+prelower_probe_container_attrs(PyObject *obj, PyObject *names,
+                               PrelowerState *st, int depth)
 {
-    if (callable == NULL || depth > PRELOWER_MAX_DEPTH ||
-        st->ncodes >= PRELOWER_MAX_VISITED)
+    if (obj == NULL || names == NULL || depth > PRELOWER_MAX_DEPTH ||
+        st->qtail >= PRELOWER_MAX_VISITED)
     {
         return;
     }
-    /* Fast reject common non-callable built-ins without consuming visit slots. */
-    if (callable == Py_None || PyLong_CheckExact(callable) ||
-        PyUnicode_CheckExact(callable) || PyBytes_CheckExact(callable) ||
-        PyFloat_CheckExact(callable) || PyBool_Check(callable) ||
-        PyTuple_CheckExact(callable) || PyList_CheckExact(callable) ||
-        PyDict_CheckExact(callable) || PyAnySet_CheckExact(callable))
-    {
-        return;
+    PyObject *owned_ref = NULL;
+    if (PyWeakref_CheckProxy(obj)) {
+        owned_ref = _PyWeakref_GET_REF(obj);
+        if (owned_ref == NULL) {
+            return;
+        }
+        obj = owned_ref;
     }
 
-    Py_INCREF(callable);
-    if (!prelower_visit_obj(callable, st)) {
-        Py_DECREF(callable);
+    Py_ssize_t nnames = PyTuple_GET_SIZE(names);
+    if (PyType_Check(obj)) {
+        PyTypeObject *cls = (PyTypeObject *)obj;
+        for (Py_ssize_t j = 0; j < nnames && st->qtail < PRELOWER_MAX_VISITED; j++) {
+            PyValueBorrow nv = PyTuple_GET_VALUE(names, j);
+            if (!PyValue_IsObject(nv)) {
+                continue;
+            }
+            PyObject *attr_name = PyValue_AsKnownObjectBorrow(nv);
+            if (!PyUnicode_CheckExact(attr_name)) {
+                continue;
+            }
+            PyValue aval;
+            if (prelower_type_mro_lookup(cls, attr_name, &aval)) {
+                if (PyValue_IsObject(aval)) {
+                    prelower_enqueue(PyValue_AsKnownObjectBorrow(aval),
+                                     cls, st, depth);
+                }
+                PyValue_CLOSE(aval);
+            }
+        }
+    }
+    else if (PyModule_Check(obj)) {
+        PyObject *mdict = ((PyModuleObject *)obj)->md_dict;
+        if (mdict != NULL && PyDict_CheckExact(mdict)) {
+            Py_INCREF(mdict);
+            for (Py_ssize_t j = 0;
+                 j < nnames && st->qtail < PRELOWER_MAX_VISITED; j++)
+            {
+                PyValueBorrow nv = PyTuple_GET_VALUE(names, j);
+                if (!PyValue_IsObject(nv)) {
+                    continue;
+                }
+                PyObject *attr_name = PyValue_AsKnownObjectBorrow(nv);
+                if (!PyUnicode_CheckExact(attr_name)) {
+                    continue;
+                }
+                PyValue aval;
+                if (prelower_dict_lookup_unicode_exact(mdict, attr_name, &aval)) {
+                    if (PyValue_IsObject(aval)) {
+                        prelower_enqueue(PyValue_AsKnownObjectBorrow(aval),
+                                         NULL, st, depth);
+                    }
+                    PyValue_CLOSE(aval);
+                }
+            }
+            Py_DECREF(mdict);
+        }
+    }
+    else if (!PyFunction_Check(obj) && !PyMethod_Check(obj) &&
+             !PyCFunction_Check(obj) && !PyCode_Check(obj) &&
+             obj != Py_None && !PyLong_CheckExact(obj) &&
+             !PyUnicode_CheckExact(obj) && !PyBytes_CheckExact(obj) &&
+             !PyFloat_CheckExact(obj) && !PyBool_Check(obj) &&
+             !PyTuple_CheckExact(obj) && !PyList_CheckExact(obj) &&
+             !PyDict_CheckExact(obj) && !PyAnySet_CheckExact(obj))
+    {
+        PyTypeObject *tp = Py_TYPE(obj);
+        if ((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0 ||
+            tp->tp_dictoffset != 0)
+        {
+            PyObject *idict = NULL;
+            if ((tp->tp_flags & Py_TPFLAGS_MANAGED_DICT) != 0) {
+                PyDictObject *md = _PyObject_GetManagedDict(obj);
+                if (md != NULL) {
+                    idict = (PyObject *)md;
+                }
+                else if ((tp->tp_flags & Py_TPFLAGS_INLINE_VALUES) != 0) {
+                    PyDictValues *values = _PyObject_InlineValues(obj);
+                    if (values != NULL && values->valid) {
+                        uint8_t cap = values->capacity;
+                        for (uint8_t k = 0;
+                             k < cap && st->qtail < PRELOWER_MAX_VISITED; k++)
+                        {
+                            PyValueBorrow iv = PyValue_Borrow(values->values[k]);
+                            if (!PyValue_IsNull(iv) && PyValue_IsObject(iv)) {
+                                PyValue owned = PyValue_DUP(iv);
+                                prelower_enqueue(
+                                    PyValue_AsKnownObjectBorrow(owned),
+                                    tp, st, depth);
+                                PyValue_CLOSE(owned);
+                            }
+                        }
+                    }
+                }
+            }
+            else if (tp->tp_dictoffset != 0) {
+                PyObject **dictptr = _PyObject_ComputedDictPointer(obj);
+                if (dictptr != NULL && *dictptr != NULL &&
+                    PyDict_CheckExact(*dictptr))
+                {
+                    idict = *dictptr;
+                }
+            }
+            if (idict != NULL) {
+                Py_INCREF(idict);
+                for (Py_ssize_t j = 0;
+                     j < nnames && st->qtail < PRELOWER_MAX_VISITED; j++)
+                {
+                    PyValueBorrow nv = PyTuple_GET_VALUE(names, j);
+                    if (!PyValue_IsObject(nv)) {
+                        continue;
+                    }
+                    PyObject *attr_name = PyValue_AsKnownObjectBorrow(nv);
+                    if (!PyUnicode_CheckExact(attr_name)) {
+                        continue;
+                    }
+                    PyValue aval;
+                    if (prelower_dict_lookup_unicode_exact(idict, attr_name, &aval)) {
+                        if (PyValue_IsObject(aval)) {
+                            prelower_enqueue(PyValue_AsKnownObjectBorrow(aval),
+                                             tp, st, depth);
+                        }
+                        PyValue_CLOSE(aval);
+                    }
+                }
+                Py_DECREF(idict);
+            }
+            if ((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0) {
+                for (Py_ssize_t j = 0;
+                     j < nnames && st->qtail < PRELOWER_MAX_VISITED; j++)
+                {
+                    PyValueBorrow nv = PyTuple_GET_VALUE(names, j);
+                    if (!PyValue_IsObject(nv)) {
+                        continue;
+                    }
+                    PyObject *attr_name = PyValue_AsKnownObjectBorrow(nv);
+                    if (!PyUnicode_CheckExact(attr_name)) {
+                        continue;
+                    }
+                    PyValue aval;
+                    if (prelower_type_mro_lookup(tp, attr_name, &aval)) {
+                        if (PyValue_IsObject(aval)) {
+                            prelower_enqueue(PyValue_AsKnownObjectBorrow(aval),
+                                             tp, st, depth);
+                        }
+                        PyValue_CLOSE(aval);
+                    }
+                }
+            }
+        }
+    }
+
+    Py_XDECREF(owned_ref);
+}
+
+static void
+prelower_process_item(PyObject *callable, PyTypeObject *owner_type,
+                      PrelowerState *st, int depth)
+{
+    if (PyWeakref_CheckProxy(callable)) {
+        PyObject *ref = _PyWeakref_GET_REF(callable);
+        if (ref != NULL) {
+            prelower_enqueue(ref, owner_type, st, depth);
+            Py_DECREF(ref);
+        }
         return;
     }
 
@@ -1696,32 +1893,29 @@ prelower_callable_rec(PyObject *callable, PyTypeObject *owner_type,
                 : Py_TYPE(self_obj);
         }
         if (func_obj != NULL) {
-            prelower_callable_rec(func_obj, method_owner, st, depth);
+            prelower_enqueue(func_obj, method_owner, st, depth);
         }
         if (self_obj != NULL && !PyType_Check(self_obj) &&
             (Py_TYPE(self_obj)->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0)
         {
             prelower_walk_instance_attrs(self_obj, method_owner, st, depth + 1);
         }
-        Py_DECREF(callable);
         return;
     }
 
     if (PyObject_TypeCheck(callable, &PyClassMethod_Type)) {
         PyObject *inner = _PyClassMethod_GetFunc(callable);
         if (inner != NULL) {
-            prelower_callable_rec(inner, owner_type, st, depth);
+            prelower_enqueue(inner, owner_type, st, depth);
         }
-        Py_DECREF(callable);
         return;
     }
 
     if (PyObject_TypeCheck(callable, &PyStaticMethod_Type)) {
         PyObject *inner = _PyStaticMethod_GetFunc(callable);
         if (inner != NULL) {
-            prelower_callable_rec(inner, owner_type, st, depth);
+            prelower_enqueue(inner, owner_type, st, depth);
         }
-        Py_DECREF(callable);
         return;
     }
 
@@ -1732,31 +1926,28 @@ prelower_callable_rec(PyObject *callable, PyTypeObject *owner_type,
             PyValue_Borrow(prop->prop_set),
             PyValue_Borrow(prop->prop_del),
         };
-        for (int i = 0; i < 3 && st->ncodes < PRELOWER_MAX_VISITED; i++) {
+        for (int i = 0; i < 3 && st->qtail < PRELOWER_MAX_VISITED; i++) {
             if (!PyValue_IsNull(accessors[i]) &&
                 PyValue_IsObject(accessors[i]))
             {
                 PyValue owned = PyValue_DUP(accessors[i]);
-                prelower_callable_rec(PyValue_AsKnownObjectBorrow(owned),
-                                      owner_type, st, depth);
+                prelower_enqueue(PyValue_AsKnownObjectBorrow(owned),
+                                 owner_type, st, depth);
                 PyValue_CLOSE(owned);
             }
         }
-        Py_DECREF(callable);
         return;
     }
 
     if (PyFunction_Check(callable)) {
         PyObject *code_obj = PyFunction_GET_CODE(callable);
         if (code_obj == NULL || !PyCode_Check(code_obj)) {
-            Py_DECREF(callable);
             return;
         }
         PyCodeObject *co = (PyCodeObject *)Py_NewRef(code_obj);
         prelower_code_rec(co, st, depth);
         if (depth >= PRELOWER_MAX_DEPTH || st->ncodes >= PRELOWER_MAX_VISITED) {
             Py_DECREF(co);
-            Py_DECREF(callable);
             return;
         }
 
@@ -1770,8 +1961,9 @@ prelower_callable_rec(PyObject *callable, PyTypeObject *owner_type,
                 Py_INCREF(globals);
             }
             Py_ssize_t nnames = PyTuple_GET_SIZE(names);
+            int probed_containers = 0;
             for (Py_ssize_t i = 0;
-                 i < nnames && st->ncodes < PRELOWER_MAX_VISITED; i++)
+                 i < nnames && st->qtail < PRELOWER_MAX_VISITED; i++)
             {
                 PyValueBorrow nv = PyTuple_GET_VALUE(names, i);
                 if (!PyValue_IsObject(nv)) {
@@ -1785,9 +1977,19 @@ prelower_callable_rec(PyObject *callable, PyTypeObject *owner_type,
                     PyValue val;
                     if (prelower_dict_lookup_unicode_exact(globals, name, &val)) {
                         if (PyValue_IsObject(val)) {
-                            prelower_callable_rec(
-                                PyValue_AsKnownObjectBorrow(val),
-                                owner_type, st, depth + 1);
+                            PyObject *val_obj = PyValue_AsKnownObjectBorrow(val);
+                            prelower_enqueue(val_obj, owner_type, st, depth + 1);
+                            if (probed_containers < PRELOWER_MAX_CONTAINERS_PER_FUNC &&
+                                (PyType_Check(val_obj) ||
+                                 PyModule_Check(val_obj) ||
+                                 PyWeakref_CheckProxy(val_obj) ||
+                                 ((Py_TYPE(val_obj)->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0 ||
+                                  Py_TYPE(val_obj)->tp_dictoffset != 0)))
+                            {
+                                probed_containers++;
+                                prelower_probe_container_attrs(
+                                    val_obj, names, st, depth + 1);
+                            }
                         }
                         PyValue_CLOSE(val);
                     }
@@ -1799,7 +2001,7 @@ prelower_callable_rec(PyObject *callable, PyTypeObject *owner_type,
                             /* Preserve owner_type (not defining base bt) so
                              * template-method calls on self discover subclass
                              * overrides (Base.__del__ -> Base.close -> Sub._impl). */
-                            prelower_callable_rec(
+                            prelower_enqueue(
                                 PyValue_AsKnownObjectBorrow(val),
                                 owner_type, st, depth + 1);
                         }
@@ -1818,7 +2020,7 @@ prelower_callable_rec(PyObject *callable, PyTypeObject *owner_type,
             Py_INCREF(closure);
             Py_ssize_t n = PyTuple_GET_SIZE(closure);
             for (Py_ssize_t i = 0;
-                 i < n && st->ncodes < PRELOWER_MAX_VISITED; i++)
+                 i < n && st->qtail < PRELOWER_MAX_VISITED; i++)
             {
                 PyValueBorrow cv = PyTuple_GET_VALUE(closure, i);
                 if (!PyValue_IsObject(cv)) {
@@ -1831,8 +2033,16 @@ prelower_callable_rec(PyObject *callable, PyTypeObject *owner_type,
                 PyValueBorrow cellv = PyCell_GET_VALUE(cell);
                 if (!PyValue_IsNull(cellv) && PyValue_IsObject(cellv)) {
                     PyValue owned = PyValue_DUP(cellv);
-                    prelower_callable_rec(PyValue_AsKnownObjectBorrow(owned),
-                                          owner_type, st, depth + 1);
+                    PyObject *cobj = PyValue_AsKnownObjectBorrow(owned);
+                    prelower_enqueue(cobj, owner_type, st, depth + 1);
+                    if (co->co_names != NULL &&
+                        PyTuple_CheckExact(co->co_names) &&
+                        (PyType_Check(cobj) || PyModule_Check(cobj) ||
+                         PyWeakref_CheckProxy(cobj)))
+                    {
+                        prelower_probe_container_attrs(
+                            cobj, co->co_names, st, depth + 1);
+                    }
                     PyValue_CLOSE(owned);
                 }
             }
@@ -1850,7 +2060,6 @@ prelower_callable_rec(PyObject *callable, PyTypeObject *owner_type,
         }
 
         Py_DECREF(co);
-        Py_DECREF(callable);
         return;
     }
 
@@ -1860,15 +2069,15 @@ prelower_callable_rec(PyObject *callable, PyTypeObject *owner_type,
             PyValue val;
             if (prelower_type_mro_lookup(cls, &_Py_ID(__new__), &val)) {
                 if (PyValue_IsObject(val)) {
-                    prelower_callable_rec(PyValue_AsKnownObjectBorrow(val),
-                                          cls, st, depth + 1);
+                    prelower_enqueue(PyValue_AsKnownObjectBorrow(val),
+                                     cls, st, depth + 1);
                 }
                 PyValue_CLOSE(val);
             }
             if (prelower_type_mro_lookup(cls, &_Py_ID(__init__), &val)) {
                 if (PyValue_IsObject(val)) {
-                    prelower_callable_rec(PyValue_AsKnownObjectBorrow(val),
-                                          cls, st, depth + 1);
+                    prelower_enqueue(PyValue_AsKnownObjectBorrow(val),
+                                     cls, st, depth + 1);
                 }
                 PyValue_CLOSE(val);
             }
@@ -1877,13 +2086,12 @@ prelower_callable_rec(PyObject *callable, PyTypeObject *owner_type,
                 prelower_type_mro_lookup(meta, &_Py_ID(__call__), &val))
             {
                 if (PyValue_IsObject(val)) {
-                    prelower_callable_rec(PyValue_AsKnownObjectBorrow(val),
-                                          meta, st, depth + 1);
+                    prelower_enqueue(PyValue_AsKnownObjectBorrow(val),
+                                     meta, st, depth + 1);
                 }
                 PyValue_CLOSE(val);
             }
         }
-        Py_DECREF(callable);
         return;
     }
 
@@ -1898,8 +2106,8 @@ prelower_callable_rec(PyObject *callable, PyTypeObject *owner_type,
             PyValue val;
             if (prelower_type_mro_lookup(tp, &_Py_ID(__call__), &val)) {
                 if (PyValue_IsObject(val)) {
-                    prelower_callable_rec(PyValue_AsKnownObjectBorrow(val),
-                                          tp, st, depth + 1);
+                    prelower_enqueue(PyValue_AsKnownObjectBorrow(val),
+                                     tp, st, depth + 1);
                 }
                 PyValue_CLOSE(val);
             }
@@ -1908,16 +2116,14 @@ prelower_callable_rec(PyObject *callable, PyTypeObject *owner_type,
             PyValue val;
             if (prelower_type_mro_lookup(tp, &_Py_ID(__get__), &val)) {
                 if (PyValue_IsObject(val)) {
-                    prelower_callable_rec(PyValue_AsKnownObjectBorrow(val),
-                                          tp, st, depth + 1);
+                    prelower_enqueue(PyValue_AsKnownObjectBorrow(val),
+                                     tp, st, depth + 1);
                 }
                 PyValue_CLOSE(val);
             }
         }
         prelower_walk_instance_attrs(callable, owner_type, st, depth + 1);
     }
-
-    Py_DECREF(callable);
 }
 
 void
@@ -1930,7 +2136,20 @@ _PyCode_PrelowerCallableGraph(PyObject *callable, PyTypeObject *owner_type)
     PrelowerState st;
     st.ncodes = 0;
     st.nobjs = 0;
-    prelower_callable_rec(callable, owner_type, &st, 0);
+    st.qhead = 0;
+    st.qtail = 0;
+    prelower_enqueue(callable, owner_type, &st, 0);
+    while (st.qhead < st.qtail && st.ncodes < PRELOWER_MAX_VISITED) {
+        PrelowerQueueItem item = st.queue[st.qhead++];
+        prelower_process_item(item.callable, item.owner_type, &st, item.depth);
+        Py_DECREF(item.callable);
+        Py_XDECREF((PyObject *)item.owner_type);
+    }
+    while (st.qhead < st.qtail) {
+        PrelowerQueueItem item = st.queue[st.qhead++];
+        Py_DECREF(item.callable);
+        Py_XDECREF((PyObject *)item.owner_type);
+    }
     PyErr_Clear();
     if (saved_exc != NULL) {
         PyErr_SetRaisedException(saved_exc);

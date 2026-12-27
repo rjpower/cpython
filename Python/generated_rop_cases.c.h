@@ -6849,6 +6849,10 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr3_Sample) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
+    uint32_t tv;
+    uint32_t cv;
+    uint32_t versions;
+    bool adapted;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow obj_v;
     bool may_claim;
@@ -6921,8 +6925,16 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr3_Sample) {
     goto rop_GetAttr_Generic_adapt_before_use_getattr3_Sample;
     rop_GetAttr_Generic_adapt_before_use_getattr3_Run:
     rop_GetAttr_Generic_Run:
+    tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
+    cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
+    versions = ((uint32_t)(tv) | (uint32_t)(cv));
+    adapted = (versions != 0);
+    if (adapted) {
+        goto rop_GetAttr_Generic_CheckClaim;
+    }
+    goto rop_GetAttr_Generic_Lookup;
+    rop_GetAttr_Generic_CheckClaim:
     obj_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-    IR_PUBLISH_IP();
     may_claim = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.AttrMayClaimFrame", _PyAttr_MayClaimFrame(tstate, frame, obj_v, _PyRop_NameAt(frame, IR_C(ir_word))));
     if (may_claim) {
         goto rop_GetAttr_Generic_ClaimOrLookup;
@@ -6956,7 +6968,6 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr3_Sample) {
     ROP_TAIL_DISPATCH();
     rop_GetAttr_Generic_adapt_before_use_getattr3_Sample:
     adapt_before_use_getattr3_o_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-    IR_PUBLISH_IP();
     ret3 = _PyRop_Extern(_PyHonesty_PYTHON, "fb.ClassifyGetattr", _PyAttr_ClassifyGetAttr(adapt_before_use_getattr3_o_v, this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word))), _PyRop_NameAt(frame, IR_C(ir_word)), &out2));
     if (ret3 == 1) {
         adapt_before_use_getattr3_rs = out2;
@@ -7197,6 +7208,10 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_getattr_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
+    uint32_t tv;
+    uint32_t cv;
+    uint32_t versions;
+    bool adapted;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow obj_v;
     bool may_claim;
@@ -7278,6 +7293,10 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
+    uint32_t tv;
+    uint32_t cv;
+    uint32_t versions;
+    bool adapted;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow obj_v;
     bool may_claim;
@@ -7363,6 +7382,10 @@ IR_OUTLINED_FN(Out_GetAttr_Generic_Framed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
+    uint32_t tv;
+    uint32_t cv;
+    uint32_t versions;
+    bool adapted;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow obj_v;
     bool may_claim;
@@ -7457,9 +7480,13 @@ IR_OUTLINED_FN(Out_GetAttr_Generic_Framed) {
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
+            frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_GetAttr_Generic);
+            uint32_t tv;
+            uint32_t cv;
+            uint32_t versions;
+            bool adapted;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow obj_v;
             bool may_claim;
@@ -7532,8 +7559,16 @@ IR_OUTLINED_FN(Out_GetAttr_Generic_Framed) {
             if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Tick", _PyFb_TickQuiet(&((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h)))) {
                 goto rop_GetAttr_Generic_adapt_before_use_getattr3_Sample;
             }
+            tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
+            cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
+            versions = ((uint32_t)(tv) | (uint32_t)(cv));
+            adapted = (versions != 0);
+            if (adapted) {
+                goto rop_GetAttr_Generic_CheckClaim;
+            }
+            goto rop_GetAttr_Generic_Lookup;
+            rop_GetAttr_Generic_CheckClaim:
             obj_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            IR_PUBLISH_IP();
             may_claim = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.AttrMayClaimFrame", _PyAttr_MayClaimFrame(tstate, frame, obj_v, _PyRop_NameAt(frame, IR_C(ir_word))));
             if (may_claim) {
                 goto rop_GetAttr_Generic_ClaimOrLookup;
@@ -23359,43 +23394,48 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             INSTRUCTION_STATS(ROP_HANDLER_Call_Generator);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
-            bool exact_function4_is_object;
-            PyObject * exact_function4_o;
-            PyTypeObject * exact_function4_type;
-            PyTypeObject * exact_function4_of;
-            bool exact_function4_exact;
+            bool exact_function5_is_object;
+            PyObject * exact_function5_o;
+            PyTypeObject * exact_function5_type;
+            PyTypeObject * exact_function5_of;
+            bool exact_function5_exact;
             PyFunctionObject * function_version1_func;
             uint32_t function_version1_want;
-            bool func_version_matches3_valid;
-            uint32_t func_version_matches3_version;
-            bool func_version_matches3_same;
-            bool exact_positional2_has_self;
-            PyValueBorrow exact_positional2_self;
-            bool exact_positional2_present;
-            _PyFbCallee * exact_positional2_ce;
-            uint8_t exact_positional2_counted;
-            bool exact_positional2_wanted;
-            bool exact_positional2_same;
+            bool func_version_matches4_valid;
+            uint32_t func_version_matches4_version;
+            bool func_version_matches4_same;
+            int32_t recursion_budget2_limit;
+            int32_t recursion_budget2_depth;
+            int64_t recursion_budget2_left;
+            bool recursion_budget2_enough;
+            bool exact_positional3_has_self;
+            PyValueBorrow exact_positional3_self;
+            bool exact_positional3_present;
+            _PyFbCallee * exact_positional3_ce;
+            uint8_t exact_positional3_counted;
+            bool exact_positional3_wanted;
+            bool exact_positional3_same;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             bool function_version;
+            bool recursion_budget;
             bool exact_positional;
             bool function_version1_exact_function;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            exact_function4_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
-            if (exact_function4_is_object) {
-                goto rop_Call_Generator_exact_function4_Object;
+            exact_function5_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
+            if (exact_function5_is_object) {
+                goto rop_Call_Generator_exact_function5_Object;
             }
-            goto rop_Call_Generator_exact_function4_No;
-            rop_Call_Generator_exact_function4_Object:
-            exact_function4_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            exact_function4_type = ((PyObject *)(exact_function4_o))->ob_type;
-            exact_function4_of = (&PyFunction_Type);
-            exact_function4_exact = (exact_function4_type == exact_function4_of);
-            function_version1_exact_function = exact_function4_exact;
-            rop_Call_Generator_exact_function4_rest:
+            goto rop_Call_Generator_exact_function5_No;
+            rop_Call_Generator_exact_function5_Object:
+            exact_function5_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
+            exact_function5_type = ((PyObject *)(exact_function5_o))->ob_type;
+            exact_function5_of = (&PyFunction_Type);
+            exact_function5_exact = (exact_function5_type == exact_function5_of);
+            function_version1_exact_function = exact_function5_exact;
+            rop_Call_Generator_exact_function5_rest:
             if (function_version1_exact_function) {
                 goto rop_Call_Generator_function_version1_Function;
             }
@@ -23403,38 +23443,46 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             rop_Call_Generator_function_version1_Function:
             function_version1_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
             function_version1_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
-            func_version_matches3_valid = ((uint64_t)(1) < (uint64_t)(function_version1_want));
-            if (func_version_matches3_valid) {
-                goto rop_Call_Generator_func_version_matches3_Versioned;
+            func_version_matches4_valid = ((uint64_t)(1) < (uint64_t)(function_version1_want));
+            if (func_version_matches4_valid) {
+                goto rop_Call_Generator_func_version_matches4_Versioned;
             }
-            goto rop_Call_Generator_func_version_matches3_No;
-            rop_Call_Generator_func_version_matches3_Versioned:
-            func_version_matches3_version = ((PyFunctionObject *)(function_version1_func))->func_version;
-            func_version_matches3_same = (func_version_matches3_version == function_version1_want);
-            if (func_version_matches3_same) {
-                goto rop_Call_Generator_func_version_matches3_Yes;
+            goto rop_Call_Generator_func_version_matches4_No;
+            rop_Call_Generator_func_version_matches4_Versioned:
+            func_version_matches4_version = ((PyFunctionObject *)(function_version1_func))->func_version;
+            func_version_matches4_same = (func_version_matches4_version == function_version1_want);
+            if (func_version_matches4_same) {
+                goto rop_Call_Generator_func_version_matches4_Yes;
             }
-            goto rop_Call_Generator_func_version_matches3_No;
-            rop_Call_Generator_func_version_matches3_Yes:
+            goto rop_Call_Generator_func_version_matches4_No;
+            rop_Call_Generator_func_version_matches4_Yes:
             function_version = true;
             rop_Call_Generator_function_version1_rest:
             if (Py_UNLIKELY(!(function_version))) {
                 goto ir_miss;
             }
-            exact_positional2_has_self = _PyIR_CallHasSelf(ir_word);
-            if (exact_positional2_has_self) {
-                goto rop_Call_Generator_exact_positional2_Self;
+            recursion_budget2_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
+            recursion_budget2_depth = ((_PyInterpreterFrame *)(frame))->depth;
+            recursion_budget2_left = ((int64_t)((uint64_t)(recursion_budget2_limit) - (uint64_t)(recursion_budget2_depth)));
+            recursion_budget2_enough = ((int64_t)(1) < (int64_t)(recursion_budget2_left));
+            recursion_budget = recursion_budget2_enough;
+            if (Py_UNLIKELY(!(recursion_budget))) {
+                goto ir_miss;
             }
-            goto rop_Call_Generator_exact_positional2_Fixed;
-            rop_Call_Generator_exact_positional2_Self:
-            exact_positional2_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
-            exact_positional2_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(exact_positional2_self));
-            exact_positional2_ce = (&(((_PyFbCall *)IR_FB(IR_D(ir_word))))->callee);
-            exact_positional2_counted = ((_PyFbCallee *)(exact_positional2_ce))->self_present;
-            exact_positional2_wanted = (exact_positional2_counted != 0);
-            exact_positional2_same = (exact_positional2_present == exact_positional2_wanted);
-            exact_positional = exact_positional2_same;
-            rop_Call_Generator_exact_positional2_rest:
+            exact_positional3_has_self = _PyIR_CallHasSelf(ir_word);
+            if (exact_positional3_has_self) {
+                goto rop_Call_Generator_exact_positional3_Self;
+            }
+            goto rop_Call_Generator_exact_positional3_Fixed;
+            rop_Call_Generator_exact_positional3_Self:
+            exact_positional3_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
+            exact_positional3_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(exact_positional3_self));
+            exact_positional3_ce = (&(((_PyFbCall *)IR_FB(IR_D(ir_word))))->callee);
+            exact_positional3_counted = ((_PyFbCallee *)(exact_positional3_ce))->self_present;
+            exact_positional3_wanted = (exact_positional3_counted != 0);
+            exact_positional3_same = (exact_positional3_present == exact_positional3_wanted);
+            exact_positional = exact_positional3_same;
+            rop_Call_Generator_exact_positional3_rest:
             if (Py_UNLIKELY(!(exact_positional))) {
                 goto ir_miss;
             }
@@ -23452,16 +23500,16 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             rop_Call_Generator_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
-            rop_Call_Generator_exact_function4_No:
+            rop_Call_Generator_exact_function5_No:
             function_version1_exact_function = false;
-            goto rop_Call_Generator_exact_function4_rest;
-            rop_Call_Generator_func_version_matches3_No:
+            goto rop_Call_Generator_exact_function5_rest;
+            rop_Call_Generator_func_version_matches4_No:
             rop_Call_Generator_function_version1_No:
             function_version = false;
             goto rop_Call_Generator_function_version1_rest;
-            rop_Call_Generator_exact_positional2_Fixed:
+            rop_Call_Generator_exact_positional3_Fixed:
             exact_positional = true;
-            goto rop_Call_Generator_exact_positional2_rest;
+            goto rop_Call_Generator_exact_positional3_rest;
             rop_Call_Generator_Failed:
             PROCESS_ERROR_AT(RAISE, 46, this_instr);
             ir_miss:

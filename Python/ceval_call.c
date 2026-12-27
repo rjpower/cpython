@@ -1087,6 +1087,14 @@ eval_new_generator(PyThreadState *tstate, PyValue func, PyObject *locals,
     PyFunctionObject *func_obj =
         (PyFunctionObject *)PyValue_AsKnownObjectBorrow(func);
     CALL_STAT_INC(frames_pushed);
+    if (Py_UNLIKELY(_Py_CheckRecursiveCallPy(
+            tstate, _PyThreadState_FrameDepth(tstate) + 1) < 0))
+    {
+        PyValue_CLOSE(func);
+        Py_XDECREF(locals);
+        bound_close_arguments(NULL, args, argcount, kwnames);
+        return NULL;
+    }
     PyGenObject *gen = _PyGen_NewCall(tstate, func, locals, code,
                                       tstate->current_frame);
     if (gen == NULL) {

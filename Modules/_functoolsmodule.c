@@ -1269,12 +1269,6 @@ _functools_reduce_impl(PyObject *module, PyValueBorrow func,
     for (;;) {
         PyObject *op2;
 
-        if (!_PyObject_IsUniquelyReferenced(args)) {
-            Py_DECREF(args);
-            if ((args = PyTuple_New(2)) == NULL)
-                goto Fail;
-        }
-
         op2 = PyIter_Next(it);
         if (op2 == NULL) {
             if (PyErr_Occurred())
@@ -1285,12 +1279,38 @@ _functools_reduce_impl(PyObject *module, PyValueBorrow func,
         if (res == NULL)
             res = op2;
         else {
-            /* Update the args tuple in-place */
-            assert(Py_REFCNT(args) == 1);
-            /* PyTuple_SetItem steals both references, even on failure. */
+            /* Update the args tuple in-place if still uniquely referenced.
+               PyIter_Next(it) or __del__ when releasing the old args[0] may
+               run arbitrary Python code (e.g. gc.get_objects()) and retain a
+               reference to args, so re-check uniqueness before each mutation. */
+            if (!_PyObject_IsUniquelyReferenced(args)) {
+                _PyObject_DecRefDraining(args);
+                if ((args = PyTuple_New(2)) == NULL) {
+                    _PyObject_DecRefDraining(op2);
+                    goto Fail;
+                }
+            }
+            assert(_PyObject_IsUniquelyReferenced(args));
             int err = PyTuple_SetValue(args, 0, PyValue_PrepareOwned(res));
             res = NULL;
-            if (PyTuple_SetValue(args, 1, PyValue_PrepareOwned(op2)) < 0 || err < 0) {
+            if (err < 0) {
+                _PyObject_DecRefDraining(op2);
+                goto Fail;
+            }
+            if (!_PyObject_IsUniquelyReferenced(args)) {
+                PyValue saved0 = PyTuple_GetValue(args, 0);
+                _PyObject_DecRefDraining(args);
+                if ((args = PyTuple_New(2)) == NULL) {
+                    _PyValue_XCloseDraining(saved0);
+                    _PyObject_DecRefDraining(op2);
+                    goto Fail;
+                }
+                if (PyTuple_SetValue(args, 0, saved0) < 0) {
+                    _PyObject_DecRefDraining(op2);
+                    goto Fail;
+                }
+            }
+            if (PyTuple_SetValue(args, 1, PyValue_PrepareOwned(op2)) < 0) {
                 goto Fail;
             }
             if ((res = PyObject_Call(func_o, args, NULL)) == NULL) {
@@ -1856,6 +1876,7 @@ bounded_lru_cache_update_lock_held(lru_cache_object *self,
        and the cache will no longer register as full.
     */
     PyValue oldkey, oldresult;
+    PyValue popped_dict_key = PyValue_NULL;
     PyObject *popresult;
 
     /* Extract the oldest item and capture mutation/clear generations before
@@ -1900,20 +1921,33 @@ bounded_lru_cache_update_lock_held(lru_cache_object *self,
         return NULL;
     }
     if (res == 0) {
-        /* Getting here means that the user function call, a reentrant callback,
-           or non-reflexive __eq__ left the key unpopped.  Restore link only if
-           it is still mapped in self->cache; otherwise drop the orphan ref. */
+        /* Getting here means that a colliding key/non-reflexive __eq__ left
+           link mapped under another key, or a reentrant callback removed it.
+           If link is still mapped in self->cache, evict it by value identity
+           (without invoking __eq__) and continue admitting the new entry
+           instead of re-prepending and wedging the cache. */
         assert(popresult == NULL);
-        if (self->clear_gen == clear_gen &&
-            lru_cache_dict_contains_link_lock_held(self, link))
-        {
-            lru_cache_prepend_link(self, link);
+        if (self->clear_gen == clear_gen) {
+            int removed = _PyDict_PopByValueIdentity_KnownHash_LockHeld(
+                (PyDictObject *)self->cache, link->hash,
+                (PyObject *)link, &popped_dict_key, &popresult);
+            if (removed > 0) {
+                assert(popresult == (PyObject *)link);
+                res = 1;
+            }
         }
-        else {
-            Py_DECREF(link);
+        if (res == 0) {
+            if (self->clear_gen == clear_gen &&
+                lru_cache_dict_contains_link_lock_held(self, link))
+            {
+                lru_cache_prepend_link(self, link);
+            }
+            else {
+                Py_DECREF(link);
+            }
+            Py_DECREF(key);
+            return result;
         }
-        Py_DECREF(key);
-        return result;
     }
 
     /* Keep a reference to the old key and old result to prevent their
@@ -1946,6 +1980,7 @@ bounded_lru_cache_update_lock_held(lru_cache_object *self,
                     lru_cache_reconcile_lock_held(self);
                 }
                 Py_DECREF(popresult);
+                PyValue_XCLOSE(popped_dict_key);
                 Py_DECREF(key);
                 Py_DECREF(result);
                 PyErr_SetRaisedException(exc);
@@ -1986,6 +2021,7 @@ bounded_lru_cache_update_lock_held(lru_cache_object *self,
         Py_DECREF(link);
         PyValue_XCLOSE(oldkey);
         PyValue_XCLOSE(oldresult);
+        PyValue_XCLOSE(popped_dict_key);
         Py_DECREF(key);
         Py_DECREF(result);
         return NULL;
@@ -2003,6 +2039,7 @@ bounded_lru_cache_update_lock_held(lru_cache_object *self,
     Py_DECREF(popresult);
     PyValue_XCLOSE(oldkey);
     PyValue_XCLOSE(oldresult);
+    PyValue_XCLOSE(popped_dict_key);
     return result;
 }
 
@@ -2287,6 +2324,7 @@ bounded_lru_cache_update_value_lock_held(lru_cache_object *self,
     }
 
     PyValue oldkey, oldresult;
+    PyValue popped_dict_key = PyValue_NULL;
     PyObject *popresult;
 
     assert(self->root.next != &self->root);
@@ -2322,16 +2360,27 @@ bounded_lru_cache_update_value_lock_held(lru_cache_object *self,
     }
     if (res == 0) {
         assert(popresult == NULL);
-        if (self->clear_gen == clear_gen &&
-            lru_cache_dict_contains_link_lock_held(self, link))
-        {
-            lru_cache_prepend_link(self, link);
+        if (self->clear_gen == clear_gen) {
+            int removed = _PyDict_PopByValueIdentity_KnownHash_LockHeld(
+                (PyDictObject *)self->cache, link->hash,
+                (PyObject *)link, &popped_dict_key, &popresult);
+            if (removed > 0) {
+                assert(popresult == (PyObject *)link);
+                res = 1;
+            }
         }
-        else {
-            Py_DECREF(link);
+        if (res == 0) {
+            if (self->clear_gen == clear_gen &&
+                lru_cache_dict_contains_link_lock_held(self, link))
+            {
+                lru_cache_prepend_link(self, link);
+            }
+            else {
+                Py_DECREF(link);
+            }
+            PyValue_CLOSE(key);
+            return result;
         }
-        PyValue_CLOSE(key);
-        return result;
     }
 
     assert(popresult != NULL);
@@ -2357,6 +2406,7 @@ bounded_lru_cache_update_value_lock_held(lru_cache_object *self,
                     lru_cache_reconcile_lock_held(self);
                 }
                 Py_DECREF(popresult);
+                PyValue_XCLOSE(popped_dict_key);
                 PyValue_CLOSE(key);
                 PyValue_CLOSE(result);
                 PyErr_SetRaisedException(exc);
@@ -2390,6 +2440,7 @@ bounded_lru_cache_update_value_lock_held(lru_cache_object *self,
         Py_DECREF(link);
         PyValue_XCLOSE(oldkey);
         PyValue_XCLOSE(oldresult);
+        PyValue_XCLOSE(popped_dict_key);
         PyValue_CLOSE(key);
         PyValue_CLOSE(result);
         return PyValue_NULL;
@@ -2406,6 +2457,7 @@ bounded_lru_cache_update_value_lock_held(lru_cache_object *self,
     Py_DECREF(popresult);
     PyValue_XCLOSE(oldkey);
     PyValue_XCLOSE(oldresult);
+    PyValue_XCLOSE(popped_dict_key);
     return result;
 }
 

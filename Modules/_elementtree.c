@@ -3566,10 +3566,17 @@ _elementtree_TreeBuilder_start_impl(TreeBuilderObject *self,
 static XML_Memory_Handling_Suite ExpatMemoryHandler = {
     PyMem_Malloc, PyMem_Realloc, PyMem_Free};
 
+typedef struct XMLParserRetiredNode {
+    XML_Parser parser;
+    struct XMLParserRetiredNode *next;
+} XMLParserRetiredNode;
+
 typedef struct {
     PyObject_HEAD
 
     XML_Parser parser;
+    Py_ssize_t parsing_depth;
+    XMLParserRetiredNode *retired_parsers;
 
     PyObject *target;
     PyObject *entity;
@@ -3605,6 +3612,22 @@ typedef struct {
 #define XMLParserObject_CAST(op)    ((XMLParserObject *)(op))
 
 /* helpers */
+
+static void
+xmlparser_free_retired_parsers(XMLParserObject *self)
+{
+    elementtreestate *st = self->state;
+    XMLParserRetiredNode *node = self->retired_parsers;
+    self->retired_parsers = NULL;
+    while (node != NULL) {
+        XMLParserRetiredNode *next = node->next;
+        if (node->parser != NULL && st != NULL && st->expat_capi != NULL) {
+            EXPAT(st, ParserFree)(node->parser);
+        }
+        PyMem_RawFree(node);
+        node = next;
+    }
+}
 
 static void
 names_clear(XMLParserObject *self)
@@ -3765,16 +3788,25 @@ expat_default_handler(void *op, const XML_Char *data_in, int data_len)
     if (PyErr_Occurred())
         return;
 
-    key = PyUnicode_DecodeUTF8(data_in + 1, data_len - 2, "strict");
-    if (!key)
+    PyObject *entity = Py_XNewRef(self->entity);
+    if (entity == NULL) {
         return;
+    }
+
+    key = PyUnicode_DecodeUTF8(data_in + 1, data_len - 2, "strict");
+    if (!key) {
+        Py_DECREF(entity);
+        return;
+    }
 
     PyValue entity_value = PyValue_NULL;
-    if (PyDict_GetValue(self->entity, PyValue_FromObjectBorrow(key), &entity_value) < 0) {
+    if (PyDict_GetValue(entity, PyValue_FromObjectBorrow(key), &entity_value) < 0) {
         Py_DECREF(key);
+        Py_DECREF(entity);
         return;
     }
     Py_DECREF(key);
+    Py_DECREF(entity);
     if (PyValue_IsNull(entity_value)) {
         value = NULL;
     }
@@ -3787,14 +3819,23 @@ expat_default_handler(void *op, const XML_Char *data_in, int data_len)
 
     elementtreestate *st = self->state;
     if (value) {
-        if (TreeBuilder_CheckExact(st, self->target))
+        PyObject *target = Py_XNewRef(self->target);
+        if (target != NULL && TreeBuilder_CheckExact(st, target)) {
             res = treebuilder_handle_data(
-                (TreeBuilderObject*) self->target, value
+                (TreeBuilderObject*) target, value
                 );
-        else if (self->handle_data)
-            res = PyObject_CallOneArg(self->handle_data, value);
-        else
-            res = NULL;
+        }
+        else {
+            PyObject *handle_data = Py_XNewRef(self->handle_data);
+            if (handle_data != NULL) {
+                res = PyObject_CallOneArg(handle_data, value);
+                Py_DECREF(handle_data);
+            }
+            else {
+                res = NULL;
+            }
+        }
+        Py_XDECREF(target);
         Py_DECREF(value);
         Py_XDECREF(res);
     }
@@ -3816,16 +3857,22 @@ expat_default_handler(void *op, const XML_Char *data_in, int data_len)
 LOCAL(int)
 xmlparser_push_event(XMLParserObject *self, PyObject *action, PyObject *node)
 {
+    PyObject *events_append = Py_XNewRef(self->events_append);
+    if (events_append == NULL) {
+        return 0;
+    }
     PyObject *event = _PyTuple_FromPairTakeValue(
         PyValue_DUP(PyValue_FromObjectBorrow(action)),
         PyValue_DUP(PyValue_FromObjectBorrow(node)));
     if (event == NULL) {
+        Py_DECREF(events_append);
         return -1;
     }
     PyValue res = _PyValue_CallOneArg(_PyThreadState_GET(),
-                                      PyValue_FromObjectBorrow(self->events_append),
+                                      PyValue_FromObjectBorrow(events_append),
                                       _PyValue_PointerBorrow(event));
     Py_DECREF(event);
+    Py_DECREF(events_append);
     if (PyValue_IsNull(res)) {
         return -1;
     }
@@ -3898,23 +3945,33 @@ expat_start_handler(void *op, const XML_Char *tag_in,
     }
 
     elementtreestate *st = self->state;
-    if (TreeBuilder_CheckExact(st, self->target)) {
+    PyObject *target = Py_XNewRef(self->target);
+    if (target != NULL && TreeBuilder_CheckExact(st, target)) {
         /* shortcut */
-        res = treebuilder_handle_start((TreeBuilderObject*) self->target,
+        res = treebuilder_handle_start((TreeBuilderObject*) target,
                                        tag, attrib);
     }
-    else if (self->handle_start) {
-        if (attrib == NULL) {
-            attrib = PyDict_New();
-            if (!attrib) {
-                Py_DECREF(tag);
-                return;
+    else {
+        PyObject *handle_start = Py_XNewRef(self->handle_start);
+        if (handle_start != NULL) {
+            if (attrib == NULL) {
+                attrib = PyDict_New();
+                if (!attrib) {
+                    Py_DECREF(handle_start);
+                    Py_XDECREF(target);
+                    Py_DECREF(tag);
+                    return;
+                }
             }
+            res = PyObject_CallFunctionObjArgs(handle_start,
+                                               tag, attrib, NULL);
+            Py_DECREF(handle_start);
         }
-        res = PyObject_CallFunctionObjArgs(self->handle_start,
-                                           tag, attrib, NULL);
-    } else
-        res = NULL;
+        else {
+            res = NULL;
+        }
+    }
+    Py_XDECREF(target);
 
     Py_DECREF(tag);
     Py_XDECREF(attrib);
@@ -3941,13 +3998,22 @@ expat_data_handler(void *op, const XML_Char *data_in,
         return; /* parser will look for errors */
 
     elementtreestate *st = self->state;
-    if (TreeBuilder_CheckExact(st, self->target))
+    PyObject *target = Py_XNewRef(self->target);
+    if (target != NULL && TreeBuilder_CheckExact(st, target)) {
         /* shortcut */
-        res = treebuilder_handle_data((TreeBuilderObject*) self->target, data);
-    else if (self->handle_data)
-        res = PyObject_CallOneArg(self->handle_data, data);
-    else
-        res = NULL;
+        res = treebuilder_handle_data((TreeBuilderObject*) target, data);
+    }
+    else {
+        PyObject *handle_data = Py_XNewRef(self->handle_data);
+        if (handle_data != NULL) {
+            res = PyObject_CallOneArg(handle_data, data);
+            Py_DECREF(handle_data);
+        }
+        else {
+            res = NULL;
+        }
+    }
+    Py_XDECREF(target);
 
     Py_DECREF(data);
 
@@ -3965,19 +4031,26 @@ expat_end_handler(void *op, const XML_Char *tag_in)
         return;
 
     elementtreestate *st = self->state;
-    if (TreeBuilder_CheckExact(st, self->target))
+    PyObject *target = Py_XNewRef(self->target);
+    if (target != NULL && TreeBuilder_CheckExact(st, target)) {
         /* shortcut */
         /* the standard tree builder doesn't look at the end tag */
         res = treebuilder_handle_end(
-            (TreeBuilderObject*) self->target, Py_None
+            (TreeBuilderObject*) target, Py_None
             );
-    else if (self->handle_end) {
-        tag = makeuniversal(self, tag_in);
-        if (tag) {
-            res = PyObject_CallOneArg(self->handle_end, tag);
-            Py_DECREF(tag);
+    }
+    else {
+        PyObject *handle_end = Py_XNewRef(self->handle_end);
+        if (handle_end != NULL) {
+            tag = makeuniversal(self, tag_in);
+            if (tag) {
+                res = PyObject_CallOneArg(handle_end, tag);
+                Py_DECREF(tag);
+            }
+            Py_DECREF(handle_end);
         }
     }
+    Py_XDECREF(target);
 
     if (res != NULL) {
         (void)xmlparser_append_event(self, self->end_event_obj, res);
@@ -4002,22 +4075,27 @@ expat_start_ns_handler(void *op, const XML_Char *prefix_in,
     if (!prefix_in)
         prefix_in = "";
 
-    if (self->handle_start_ns == NULL && self->start_ns_event_obj == NULL) {
+    PyObject *handle_start_ns = Py_XNewRef(self->handle_start_ns);
+    if (handle_start_ns == NULL && self->start_ns_event_obj == NULL) {
         return;
     }
 
     prefix = PyUnicode_DecodeUTF8(prefix_in, strlen(prefix_in), "strict");
-    if (!prefix)
+    if (!prefix) {
+        Py_XDECREF(handle_start_ns);
         return;
+    }
     uri = PyUnicode_DecodeUTF8(uri_in, strlen(uri_in), "strict");
     if (!uri) {
         Py_DECREF(prefix);
+        Py_XDECREF(handle_start_ns);
         return;
     }
 
-    if (self->handle_start_ns) {
+    if (handle_start_ns != NULL) {
         PyObject *args[2] = {prefix, uri};
-        res = PyObject_Vectorcall(self->handle_start_ns, args, 2, NULL);
+        res = PyObject_Vectorcall(handle_start_ns, args, 2, NULL);
+        Py_DECREF(handle_start_ns);
     }
     else {
         /* the target does not implement .start_ns(), report the pair */
@@ -4045,13 +4123,17 @@ expat_end_ns_handler(void *op, const XML_Char *prefix_in)
     if (!prefix_in)
         prefix_in = "";
 
-    if (self->handle_end_ns) {
+    PyObject *handle_end_ns = Py_XNewRef(self->handle_end_ns);
+    if (handle_end_ns != NULL) {
         prefix = PyUnicode_DecodeUTF8(prefix_in, strlen(prefix_in), "strict");
-        if (!prefix)
+        if (!prefix) {
+            Py_DECREF(handle_end_ns);
             return;
+        }
 
-        res = PyObject_CallOneArg(self->handle_end_ns, prefix);
+        res = PyObject_CallOneArg(handle_end_ns, prefix);
         Py_DECREF(prefix);
+        Py_DECREF(handle_end_ns);
     }
     else if (self->end_ns_event_obj) {
         /* the target does not implement .end_ns() */
@@ -4075,30 +4157,42 @@ expat_comment_handler(void *op, const XML_Char *comment_in)
         return;
 
     elementtreestate *st = self->state;
-    if (TreeBuilder_CheckExact(st, self->target)) {
+    PyObject *target_obj = Py_XNewRef(self->target);
+    if (target_obj != NULL && TreeBuilder_CheckExact(st, target_obj)) {
         /* shortcut */
-        TreeBuilderObject *target = (TreeBuilderObject*) self->target;
+        TreeBuilderObject *target = (TreeBuilderObject*) target_obj;
 
         comment = PyUnicode_DecodeUTF8(comment_in, strlen(comment_in), "strict");
-        if (!comment)
+        if (!comment) {
+            Py_DECREF(target_obj);
             return; /* parser will look for errors */
+        }
 
         res = treebuilder_handle_comment(target,  comment);
         Py_DECREF(comment);
+        Py_DECREF(target_obj);
         if (res != NULL) {
             (void)xmlparser_append_event(self, self->comment_event_obj, res);
             Py_DECREF(res);
         }
-    } else if (self->handle_comment) {
-        comment = PyUnicode_DecodeUTF8(comment_in, strlen(comment_in), "strict");
-        if (!comment)
-            return;
+    }
+    else {
+        Py_XDECREF(target_obj);
+        PyObject *handle_comment = Py_XNewRef(self->handle_comment);
+        if (handle_comment != NULL) {
+            comment = PyUnicode_DecodeUTF8(comment_in, strlen(comment_in), "strict");
+            if (!comment) {
+                Py_DECREF(handle_comment);
+                return;
+            }
 
-        res = PyObject_CallOneArg(self->handle_comment, comment);
-        Py_DECREF(comment);
-        if (res != NULL) {
-            (void)xmlparser_append_event(self, self->comment_event_obj, res);
-            Py_DECREF(res);
+            res = PyObject_CallOneArg(handle_comment, comment);
+            Py_DECREF(comment);
+            Py_DECREF(handle_comment);
+            if (res != NULL) {
+                (void)xmlparser_append_event(self, self->comment_event_obj, res);
+                Py_DECREF(res);
+            }
         }
     }
 }
@@ -4144,10 +4238,12 @@ expat_start_doctype_handler(void *op,
 
     elementtreestate *st = self->state;
     /* If the target has a handler for doctype, call it. */
-    if (self->handle_doctype) {
-        res = PyObject_CallFunctionObjArgs(self->handle_doctype,
+    PyObject *handle_doctype = Py_XNewRef(self->handle_doctype);
+    if (handle_doctype != NULL) {
+        res = PyObject_CallFunctionObjArgs(handle_doctype,
                                            doctype_name_obj, pubid_obj,
                                            sysid_obj, NULL);
+        Py_DECREF(handle_doctype);
         Py_XDECREF(res);
     }
     else if (PyObject_HasAttrWithError((PyObject *)self, st->str_doctype) > 0) {
@@ -4167,7 +4263,7 @@ expat_pi_handler(void *op, const XML_Char *target_in,
                  const XML_Char *data_in)
 {
     XMLParserObject *self = XMLParserObject_CAST(op);
-    PyObject *pi_target;
+    PyObject *pi_target = NULL;
     PyObject *data;
     PyObject *res;
 
@@ -4175,40 +4271,59 @@ expat_pi_handler(void *op, const XML_Char *target_in,
         return;
 
     elementtreestate *st = self->state;
-    if (TreeBuilder_CheckExact(st, self->target)) {
+    PyObject *target_obj = Py_XNewRef(self->target);
+    if (target_obj != NULL && TreeBuilder_CheckExact(st, target_obj)) {
         /* shortcut */
-        TreeBuilderObject *target = (TreeBuilderObject*) self->target;
+        TreeBuilderObject *target = (TreeBuilderObject*) target_obj;
 
         if (self->pi_event_obj || target->insert_pis) {
             pi_target = PyUnicode_DecodeUTF8(target_in, strlen(target_in), "strict");
-            if (!pi_target)
+            if (!pi_target) {
+                Py_DECREF(target_obj);
                 goto error;
+            }
             data = PyUnicode_DecodeUTF8(data_in, strlen(data_in), "strict");
-            if (!data)
+            if (!data) {
+                Py_DECREF(target_obj);
                 goto error;
+            }
             res = treebuilder_handle_pi(target, pi_target, data);
             Py_DECREF(data);
             Py_DECREF(pi_target);
+            Py_DECREF(target_obj);
             if (res != NULL) {
                 (void)xmlparser_append_event(self, self->pi_event_obj, res);
                 Py_DECREF(res);
             }
         }
-    } else if (self->handle_pi) {
-        pi_target = PyUnicode_DecodeUTF8(target_in, strlen(target_in), "strict");
-        if (!pi_target)
-            goto error;
-        data = PyUnicode_DecodeUTF8(data_in, strlen(data_in), "strict");
-        if (!data)
-            goto error;
+        else {
+            Py_DECREF(target_obj);
+        }
+    }
+    else {
+        Py_XDECREF(target_obj);
+        PyObject *handle_pi = Py_XNewRef(self->handle_pi);
+        if (handle_pi != NULL) {
+            pi_target = PyUnicode_DecodeUTF8(target_in, strlen(target_in), "strict");
+            if (!pi_target) {
+                Py_DECREF(handle_pi);
+                goto error;
+            }
+            data = PyUnicode_DecodeUTF8(data_in, strlen(data_in), "strict");
+            if (!data) {
+                Py_DECREF(handle_pi);
+                goto error;
+            }
 
-        PyObject *args[2] = {pi_target, data};
-        res = PyObject_Vectorcall(self->handle_pi, args, 2, NULL);
-        Py_DECREF(data);
-        Py_DECREF(pi_target);
-        if (res != NULL) {
-            (void)xmlparser_append_event(self, self->pi_event_obj, res);
-            Py_DECREF(res);
+            PyObject *args[2] = {pi_target, data};
+            res = PyObject_Vectorcall(handle_pi, args, 2, NULL);
+            Py_DECREF(data);
+            Py_DECREF(pi_target);
+            Py_DECREF(handle_pi);
+            if (res != NULL) {
+                (void)xmlparser_append_event(self, self->pi_event_obj, res);
+                Py_DECREF(res);
+            }
         }
     }
 
@@ -4227,6 +4342,8 @@ xmlparser_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
     XMLParserObject *self = (XMLParserObject *)type->tp_alloc(type, 0);
     if (self) {
         self->parser = NULL;
+        self->parsing_depth = 0;
+        self->retired_parsers = NULL;
         self->target = self->entity = NULL;
         self->names = NULL;
         self->handle_start_ns = self->handle_end_ns = NULL;
@@ -4296,6 +4413,7 @@ _elementtree_XMLParser___init___impl(XMLParserObject *self,
     PyObject *handle_pi = NULL;
     PyObject *handle_close = NULL;
     PyObject *handle_doctype = NULL;
+    XMLParserRetiredNode *retired_node = NULL;
 
     elementtreestate *st = self->state;
 
@@ -4411,11 +4529,40 @@ _elementtree_XMLParser___init___impl(XMLParserObject *self,
         EXPAT(st, DefaultUnknownEncodingHandler), NULL
         );
 
+    /* If re-initializing while an expat parse is active on the C stack,
+       pre-allocate the retirement node before mutating self so OOM stays
+       atomic and the active XML_Parser is freed only after XML_Parse exits. */
+    if (self->parsing_depth > 0 && self->parser != NULL) {
+        retired_node = PyMem_RawMalloc(sizeof(*retired_node));
+        if (retired_node == NULL) {
+            PyErr_NoMemory();
+            goto error;
+        }
+    }
+
     /* Commit newly initialized state atomically, releasing prior resources. */
     XML_Parser old_parser = self->parser;
     _Py_hashtable_t *old_names = self->names;
     self->parser = new_parser;
     self->names = new_names;
+    if (old_parser != NULL) {
+        if (self->parsing_depth > 0) {
+            assert(retired_node != NULL);
+            retired_node->parser = old_parser;
+            retired_node->next = self->retired_parsers;
+            self->retired_parsers = retired_node;
+            retired_node = NULL;
+        }
+        else {
+            EXPAT(st, ParserFree)(old_parser);
+        }
+    }
+    if (retired_node != NULL) {
+        PyMem_RawFree(retired_node);
+    }
+    if (old_names != NULL) {
+        _Py_hashtable_destroy(old_names);
+    }
     Py_XSETREF(self->entity, new_entity);
     Py_XSETREF(self->target, target_obj);
     Py_XSETREF(self->handle_start_ns, handle_start_ns);
@@ -4427,16 +4574,13 @@ _elementtree_XMLParser___init___impl(XMLParserObject *self,
     Py_XSETREF(self->handle_pi, handle_pi);
     Py_XSETREF(self->handle_close, handle_close);
     Py_XSETREF(self->handle_doctype, handle_doctype);
-    if (old_parser != NULL) {
-        EXPAT(st, ParserFree)(old_parser);
-    }
-    if (old_names != NULL) {
-        _Py_hashtable_destroy(old_names);
-    }
 
     return 0;
 
 error:
+    if (retired_node != NULL) {
+        PyMem_RawFree(retired_node);
+    }
     if (new_parser != NULL) {
         EXPAT(st, ParserFree)(new_parser);
     }
@@ -4500,6 +4644,7 @@ xmlparser_gc_clear(PyObject *op)
             EXPAT(st, ParserFree)(parser);
         }
     }
+    xmlparser_free_retired_parsers(self);
 
     Py_CLEAR(self->elementtree_module);
     Py_CLEAR(self->handle_close);
@@ -4554,22 +4699,37 @@ expat_parse(elementtreestate *st, XMLParserObject *self, const char *data,
     int ok;
 
     assert(!PyErr_Occurred());
-    ok = EXPAT(st, Parse)(self->parser, data, data_len, final);
+    XML_Parser parser = self->parser;
+    self->parsing_depth++;
+    ok = EXPAT(st, Parse)(parser, data, data_len, final);
 
-    if (PyErr_Occurred())
+    if (PyErr_Occurred()) {
+        self->parsing_depth--;
+        if (self->parsing_depth == 0) {
+            xmlparser_free_retired_parsers(self);
+        }
         return NULL;
+    }
 
     if (!ok) {
         expat_set_error(
             st,
-            EXPAT(st, GetErrorCode)(self->parser),
-            EXPAT(st, GetErrorLineNumber)(self->parser),
-            EXPAT(st, GetErrorColumnNumber)(self->parser),
+            EXPAT(st, GetErrorCode)(parser),
+            EXPAT(st, GetErrorLineNumber)(parser),
+            EXPAT(st, GetErrorColumnNumber)(parser),
             NULL
             );
+        self->parsing_depth--;
+        if (self->parsing_depth == 0) {
+            xmlparser_free_retired_parsers(self);
+        }
         return NULL;
     }
 
+    self->parsing_depth--;
+    if (self->parsing_depth == 0) {
+        xmlparser_free_retired_parsers(self);
+    }
     Py_RETURN_NONE;
 }
 
@@ -4616,13 +4776,20 @@ _elementtree_XMLParser_close_impl(XMLParserObject *self)
     if (!res)
         return PyValue_NULL;
 
-    if (TreeBuilder_CheckExact(st, self->target)) {
+    PyObject *target = Py_XNewRef(self->target);
+    if (target != NULL && TreeBuilder_CheckExact(st, target)) {
         Py_DECREF(res);
-        return _PyValue_FromObjectResult(treebuilder_done((TreeBuilderObject*) self->target));
+        PyObject *done = treebuilder_done((TreeBuilderObject*) target);
+        Py_DECREF(target);
+        return _PyValue_FromObjectResult(done);
     }
-    else if (self->handle_close) {
+    Py_XDECREF(target);
+    PyObject *handle_close = Py_XNewRef(self->handle_close);
+    if (handle_close != NULL) {
         Py_DECREF(res);
-        return _PyValue_FromObjectResult(PyObject_CallNoArgs(self->handle_close));
+        PyObject *closed = PyObject_CallNoArgs(handle_close);
+        Py_DECREF(handle_close);
+        return _PyValue_FromObjectResult(closed);
     }
     else {
         return _PyValue_FromObjectResult(res);
@@ -4796,9 +4963,15 @@ _elementtree_XMLParser__parse_whole_impl(XMLParserObject *self,
 
     res = expat_parse(st, self, "", 0, 1);
 
-    if (res && TreeBuilder_CheckExact(st, self->target)) {
-        Py_DECREF(res);
-        return _PyValue_FromObjectResult(treebuilder_done((TreeBuilderObject*) self->target));
+    if (res) {
+        PyObject *target = Py_XNewRef(self->target);
+        if (target != NULL && TreeBuilder_CheckExact(st, target)) {
+            Py_DECREF(res);
+            PyObject *done = treebuilder_done((TreeBuilderObject*) target);
+            Py_DECREF(target);
+            return _PyValue_FromObjectResult(done);
+        }
+        Py_XDECREF(target);
     }
 
     return _PyValue_FromObjectResult(res);

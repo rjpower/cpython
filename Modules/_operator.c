@@ -1823,8 +1823,8 @@ methodcaller_value_vectorcall(PyThreadState *tstate, PyObject *op,
                               PyObject *kwnames)
 {
     methodcallerobject *mc = methodcallerobject_CAST(op);
-    if (!_PyArg_CheckPositional("methodcaller", PyVectorcall_NARGS(nargsf), 1, 1)
-        || !_PyArg_NoKwnames("methodcaller", kwnames)) {
+    if (!_PyArg_NoKwnames("methodcaller", kwnames)
+        || !_PyArg_CheckPositional("methodcaller", PyVectorcall_NARGS(nargsf), 1, 1)) {
         return PyValue_NULL;
     }
     Py_ssize_t npos = PyTuple_GET_SIZE(mc->args) + 1;

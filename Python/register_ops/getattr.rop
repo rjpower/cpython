@@ -434,6 +434,16 @@ arm py.GetAttr.Generic split
 ^Retry(%t: Ticket<Attr>):
   cf.Exit again(%t)
 ^Run:
+  // On a cold (unadapted) site, route straight to _PyValue_GetAttr so a cold
+  // @property or __getattribute__ raising a context-less AttributeError gets
+  // .name/.obj attached via _PyObject_SetAttributeErrorContext, matching
+  // upstream cold LOAD_ATTR.  Once adapted/warm, claim frames in place.
+  %tv = fb.Load %fb, type_version : U32
+  %cv = fb.Load %fb, keys_version : U32
+  %versions = arith.Or %tv, %cv : U32
+  %adapted = arith.Ne %versions, 0 : Bool
+  cf.Branch %adapted -> ^CheckClaim, ^Lookup
+^CheckClaim:
   %obj_v = frame.Use obj : B
   %may_claim = obj.AttrMayClaimFrame %thread, %frame, %obj_v, %name : Bool
   cf.Branch %may_claim -> ^ClaimOrLookup, ^Lookup

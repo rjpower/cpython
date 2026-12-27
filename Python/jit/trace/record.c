@@ -763,14 +763,21 @@ _PyTrace_RecordRaise(PyThreadState *tstate, int handled)
     _PyTraceRecorder *rec = impl->trace_recorder;
     if (handled && rec->residual) {
         /* Handled inside the residual callee: the recorded frames see no
-         * raise */
+         * raise.  Only suppress the abort when rec->stack[rec->depth] is a
+         * strict ancestor of handler on the live frame chain; an unwind past
+         * the recording root into an enclosing caller frame has already
+         * popped rec->stack[0..rec->depth] and must abort immediately. */
         _PyInterpreterFrame *handler = tstate->current_frame;
-        int recorded = 0;
-        for (int j = 0; j <= rec->depth; j++) {
-            recorded |= handler == rec->stack[j];
-        }
-        if (!recorded) {
-            return;
+        _PyInterpreterFrame *top = rec->stack[rec->depth];
+        if (handler != NULL && handler->owner != FRAME_OWNED_BY_INTERPRETER) {
+            for (_PyInterpreterFrame *f = handler->previous;
+                 f != NULL && f->owner != FRAME_OWNED_BY_INTERPRETER;
+                 f = f->previous)
+            {
+                if (f == top) {
+                    return;
+                }
+            }
         }
     }
     (void)end_recording(tstate, rec, _PyTrace_ABORT_RAISE);
@@ -785,7 +792,7 @@ _PyTrace_RecordExit(PyThreadState *tstate)
     }
     _PyTraceRecorder *rec = impl->trace_recorder;
     (void)end_recording(tstate, rec,
-                        rec->stack[0]->owner == FRAME_OWNED_BY_GENERATOR
+                        rec->root_owner == FRAME_OWNED_BY_GENERATOR
                         ? _PyTrace_ABORT_GENERATOR : _PyTrace_ABORT_RETURN);
 }
 

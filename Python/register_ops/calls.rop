@@ -1522,7 +1522,7 @@ arm py.Call.InitReturned completion(py.Call.InitEntered) split
 }
 
 arm py.Call.Generator split in_place
-  effects(runs_python, allocates, raises, switches_frame, releases on (dst))
+  effects(runs_python, reads, allocates, raises, switches_frame, releases on (dst))
   feedback(read(entry.func_version), read(entry.callee))
   exits(next, raise, miss)
 {
@@ -1530,6 +1530,8 @@ arm py.Call.Generator split in_place
   %fn_v = frame.Use fn : B
   %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
+  %recursion_budget = frame.RecursionBudget %thread, %frame : Bool
+  cf.Check %recursion_budget
   %exact_positional = frame.ExactPositional %frame, args, %fb : Bool
   cf.Check %exact_positional
   call.NewGenerator %thread, %frame, fn, args -> ok ^Result, cold err ^Failed

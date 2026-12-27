@@ -172,9 +172,15 @@ class TestSequenceSlotReloadAcrossLen(unittest.TestCase):
         self.assertEqual(list(dd), [1, 2, 3])
 
     def test_sequence_len_changes_class_or_drops_slot(self):
-        # Changing self.__class__ inside __len__ must reload tp and
-        # tp_as_sequence cleanly (including raising TypeError if the new type
-        # has no sq_item / sq_ass_item).
+        # Upstream CPython captures m = Py_TYPE(s)->tp_as_sequence before
+        # sq_length() and reads m->sq_item / m->sq_ass_item after sq_length().
+        # Therefore:
+        # 1. Swapping self.__class__ inside __len__ keeps the pre-call
+        #    tp_as_sequence (matching upstream and test_iter74a), even if the
+        #    original class loses its last external reference during __len__.
+        # 2. Deleting __getitem__ / __setitem__ on the pre-call class inside
+        #    __len__ clears m->sq_item / m->sq_ass_item; PyJIT must raise
+        #    TypeError cleanly instead of dereferencing NULL.
         class AltSeq(deque):
             def __getitem__(self, i):
                 return ("alt_get", i)
@@ -191,15 +197,15 @@ class TestSequenceSlotReloadAcrossLen(unittest.TestCase):
                 return 4
 
         m = MorphSeq([10, 20, 30, 40])
-        self.assertEqual(m[-1], ("alt_get", 3))
+        self.assertEqual(m[-1], 40)
 
         m2 = MorphSeq([10, 20, 30, 40])
         m2[-2] = 77
-        self.assertEqual(m2.alt_set, (2, 77))
+        self.assertEqual(list(m2), [10, 20, 77, 40])
 
         m3 = MorphSeq([10, 20, 30, 40])
         del m3[-1]
-        self.assertEqual(m3.alt_del, 3)
+        self.assertEqual(list(m3), [10, 20, 30])
 
         # Also check C-API PySequence_GetItem / SetItem / DelItem directly.
         _py_seq_get = ctypes.pythonapi.PySequence_GetItem
@@ -213,36 +219,57 @@ class TestSequenceSlotReloadAcrossLen(unittest.TestCase):
         _py_seq_del.restype = ctypes.c_int
 
         m4 = MorphSeq([10, 20, 30, 40])
-        self.assertEqual(_py_seq_get(m4, -1), ("alt_get", 3))
+        self.assertEqual(_py_seq_get(m4, -1), 40)
         m5 = MorphSeq([10, 20, 30, 40])
         self.assertEqual(_py_seq_set(m5, -1, 88), 0)
-        self.assertEqual(m5.alt_set, (3, 88))
+        self.assertEqual(list(m5), [10, 20, 30, 88])
         m6 = MorphSeq([10, 20, 30, 40])
         self.assertEqual(_py_seq_del(m6, -1), 0)
-        self.assertEqual(m6.alt_del, 3)
+        self.assertEqual(list(m6), [10, 20, 30])
 
-        # Removing __getitem__ / __setitem__ via __class__ switch to a
-        # non-indexable type must raise TypeError cleanly without crashing.
-        class NoSeq:
-            pass
+        # Swapping self.__class__ and dropping the original class inside
+        # __len__ must keep tp/m alive across sq_length (no UAF).
+        holder = []
 
-        class DropSeq:
+        def _make_ephemeral():
+            def _len(self):
+                self.__class__ = AltSeq
+                holder.clear()
+                gc.collect()
+                return 4
+
+            cls = type("EphemeralSeq", (deque,), {"__len__": _len})
+            holder.append(cls)
+            return cls([10, 20, 30, 40])
+
+        ep = _make_ephemeral()
+        self.assertEqual(_py_seq_get(ep, -1), 40)
+        ep2 = _make_ephemeral()
+        self.assertEqual(_py_seq_set(ep2, -1, 55), 0)
+        self.assertEqual(list(ep2), [10, 20, 30, 55])
+
+        # Deleting __getitem__ / __setitem__ on the class inside __len__
+        # clears m->sq_item / m->sq_ass_item; must raise TypeError cleanly.
+        class DropGet:
             def __getitem__(self, i):
                 return i
 
+            def __len__(self):
+                del DropGet.__getitem__
+                return 2
+
+        class DropSet:
             def __setitem__(self, i, v):
                 pass
 
             def __len__(self):
-                self.__class__ = NoSeq
+                del DropSet.__setitem__
                 return 2
 
-        d_drop = DropSeq()
         with self.assertRaises(TypeError):
-            _ = _py_seq_get(d_drop, -1)
-        d_drop2 = DropSeq()
+            _ = _py_seq_get(DropGet(), -1)
         with self.assertRaises(TypeError):
-            _py_seq_set(d_drop2, -1, 1)
+            _py_seq_set(DropSet(), -1, 1)
 
 
 class TestPropertyInvalidateRevVisitedOOM(unittest.TestCase):

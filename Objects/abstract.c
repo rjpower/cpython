@@ -2938,19 +2938,33 @@ PyValue
     PyTypeObject *tp = Py_TYPE(s);
     PySequenceMethods *m = tp->tp_as_sequence;
     if (m && m->sq_item) {
-        if (i < 0) {
-            if (m->sq_length) {
-                Py_ssize_t l = (*m->sq_length)(s);
-                assert(_Py_CheckSlotResult(s, "__len__", l >= 0));
-                if (l < 0) {
-                    return PyValue_NULL;
-                }
-                i += l;
-                tp = Py_TYPE(s);
-                m = tp->tp_as_sequence;
+        if (i < 0 && m->sq_length) {
+            Py_INCREF(tp);
+            Py_ssize_t l = (*m->sq_length)(s);
+            assert(_Py_CheckSlotResult(s, "__len__", l >= 0));
+            if (l < 0) {
+                Py_DECREF(tp);
+                return PyValue_NULL;
+            }
+            i += l;
+            /* Re-read slots from the pre-sq_length tp / tp_as_sequence:
+             * matches upstream CPython (in-place dunder updates on tp take
+             * effect while __class__ swaps keep the pre-call tp_as_sequence),
+             * while holding a ref to tp so m cannot dangle and checking
+             * m->sq_item != NULL so deleting __getitem__ raises TypeError. */
+            ssizeargfunc item_slot = m->sq_item;
+            _Py_itemvaluefunc item_value = _PyType_VALUE_SLOT(tp, item);
+            if (item_value != NULL) {
+                _PyType_CHECK_VALUE_ROW(tp, _Py_VALUE_SLOT_INDEX_item);
+            }
+            Py_DECREF(tp);
+            if (item_slot != NULL) {
+                PyValue res = call_item(s, item_slot, item_value, i);
+                assert(_Py_CheckSlotResult(s, "__getitem__", !PyValue_IsNull(res)));
+                return res;
             }
         }
-        if (m && m->sq_item) {
+        else {
             ssizeargfunc item_slot = m->sq_item;
             _Py_itemvaluefunc item_value = _PyType_VALUE_SLOT(tp, item);
             if (item_value != NULL) {
@@ -3042,19 +3056,38 @@ value_sequence_ass_item(PyValueBorrow v, Py_ssize_t i, PyValueBorrow value,
         PyTypeObject *tp = Py_TYPE(s);
         PySequenceMethods *m = tp->tp_as_sequence;
         if (m && m->sq_ass_item) {
-            if (i < 0) {
-                if (m->sq_length) {
-                    Py_ssize_t l = (*m->sq_length)(s);
-                    assert(_Py_CheckSlotResult(s, "__len__", l >= 0));
-                    if (l < 0) {
-                        return -1;
-                    }
-                    i += l;
-                    tp = Py_TYPE(s);
-                    m = tp->tp_as_sequence;
+            if (i < 0 && m->sq_length) {
+                Py_INCREF(tp);
+                Py_ssize_t l = (*m->sq_length)(s);
+                assert(_Py_CheckSlotResult(s, "__len__", l >= 0));
+                if (l < 0) {
+                    Py_DECREF(tp);
+                    return -1;
+                }
+                i += l;
+                /* Re-read slots from the pre-sq_length tp / tp_as_sequence:
+                 * matches upstream CPython (in-place dunder updates on tp take
+                 * effect while __class__ swaps keep the pre-call tp_as_sequence),
+                 * while holding a ref to tp so m cannot dangle and checking
+                 * m->sq_ass_item != NULL so deleting __setitem__/__delitem__
+                 * raises TypeError instead of dereferencing NULL. */
+                ssizeobjargproc ass_item_slot = m->sq_ass_item;
+                _Py_assitemvaluefunc ass_item_value =
+                    _PyType_VALUE_SLOT(tp, ass_item);
+                if (ass_item_value != NULL) {
+                    _PyType_CHECK_VALUE_ROW(tp, _Py_VALUE_SLOT_INDEX_ass_item);
+                }
+                Py_DECREF(tp);
+                if (ass_item_slot != NULL) {
+                    int res = call_ass_item(s, ass_item_slot, ass_item_value,
+                                            i, value);
+                    assert(_Py_CheckSlotResult(s, deleting ? "__delitem__"
+                                                           : "__setitem__",
+                                               res >= 0));
+                    return res;
                 }
             }
-            if (m && m->sq_ass_item) {
+            else {
                 ssizeobjargproc ass_item_slot = m->sq_ass_item;
                 _Py_assitemvaluefunc ass_item_value =
                     _PyType_VALUE_SLOT(tp, ass_item);

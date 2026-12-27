@@ -2543,20 +2543,20 @@ type_set_abstractmethods(PyObject *tp, PyObject *value, void *Py_UNUSED(closure)
     PyObject *dict = NULL;
     int result = -1;
     int abstract = 0;
-    if (_PyTypeMutation_Begin(&scope, type) < 0) {
-        goto done;
-    }
     if (_PyType_HasFeature(type, Py_TPFLAGS_IMMUTABLETYPE)) {
         PyErr_Format(PyExc_TypeError,
                      "cannot set '__abstractmethods__' attribute of immutable type '%s'",
                      type->tp_name);
-        goto done;
+        return -1;
     }
     if (value != NULL) {
         abstract = _PyValue_IsTrue(PyValue_FromObjectBorrow(value));
         if (abstract < 0) {
-            goto done;
+            return -1;
         }
+    }
+    if (_PyTypeMutation_Begin(&scope, type) < 0) {
+        goto done;
     }
     type_modified(type);
     dict = type_mutation_borrow_dict(type);
@@ -3000,12 +3000,8 @@ static PyObject *
 type_get_annotate(PyObject *tp, void *Py_UNUSED(closure))
 {
     PyTypeObject *type = PyTypeObject_CAST(tp);
-    _PyTypeMutation scope = {0};
     PyObject *dict = NULL;
     PyObject *annotate = NULL;
-    if (_PyTypeMutation_Begin(&scope, type) < 0) {
-        goto done;
-    }
     if (!(type->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
         PyErr_Format(PyExc_AttributeError, "type object '%s' has no attribute '__annotate__'", type->tp_name);
         goto done;
@@ -3028,16 +3024,19 @@ type_get_annotate(PyObject *tp, void *Py_UNUSED(closure))
         }
     }
     else {
+        _PyTypeMutation scope = {0};
+        if (_PyTypeMutation_Begin(&scope, type) < 0) {
+            goto done;
+        }
         annotate = Py_NewRef(Py_None);
         type_modified(type);
         if (_PyDict_SetValue((PyDictObject *)dict, _PyValue_FromObjectKnown(&_Py_ID(__annotate_func__)), PyValue_FromObjectBorrow(annotate)) < 0) {
             Py_CLEAR(annotate);
-            goto done;
         }
+        _PyTypeMutation_End(&scope);
     }
 done:
     Py_CLEAR(dict);
-    _PyTypeMutation_End(&scope);
     return annotate;
 }
 
@@ -3086,13 +3085,9 @@ static PyObject *
 type_get_annotations(PyObject *tp, void *Py_UNUSED(closure))
 {
     PyTypeObject *type = PyTypeObject_CAST(tp);
-    _PyTypeMutation scope = {0};
     PyObject *dict = NULL;
     PyObject *annotations = NULL;
     PyObject *annotate = NULL;
-    if (_PyTypeMutation_Begin(&scope, type) < 0) {
-        goto done;
-    }
     if (!(type->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
         PyErr_Format(PyExc_AttributeError, "type object '%s' has no attribute '__annotations__'", type->tp_name);
         goto done;
@@ -3135,16 +3130,20 @@ type_get_annotations(PyObject *tp, void *Py_UNUSED(closure))
                 goto done;
             }
         }
-        type_modified(type);
-        if (_PyDict_SetValue((PyDictObject *)dict, _PyValue_FromObjectKnown(&_Py_ID(__annotations_cache__)), PyValue_FromObjectBorrow(annotations)) < 0) {
+        _PyTypeMutation scope = {0};
+        if (_PyTypeMutation_Begin(&scope, type) < 0) {
             Py_CLEAR(annotations);
             goto done;
         }
+        type_modified(type);
+        if (_PyDict_SetValue((PyDictObject *)dict, _PyValue_FromObjectKnown(&_Py_ID(__annotations_cache__)), PyValue_FromObjectBorrow(annotations)) < 0) {
+            Py_CLEAR(annotations);
+        }
+        _PyTypeMutation_End(&scope);
     }
 done:
     Py_CLEAR(annotate);
     Py_CLEAR(dict);
-    _PyTypeMutation_End(&scope);
     return annotations;
 }
 
@@ -3746,38 +3745,55 @@ subtype_clear(PyObject *self)
 }
 
 /* The object whose legacy tp_del its call entry ran, and whose release by
- * the entry deallocates it next: that deallocation goes on */
+ * the entry deallocates it next: that deallocation goes on.  Cleared on
+ * entry to subtype_dealloc() and never set unless the entry's immediate
+ * release will re-enter subtype_dealloc() with tp_del still active. */
 static _Py_thread_local PyObject *legacy_del_ran;
+
+static void subtype_dealloc(PyObject *self);
+static inline bool is_subtype_dealloc(destructor dealloc);
 
 /* The call entry of a legacy tp_del, which runs on an object whose count is
  * zero.  The entry holds one count, which it lends back around the call.
- * Unless tp_del resurrected the object, the entry's release then
- * deallocates it again, and the deallocator goes on (queue_legacy_del()). */
+ * If another reference resurrected self while queued (e.g. via
+ * gc.get_objects() in an earlier finalizer), skip tp_del and let the entry's
+ * release drop only its own count.  Exceptions are reported here before
+ * setting legacy_del_ran so no Python code runs between returning and the
+ * entry's Py_XDECREF(self). */
 static void
 call_legacy_del(PyObject *self, PyObject *Py_UNUSED(unused))
 {
-    assert(Py_REFCNT(self) == 1);
+    if (_Py_IsImmortal(self) || Py_REFCNT(self) != 1) {
+        return;
+    }
+    destructor del = Py_TYPE(self)->tp_del;
+    if (del == NULL) {
+        return;
+    }
     Py_SET_REFCNT(self, 0);
-    Py_TYPE(self)->tp_del(self);
-    if (Py_REFCNT(self) == 0) {
+    del(self);
+    if (!_Py_IsImmortal(self)) {
+        Py_SET_REFCNT(self, Py_REFCNT(self) + 1);
+    }
+    if (PyErr_Occurred()) {
+        PyErr_FormatUnraisable("Exception ignored in a deferred "
+                               "deallocator call");
+    }
+    if (!_Py_IsImmortal(self) && Py_REFCNT(self) == 1 &&
+        Py_TYPE(self)->tp_del != NULL &&
+        is_subtype_dealloc(Py_TYPE(self)->tp_dealloc))
+    {
         legacy_del_ran = self;
     }
-    Py_SET_REFCNT(self, Py_REFCNT(self) + 1);
 }
 
 /* Python never runs inside a release (pycore_finalizer_queue.h): queue the
  * legacy tp_del of self, a dying object, as a call entry that holds it, and
  * return 1; the caller returns from the deallocator as after a resurrection.
- * 0 when the entry ran tp_del and is releasing self: the deallocation goes
- * on.  With no thread state the caller runs tp_del here, as upstream does
- * (-1). */
+ * With no thread state the caller runs tp_del here, as upstream does (-1). */
 static int
 queue_legacy_del(PyObject *self)
 {
-    if (legacy_del_ran == self) {
-        legacy_del_ran = NULL;
-        return 0;
-    }
     PyThreadState *tstate = _PyThreadState_GET();
     if (tstate == NULL) {
         return -1;
@@ -3786,8 +3802,6 @@ queue_legacy_del(PyObject *self)
     _PyFinalizerQueue_PushCall(tstate, call_legacy_del, self, NULL);
     return 1;
 }
-
-static void subtype_dealloc(PyObject *self);
 
 /* Fast leaf deallocator for plain inline-values heap types whose C base is
  * object, with no __slots__, no tp_finalize/tp_del, and standard PyObject_GC_Del
@@ -3960,6 +3974,12 @@ subtype_dealloc(PyObject *self)
     type = Py_TYPE(self);
     _PyObject_ASSERT((PyObject *)type, type->tp_flags & Py_TPFLAGS_HEAPTYPE);
 
+    bool legacy_del_done = false;
+    if (Py_UNLIKELY(legacy_del_ran == self)) {
+        legacy_del_ran = NULL;
+        legacy_del_done = true;
+    }
+
     /* Test whether the type has GC exactly once */
 
     if (!_PyType_IS_GC(type)) {
@@ -3968,11 +3988,11 @@ subtype_dealloc(PyObject *self)
            or clear weakrefs. */
 
         /* Maybe call finalizer; exit early if resurrected */
-        if (type->tp_finalize) {
+        if (type->tp_finalize && !legacy_del_done) {
             if (PyObject_CallFinalizerFromDealloc(self) < 0)
                 return;
         }
-        if (type->tp_del) {
+        if (type->tp_del && !legacy_del_done) {
             int queued = queue_legacy_del(self);
             if (queued > 0) {
                 return;
@@ -4033,7 +4053,7 @@ subtype_dealloc(PyObject *self)
 
     has_finalizer = type->tp_finalize || type->tp_del;
 
-    if (type->tp_finalize) {
+    if (type->tp_finalize && !legacy_del_done) {
         _PyObject_GC_TRACK(self);
         if (PyObject_CallFinalizerFromDealloc(self) < 0) {
             /* Resurrected */
@@ -4060,7 +4080,7 @@ subtype_dealloc(PyObject *self)
         }
     }
 
-    if (type->tp_del) {
+    if (type->tp_del && !legacy_del_done) {
         _PyObject_GC_TRACK(self);
         int queued = queue_legacy_del(self);
         if (queued > 0) {
@@ -11553,9 +11573,16 @@ inherit_slots(PyTypeObject *type, PyTypeObject *base)
     {
         /* Always inherit tp_vectorcall_offset to support PyVectorcall_Call().
          * If Py_TPFLAGS_HAVE_VECTORCALL is not inherited, then vectorcall
-         * won't be used automatically. */
+         * won't be used automatically.
+         *
+         * Inherit tp_value_vectorcall_offset only when the subtype inherits
+         * both base's call behavior and vectorcall offset: a subtype defining
+         * its own tp_call or tp_vectorcall_offset must not dispatch through
+         * base's value-vectorcall field. */
+        if (!type->tp_call && type->tp_vectorcall_offset == 0) {
+            COPYSLOT(tp_value_vectorcall_offset);
+        }
         COPYSLOT(tp_vectorcall_offset);
-        COPYSLOT(tp_value_vectorcall_offset);
 
         /* Inherit Py_TPFLAGS_HAVE_VECTORCALL if tp_call is not overridden */
         if (!type->tp_call &&

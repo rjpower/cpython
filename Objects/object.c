@@ -1446,6 +1446,21 @@ int
 int
 PyObject_RichCompareBool(PyObject *v, PyObject *w, int op)
 {
+    assert(Py_LT <= op && op <= Py_GE);
+    if (v == w) {
+        if (op == Py_EQ) {
+            return 1;
+        }
+        else if (op == Py_NE) {
+            return 0;
+        }
+    }
+    if (v == NULL || w == NULL) {
+        if (!_PyErr_Occurred(_PyThreadState_GET())) {
+            PyErr_BadInternalCall();
+        }
+        return -1;
+    }
     return (_PyValue_RichCompareBool)(_Py_VALUE_ARG(v), _Py_VALUE_ARG(w), op);
 }
 

@@ -925,6 +925,13 @@ _PyJitPolicy_NoteSwitchBoundary(_PyCodeExec *exec)
  * IR cannot hold).  Everything that needs the IR of code that has not run
  * calls one of these; the accessors below assert that it exists. */
 PyAPI_FUNC(_PyCodeExec *) _PyCode_GetExec(PyCodeObject *co);
+/* Best-effort pre-lower a Python callable and a bounded graph of helper
+ * functions it references (via globals, closures, defaults, nested code
+ * constants, or owner_type MRO) so finalizers and weakref callbacks execute
+ * cleanly on first invocation under memory exhaustion without disturbing lazy
+ * lowering for ordinary code objects. */
+extern void _PyCode_PrelowerCallableGraph(PyObject *callable,
+                                          PyTypeObject *owner_type);
 /* Lazily upgrade a cold FAST-lowered CO_OPTIMIZED code object to full OPT
  * RegCFG lowering when safe (no live frames, no cached callers, not pinned). */
 extern _PyCodeExec *_PyCode_TryUpgradeToOpt(PyInterpreterState *interp,

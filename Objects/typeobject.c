@@ -17428,29 +17428,6 @@ _PyType_CheckValueInvariant(PyTypeObject *type)
  * provided and allocating memory for the queue fails.  Other exceptions that
  * occur internally are ignored, such as when looking up descriptors. */
 
-/* Best-effort pre-lower a Python callable's code object so aliased or
- * .pyc-loaded __del__ finalizers can execute even under set_nomemory(0). */
-static void
-type_prelower_finalizer_callable(PyObject *callable)
-{
-    if (callable == NULL) {
-        return;
-    }
-    if (PyMethod_Check(callable)) {
-        callable = PyMethod_GET_FUNCTION(callable);
-    }
-    if (PyFunction_Check(callable)) {
-        PyObject *code = PyFunction_GET_CODE(callable);
-        if (code != NULL && PyCode_Check(code) &&
-            FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyCodeObject *)code)->_co_exec) == NULL)
-        {
-            if (_PyCode_GetExec((PyCodeObject *)code) == NULL) {
-                PyErr_Clear();
-            }
-        }
-    }
-}
-
 static int
 update_one_slot(PyTypeObject *type, pytype_slotdef *p, pytype_slotdef **next_p,
                 slot_update_t *queued_updates)
@@ -17635,7 +17612,7 @@ update_one_slot(PyTypeObject *type, pytype_slotdef *p, pytype_slotdef **next_p,
             }
         }
         if (ptr == (void **)&type->tp_finalize && descr != NULL) {
-            type_prelower_finalizer_callable(descr);
+            _PyCode_PrelowerCallableGraph(descr, type);
         }
         PyValue_CLOSE(descr_ref);
     } while ((++p)->offset == offset);

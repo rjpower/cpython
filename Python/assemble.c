@@ -913,14 +913,13 @@ _PyAssemble_MakeCodeObject(_PyCompile_CodeUnitMetadata *umd, PyObject *const_cac
                       code_flags, filename);
     }
     assemble_free(&a);
-    if (co != NULL && (co->co_flags & CO_OPTIMIZED) != 0) {
-        /* Pre-lower freshly compiled function code objects so aliased
-         * finalizers (C.__del__ = fn), weakref callbacks, and helper functions
-         * called from __del__ can execute on first invocation under memory
-         * exhaustion (e.g. set_nomemory(0)) without needing lazy IR-lowering
-         * allocations, matching upstream CPython.  Module/class bodies
-         * (without CO_OPTIMIZED) stay lazy so fresh monitored exec() lowers
-         * in OPT mode. */
+    if (co != NULL &&
+        PyUnicode_CheckExact(co->co_name) &&
+        PyUnicode_EqualToUTF8(co->co_name, "__del__") == 1)
+    {
+        /* Pre-lower __del__ finalizers at compile time so a first invocation
+         * under memory exhaustion (e.g. set_nomemory(0)) executes without
+         * needing lazy IR-lowering allocations, matching upstream CPython. */
         if (_PyCode_GetExec(co) == NULL) {
             PyErr_Clear();
         }

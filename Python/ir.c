@@ -14,9 +14,13 @@
 #include "Python.h"
 
 #include "pycore_backoff.h"         // adaptive_counter_warmup()
+#include "pycore_cell.h"            // PyCell_GET_VALUE()
 #include "pycore_ceval.h"           // _PyEvalActivation
+#include "pycore_classobject.h"     // PyMethod_GET_FUNCTION()
 #include "pycore_code.h"            // PyCodeObject
+#include "pycore_dict.h"            // _PyDict_GetValue()
 #include "pycore_flowgraph.h"        // _PyCfg_LowerCode()
+#include "pycore_function.h"        // PyFunction_GET_CODE()
 #include "pycore_regcfg.h"           // _PyIR_Assemble()
 #include "pycore_critical_section.h" // Py_BEGIN_CRITICAL_SECTION()
 #include "pycore_interpframe.h"     // _PyFrame_GetCode()
@@ -31,6 +35,7 @@
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_rop_metadata.h"    // _PyRop_SelectReturn(), ROP_HANDLER_*
 #include "pycore_tuple.h"           // PyTuple_GET_VALUE()
+#include "pycore_typeobject.h"      // _PyType_GetDict()
 #include "pycore_value.h"
 
 #include <math.h>                   // isnan()
@@ -1240,6 +1245,220 @@ _PyCode_GetIR(PyCodeObject *co)
         return NULL;
     }
     return co->_co_ir;
+}
+
+#define PRELOWER_MAX_VISITED 32
+#define PRELOWER_MAX_DEPTH 4
+
+static int
+prelower_visit_code(PyCodeObject *co, PyCodeObject **visited, int *nvisited)
+{
+    for (int i = 0; i < *nvisited; i++) {
+        if (visited[i] == co) {
+            return 0;
+        }
+    }
+    if (*nvisited >= PRELOWER_MAX_VISITED) {
+        return 0;
+    }
+    visited[(*nvisited)++] = co;
+    return 1;
+}
+
+static void
+prelower_code_rec(PyCodeObject *co, PyCodeObject **visited, int *nvisited,
+                  int depth)
+{
+    if (co == NULL || !PyCode_Check(co) || depth > PRELOWER_MAX_DEPTH) {
+        return;
+    }
+    if (!prelower_visit_code(co, visited, nvisited)) {
+        return;
+    }
+    if (FT_ATOMIC_LOAD_PTR_ACQUIRE(co->_co_exec) == NULL) {
+        if (_PyCode_GetExec(co) == NULL) {
+            PyErr_Clear();
+        }
+    }
+    if (depth >= PRELOWER_MAX_DEPTH || *nvisited >= PRELOWER_MAX_VISITED) {
+        return;
+    }
+    PyObject *consts = co->co_consts;
+    if (consts != NULL && PyTuple_CheckExact(consts)) {
+        Py_ssize_t n = PyTuple_GET_SIZE(consts);
+        for (Py_ssize_t i = 0; i < n && *nvisited < PRELOWER_MAX_VISITED; i++) {
+            PyValueBorrow v = PyTuple_GET_VALUE(consts, i);
+            if (PyValue_IsObject(v)) {
+                PyObject *obj = PyValue_AsKnownObjectBorrow(v);
+                if (PyCode_Check(obj)) {
+                    prelower_code_rec((PyCodeObject *)obj, visited, nvisited,
+                                      depth + 1);
+                }
+            }
+        }
+    }
+}
+
+static void
+prelower_callable_rec(PyObject *callable, PyTypeObject *owner_type,
+                      PyCodeObject **visited, int *nvisited, int depth)
+{
+    if (callable == NULL || depth > PRELOWER_MAX_DEPTH ||
+        *nvisited >= PRELOWER_MAX_VISITED)
+    {
+        return;
+    }
+    if (PyMethod_Check(callable)) {
+        callable = PyMethod_GET_FUNCTION(callable);
+    }
+    if (!PyFunction_Check(callable)) {
+        return;
+    }
+    PyObject *code_obj = PyFunction_GET_CODE(callable);
+    if (code_obj == NULL || !PyCode_Check(code_obj)) {
+        return;
+    }
+    PyCodeObject *co = (PyCodeObject *)code_obj;
+    for (int i = 0; i < *nvisited; i++) {
+        if (visited[i] == co) {
+            return;
+        }
+    }
+    prelower_code_rec(co, visited, nvisited, depth);
+    if (depth >= PRELOWER_MAX_DEPTH || *nvisited >= PRELOWER_MAX_VISITED) {
+        return;
+    }
+
+    PyObject *names = co->co_names;
+    if (names != NULL && PyTuple_CheckExact(names)) {
+        PyObject *globals = PyFunction_GET_GLOBALS(callable);
+        int has_exact_globals = (globals != NULL && PyDict_CheckExact(globals));
+        PyObject *mro = (owner_type != NULL) ? owner_type->tp_mro : NULL;
+        int has_mro = (mro != NULL && PyTuple_CheckExact(mro));
+        Py_ssize_t nmro = has_mro ? PyTuple_GET_SIZE(mro) : 0;
+        if (nmro > 8) {
+            nmro = 8;
+        }
+        Py_ssize_t nnames = PyTuple_GET_SIZE(names);
+        for (Py_ssize_t i = 0;
+             i < nnames && *nvisited < PRELOWER_MAX_VISITED; i++)
+        {
+            PyValueBorrow nv = PyTuple_GET_VALUE(names, i);
+            if (!PyValue_IsObject(nv) ||
+                !PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(nv)))
+            {
+                continue;
+            }
+            if (has_exact_globals) {
+                PyValue val;
+                int rc = _PyDict_GetValue((PyDictObject *)globals, nv, &val);
+                if (rc > 0) {
+                    if (PyValue_IsObject(val)) {
+                        PyObject *target = PyValue_AsKnownObjectBorrow(val);
+                        if (PyFunction_Check(target) || PyMethod_Check(target)) {
+                            prelower_callable_rec(target, owner_type,
+                                                  visited, nvisited, depth + 1);
+                        }
+                    }
+                    PyValue_CLOSE(val);
+                }
+                else if (rc < 0) {
+                    PyErr_Clear();
+                }
+            }
+            if (has_mro) {
+                for (Py_ssize_t j = 0;
+                     j < nmro && *nvisited < PRELOWER_MAX_VISITED; j++)
+                {
+                    PyValueBorrow bv = PyTuple_GET_VALUE(mro, j);
+                    if (!PyValue_IsObject(bv)) {
+                        continue;
+                    }
+                    PyObject *bt = PyValue_AsKnownObjectBorrow(bv);
+                    if (!PyType_Check(bt)) {
+                        continue;
+                    }
+                    PyObject *tdict = _PyType_GetDict((PyTypeObject *)bt);
+                    if (tdict == NULL || !PyDict_CheckExact(tdict)) {
+                        continue;
+                    }
+                    PyValue val;
+                    int rc = _PyDict_GetValue((PyDictObject *)tdict, nv, &val);
+                    if (rc > 0) {
+                        if (PyValue_IsObject(val)) {
+                            PyObject *target = PyValue_AsKnownObjectBorrow(val);
+                            if (PyFunction_Check(target) ||
+                                PyMethod_Check(target))
+                            {
+                                prelower_callable_rec(target,
+                                                      (PyTypeObject *)bt,
+                                                      visited, nvisited,
+                                                      depth + 1);
+                            }
+                        }
+                        PyValue_CLOSE(val);
+                        break;
+                    }
+                    else if (rc < 0) {
+                        PyErr_Clear();
+                    }
+                }
+            }
+        }
+    }
+
+    PyObject *closure = PyFunction_GET_CLOSURE(callable);
+    if (closure != NULL && PyTuple_CheckExact(closure)) {
+        Py_ssize_t n = PyTuple_GET_SIZE(closure);
+        for (Py_ssize_t i = 0; i < n && *nvisited < PRELOWER_MAX_VISITED; i++) {
+            PyValueBorrow cv = PyTuple_GET_VALUE(closure, i);
+            if (!PyValue_IsObject(cv)) {
+                continue;
+            }
+            PyObject *cell = PyValue_AsKnownObjectBorrow(cv);
+            if (!PyCell_Check(cell)) {
+                continue;
+            }
+            PyValueBorrow cellv = PyCell_GET_VALUE(cell);
+            if (!PyValue_IsNull(cellv) && PyValue_IsObject(cellv)) {
+                PyValue owned = PyValue_DUP(cellv);
+                PyObject *target = PyValue_AsKnownObjectBorrow(owned);
+                if (PyFunction_Check(target) || PyMethod_Check(target)) {
+                    prelower_callable_rec(target, owner_type,
+                                          visited, nvisited, depth + 1);
+                }
+                PyValue_CLOSE(owned);
+            }
+        }
+    }
+
+    PyObject *defaults = PyFunction_GET_DEFAULTS(callable);
+    if (defaults != NULL && PyTuple_CheckExact(defaults)) {
+        Py_ssize_t n = PyTuple_GET_SIZE(defaults);
+        for (Py_ssize_t i = 0; i < n && *nvisited < PRELOWER_MAX_VISITED; i++) {
+            PyValueBorrow dv = PyTuple_GET_VALUE(defaults, i);
+            if (PyValue_IsObject(dv)) {
+                PyValue owned = PyValue_DUP(dv);
+                PyObject *target = PyValue_AsKnownObjectBorrow(owned);
+                if (PyFunction_Check(target) || PyMethod_Check(target)) {
+                    prelower_callable_rec(target, owner_type,
+                                          visited, nvisited, depth + 1);
+                }
+                PyValue_CLOSE(owned);
+            }
+        }
+    }
+}
+
+void
+_PyCode_PrelowerCallableGraph(PyObject *callable, PyTypeObject *owner_type)
+{
+    if (callable == NULL || PyErr_Occurred()) {
+        return;
+    }
+    PyCodeObject *visited[PRELOWER_MAX_VISITED];
+    int nvisited = 0;
+    prelower_callable_rec(callable, owner_type, visited, &nvisited, 0);
 }
 
 static void

@@ -882,6 +882,14 @@ struct _Py_managed_weakref_table {
     size_t used;
 };
 
+typedef void (*_Py_post_gc_fini_func)(void *);
+
+struct _Py_post_gc_fini_node {
+    _Py_post_gc_fini_func func;
+    void *arg;
+    struct _Py_post_gc_fini_node *next;
+};
+
 struct _Py_mem_interp_free_queue {
     int has_work;   // true if the queue is not empty
     PyMutex mutex;  // protects the queue
@@ -1175,6 +1183,15 @@ struct _is {
 
     struct _warnings_runtime_state warnings;
     struct atexit_state atexit;
+    /* Post-GC interpreter shutdown callbacks (Python/pystate.c), run in LIFO
+     * order after final GC, warnings teardown, sysdict/builtins clearing, and
+     * finalizer drains, before common_constants_clear(). */
+    struct {
+#ifdef Py_GIL_DISABLED
+        PyMutex mutex;
+#endif
+        struct _Py_post_gc_fini_node *head;
+    } post_gc_fini;
     struct _stoptheworld_state stoptheworld;
     struct _qsbr_shared qsbr;
 

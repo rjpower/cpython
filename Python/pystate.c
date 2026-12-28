@@ -630,6 +630,7 @@ init_interpreter(PyInterpreterState *interp,
     llist_init(&interp->mem_free_queue.head);
     llist_init(&interp->asyncio_tasks_head);
     interp->asyncio_tasks_lock = (PyMutex){0};
+    interp->post_gc_fini.head = NULL;
     for (int i = 0; i < _PY_MONITORING_UNGROUPED_EVENTS; i++) {
         interp->monitors.tools[i] = 0;
     }
@@ -753,6 +754,60 @@ PyInterpreterState_New(void)
 }
 
 
+int
+_PyInterpreterState_AddPostGCFini(PyInterpreterState *interp,
+                                  void (*fn)(void *),
+                                  void *arg)
+{
+    if (interp == NULL || fn == NULL) {
+        return -1;
+    }
+    struct _Py_post_gc_fini_node *node = PyMem_RawMalloc(sizeof(*node));
+    if (node == NULL) {
+        PyErr_NoMemory();
+        return -1;
+    }
+    node->func = fn;
+    node->arg = arg;
+#ifdef Py_GIL_DISABLED
+    PyMutex_Lock(&interp->post_gc_fini.mutex);
+#endif
+    node->next = interp->post_gc_fini.head;
+    interp->post_gc_fini.head = node;
+#ifdef Py_GIL_DISABLED
+    PyMutex_Unlock(&interp->post_gc_fini.mutex);
+#endif
+    return 0;
+}
+
+
+static void
+run_post_gc_fini(PyInterpreterState *interp)
+{
+    for (;;) {
+#ifdef Py_GIL_DISABLED
+        PyMutex_Lock(&interp->post_gc_fini.mutex);
+#endif
+        struct _Py_post_gc_fini_node *head = interp->post_gc_fini.head;
+        interp->post_gc_fini.head = NULL;
+#ifdef Py_GIL_DISABLED
+        PyMutex_Unlock(&interp->post_gc_fini.mutex);
+#endif
+        if (head == NULL) {
+            break;
+        }
+        while (head != NULL) {
+            struct _Py_post_gc_fini_node *next = head->next;
+            _Py_post_gc_fini_func fn = head->func;
+            void *arg = head->arg;
+            PyMem_RawFree(head);
+            fn(arg);
+            head = next;
+        }
+    }
+}
+
+
 static void
 common_constants_clear(PyInterpreterState *interp)
 {
@@ -866,7 +921,16 @@ interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
 #endif
 
     _PyAST_Fini(interp);
+    if (tstate->interp == interp) {
+        // Drain finalizers queued by audit_hooks, monitoring, codecs,
+        // sysdict_copy/builtins_copy/dict, fork hooks, and AST teardown
+        // before running C atexit hooks (matching upstream synchronous order).
+        _PyFinalizerQueue_Drain(tstate);
+    }
     _PyAtExit_Fini(interp);
+    if (tstate->interp == interp) {
+        _PyFinalizerQueue_Drain(tstate);
+    }
 
     // All Python types must be destroyed before the last GC collection. Python
     // types create a reference cycle to themselves in their in their
@@ -875,10 +939,21 @@ interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
     /* Last garbage collection on this interpreter */
     _PyGC_CollectNoFail(tstate);
     _PyGC_Fini(interp);
+    if (tstate->interp == interp) {
+        // Drain finalizers queued by _PyGC_Fini() (gc.garbage / gc.callbacks)
+        // while warnings, sysdict, builtins, and common_consts are intact.
+        _PyFinalizerQueue_Drain(tstate);
+    }
 
     // Finalize warnings after last gc so that any finalizers can
     // access warnings state
     _PyWarnings_Fini(interp);
+    if (tstate->interp == interp) {
+        // Drain finalizers queued by _PyWarnings_Fini() (warnings.filters /
+        // _warnings._onceregistry) while sysdict, builtins, and common_consts
+        // are still intact.
+        _PyFinalizerQueue_Drain(tstate);
+    }
 
     /* We don't clear sysdict and builtins until the end of this function.
        Because clearing other attributes can execute arbitrary Python code
@@ -887,16 +962,32 @@ interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
     PyDict_Clear(interp->builtins);
     Py_CLEAR(interp->sysdict);
     Py_CLEAR(interp->builtins);
-    common_constants_clear(interp);
-
 
     if (tstate->interp == interp) {
-        // The finalizers of what the clears since PyThreadState_Clear()
-        // released, as upstream ran them inside those releases
+        // Drain any finalizers queued by clearing sysdict/builtins and release
+        // any lingering borrow-stack entries before post-GC fini hooks and
+        // common_constants_clear().
         _PyFinalizerQueue_Drain(tstate);
-        // Finalizers run after PyThreadState_Clear() above may have parsed
-        // outside any borrow scope.
         _PyBorrowStack_ReleaseAll(tstate);
+        _PyFinalizerQueue_Drain(tstate);
+    }
+
+    /* Run post-GC interpreter shutdown callbacks after final GC, warnings
+       teardown, sysdict/builtins clearing, and all finalizer drains, when no
+       Python finalizer can run again, while common constants and freelists are
+       still intact. */
+    run_post_gc_fini(interp);
+
+    if (tstate->interp == interp) {
+        // Safety drain so no queued finalizer can ever survive past
+        // common_constants_clear().
+        _PyFinalizerQueue_Drain(tstate);
+        _PyBorrowStack_ReleaseAll(tstate);
+    }
+
+    common_constants_clear(interp);
+
+    if (tstate->interp == interp) {
         /* We are now safe to fix tstate->_status.cleared. */
         // XXX Do this (much) earlier?
         tstate->_status.cleared = 1;

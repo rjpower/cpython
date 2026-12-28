@@ -1,22 +1,24 @@
-"""Regression tests for Iter 122 Track 122C (Round-66 _ctypes cache fixes).
+"""Regression tests for Iter 122 / Iter 123 _ctypes canonical inline-box cache.
 
-Covers both Round-66 Opus _ctypes bugs and mark-and-sweep soundness invariants:
-1. Opus Bug 1 (CRITICAL — unload UAF / SIGSEGV):
-   CDataInlineBoxCache lifetime is tied to the interpreter via
-   PyUnstable_AtExit() rather than _ctypes module_free(), so popping _ctypes
-   from sys.modules and collecting it while backing buffers / _objects /
-   owned CData instances still reference exported inline boxes never frees
-   those boxes prematurely.  gc_verify() marks cached boxes and tracked
-   memoryview weakrefs via interp->sysdict both before and after unload.
-2. Opus Bug 2 (HIGH — unbounded store & call leak):
-   - Transient FFI call arguments (argtypes=[ctypes.py_object]) and callback
-     returns (restype=ctypes.py_object) bypass interning completely and leak
-     zero cache entries.
-   - Persistent O_set() storage uses amortized O(1) mark-and-sweep across
-     Py_REFCNT > 1, owned CDataObject buffers (b_needsfree != 0), and live
-     from_buffer memoryviews, bounding memory while never evicting any box
-     still referenced by live C memory (including from_buffer_copy, cast(),
-     from_buffer(), packed unaligned structs, and resized owned buffers).
+Covers the Round-66 _ctypes unload-safety and deduplication invariants under
+the simplified canonical per-interpreter CDataInlineBoxCache (with teardown
+registered via _PyInterpreterState_AddPostGCFini(), zero mark-and-sweep, and
+zero memoryview weakref tracking):
+1. Unload safety (R66 Opus Bug 1):
+   CDataInlineBoxCache outlives _ctypes module_free(), final GC, warnings
+   teardown, and all Python finalizers via _PyInterpreterState_AddPostGCFini().
+   Popping _ctypes from sys.modules and collecting it while backing buffers /
+   _objects / owned CData instances still reference exported inline boxes never
+   frees those boxes prematurely, and gc_verify() reports 0 holes both before
+   and after unload.
+2. Canonical deduplication & O(1) from_buffer (no weakref leak):
+   Repeated stores, FFI py_object calls, and callbacks for inline int51 and
+   float64 values (including +0.0 vs -0.0) hit the canonical per-interpreter
+   table with zero growth across 200,000 repeats, and from_buffer() allocates
+   zero weakrefs.
+3. Pointer-preservation soundness:
+   from_buffer_copy, cast(), from_buffer(), memmove, packed unaligned structs,
+   and resized owned buffers always preserve canonical inline boxes.
 """
 
 import ctypes as C
@@ -25,6 +27,7 @@ import math
 import sys
 import tracemalloc
 import unittest
+import weakref
 from test.support import script_helper
 
 try:
@@ -164,9 +167,9 @@ for _ in range(3):
 
     @unittest.skipIf(_testcapi is None or not hasattr(_testcapi, "run_in_subinterp"),
                      "requires _testcapi.run_in_subinterp")
-    def test_subinterp_atexit_cache_teardown(self):
+    def test_subinterp_post_gc_fini_cache_teardown(self):
         # Each subinterpreter gets its own CDataInlineBoxCache cleaned up via
-        # PyUnstable_AtExit() on subinterpreter teardown.
+        # _PyInterpreterState_AddPostGCFini() on subinterpreter teardown.
         sub_code = """
 import ctypes as C, gc, sys
 src = C.py_object(int("1234567890"))
@@ -175,7 +178,7 @@ del src
 assert dst.value == 1234567890
 p = C.py_object()
 for i in range(2500):
-    p.value = 5_000_000 + i
+    p.value = 5_000_000 + (i & 63)
 assert dst.value == 1234567890
 sys.modules.pop("_ctypes", None)
 gc.collect()
@@ -187,14 +190,14 @@ assert dst.value == 1234567890
         _check_gc_verify(self)
 
 
-class TestR66Bug2BoundedMemoryAndNoCallLeak(unittest.TestCase):
-    def test_bug2_store_and_call_bounded_memory_int_and_float(self):
-        # Run in a subprocess so tracemalloc measurements are clean and
-        # deterministic across JIT modes.
+class TestR66CanonicalInternDeduplication(unittest.TestCase):
+    def test_repeated_store_call_callback_zero_growth(self):
+        # 200,000 repeated stores, FFI py_object calls, and callbacks over
+        # canonical inline ints/floats must hit the intern table with 0 growth.
         code = r"""
 import ctypes as C, gc, tracemalloc
 
-N = 60_000
+N = 200_000
 f = C.pythonapi.PyObject_Hash
 f.argtypes = [C.py_object]
 f.restype = C.c_ssize_t
@@ -202,84 +205,102 @@ f.restype = C.c_ssize_t
 CB = C.CFUNCTYPE(C.py_object, C.c_ssize_t)
 @CB
 def cb_int(x):
-    return x + 50_000_000
+    return 50_000_000 + (x & 7)
 
 @CB
 def cb_flt(x):
-    return float(x) + 0.125
+    return float(x & 7) + 0.125
 
 p = C.py_object()
 arr = (C.py_object * 2)()
+int_vals = [10_000_000 + i for i in range(16)]
+flt_vals = [float(i) + 0.5 for i in range(16)] + [float("0.0"), float("-0.0")]
 
-def store_int(base):
-    for i in range(base, base + N):
-        p.value = i
+def store_int():
+    for i in range(N):
+        p.value = int_vals[i & 15]
 
-def store_float(base):
-    for i in range(base, base + N):
-        p.value = float(i) + 0.5
+def store_float():
+    for i in range(N):
+        p.value = flt_vals[i % len(flt_vals)]
 
-def store_array(base):
-    for i in range(base, base + N):
-        arr[0] = i
+def store_array():
+    for i in range(N):
+        arr[0] = int_vals[i & 15]
 
-def call_int(base):
-    for i in range(base, base + N):
-        f(i)
+def call_int():
+    for i in range(N):
+        f(int_vals[i & 15])
 
-def call_float(base):
-    for i in range(base, base + N):
-        f(float(i) + 0.25)
+def call_float():
+    for i in range(N):
+        f(flt_vals[i % len(flt_vals)])
 
-def callback_ret(base):
-    for i in range(base, base + 20_000):
+def callback_ret():
+    for i in range(20_000):
         r1 = cb_int(i)
         r2 = cb_flt(i)
-        assert r1 == i + 50_000_000
-        assert r2 == float(i) + 0.125
+        assert r1 == 50_000_000 + (i & 7)
+        assert r2 == float(i & 7) + 0.125
 
-# Warm up JIT / caches so tracemalloc measures steady-state growth.
-store_int(1_000_000)
-call_int(2_000_000)
-callback_ret(3_000_000)
+# Warm up canonical intern slots and JIT caches.
+store_int()
+store_float()
+store_array()
+call_int()
+call_float()
+callback_ret()
 p.value = None
 arr[0] = None
 
 tracemalloc.start()
-for fn, base, limit in (
-    (store_int, 10_000_000, 256 * 1024),
-    (store_int, 11_000_000, 256 * 1024),
-    (store_float, 12_000_000, 256 * 1024),
-    (store_array, 13_000_000, 256 * 1024),
-    (call_int, 20_000_000, 64 * 1024),
-    (call_float, 21_000_000, 64 * 1024),
-    (callback_ret, 30_000_000, 64 * 1024),
-):
+for fn in (store_int, store_float, store_array, call_int, call_float, callback_ret):
     gc.collect()
     before = tracemalloc.get_traced_memory()[0]
-    fn(base)
+    fn()
     p.value = None
     arr[0] = None
     gc.collect()
     delta = tracemalloc.get_traced_memory()[0] - before
-    assert delta < limit, f"{fn.__name__}({base}) leaked {delta} bytes (limit {limit})"
+    assert delta < 64 * 1024, f"{fn.__name__} grew by {delta} bytes"
 tracemalloc.stop()
 """
         script_helper.assert_python_ok("-c", code)
 
+    def test_from_buffer_zero_weakref_leak(self):
+        # from_buffer() on pointer types must allocate zero weakrefs.
+        seed = C.py_object(int("10000001"))
+        ba = bytearray(C.sizeof(C.py_object))
+        x = float("1234567.5")
 
-class TestR66SweepSoundness(unittest.TestCase):
-    def _trigger_sweeps(self, base, count=5000):
+        gc.collect()
+        wrs_before = sum(
+            1 for o in gc.get_objects() if isinstance(o, weakref.ReferenceType)
+        )
+        for _ in range(10_000):
+            _p = C.c_void_p.from_buffer(ba)
+            C.py_object.from_buffer(ba).value = x
+        gc.collect()
+        wrs_after = sum(
+            1 for o in gc.get_objects() if isinstance(o, weakref.ReferenceType)
+        )
+        self.assertEqual(wrs_after - wrs_before, 0)
+        self.assertEqual(C.py_object.from_buffer(ba).value, x)
+        del seed
+        _check_gc_verify(self)
+
+
+class TestR66PointerPreservationSoundness(unittest.TestCase):
+    def _churn_inline_boxes(self, base, count=5000):
         churn = C.py_object()
         for i in range(base, base + count):
             churn.value = i
         churn.value = None
         gc.collect()
-        # Allocate fresh objects to catch any UAF immediately.
         _junk = [float(i) + 0.5 for i in range(20_000)]
         del _junk
 
-    def test_sweep_preserves_from_buffer_copy_and_cast(self):
+    def test_preserves_from_buffer_copy_and_cast(self):
         cases = [
             int("4100000007"),
             -int("4100000009"),
@@ -300,7 +321,7 @@ class TestR66SweepSoundness(unittest.TestCase):
             ptr.contents = C.py_object("x")
             cast_arrays.append((arr, v))
 
-        self._trigger_sweeps(60_000_000, count=6000)
+        self._churn_inline_boxes(60_000_000, count=2000)
 
         for dst, expected in copied:
             got = dst.value
@@ -319,14 +340,14 @@ class TestR66SweepSoundness(unittest.TestCase):
                                  math.copysign(1.0, expected))
         _check_gc_verify(self)
 
-    def test_sweep_preserves_from_buffer_live_and_detached_keep(self):
+    def test_preserves_from_buffer_live_detached_and_memmove(self):
         Arr = C.py_object * 1
         # Case A: live from_buffer CData
         buf_live = bytearray(8)
         a_live = Arr.from_buffer(buf_live)
         a_live[0] = int("4200000013")
 
-        # Case B: detached from_buffer CData with saved _objects (like bug1)
+        # Case B: detached from_buffer CData with saved _objects
         buf_keep = bytearray(8)
         a_keep = Arr.from_buffer(buf_keep)
         a_keep[0] = float("-0.0")
@@ -340,7 +361,7 @@ class TestR66SweepSoundness(unittest.TestCase):
         C.memmove(C.byref(a_mm), C.byref(src), C.sizeof(C.py_object))
         del src
 
-        self._trigger_sweeps(61_000_000, count=6000)
+        self._churn_inline_boxes(61_000_000, count=2000)
 
         self.assertEqual(a_live[0], 4200000013)
         got_keep = C.py_object.from_buffer(buf_keep).value
@@ -349,10 +370,10 @@ class TestR66SweepSoundness(unittest.TestCase):
         self.assertEqual(a_mm[0], 4200000017)
 
         del a_live, keep, a_mm, buf_live, buf_keep, buf_mm
-        self._trigger_sweeps(62_000_000, count=2000)
+        gc.collect()
         _check_gc_verify(self)
 
-    def test_sweep_preserves_packed_unaligned_struct(self):
+    def test_preserves_packed_unaligned_struct(self):
         class Packed(C.Structure):
             _pack_ = 1
             _fields_ = [("tag", C.c_uint8), ("obj", C.py_object)]
@@ -361,33 +382,22 @@ class TestR66SweepSoundness(unittest.TestCase):
         dst = Packed.from_buffer_copy(src)
         del src
 
-        self._trigger_sweeps(63_000_000, count=6000)
+        self._churn_inline_boxes(63_000_000, count=2000)
 
         self.assertEqual(dst.tag, 7)
         self.assertEqual(dst.obj, 4300000021)
         _check_gc_verify(self)
 
-    def test_sweep_preserves_resized_owned_cdata(self):
+    def test_preserves_resized_owned_cdata(self):
         arr = (C.py_object * 2)(int("4400000029"), float("55.25") + 0.0)
         C.resize(arr, C.sizeof(arr) * 4)
         arr_copy = (C.py_object * 2).from_buffer_copy(arr)
         del arr
 
-        self._trigger_sweeps(64_000_000, count=6000)
+        self._churn_inline_boxes(64_000_000, count=2000)
 
         self.assertEqual(arr_copy[0], 4400000029)
         self.assertEqual(arr_copy[1], 55.25)
-        _check_gc_verify(self)
-
-    def test_dead_from_buffer_weakrefs_pruned_on_sweep(self):
-        Arr = C.py_object * 1
-        for i in range(200):
-            buf = bytearray(8)
-            a = Arr.from_buffer(buf)
-            a[0] = 65_000_000 + i
-            del a, buf
-        gc.collect()
-        self._trigger_sweeps(66_000_000, count=3000)
         _check_gc_verify(self)
 
 

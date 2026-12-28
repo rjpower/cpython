@@ -383,6 +383,13 @@ struct PyInterpreterView {
 PyAPI_FUNC(Py_ssize_t) _PyInterpreterState_GuardCountdown(PyInterpreterState *interp);
 PyAPI_FUNC(PyInterpreterState *) _PyInterpreterGuard_GetInterpreter(PyInterpreterGuard *guard);
 
+// Export for shared extensions (e.g. _ctypes) whose per-interpreter caches
+// must outlive final GC, warnings teardown, and all Python finalizers.
+PyAPI_FUNC(int) _PyInterpreterState_AddPostGCFini(
+    PyInterpreterState *interp,
+    void (*fn)(void *),
+    void *arg);
+
 extern int _PyInterpreterGuard_TryAcquire(PyInterpreterState *interp,
                                           PyInterpreterGuard *guard);
 extern void _PyInterpreterGuard_Release(PyInterpreterGuard *guard);

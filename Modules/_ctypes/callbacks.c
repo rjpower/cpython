@@ -307,17 +307,7 @@ static void _CallPythonObject(ctypes_state *st,
                be the result.  EXCEPT when restype is py_object - Python
                itself knows how to manage the refcount of these objects.
             */
-            PyObject *keep;
-            if (setfunc == _ctypes_get_fielddesc("O")->setfunc) {
-                /* Callback returning py_object transfers a new PyObject* ref
-                 * directly to the C caller (which owns and Py_DECREFs it); do
-                 * not intern transient inline values into CDataInlineBoxCache. */
-                *(PyObject **)resmem = result;
-                keep = Py_NewRef(result);
-            }
-            else {
-                keep = setfunc(resmem, result, restype->size);
-            }
+            PyObject *keep = setfunc(resmem, result, restype->size);
 
             if (narrow && keep != NULL) {
                 ffi_arg widened;

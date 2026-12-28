@@ -6,9 +6,11 @@
 #include "pycore_finalizer_queue.h"
 #include "pycore_gc.h"            // _PyGC_FINALIZED()
 #include "pycore_honesty.h"       // _PyHonesty_NARROW()
+#include "pycore_interp.h"        // _PyInterpreterState_GetFinalizing()
 #include "pycore_object.h"        // _PyObject_ResurrectStart()
 #include "pycore_pyerrors.h"      // _PyErr_GetRaisedException()
-#include "pycore_pystate.h"       // _PyThreadState_GET()
+#include "pycore_pystate.h"       // _PyThreadState_GET(), _Py_RecursionLimit_GetMargin()
+#include "pycore_runtime.h"       // _PyRuntime
 #include "pycore_weakref.h"       // PyWeakReference
 
 #define INITIAL_SIZE 16
@@ -336,22 +338,25 @@ set_dying_next(PyObject *op, PyObject *next)
 
 /* op is resurrected, and the spill holds its count */
 static void
-spill_dying(PyThreadState *tstate, _PyFinalizerQueue *q, PyObject *op)
+spill_dying(PyThreadState *tstate, _PyFinalizerQueue *q, PyObject *op,
+            bool already_tracked)
 {
     _PyObject_GC_UNTRACK(op);
     set_dying_next(op, NULL);
-    if (q->dying_tail == NULL) {
-        q->dying_head = op;
+    PyObject **head = already_tracked ? &q->dying_tracked_head : &q->dying_head;
+    PyObject **tail = already_tracked ? &q->dying_tracked_tail : &q->dying_tail;
+    if (*tail == NULL) {
+        *head = op;
     }
     else {
-        set_dying_next(q->dying_tail, op);
+        set_dying_next(*tail, op);
     }
-    q->dying_tail = op;
+    *tail = op;
     note_pending(tstate, q);
 }
 
 static PyObject *
-unspill_dying(_PyFinalizerQueue *q)
+unspill_dying(_PyFinalizerQueue *q, bool *already_tracked)
 {
     PyObject *op = q->dying_head;
     if (op != NULL) {
@@ -361,16 +366,30 @@ unspill_dying(_PyFinalizerQueue *q)
         }
         set_dying_next(op, NULL);
         _PyObject_GC_TRACK(op);
+        *already_tracked = false;
+        return op;
     }
-    return op;
+    op = q->dying_tracked_head;
+    if (op != NULL) {
+        q->dying_tracked_head = dying_next(op);
+        if (q->dying_tracked_head == NULL) {
+            q->dying_tracked_tail = NULL;
+        }
+        set_dying_next(op, NULL);
+        _PyObject_GC_TRACK(op);
+        *already_tracked = true;
+        return op;
+    }
+    return NULL;
 }
 #elif !defined(Py_GIL_DISABLED) && defined(_Py_NO_GC_HEAD)
 /* Headerless GC has no per-object PyGC_Head._gc_prev pointer word to chain
  * spilled dying objects. Instead, mark each untracked dying GC object in-place
- * with _PyGC_BITS_FINALIZER_SPILL (zero heap allocation, ob_refcnt remains 1)
- * and use q->dying_head as a non-NULL dirty flag so _PyFinalizerQueue_Drain()
- * and _PyFinalizerQueue_Visit() scan mimalloc GC heaps only when spilled
- * dying objects exist. */
+ * with _PyGC_BITS_FINALIZER_SPILL (and _PyGC_BITS_FINALIZER_SPILL_TRACKED when
+ * PyRefTracer_DESTROY already fired in py_dealloc_invoke()) with zero heap
+ * allocation (ob_refcnt remains 1) and use q->dying_head as a non-NULL dirty
+ * flag so _PyFinalizerQueue_Drain() and _PyFinalizerQueue_Visit() scan
+ * mimalloc GC heaps only when spilled dying objects exist. */
 static inline int
 has_spilled_dying(const _PyFinalizerQueue *q)
 {
@@ -384,10 +403,15 @@ set_has_spilled_dying(_PyFinalizerQueue *q, int flag)
 }
 
 static void
-spill_dying(PyThreadState *tstate, _PyFinalizerQueue *q, PyObject *op)
+spill_dying(PyThreadState *tstate, _PyFinalizerQueue *q, PyObject *op,
+            bool already_tracked)
 {
     _PyObject_GC_UNTRACK(op);
-    op->ob_gc_bits |= _PyGC_BITS_FINALIZER_SPILL;
+    uint8_t bits = _PyGC_BITS_FINALIZER_SPILL;
+    if (already_tracked) {
+        bits |= _PyGC_BITS_FINALIZER_SPILL_TRACKED;
+    }
+    op->ob_gc_bits |= bits;
     set_has_spilled_dying(q, 1);
     note_pending(tstate, q);
 }
@@ -427,17 +451,25 @@ take_set_aside(PyThreadState *tstate, _PyFinalizerQueue *q,
         return 1;
     }
 #if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
-    PyObject *op = unspill_dying(q);
+    bool already_tracked = false;
+    PyObject *op = unspill_dying(q, &already_tracked);
     if (op != NULL) {
-        *e = (_PyFinalizerEntry){.kind = _PyFinalizer_FINALIZE,
-                                 .fn = dying_finalizer_marker, .a = op};
+        *e = (_PyFinalizerEntry){
+            .kind = _PyFinalizer_FINALIZE,
+            .fn = already_tracked
+                ? dying_finalizer_tracked_marker
+                : dying_finalizer_marker,
+            .a = op,
+        };
         return 1;
     }
 #elif !defined(Py_GIL_DISABLED) && defined(_Py_NO_GC_HEAD)
     if (has_spilled_dying(q)) {
         PyObject *buf[RESERVE_SIZE];
+        uint8_t tracked_buf[RESERVE_SIZE];
         Py_ssize_t cap = (q->reserve != NULL) ? RESERVE_SIZE : 1;
-        Py_ssize_t n = _PyGC_TakeSpilledFinalizers(tstate->interp, buf, cap);
+        Py_ssize_t n = _PyGC_TakeSpilledFinalizers(tstate->interp, buf,
+                                                   tracked_buf, cap);
         if (n < cap) {
             set_has_spilled_dying(q, 0);
         }
@@ -449,13 +481,20 @@ take_set_aside(PyThreadState *tstate, _PyFinalizerQueue *q,
                     q->reserve[q->reserve_tail++] = (_PyFinalizerEntry){
                         .kind = _PyFinalizer_FINALIZE,
                         .state = _PyFinalizer_WAITING,
-                        .fn = dying_finalizer_marker,
+                        .fn = tracked_buf[i]
+                            ? dying_finalizer_tracked_marker
+                            : dying_finalizer_marker,
                         .a = buf[i],
                     };
                 }
             }
-            *e = (_PyFinalizerEntry){.kind = _PyFinalizer_FINALIZE,
-                                     .fn = dying_finalizer_marker, .a = buf[0]};
+            *e = (_PyFinalizerEntry){
+                .kind = _PyFinalizer_FINALIZE,
+                .fn = tracked_buf[0]
+                    ? dying_finalizer_tracked_marker
+                    : dying_finalizer_marker,
+                .a = buf[0],
+            };
             return 1;
         }
     }
@@ -480,10 +519,113 @@ static inline int
 spilled(_PyFinalizerQueue *q)
 {
     return q->reserve_head != q->reserve_tail ||
-           q->dying_head != NULL || q->callbacks_head != NULL;
+           q->dying_head != NULL ||
+#if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
+           q->dying_tracked_head != NULL ||
+#endif
+           q->callbacks_head != NULL;
 }
 
-/* A push from a release: never runs the entry */
+/* Return true when tstate is inside C interpreter shutdown teardown and it is
+ * safe to run finalizers/callbacks synchronously right inside the release
+ * (matching upstream CPython's exact synchronous ordering across *_Fini(),
+ * finalize_modules(), and interpreter_clear()).
+ *
+ * Preconditions:
+ *  - interpreter is finalizing (_PyInterpreterState_GetFinalizing or
+ *    clearing_immortals) — after make_pre_finalization_calls() has completed;
+ *  - tstate is the current thread state and not yet marked cleared;
+ *  - no Python/JIT frame or eval activation is on the stack;
+ *  - cyclic GC is not actively collecting;
+ *  - no drain is already active on this queue (nested pushes enqueue and are
+ *    drained iteratively in O(1) C stack);
+ *  - C stack has safe recursion margin above c_stack_soft_limit. */
+static inline bool
+can_run_sync_during_shutdown(PyThreadState *tstate, _PyFinalizerQueue *q)
+{
+    if (tstate == NULL || tstate->interp == NULL) {
+        return false;
+    }
+    PyInterpreterState *interp = tstate->interp;
+    if (!Py_UNLIKELY(_PyInterpreterState_GetFinalizing(interp) != NULL ||
+                     interp->clearing_immortals))
+    {
+        return false;
+    }
+    if (tstate != _PyThreadState_GET() || tstate->_status.cleared) {
+        return false;
+    }
+    if (interp->gc.collecting) {
+        return false;
+    }
+    if (q->draining > 0 || q->releasing != NULL) {
+        return false;
+    }
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    if ((tstate->current_frame != NULL &&
+         tstate->current_frame != tstate->base_frame) ||
+        impl->eval_activation != NULL)
+    {
+        return false;
+    }
+    if (_Py_RecursionLimit_GetMargin(tstate) < 2) {
+        return false;
+    }
+    return true;
+}
+
+bool
+_PyFinalizerQueue_CanRunSyncDuringShutdown(PyThreadState *tstate)
+{
+    if (tstate == NULL) {
+        return false;
+    }
+    return can_run_sync_during_shutdown(tstate, queue_of(tstate));
+}
+
+int
+_PyFinalizerQueue_RunDyingSync(PyThreadState *tstate, PyObject *op)
+{
+    assert(tstate != NULL);
+    assert(Py_REFCNT(op) == 0);
+    assert(Py_TYPE(op)->tp_finalize != NULL);
+    _PyFinalizerQueue *q = queue_of(tstate);
+    bool tracer_was_active = (_PyRuntime.ref_tracer.tracer_func != NULL);
+    bool already_tracked = (q->releasing == op || tracked_in_dealloc == op);
+    if (!already_tracked && tracer_was_active) {
+        _PyReftracerTrack(op, PyRefTracer_DESTROY);
+    }
+    PyObject *exc = _PyErr_GetRaisedException(tstate);
+    PyObject *prev_tracked = _PyFinalizerQueue_SwapTrackedInDealloc(NULL);
+    _PyObject_ResurrectStart(op);
+    PyTypeObject *tp = Py_TYPE(op);
+    destructor finalize = tp->tp_finalize;
+    if (finalize != NULL) {
+        if (!_PyType_IS_GC(tp)) {
+            finalize(op);
+        }
+        else if (!_PyGC_FINALIZED(op)) {
+            _PyGC_SET_FINALIZED(op);
+            finalize(op);
+        }
+        report_left_exception(tstate, "finalizing", op);
+    }
+    _PyFinalizerQueue_DrainPending(tstate);
+    int resurrected = _PyObject_ResurrectEnd(op);
+    /* If not resurrected, the caller's tp_dealloc proceeds immediately to
+     * finalize/free op (e.g. legacy tp_del on a class with both tp_finalize
+     * and tp_del). When tracer_was_active, py_dealloc_invoke() wraps this
+     * tp_dealloc and will restore tracked_in_dealloc on return; record op so a
+     * follow-up PushDyingCall cannot emit a second PyRefTracer_DESTROY. */
+    _PyFinalizerQueue_SwapTrackedInDealloc(
+        (!resurrected && tracer_was_active) ? op : prev_tracked);
+    _PyErr_SetRaisedException(tstate, exc);
+    return resurrected ? -1 : 0;
+}
+
+/* A push from a release: never runs the entry during normal execution; during
+ * C interpreter shutdown teardown, drains synchronously to preserve upstream
+ * CPython teardown ordering. */
 static void
 push(PyThreadState *tstate, _PyFinalizerEntry e)
 {
@@ -491,13 +633,18 @@ push(PyThreadState *tstate, _PyFinalizerEntry e)
         run_inline(tstate, &e);
         return;
     }
-    _PyHonesty_NARROW(_PyHonesty_PYTHON, "the finalizer queue's push");
     _PyFinalizerQueue *q = queue_of(tstate);
-    if (reserve(q) == 0) {
-        store(tstate, q, e);
+    {
+        _PyHonesty_NARROW(_PyHonesty_PYTHON, "the finalizer queue's push");
+        if (reserve(q) == 0) {
+            store(tstate, q, e);
+        }
+        else {
+            store_reserved_or_lose(tstate, q, e);
+        }
     }
-    else {
-        store_reserved_or_lose(tstate, q, e);
+    if (Py_UNLIKELY(can_run_sync_during_shutdown(tstate, q))) {
+        _PyFinalizerQueue_Drain(tstate);
     }
 }
 
@@ -532,15 +679,8 @@ _PyFinalizerQueue_PushDying(PyThreadState *tstate, PyObject *op)
         return;
     }
 #if !defined(Py_GIL_DISABLED)
-    /* Prefer the preallocated reserve when already_tracked is set so the
-     * dying_finalizer_tracked_marker is preserved; only fall back to
-     * spill_dying() if the reserve is unavailable/full. */
-    if ((!already_tracked ||
-         q->reserve == NULL ||
-         (q->reserve_tail == RESERVE_SIZE && q->reserve_head == 0)) &&
-        _PyObject_IS_GC(op) && _PyObject_GC_IS_TRACKED(op))
-    {
-        spill_dying(tstate, q, op);
+    if (_PyObject_IS_GC(op) && _PyObject_GC_IS_TRACKED(op)) {
+        spill_dying(tstate, q, op, already_tracked);
         return;
     }
 #endif
@@ -566,13 +706,18 @@ _PyFinalizerQueue_PushCallback(PyThreadState *tstate, PyObject *ref,
         run_inline(tstate, &e);
         return;
     }
-    _PyHonesty_NARROW(_PyHonesty_PYTHON, "the finalizer queue's push");
     _PyFinalizerQueue *q = queue_of(tstate);
-    if (reserve(q) == 0) {
-        store(tstate, q, e);
+    {
+        _PyHonesty_NARROW(_PyHonesty_PYTHON, "the finalizer queue's push");
+        if (reserve(q) == 0) {
+            store(tstate, q, e);
+        }
+        else {
+            spill_callback(tstate, q, ref, callback);
+        }
     }
-    else {
-        spill_callback(tstate, q, ref, callback);
+    if (Py_UNLIKELY(can_run_sync_during_shutdown(tstate, q))) {
+        _PyFinalizerQueue_Drain(tstate);
     }
 }
 
@@ -667,8 +812,10 @@ _PyFinalizerQueue_Drain(PyThreadState *tstate)
     _PyFinalizerQueue *q = queue_of(tstate);
     if (q->count != 0) {
         PyObject *exc = _PyErr_GetRaisedException(tstate);
+        PyObject *prev_tracked = _PyFinalizerQueue_SwapTrackedInDealloc(NULL);
         Py_ssize_t start = q->floor;
         _PyFinalizerRunning running;
+        q->draining++;
         do {
             Py_ssize_t i = start;
             for (;;) {
@@ -705,6 +852,8 @@ _PyFinalizerQueue_Drain(PyThreadState *tstate)
             q->count = 0;
             report_lost(q);
         } while (q->count != 0);
+        q->draining--;
+        _PyFinalizerQueue_SwapTrackedInDealloc(prev_tracked);
         _PyErr_SetRaisedException(tstate, exc);
     }
     if (q->count == 0) {
@@ -758,6 +907,9 @@ _PyFinalizerQueue_Visit(PyThreadState *tstate, visitproc visit, void *arg)
     for (PyObject *op = q->dying_head; op != NULL; op = dying_next(op)) {
         Py_VISIT(op);
     }
+    for (PyObject *op = q->dying_tracked_head; op != NULL; op = dying_next(op)) {
+        Py_VISIT(op);
+    }
 #elif !defined(Py_GIL_DISABLED) && defined(_Py_NO_GC_HEAD)
     if (has_spilled_dying(q)) {
         int err = _PyGC_VisitSpilledFinalizers(tstate->interp, visit, arg);
@@ -807,6 +959,16 @@ move_waiting(PyThreadState *tstate, _PyFinalizerQueue *from)
         q->dying_tail = from->dying_tail;
         note_pending(tstate, q);
     }
+    if (from->dying_tracked_head != NULL) {
+        if (q->dying_tracked_tail == NULL) {
+            q->dying_tracked_head = from->dying_tracked_head;
+        }
+        else {
+            set_dying_next(q->dying_tracked_tail, from->dying_tracked_head);
+        }
+        q->dying_tracked_tail = from->dying_tracked_tail;
+        note_pending(tstate, q);
+    }
 #elif !defined(Py_GIL_DISABLED) && defined(_Py_NO_GC_HEAD)
     if (has_spilled_dying(from)) {
         set_has_spilled_dying(q, 1);
@@ -828,6 +990,9 @@ move_waiting(PyThreadState *tstate, _PyFinalizerQueue *from)
         note_pending(tstate, q);
     }
     from->dying_head = from->dying_tail = NULL;
+#if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
+    from->dying_tracked_head = from->dying_tracked_tail = NULL;
+#endif
     from->callbacks_head = from->callbacks_tail = NULL;
     from->lost = 0;
     from->length = from->floor = from->count = 0;
@@ -866,7 +1031,11 @@ free_queue_storage(_PyFinalizerQueue *q)
     q->releasing = NULL;
     q->running = NULL;
     q->dying_head = q->dying_tail = NULL;
+#if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
+    q->dying_tracked_head = q->dying_tracked_tail = NULL;
+#endif
     q->callbacks_head = q->callbacks_tail = NULL;
+    q->draining = 0;
 }
 
 void

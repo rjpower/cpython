@@ -2861,5 +2861,6 @@ pysqlite_connection_setup_types(PyObject *module)
     }
     pysqlite_state *state = pysqlite_get_state(module);
     state->ConnectionType = (PyTypeObject *)type;
+    state->ConnectionType->_tp_dealloc_flags |= _Py_TPDEALLOC_DEFERS_FINALIZER;
     return 0;
 }

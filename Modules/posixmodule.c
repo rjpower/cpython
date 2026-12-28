@@ -19642,6 +19642,7 @@ posixmodule_exec(PyObject *m)
     if (ScandirIteratorType == NULL) {
         return -1;
     }
+    ((PyTypeObject *)ScandirIteratorType)->_tp_dealloc_flags |= _Py_TPDEALLOC_DEFERS_FINALIZER;
     state->ScandirIteratorType = ScandirIteratorType;
 
     state->DirEntryType = PyType_FromModuleAndSpec(m, &DirEntryType_spec, NULL);

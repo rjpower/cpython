@@ -330,7 +330,8 @@ struct _typeobject {
 
     /* CHA slot-shadow tracking flags (pycore_typeobject.h: _Py_TPSLOT_*). */
     uint8_t _tp_slot_flags;
-    uint8_t _tp_slot_pad;
+    /* Internal deallocator behavior flags (_Py_TPDEALLOC_*). */
+    uint8_t _tp_dealloc_flags;
 
     /* 32-bit bloom filter over cached hashes of exact PyProperty_Type
      * descriptors in this type's MRO (valid when _tp_attr_flags & _Py_TPATTR_VALID). */
@@ -359,6 +360,13 @@ struct _typeobject {
 };
 
 #define _Py_ATTR_CACHE_UNUSED (30000)  // (see tp_versions_used)
+
+/* Internal deallocator behavior flags stored in PyTypeObject._tp_dealloc_flags.
+ * _Py_TPDEALLOC_DEFERS_FINALIZER marks C types whose tp_dealloc calls
+ * PyObject_CallFinalizerFromDealloc(), so py_dealloc_invoke() defers
+ * PyRefTracer_DESTROY until the finalizer queue confirms no peer rescued the
+ * object. Inherited only when tp_dealloc itself is inherited unchanged. */
+#define _Py_TPDEALLOC_DEFERS_FINALIZER ((uint8_t)(1u << 0))
 
 /* This struct is used by the specializer
  * It should be treated as an opaque blob

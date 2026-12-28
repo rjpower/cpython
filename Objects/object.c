@@ -634,6 +634,9 @@ PyObject_CallFinalizerFromDealloc(PyObject *self)
     if (tstate != NULL) {
         _PyObject_ASSERT(self,
                         (!_PyType_IS_GC(tp) || _PyObject_GC_IS_TRACKED(self)));
+        if (Py_UNLIKELY(_PyFinalizerQueue_CanRunSyncDuringShutdown(tstate))) {
+            return _PyFinalizerQueue_RunDyingSync(tstate, self);
+        }
         _PyFinalizerQueue_PushDying(tstate, self);
         return -1;
     }
@@ -4793,6 +4796,12 @@ py_dealloc_will_defer_finalizer(PyThreadState *tstate, PyObject *op,
         }
         return false;
     }
+    if ((type->_tp_dealloc_flags & _Py_TPDEALLOC_DEFERS_FINALIZER) &&
+        type->tp_finalize != NULL &&
+        !(_PyType_IS_GC(type) && _PyGC_FINALIZED(op)))
+    {
+        return true;
+    }
     if (dealloc == PyGen_Type.tp_dealloc) {
         return !(_PyType_IS_GC(type) && _PyGC_FINALIZED(op)) &&
                !_PyGen_FinalizerIsNoop(op);
@@ -4972,7 +4981,9 @@ py_dealloc_gc_deep(PyObject *op, PyTypeObject *type)
         type->tp_dealloc(op);
         return;
     }
-    if (Py_UNLIKELY(_Py_RecursionLimit_GetMargin(tstate) < 2)) {
+    if (Py_UNLIKELY(_Py_RecursionLimit_GetMargin(tstate) < 2) &&
+        !_PyFinalizerQueue_IsReleasing(tstate, op))
+    {
         py_dealloc_trashcan_deposit(tstate, op);
         return;
     }
@@ -4988,7 +4999,13 @@ static Py_NO_INLINE void
 py_dealloc_gc(PyObject *op, PyTypeObject *type)
 {
     PyThreadState *tstate = _PyThreadState_GET();
-    if (Py_UNLIKELY(_Py_RecursionLimit_GetMargin(tstate) < 2)) {
+    if (Py_UNLIKELY(tstate == NULL)) {
+        type->tp_dealloc(op);
+        return;
+    }
+    if (Py_UNLIKELY(_Py_RecursionLimit_GetMargin(tstate) < 2) &&
+        !_PyFinalizerQueue_IsReleasing(tstate, op))
+    {
         py_dealloc_trashcan_deposit(tstate, op);
         return;
     }

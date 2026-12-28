@@ -2518,6 +2518,7 @@ unfreeze_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
 struct gc_spill_take_args {
     Py_ssize_t offset;
     PyObject **buf;
+    uint8_t *tracked_buf;
     Py_ssize_t capacity;
     Py_ssize_t count;
 };
@@ -2535,8 +2536,13 @@ take_spilled_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
             (op->ob_gc_bits & (_PyGC_BITS_TRACKED | _PyGC_BITS_FINALIZER_SPILL)) ==
                 _PyGC_BITS_FINALIZER_SPILL)
         {
-            op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_FINALIZER_SPILL;
-            a->buf[a->count++] = op;
+            uint8_t was_tracked =
+                (op->ob_gc_bits & _PyGC_BITS_FINALIZER_SPILL_TRACKED) != 0;
+            op->ob_gc_bits &= (uint8_t)~(_PyGC_BITS_FINALIZER_SPILL |
+                                         _PyGC_BITS_FINALIZER_SPILL_TRACKED);
+            a->buf[a->count] = op;
+            a->tracked_buf[a->count] = was_tracked;
+            a->count++;
             if (a->count >= a->capacity) {
                 return false;
             }
@@ -2549,7 +2555,8 @@ take_spilled_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
  * dying GC objects marked with _PyGC_BITS_FINALIZER_SPILL under OOM. */
 Py_ssize_t
 _PyGC_TakeSpilledFinalizers(PyInterpreterState *interp,
-                            PyObject **buf, Py_ssize_t capacity)
+                            PyObject **buf, uint8_t *tracked_buf,
+                            Py_ssize_t capacity)
 {
     if (capacity <= 0) {
         return 0;
@@ -2557,6 +2564,7 @@ _PyGC_TakeSpilledFinalizers(PyInterpreterState *interp,
     struct gc_spill_take_args a = {
         .offset = 0,
         .buf = buf,
+        .tracked_buf = tracked_buf,
         .capacity = capacity,
         .count = 0,
     };

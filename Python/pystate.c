@@ -954,6 +954,12 @@ interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
 
     /* Last garbage collection on this interpreter */
     _PyGC_CollectNoFail(tstate);
+    if (interp->ast.AST_type != NULL || !interp->ast.finalized) {
+        /* A finalizer during _PyAtExit_Fini() or final GC re-initialized AST
+         * state; release it and collect the AST type cycles before _PyGC_Fini. */
+        _PyAST_Fini(interp);
+        _PyGC_CollectNoFail(tstate);
+    }
     _PyGC_Fini(interp);
     // Drain finalizers queued by _PyGC_Fini() (gc.garbage / gc.callbacks)
     // while warnings, sysdict, builtins, and common_consts are intact.

@@ -7875,6 +7875,7 @@ socket_exec(PyObject *m)
         goto error;
     }
     state->sock_type = (PyTypeObject *)sock_type;
+    state->sock_type->_tp_dealloc_flags |= _Py_TPDEALLOC_DEFERS_FINALIZER;
     if (PyModule_AddObjectRef(m, "SocketType", sock_type) < 0) {
         goto error;
     }

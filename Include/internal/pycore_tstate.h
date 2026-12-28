@@ -108,6 +108,12 @@ typedef struct {
     // wr_next.
     PyObject *dying_head;
     PyObject *dying_tail;
+#if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
+    // Spilled dying GC objects whose PyRefTracer_DESTROY was already emitted
+    // in py_dealloc_invoke() before tp_dealloc deferred finalization.
+    PyObject *dying_tracked_head;
+    PyObject *dying_tracked_tail;
+#endif
     PyObject *callbacks_head;
     PyObject *callbacks_tail;
     // The reserve: a fixed array, allocated with the thread state, for the
@@ -124,6 +130,8 @@ typedef struct {
     Py_ssize_t lost;
     // The most entries the array holds: PY_SSIZE_T_MAX, lowered by tests
     Py_ssize_t limit;
+    // Active _PyFinalizerQueue_Drain() nesting depth on this thread
+    int draining;
 } _PyFinalizerQueue;
 
 // A reserved or spilled entry while it runs, on the drain's C stack

@@ -13336,6 +13336,29 @@ type_ready_inherit(PyTypeObject *type)
         }
     }
 
+    /* Inherit _Py_TPDEALLOC_DEFERS_FINALIZER only when tp_dealloc itself was
+     * inherited unchanged from a base that sets it; types that override
+     * tp_dealloc (e.g. _io.BytesIO / StringIO / BufferedRWPair) must opt in
+     * explicitly if their deallocator calls PyObject_CallFinalizerFromDealloc(). */
+    if (!(type->_tp_dealloc_flags & _Py_TPDEALLOC_DEFERS_FINALIZER) &&
+        type->tp_dealloc != NULL)
+    {
+        for (Py_ssize_t i = 1; i < n; i++) {
+            PyValueBorrow item = PyTuple_GET_VALUE(mro, i);
+            if (PyValue_IsObject(item) &&
+                PyType_Check(PyValue_AsKnownObjectBorrow(item)))
+            {
+                PyTypeObject *b = _PyType_CAST(PyValue_AsKnownObjectBorrow(item));
+                if (b->tp_dealloc == type->tp_dealloc &&
+                    (b->_tp_dealloc_flags & _Py_TPDEALLOC_DEFERS_FINALIZER))
+                {
+                    type->_tp_dealloc_flags |= _Py_TPDEALLOC_DEFERS_FINALIZER;
+                    break;
+                }
+            }
+        }
+    }
+
     if (base != NULL) {
         type_ready_inherit_as_structs(type, base);
     }

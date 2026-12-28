@@ -5112,7 +5112,9 @@ module_exec(PyObject *mod)
     CREATE_TYPE(mod, state->TaskStepMethWrapper_Type, &TaskStepMethWrapper_spec, NULL);
     CREATE_TYPE(mod, state->FutureIterType, &FutureIter_spec, NULL);
     CREATE_TYPE(mod, state->FutureType, &Future_spec, NULL);
+    state->FutureType->_tp_dealloc_flags |= _Py_TPDEALLOC_DEFERS_FINALIZER;
     CREATE_TYPE(mod, state->TaskType, &Task_spec, state->FutureType);
+    state->TaskType->_tp_dealloc_flags |= _Py_TPDEALLOC_DEFERS_FINALIZER;
     state->TaskType->tp_vectorcall = _PyValue_VectorcallThunk;
     state->TaskType->tp_value_vectorcall = (_Py_valuefunc)Task_vectorcall_value;
 

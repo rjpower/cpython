@@ -738,6 +738,7 @@ iomodule_exec(PyObject *m)
     ADD_TYPE(m, state->PyIncrementalNewlineDecoder_Type, &_Py_nldecoder_spec, NULL);
     ADD_TYPE(m, state->PyBytesIOBuffer_Type, &_Py_bytesiobuf_spec, NULL);
     ADD_TYPE(m, state->PyIOBase_Type, &_Py_iobase_spec, NULL);
+    state->PyIOBase_Type->_tp_dealloc_flags |= _Py_TPDEALLOC_DEFERS_FINALIZER;
 
     // PyIOBase_Type subclasses
     ADD_TYPE(m, state->PyTextIOBase_Type, &_Py_textiobase_spec,
@@ -751,25 +752,31 @@ iomodule_exec(PyObject *m)
     ADD_TYPE(m, state->PyBytesIO_Type, &_Py_bytesio_spec, state->PyBufferedIOBase_Type);
     ADD_TYPE(m, state->PyBufferedWriter_Type, &_Py_bufferedwriter_spec,
              state->PyBufferedIOBase_Type);
+    state->PyBufferedWriter_Type->_tp_dealloc_flags |= _Py_TPDEALLOC_DEFERS_FINALIZER;
     ADD_TYPE(m, state->PyBufferedReader_Type, &_Py_bufferedreader_spec,
              state->PyBufferedIOBase_Type);
+    state->PyBufferedReader_Type->_tp_dealloc_flags |= _Py_TPDEALLOC_DEFERS_FINALIZER;
     ADD_TYPE(m, state->PyBufferedRWPair_Type, &_Py_bufferedrwpair_spec,
              state->PyBufferedIOBase_Type);
     ADD_TYPE(m, state->PyBufferedRandom_Type, &_Py_bufferedrandom_spec,
              state->PyBufferedIOBase_Type);
+    state->PyBufferedRandom_Type->_tp_dealloc_flags |= _Py_TPDEALLOC_DEFERS_FINALIZER;
 
     // PyRawIOBase_Type(PyIOBase_Type) subclasses
     ADD_TYPE(m, state->PyFileIO_Type, &_Py_fileio_spec, state->PyRawIOBase_Type);
+    state->PyFileIO_Type->_tp_dealloc_flags |= _Py_TPDEALLOC_DEFERS_FINALIZER;
 
 #ifdef HAVE_WINDOWS_CONSOLE_IO
     ADD_TYPE(m, state->PyWindowsConsoleIO_Type, &_Py_winconsoleio_spec,
              state->PyRawIOBase_Type);
+    state->PyWindowsConsoleIO_Type->_tp_dealloc_flags |= _Py_TPDEALLOC_DEFERS_FINALIZER;
 #endif
 
     // PyTextIOBase_Type(PyIOBase_Type) subclasses
     ADD_TYPE(m, state->PyStringIO_Type, &_Py_stringio_spec, state->PyTextIOBase_Type);
     ADD_TYPE(m, state->PyTextIOWrapper_Type, &_Py_textiowrapper_spec,
              state->PyTextIOBase_Type);
+    state->PyTextIOWrapper_Type->_tp_dealloc_flags |= _Py_TPDEALLOC_DEFERS_FINALIZER;
 
 #undef ADD_TYPE
     return 0;

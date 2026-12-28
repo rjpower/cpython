@@ -60,6 +60,19 @@ typedef void (*_PyFinalizerCall)(PyObject *a, PyObject *b);
  * deallocator that runs then goes on without queueing again. */
 extern void _PyFinalizerQueue_PushDying(PyThreadState *tstate, PyObject *op);
 
+/* True when tstate is in C interpreter shutdown teardown with no active
+ * Python/JIT frame or eval activation, not in GC collection, not already
+ * draining, and with safe C stack headroom, so finalizers/callbacks can run
+ * synchronously in upstream CPython order. */
+extern bool _PyFinalizerQueue_CanRunSyncDuringShutdown(PyThreadState *tstate);
+
+/* Synchronously run op's tp_finalize during C shutdown teardown (matching
+ * upstream PyObject_CallFinalizerFromDealloc() semantics): emits deferred
+ * PyRefTracer_DESTROY once if not already tracked, runs tp_finalize(op),
+ * drains any nested entries queued by it, and returns -1 if op was
+ * resurrected or 0 if the caller should proceed to deallocate op. */
+extern int _PyFinalizerQueue_RunDyingSync(PyThreadState *tstate, PyObject *op);
+
 /* Queue a weakref callback: callback(ref).  Steals both references. */
 extern void _PyFinalizerQueue_PushCallback(PyThreadState *tstate,
                                            PyObject *ref, PyObject *callback);

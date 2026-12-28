@@ -1412,6 +1412,48 @@ PyObject *_ctypes_callproc(ctypes_state *st,
                                      Py_SAFE_DOWNCAST(argtype_count, Py_ssize_t, int)))
         goto cleanup;
 
+    if (Py_UNLIKELY(FT_ATOMIC_LOAD_PTR_ACQUIRE(st->pin_registry.active_frames) != NULL) &&
+        argcount == 3 &&
+        ((uintptr_t)pProc == (uintptr_t)memmove ||
+         (uintptr_t)pProc == (uintptr_t)memset) &&
+        atypes[0]->type == FFI_TYPE_POINTER)
+    {
+        void *dst = NULL;
+        memcpy(&dst, avalues[0], sizeof(dst));
+        size_t len = 0;
+        switch (atypes[2]->type) {
+        case FFI_TYPE_UINT64: {
+            uint64_t v = 0;
+            memcpy(&v, avalues[2], sizeof(v));
+            len = (size_t)v;
+            break;
+        }
+        case FFI_TYPE_SINT64: {
+            int64_t v = 0;
+            memcpy(&v, avalues[2], sizeof(v));
+            len = (v > 0) ? (size_t)v : 0;
+            break;
+        }
+        case FFI_TYPE_UINT32: {
+            uint32_t v = 0;
+            memcpy(&v, avalues[2], sizeof(v));
+            len = (size_t)v;
+            break;
+        }
+        case FFI_TYPE_SINT32: {
+            int32_t v = 0;
+            memcpy(&v, avalues[2], sizeof(v));
+            len = (v > 0) ? (size_t)v : 0;
+            break;
+        }
+        default:
+            break;
+        }
+        if (dst != NULL && len > 0) {
+            _ctypes_keepref_mark_raw_write(st, dst, len);
+        }
+    }
+
 #ifdef WORDS_BIGENDIAN
     /* libffi returns the result in a buffer with sizeof(ffi_arg). This
        causes problems on big endian machines, since the result buffer
@@ -2196,12 +2238,17 @@ _ctypes_resize_impl(PyObject *module, CDataObject *obj, Py_ssize_t size)
         memmove(ptr, obj->b_ptr, obj->b_size);
         obj->b_ptr = ptr;
         obj->b_size = size;
+        obj->b_gen = cdata_next_gen(st);
     } else {
-        void * ptr = PyMem_Realloc(obj->b_ptr, size);
+        void *old_ptr = obj->b_ptr;
+        void *ptr = PyMem_Realloc(old_ptr, size);
         if (ptr == NULL)
             return _PyValue_FromObjectResult(PyErr_NoMemory());
         obj->b_ptr = ptr;
         obj->b_size = size;
+        if (ptr != old_ptr) {
+            obj->b_gen = cdata_next_gen(st);
+        }
     }
   done:
     return PyValue_None;

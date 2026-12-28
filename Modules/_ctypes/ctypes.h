@@ -118,6 +118,7 @@ typedef struct {
     PyObject *PyExc_ArgError;
     PyObject *swapped_suffix;
     CDataPinRegistry pin_registry;
+    uint64_t cdata_gen;
 } ctypes_state;
 
 
@@ -206,6 +207,7 @@ struct tagCDataObject {
     Py_ssize_t b_index;         /* index of this object into base's
                                b_object list */
     PyObject *b_objects;        /* dictionary of references we need to keep, or Py_None */
+    uint64_t b_gen;             /* monotonic generation of owned buffer */
     union value b_value;
 };
 
@@ -237,6 +239,7 @@ typedef struct {
     Py_ssize_t b_index;         /* index of this object into base's
                                    b_object list */
     PyObject *b_objects;        /* list of references we need to keep */
+    uint64_t b_gen;             /* monotonic generation of owned buffer */
     union value b_value;
     /* end of tagCDataObject, additional fields follow */
 
@@ -276,6 +279,27 @@ extern struct fielddesc *_ctypes_get_fielddesc(const char *fmt);
 
 extern PyObject *PyCData_AtAddress(ctypes_state *st, PyObject *type, void *buf);
 extern PyObject *PyCData_FromBytes(ctypes_state *st, PyObject *type, char *data, Py_ssize_t length);
+
+static inline uint64_t
+cdata_next_gen(ctypes_state *st)
+{
+#ifdef Py_GIL_DISABLED
+    uint64_t g = _Py_atomic_add_uint64(&st->cdata_gen, 1) + 1;
+    if (g == 0) {
+        g = _Py_atomic_add_uint64(&st->cdata_gen, 1) + 1;
+    }
+    return g;
+#else
+    uint64_t g = ++st->cdata_gen;
+    if (g == 0) {
+        g = ++st->cdata_gen;
+    }
+    return g;
+#endif
+}
+
+extern void _ctypes_keepref_mark_raw_write(ctypes_state *st,
+                                           const void *addr, size_t size);
 
 #define PyCArrayTypeObject_Check(st, v)   PyObject_TypeCheck((v), (st)->PyCArrayType_Type)
 #define ArrayObject_Check(st, v)          PyObject_TypeCheck((v), (st)->PyCArray_Type)

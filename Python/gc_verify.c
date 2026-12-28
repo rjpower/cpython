@@ -743,8 +743,11 @@ mark(trace_t *t, PyObject *op, int heap)
     if (!heap) {
         heap = addrset_has(&t->objects, addr);
     }
-    if (!heap && heap_lookup(t, addr) != 0) {
-        // A pointer into an object other than its start
+    if (!heap && addr >= t->heap_lo && addr < t->heap_hi &&
+        rangelist_find(&t->pages, addr) != NULL)
+    {
+        // A pointer into an object heap page other than a live object's start
+        // (either an interior pointer or a freed/freelist block).
         if (!t->conservative) {
             t->nrejected++;
         }

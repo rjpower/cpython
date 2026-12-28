@@ -104,54 +104,19 @@ referrersvisit(PyObject* obj, void *arg)
     return 0;
 }
 
-#ifdef _Py_NO_GC_HEAD
-
-/* =========================================================================
- * Headerless GC (64-bit WITH_MIMALLOC GIL builds)
- *
- * GC objects have no 16-byte PyGC_Head pre-header:
- *   - Tracked/finalized/collecting/generation bits live in PyObject.ob_gc_bits
- *     (byte 5 of PyObject, disjoint from ob_flags at bytes 6..7).
- *   - Temporary gc_refs during deduce_unreachable live in PyObject.ob_gc_refs
- *     (byte 4, spilling counts >= 255 to a small raw-allocated hash table).
- *   - Objects are enumerated by walking mimalloc's _Py_MIMALLOC_HEAP_GC and
- *     _Py_MIMALLOC_HEAP_GC_PRE heaps (+ abandoned segments), with a per-page
- *     64-bit 1 KiB card mask (py_gen0_cards) and py_has_gen1 bit allowing
- *     gen0/gen1 collections to skip old-only pages and clean cards in O(1).
- * ========================================================================= */
-
-static inline uint8_t
-gc_get_gen(const PyObject *op)
-{
-    return (uint8_t)((op->ob_gc_bits & _PyGC_BITS_GEN_MASK) >> _PyGC_BITS_GEN_SHIFT);
-}
-
-static inline uint64_t
-gc_card_bit(const PyObject *op)
-{
-    return (uint64_t)1u << (((uintptr_t)op >> (MI_SMALL_PAGE_SHIFT - 6)) & 63u);
-}
-
-static inline void
-gc_set_gen_bits(PyObject *op, uint8_t gen_bits)
-{
-    op->ob_gc_bits = (uint8_t)((op->ob_gc_bits & ~_PyGC_BITS_GEN_MASK) | gen_bits);
-    if (gen_bits == _PyGC_GEN_1) {
-        mi_page_t *page = _mi_ptr_page(op);
-        if (Py_UNLIKELY(page->py_has_gen1 == 0)) {
-            page->py_has_gen1 = 1;
-        }
-    }
-}
-
 /* Raw libc-allocated dynamic PyObject* vector (never touches mimalloc GC heaps
  * or PyMem_Raw allocator hooks such as tracemalloc, so persistent GC scratch
- * buffers cannot cross allocator hook lifetimes or skew traced memory stats). */
+ * buffers cannot cross allocator hook lifetimes or skew traced memory stats,
+ * and raw-pointer scans can collect strong references without allocating
+ * Python objects or firing PyRefTracer_CREATE). */
 typedef struct {
     PyObject **items;
     Py_ssize_t count;
     Py_ssize_t capacity;
 } gc_objvec;
+
+#define GC_OBJVEC_INIT_CAP 256
+#define GC_OBJVEC_MAX_CAP (PY_SSIZE_T_MAX / (Py_ssize_t)sizeof(PyObject *))
 
 static inline void
 gc_objvec_init(gc_objvec *v)
@@ -168,52 +133,6 @@ gc_objvec_fini(gc_objvec *v)
     v->items = NULL;
     v->count = 0;
     v->capacity = 0;
-}
-
-/* Interpreter-local bounded scratch buffer reuse for candidate and BFS
- * vectors across collections (avoids repeated realloc/free churn in gen0/gen1
- * while releasing oversized buffers after large gen2 collections, with zero
- * cross-interpreter locking or GIL detachment during reachability analysis). */
-#define GC_SCRATCH_MAX_CAP 16384
-#define GC_OBJVEC_INIT_CAP 256
-#define GC_OBJVEC_MAX_CAP (PY_SSIZE_T_MAX / (Py_ssize_t)sizeof(PyObject *))
-
-static inline void
-gc_scratch_take(struct _gc_scratch_buf *slot, gc_objvec *out)
-{
-    out->items = slot->items;
-    out->count = 0;
-    out->capacity = slot->capacity;
-    slot->items = NULL;
-    slot->capacity = 0;
-}
-
-static inline void
-gc_scratch_put(struct _gc_scratch_buf *slot, gc_objvec *vec)
-{
-    if (vec->items == NULL) {
-        vec->count = 0;
-        vec->capacity = 0;
-        return;
-    }
-    if (vec->capacity <= GC_SCRATCH_MAX_CAP && slot->items == NULL) {
-        slot->items = vec->items;
-        slot->capacity = vec->capacity;
-        gc_objvec_init(vec);
-        return;
-    }
-    gc_objvec_fini(vec);
-}
-
-static void
-gc_scratch_fini(GCState *gcstate)
-{
-    free(gcstate->scratch_candidates.items);
-    gcstate->scratch_candidates.items = NULL;
-    gcstate->scratch_candidates.capacity = 0;
-    free(gcstate->scratch_bfs.items);
-    gcstate->scratch_bfs.items = NULL;
-    gcstate->scratch_bfs.capacity = 0;
 }
 
 static bool
@@ -262,6 +181,90 @@ gc_objvec_push(gc_objvec *v, PyObject *op)
     }
     v->items[v->count++] = op;
     return true;
+}
+
+#ifdef _Py_NO_GC_HEAD
+
+/* =========================================================================
+ * Headerless GC (64-bit WITH_MIMALLOC GIL builds)
+ *
+ * GC objects have no 16-byte PyGC_Head pre-header:
+ *   - Tracked/finalized/collecting/generation bits live in PyObject.ob_gc_bits
+ *     (byte 5 of PyObject, disjoint from ob_flags at bytes 6..7).
+ *   - Temporary gc_refs during deduce_unreachable live in PyObject.ob_gc_refs
+ *     (byte 4, spilling counts >= 255 to a small raw-allocated hash table).
+ *   - Objects are enumerated by walking mimalloc's _Py_MIMALLOC_HEAP_GC and
+ *     _Py_MIMALLOC_HEAP_GC_PRE heaps (+ abandoned segments), with a per-page
+ *     64-bit 1 KiB card mask (py_gen0_cards) and py_has_gen1 bit allowing
+ *     gen0/gen1 collections to skip old-only pages and clean cards in O(1).
+ * ========================================================================= */
+
+static inline uint8_t
+gc_get_gen(const PyObject *op)
+{
+    return (uint8_t)((op->ob_gc_bits & _PyGC_BITS_GEN_MASK) >> _PyGC_BITS_GEN_SHIFT);
+}
+
+static inline uint64_t
+gc_card_bit(const PyObject *op)
+{
+    return (uint64_t)1u << (((uintptr_t)op >> (MI_SMALL_PAGE_SHIFT - 6)) & 63u);
+}
+
+static inline void
+gc_set_gen_bits(PyObject *op, uint8_t gen_bits)
+{
+    op->ob_gc_bits = (uint8_t)((op->ob_gc_bits & ~_PyGC_BITS_GEN_MASK) | gen_bits);
+    if (gen_bits == _PyGC_GEN_1) {
+        mi_page_t *page = _mi_ptr_page(op);
+        if (Py_UNLIKELY(page->py_has_gen1 == 0)) {
+            page->py_has_gen1 = 1;
+        }
+    }
+}
+
+/* Interpreter-local bounded scratch buffer reuse for candidate and BFS
+ * vectors across collections (avoids repeated realloc/free churn in gen0/gen1
+ * while releasing oversized buffers after large gen2 collections, with zero
+ * cross-interpreter locking or GIL detachment during reachability analysis). */
+#define GC_SCRATCH_MAX_CAP 16384
+
+static inline void
+gc_scratch_take(struct _gc_scratch_buf *slot, gc_objvec *out)
+{
+    out->items = slot->items;
+    out->count = 0;
+    out->capacity = slot->capacity;
+    slot->items = NULL;
+    slot->capacity = 0;
+}
+
+static inline void
+gc_scratch_put(struct _gc_scratch_buf *slot, gc_objvec *vec)
+{
+    if (vec->items == NULL) {
+        vec->count = 0;
+        vec->capacity = 0;
+        return;
+    }
+    if (vec->capacity <= GC_SCRATCH_MAX_CAP && slot->items == NULL) {
+        slot->items = vec->items;
+        slot->capacity = vec->capacity;
+        gc_objvec_init(vec);
+        return;
+    }
+    gc_objvec_fini(vec);
+}
+
+static void
+gc_scratch_fini(GCState *gcstate)
+{
+    free(gcstate->scratch_candidates.items);
+    gcstate->scratch_candidates.items = NULL;
+    gcstate->scratch_candidates.capacity = 0;
+    free(gcstate->scratch_bfs.items);
+    gcstate->scratch_bfs.items = NULL;
+    gcstate->scratch_bfs.capacity = 0;
 }
 
 /* Flat open-addressed overflow table for gc_refs >= _PyGC_REFS_OVERFLOW (255).
@@ -4436,46 +4439,50 @@ materialize_lazy_attr_errors_in_vec(PyInterpreterState *interp,
                                     struct gc_collect_objs_args *a,
                                     mi_py_gc_visit_t *visit)
 {
-    PyObject *lazy_list = NULL;
+    /* Collect strong references into a raw C gc_objvec without allocating any
+     * Python object while vec->items still holds un-refcounted heap pointers
+     * (PyList_New() would fire PyRefTracer_CREATE mid-scan). */
+    gc_objvec lazy;
+    gc_objvec_init(&lazy);
     for (Py_ssize_t i = 0; i < vec->count; i++) {
         PyObject *obj = vec->items[i];
         if (Py_IS_TYPE(obj, (PyTypeObject *)PyExc_AttributeError) &&
             ((PyAttributeErrorObject *)obj)->lazy_tp != 0)
         {
-            if (lazy_list == NULL) {
-                lazy_list = PyList_New(0);
-                if (lazy_list == NULL) {
-                    return -1;
+            if (!gc_objvec_push(&lazy, obj)) {
+                gc_objvec_fini(vec);
+                for (Py_ssize_t j = 0; j < lazy.count; j++) {
+                    Py_DECREF(lazy.items[j]);
                 }
-            }
-            if (PyList_AppendValue(lazy_list, PyValue_FromObjectBorrow(obj)) < 0) {
-                Py_DECREF(lazy_list);
+                gc_objvec_fini(&lazy);
+                PyErr_NoMemory();
                 return -1;
             }
+            Py_INCREF(obj);
         }
     }
-    if (lazy_list == NULL) {
+    if (lazy.count == 0) {
         return 0;
     }
     /* Release raw heap pointers before materializing (which allocates Python
      * objects and may invoke PyRefTracer_CREATE or GC callbacks), materialize
      * the strong-referenced lazy AttributeError instances, and rescan once. */
     gc_objvec_fini(vec);
-    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(lazy_list); i++) {
-        PyValueBorrow v = PyList_GET_VALUE(lazy_list, i);
-        PyObject *obj = PyValue_AsKnownObjectBorrow(v);
-        if (_PyException_MaterializeLazy(obj) < 0) {
-            Py_DECREF(lazy_list);
-            gc_objvec_init(vec);
-            return -1;
+    int err = 0;
+    for (Py_ssize_t i = 0; i < lazy.count; i++) {
+        PyObject *obj = lazy.items[i];
+        if (err == 0 && _PyException_MaterializeLazy(obj) < 0) {
+            err = -1;
         }
+        Py_DECREF(obj);
     }
-    Py_DECREF(lazy_list);
-    if (_PyException_MaterializeAllLazyTBs(interp) < 0) {
-        gc_objvec_init(vec);
+    gc_objvec_fini(&lazy);
+    if (err < 0) {
         return -1;
     }
-    gc_objvec_init(vec);
+    if (_PyException_MaterializeAllLazyTBs(interp) < 0) {
+        return -1;
+    }
     a->offset = 0;
     a->oom = false;
     if (gc_visit_heaps(interp, visit, &a->offset) < 0 || a->oom) {
@@ -4488,37 +4495,40 @@ materialize_lazy_attr_errors_in_vec(PyInterpreterState *interp,
 static int
 materialize_lazy_attr_errors_in_list(PyGC_Head *list)
 {
-    PyObject *lazy_list = NULL;
+    /* Collect strong references into a raw C gc_objvec before materializing
+     * so no Python allocation / PyRefTracer_CREATE / GC callback runs while
+     * walking the live PyGC_Head doubly-linked list. */
+    gc_objvec lazy;
+    gc_objvec_init(&lazy);
     for (PyGC_Head *gc = GC_NEXT(list); gc != list; gc = GC_NEXT(gc)) {
         PyObject *obj = FROM_GC(gc);
         if (Py_IS_TYPE(obj, (PyTypeObject *)PyExc_AttributeError) &&
             ((PyAttributeErrorObject *)obj)->lazy_tp != 0)
         {
-            if (lazy_list == NULL) {
-                lazy_list = PyList_New(0);
-                if (lazy_list == NULL) {
-                    return -1;
+            if (!gc_objvec_push(&lazy, obj)) {
+                for (Py_ssize_t j = 0; j < lazy.count; j++) {
+                    Py_DECREF(lazy.items[j]);
                 }
-            }
-            if (PyList_AppendValue(lazy_list, PyValue_FromObjectBorrow(obj)) < 0) {
-                Py_DECREF(lazy_list);
+                gc_objvec_fini(&lazy);
+                PyErr_NoMemory();
                 return -1;
             }
+            Py_INCREF(obj);
         }
     }
-    if (lazy_list == NULL) {
+    if (lazy.count == 0) {
         return 0;
     }
-    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(lazy_list); i++) {
-        PyValueBorrow v = PyList_GET_VALUE(lazy_list, i);
-        PyObject *obj = PyValue_AsKnownObjectBorrow(v);
-        if (_PyException_MaterializeLazy(obj) < 0) {
-            Py_DECREF(lazy_list);
-            return -1;
+    int err = 0;
+    for (Py_ssize_t i = 0; i < lazy.count; i++) {
+        PyObject *obj = lazy.items[i];
+        if (err == 0 && _PyException_MaterializeLazy(obj) < 0) {
+            err = -1;
         }
+        Py_DECREF(obj);
     }
-    Py_DECREF(lazy_list);
-    return 0;
+    gc_objvec_fini(&lazy);
+    return err;
 }
 
 static int

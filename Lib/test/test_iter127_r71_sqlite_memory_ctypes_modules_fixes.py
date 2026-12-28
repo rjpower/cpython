@@ -141,8 +141,8 @@ class Iter127R71SqliteMemoryCtypesModulesFixesTest(unittest.TestCase):
         with self.assertRaises(AttributeError):
             hot_loop_list_uaf(oa, lst)
 
-    # Opus Bug 2 resurrection path: a cursor rescued during its first
-    # tp_finalize, re-executed, and dropped a second time hits cursor_clear()
+    # Opus Bug 2 resurrection path: a Cursor subclass rescued during its
+    # __del__, re-executed, and dropped a second time hits cursor_clear()
     # directly from cursor_dealloc(); stmt_reset() must still be deferred.
     def test_sqlite_resurrected_cursor_dealloc_jit_uaf(self):
         rescued = []
@@ -169,6 +169,10 @@ class Iter127R71SqliteMemoryCtypesModulesFixesTest(unittest.TestCase):
                     h()
                 return self.n
 
+        class RescuingCursor(sqlite3.Cursor):
+            def __del__(self):
+                rescued.append(self)
+
         con = sqlite3.connect(":memory:")
         self.addCleanup(con.close)
         con.create_window_function("w", 1, Win)
@@ -176,17 +180,16 @@ class Iter127R71SqliteMemoryCtypesModulesFixesTest(unittest.TestCase):
         con.executemany("insert into t values(?)", [(i,) for i in range(10)])
         sql = "select w(x) over (order by x rows between 1 preceding and 1 following) from t"
 
-        cur = con.execute(sql)
+        cur = con.cursor(RescuingCursor)
+        cur.execute(sql)
         next(cur)
-        wr = weakref.ref(cur)
-        Win.hook = lambda: rescued.append(wr())
         del cur
         gc.collect()
         self.assertEqual(len(rescued), 1)
         self.assertIsNotNone(rescued[0])
 
-        # Re-execute on the already-finalized cursor so the second drop
-        # bypasses tp_finalize and enters cursor_clear() from cursor_dealloc().
+        # Re-execute on the already-finalized cursor subclass so the second
+        # drop bypasses __del__ and enters cursor_clear() from cursor_dealloc().
         resurrected = rescued.pop()
         resurrected.execute(sql)
         next(resurrected)

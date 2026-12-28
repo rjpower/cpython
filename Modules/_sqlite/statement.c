@@ -30,7 +30,9 @@
 #include "statement.h"
 #include "util.h"
 
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_PushCall()
 #include "pycore_object.h"        // _PyObject_VisitType()
+#include "pycore_pyerrors.h"      // _PyErr_FormatUnraisableDeferred()
 
 
 #define _pysqlite_Statement_CAST(op)    ((pysqlite_Statement *)(op))
@@ -113,38 +115,131 @@ error:
     return NULL;
 }
 
+typedef struct deferred_stmt_node {
+    sqlite3_stmt *st;
+    PyTypeObject *tp;
+    struct deferred_stmt_node *next;
+} deferred_stmt_node;
+
+static PyMutex deferred_stmt_lock = {0};
+static deferred_stmt_node *deferred_stmt_head = NULL;
+static deferred_stmt_node *deferred_stmt_tail = NULL;
+
 static void
-stmt_finalize(PyObject *op)
+deferred_stmt_push(deferred_stmt_node *node)
 {
-    pysqlite_Statement *self = _pysqlite_Statement_CAST(op);
-    if (self->st == NULL) {
+    PyMutex_Lock(&deferred_stmt_lock);
+    node->next = NULL;
+    if (deferred_stmt_tail == NULL) {
+        deferred_stmt_head = node;
+        deferred_stmt_tail = node;
+    }
+    else {
+        deferred_stmt_tail->next = node;
+        deferred_stmt_tail = node;
+    }
+    PyMutex_Unlock(&deferred_stmt_lock);
+}
+
+static deferred_stmt_node *
+deferred_stmt_pop_for_type(PyTypeObject *tp)
+{
+    PyMutex_Lock(&deferred_stmt_lock);
+    deferred_stmt_node *prev = NULL;
+    deferred_stmt_node *cur = deferred_stmt_head;
+    while (cur != NULL && cur->tp != tp) {
+        prev = cur;
+        cur = cur->next;
+    }
+    if (cur != NULL) {
+        if (prev == NULL) {
+            deferred_stmt_head = cur->next;
+        }
+        else {
+            prev->next = cur->next;
+        }
+        if (deferred_stmt_tail == cur) {
+            deferred_stmt_tail = prev;
+        }
+        cur->next = NULL;
+    }
+    PyMutex_Unlock(&deferred_stmt_lock);
+    return cur;
+}
+
+static void
+stmt_finalize_raw(sqlite3_stmt *st, PyTypeObject *tp,
+                  bool has_tstate, bool deferred_err)
+{
+    int rc;
+    if (has_tstate) {
+        Py_BEGIN_ALLOW_THREADS
+        rc = sqlite3_finalize(st);
+        Py_END_ALLOW_THREADS
+    }
+    else {
+        rc = sqlite3_finalize(st);
+    }
+    if (rc != SQLITE_OK && has_tstate) {
+        PyObject *exc = PyErr_GetRaisedException();
+        pysqlite_state *state = PyType_GetModuleState(tp);
+        PyErr_SetString(state->InternalError, "cannot finalize statement");
+        if (deferred_err) {
+            _PyErr_FormatUnraisableDeferred("Exception ignored in stmt_dealloc()");
+        }
+        else {
+            PyErr_FormatUnraisable("Exception ignored in stmt_dealloc()");
+        }
+        PyErr_SetRaisedException(exc);
+    }
+}
+
+static void
+stmt_deferred_finalize(PyObject *tp_op, PyObject *Py_UNUSED(unused))
+{
+    PyTypeObject *tp = (PyTypeObject *)tp_op;
+    deferred_stmt_node *node = deferred_stmt_pop_for_type(tp);
+    if (node == NULL) {
         return;
     }
-    PyObject *exc = PyErr_GetRaisedException();
-    sqlite3_stmt *st = self->st;
-    self->st = NULL;
-    int rc;
-    Py_BEGIN_ALLOW_THREADS
-    rc = sqlite3_finalize(st);
-    Py_END_ALLOW_THREADS
-    if (rc != SQLITE_OK) {
-        pysqlite_state *state = PyType_GetModuleState(Py_TYPE(op));
-        PyErr_SetString(state->InternalError, "cannot finalize statement");
-        PyErr_FormatUnraisable("Exception ignored in stmt_finalize()");
-    }
-    PyErr_SetRaisedException(exc);
+    sqlite3_stmt *st = node->st;
+    free(node);
+    stmt_finalize_raw(st, tp, /*has_tstate=*/true, /*deferred_err=*/false);
 }
 
 static void
 stmt_dealloc(PyObject *op)
 {
-    if (PyObject_CallFinalizerFromDealloc(op) < 0) {
-        return;
-    }
     pysqlite_Statement *self = _pysqlite_Statement_CAST(op);
     PyTypeObject *tp = Py_TYPE(self);
     PyObject_GC_UnTrack(op);
-    assert(self->st == NULL);
+    sqlite3_stmt *st = self->st;
+    self->st = NULL;
+    if (st != NULL) {
+        /* Never call sqlite3_finalize() synchronously inside stmt_dealloc()
+         * during normal execution: it can invoke Python window/aggregate
+         * finalize() or zombie-connection destructor callbacks inside
+         * Py_DECREF.  Detaching st and deferring via _PyFinalizerQueue_PushCall
+         * keeps sqlite3.Statement free of tp_finalize while preserving the
+         * deferred-finalization invariant (and runs synchronously during
+         * shutdown teardown / when no thread state is active). */
+        PyThreadState *tstate = _PyThreadState_GET();
+        deferred_stmt_node *node = (tstate != NULL) ? malloc(sizeof(*node)) : NULL;
+        if (node != NULL) {
+            node->st = st;
+            node->tp = tp;
+            node->next = NULL;
+            deferred_stmt_push(node);
+            _PyFinalizerQueue_PushCall(tstate,
+                                       stmt_deferred_finalize,
+                                       Py_NewRef((PyObject *)tp),
+                                       NULL);
+        }
+        else {
+            stmt_finalize_raw(st, tp, /*has_tstate=*/(tstate != NULL),
+                              /*deferred_err=*/(tstate != NULL));
+        }
+    }
     tp->tp_free(self);
     Py_DECREF(tp);
 }
@@ -208,7 +303,6 @@ lstrip_sql(const char *sql)
 }
 
 static PyType_Slot stmt_slots[] = {
-    {Py_tp_finalize, stmt_finalize},
     {Py_tp_dealloc, stmt_dealloc},
     {Py_tp_traverse, _PyObject_VisitType},
     {0, NULL},
@@ -231,6 +325,5 @@ pysqlite_statement_setup_types(PyObject *module)
     }
     pysqlite_state *state = pysqlite_get_state(module);
     state->StatementType = (PyTypeObject *)type;
-    state->StatementType->_tp_dealloc_flags |= _Py_TPDEALLOC_DEFERS_FINALIZER;
     return 0;
 }

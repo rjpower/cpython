@@ -256,19 +256,20 @@ _PyFrame_MaterializeLazyTB(_PyInterpreterFrame *frame)
             if (state->lazy_tb[slot].frame == frame) {
                 PyBaseExceptionObject *bexc = state->lazy_tb[slot].exc;
                 assert(bexc != NULL);
+                Py_INCREF(bexc);
                 PyObject *saved = tstate->current_exception;
                 tstate->current_exception = NULL;
                 if (_PyException_MaterializeLazyTB(bexc) < 0) {
                     PyErr_Clear();
-                    _PyException_DetachLazyTB(bexc);
                 }
-                else if ((state->lazy_tb_mask & (1u << slot)) != 0 &&
-                         state->lazy_tb[slot].frame == frame &&
-                         state->lazy_tb[slot].exc == bexc)
+                if ((state->lazy_tb_mask & (1u << slot)) != 0 &&
+                    state->lazy_tb[slot].frame == frame &&
+                    state->lazy_tb[slot].exc == bexc)
                 {
                     _PyException_DetachLazyTB(bexc);
                 }
                 tstate->current_exception = saved;
+                Py_DECREF(bexc);
                 found = true;
                 break;
             }
@@ -418,14 +419,23 @@ _PyExc_AfterForkChild(PyInterpreterState *interp)
             continue;
         }
         PyBaseExceptionObject *bexc = state->lazy_tb[slot].exc;
+        _PyInterpreterFrame *frame = state->lazy_tb[slot].frame;
         assert(bexc != NULL);
+        assert(frame != NULL);
+        Py_INCREF(bexc);
         PyObject *saved = tstate->current_exception;
         tstate->current_exception = NULL;
         if (_PyException_MaterializeLazyTB(bexc) < 0) {
             PyErr_Clear();
+        }
+        if ((state->lazy_tb_mask & (1u << slot)) != 0 &&
+            state->lazy_tb[slot].frame == frame &&
+            state->lazy_tb[slot].exc == bexc)
+        {
             _PyException_DetachLazyTB(bexc);
         }
         tstate->current_exception = saved;
+        Py_DECREF(bexc);
     }
 #else
     (void)interp;

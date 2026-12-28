@@ -1127,7 +1127,11 @@ class TestUnlinking(unittest.TestCase):
                                 if e[1] == COMPILED and e[4]:
                                     t.trace_unlink(f.__code__, e[0], SUPERSEDED)
                                     seen.append(t.trace_info()[2])
-                                    exec(compile("for i in range(5): pass", "<fresh>", "exec"))
+                                    # Keep the fresh code object alive across the
+                                    # dead-list check now that the recorder drops
+                                    # code refs at end_recording().
+                                    fresh = compile("for i in range(5): pass", "<fresh>", "exec")
+                                    exec(fresh)
                                     seen.append(t.trace_info()[2])
 
                     def f(n):

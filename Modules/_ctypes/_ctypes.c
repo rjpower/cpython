@@ -4480,41 +4480,89 @@ PyCData_get(ctypes_state *st, PyObject *type, GETFUNC getfunc, PyObject *src,
     return PyCData_FromBaseObj(st, type, src, index, adr);
 }
 
+#define CDATA_PTR_ANCHOR_MAX_PINS 8
+
 typedef struct {
     CDataObject *root;
     Py_ssize_t offset;
-    void *orig_deref;
-    char *pointer_slot;
-    ptrdiff_t pointer_offset;
-    int is_pointer_deref;
+    PyObject *pinned_objects;
+    PyObject *pins[CDATA_PTR_ANCHOR_MAX_PINS];
+    Py_ssize_t npins;
 } CDataPtrAnchor;
 
+static inline void
+cdata_ptr_anchor_add_pin_obj(CDataPtrAnchor *anchor, PyObject *obj)
+{
+    if (obj == NULL || obj == Py_None ||
+        anchor->npins >= CDATA_PTR_ANCHOR_MAX_PINS)
+    {
+        return;
+    }
+    for (Py_ssize_t i = 0; i < anchor->npins; i++) {
+        if (anchor->pins[i] == obj) {
+            return;
+        }
+    }
+    anchor->pins[anchor->npins++] = Py_NewRef(obj);
+}
+
+static inline void
+cdata_ptr_anchor_add_pin(CDataPtrAnchor *anchor, PyValueBorrow val,
+                         int expand_small_dict)
+{
+    if (anchor->npins >= CDATA_PTR_ANCHOR_MAX_PINS || !PyValue_IsObject(val)) {
+        return;
+    }
+    PyObject *obj = PyValue_AsKnownObjectBorrow(val);
+    cdata_ptr_anchor_add_pin_obj(anchor, obj);
+    if (expand_small_dict && obj != NULL && PyDict_CheckExact(obj) &&
+        PyDict_GET_SIZE(obj) > 0 && PyDict_GET_SIZE(obj) <= 4)
+    {
+        Py_ssize_t pos = 0;
+        PyValueBorrow sub_key, sub_val;
+        while (anchor->npins < CDATA_PTR_ANCHOR_MAX_PINS &&
+               _PyDict_NextBorrowed(obj, &pos, &sub_key, &sub_val))
+        {
+            if (PyValue_IsObject(sub_val)) {
+                cdata_ptr_anchor_add_pin_obj(
+                    anchor, PyValue_AsKnownObjectBorrow(sub_val));
+            }
+        }
+    }
+}
+
+static inline Py_ssize_t
+cdata_ptr_anchor_format_key(CDataObject *target, Py_ssize_t index,
+                            char *buf, size_t buf_size)
+{
+    int n = snprintf(buf, buf_size, "%x",
+                     Py_SAFE_DOWNCAST(index, Py_ssize_t, int));
+    if (n < 0 || (size_t)n >= buf_size) {
+        return -1;
+    }
+    size_t pos = (size_t)n;
+    while (target->b_base != NULL) {
+        n = snprintf(buf + pos, buf_size - pos, ":%x",
+                     Py_SAFE_DOWNCAST(target->b_index, Py_ssize_t, int));
+        if (n < 0 || (size_t)n >= buf_size - pos) {
+            return -1;
+        }
+        pos += (size_t)n;
+        target = target->b_base;
+    }
+    return (Py_ssize_t)pos;
+}
+
 static inline CDataPtrAnchor
-cdata_ptr_anchor_capture(ctypes_state *st, CDataObject *obj, char *ptr,
-                         int allow_pointer_deref)
+cdata_ptr_anchor_capture(ctypes_state *st, CDataObject *obj, char *ptr)
 {
     CDataPtrAnchor anchor;
     anchor.root = NULL;
     anchor.offset = 0;
-    anchor.orig_deref = NULL;
-    anchor.pointer_slot = NULL;
-    anchor.pointer_offset = 0;
-    anchor.is_pointer_deref = 0;
+    anchor.pinned_objects = NULL;
+    anchor.npins = 0;
     if (obj == NULL || ptr == NULL) {
         return anchor;
-    }
-    char *target_ptr = ptr;
-    if (allow_pointer_deref && st != NULL &&
-        PointerObject_Check(st, (PyObject *)obj) && obj->b_ptr != NULL)
-    {
-        void *deref = *(void **)obj->b_ptr;
-        if (deref != NULL) {
-            anchor.is_pointer_deref = 1;
-            anchor.orig_deref = deref;
-            anchor.pointer_slot = obj->b_ptr;
-            anchor.pointer_offset = ptr - (char *)deref;
-            target_ptr = obj->b_ptr;
-        }
     }
     CDataObject *root = obj;
     while (root->b_base != NULL) {
@@ -4522,11 +4570,131 @@ cdata_ptr_anchor_capture(ctypes_state *st, CDataObject *obj, char *ptr,
     }
     if (root->b_needsfree && root->b_ptr != NULL && root->b_size > 0) {
         uintptr_t base = (uintptr_t)root->b_ptr;
-        uintptr_t addr = (uintptr_t)target_ptr;
+        uintptr_t addr = (uintptr_t)ptr;
         uintptr_t span = (uintptr_t)root->b_size;
         if (addr >= base && (addr - base) < span) {
             anchor.root = root;
             anchor.offset = (Py_ssize_t)(addr - base);
+            return anchor;
+        }
+    }
+    /* External target (e.g. Pointer dereference, subobject of a Pointer,
+       from_buffer, from_address): ptr does not lie inside root's own resizable
+       buffer. Keep writing to the originally resolved ptr (matching upstream),
+       and pin root->b_objects (plus its backing entries) across any callback
+       so re-entrant mutations like Pointer.contents reassignment cannot free
+       the target buffer before the write commits. */
+    PyObject *objs = root->b_objects;
+    if (objs == NULL || objs == Py_None) {
+        return anchor;
+    }
+    anchor.pinned_objects = Py_NewRef(objs);
+    if (!PyDict_CheckExact(objs)) {
+        return anchor;
+    }
+    Py_ssize_t dict_size = PyDict_GET_SIZE(objs);
+    if (dict_size <= 0) {
+        return anchor;
+    }
+    if (dict_size <= CDATA_PTR_ANCHOR_MAX_PINS) {
+        Py_ssize_t pos = 0;
+        PyValueBorrow key, val;
+        while (anchor.npins < CDATA_PTR_ANCHOR_MAX_PINS &&
+               _PyDict_NextBorrowed(objs, &pos, &key, &val))
+        {
+            cdata_ptr_anchor_add_pin(&anchor, val, 1);
+        }
+        return anchor;
+    }
+    if (DK_IS_UNICODE(((PyDictObject *)objs)->ma_keys)) {
+        PyDictObject *mp = (PyDictObject *)objs;
+        const char *root_keys[2] = {"0", "1"};
+        for (int i = 0; i < 2; i++) {
+            PyObject *k = PyUnicode_FromString(root_keys[i]);
+            if (k == NULL) {
+                PyErr_Clear();
+                continue;
+            }
+            PyValue val = PyValue_NULL;
+            int rc = _PyDict_GetStrValue(mp, k, &val);
+            Py_DECREF(k);
+            if (rc > 0) {
+                cdata_ptr_anchor_add_pin(&anchor, PyValue_Borrow(val), 1);
+            }
+            else if (rc < 0) {
+                PyErr_Clear();
+            }
+            PyValue_XCLOSE(val);
+        }
+        for (CDataObject *cur = obj;
+             cur->b_base != NULL && anchor.npins < CDATA_PTR_ANCHOR_MAX_PINS;
+             cur = cur->b_base)
+        {
+            char keybuf[256];
+            Py_ssize_t klen = cdata_ptr_anchor_format_key(
+                cur->b_base, cur->b_index, keybuf, sizeof(keybuf));
+            if (klen < 0) {
+                continue;
+            }
+            PyObject *k = PyUnicode_FromStringAndSize(keybuf, klen);
+            if (k == NULL) {
+                PyErr_Clear();
+                continue;
+            }
+            PyValue val = PyValue_NULL;
+            int rc = _PyDict_GetStrValue(mp, k, &val);
+            Py_DECREF(k);
+            if (rc > 0) {
+                cdata_ptr_anchor_add_pin(&anchor, PyValue_Borrow(val), 1);
+            }
+            else if (rc < 0) {
+                PyErr_Clear();
+            }
+            PyValue_XCLOSE(val);
+        }
+        return anchor;
+    }
+    char chain_keybuf[256];
+    Py_ssize_t chain_klen = -1;
+    if (obj->b_base != NULL) {
+        chain_klen = cdata_ptr_anchor_format_key(
+            obj->b_base, obj->b_index, chain_keybuf, sizeof(chain_keybuf));
+    }
+    Py_ssize_t pos = 0;
+    PyValueBorrow key, val;
+    uintptr_t addr = (uintptr_t)ptr;
+    while (anchor.npins < CDATA_PTR_ANCHOR_MAX_PINS &&
+           _PyDict_NextBorrowed(objs, &pos, &key, &val))
+    {
+        if (PyValue_IsObject(key)) {
+            PyObject *kobj = PyValue_AsKnownObjectBorrow(key);
+            if (PyUnicode_CheckExact(kobj)) {
+                if (_PyUnicode_EqualToASCIIString(kobj, "0") ||
+                    _PyUnicode_EqualToASCIIString(kobj, "1"))
+                {
+                    cdata_ptr_anchor_add_pin(&anchor, val, 1);
+                    continue;
+                }
+                if (chain_klen >= 0 &&
+                    PyUnicode_GET_LENGTH(kobj) == chain_klen &&
+                    _PyUnicode_EqualToASCIIString(kobj, chain_keybuf))
+                {
+                    cdata_ptr_anchor_add_pin(&anchor, val, 1);
+                    continue;
+                }
+            }
+        }
+        if (st != NULL && PyValue_IsObject(val)) {
+            PyObject *vobj = PyValue_AsKnownObjectBorrow(val);
+            if (CDataObject_Check(st, vobj)) {
+                CDataObject *vcd = (CDataObject *)vobj;
+                if (vcd->b_ptr != NULL && vcd->b_size > 0) {
+                    uintptr_t vbase = (uintptr_t)vcd->b_ptr;
+                    if (addr >= vbase && (addr - vbase) < (uintptr_t)vcd->b_size) {
+                        cdata_ptr_anchor_add_pin_obj(&anchor, vobj);
+                    }
+                }
+            }
         }
     }
     return anchor;
@@ -4536,33 +4704,6 @@ static inline char *
 cdata_ptr_anchor_resolve(const CDataPtrAnchor *anchor, char *fallback,
                          Py_ssize_t write_size)
 {
-    if (anchor->is_pointer_deref) {
-        char *slot_ptr = anchor->pointer_slot;
-        if (anchor->root != NULL) {
-            CDataObject *root = anchor->root;
-            if (root->b_ptr != NULL &&
-                anchor->offset >= 0 &&
-                anchor->offset <= root->b_size &&
-                (Py_ssize_t)sizeof(void *) <= root->b_size - anchor->offset)
-            {
-                slot_ptr = root->b_ptr + anchor->offset;
-            }
-            else {
-                return NULL;
-            }
-        }
-        if (slot_ptr == NULL) {
-            return NULL;
-        }
-        void *cur_deref = *(void **)slot_ptr;
-        if (cur_deref == NULL) {
-            return NULL;
-        }
-        if (cur_deref != anchor->orig_deref && anchor->pointer_offset != 0) {
-            return NULL;
-        }
-        return (char *)cur_deref + anchor->pointer_offset;
-    }
     if (anchor->root == NULL) {
         return fallback;
     }
@@ -4576,6 +4717,16 @@ cdata_ptr_anchor_resolve(const CDataPtrAnchor *anchor, char *fallback,
         return root->b_ptr + anchor->offset;
     }
     return NULL;
+}
+
+static inline void
+cdata_ptr_anchor_release(CDataPtrAnchor *anchor)
+{
+    for (Py_ssize_t i = 0; i < anchor->npins; i++) {
+        Py_CLEAR(anchor->pins[i]);
+    }
+    anchor->npins = 0;
+    Py_CLEAR(anchor->pinned_objects);
 }
 
 /*
@@ -4594,10 +4745,11 @@ ctypes_setfunc_and_keepref(ctypes_state *st, CDataObject *mem, SETFUNC setfunc,
          setfunc == _ctypes_get_fielddesc("z")->setfunc ||
          setfunc == _ctypes_get_fielddesc("Z")->setfunc))
     {
-        CDataPtrAnchor dst_anchor = cdata_ptr_anchor_capture(st, mem, ptr, 1);
+        CDataPtrAnchor dst_anchor = cdata_ptr_anchor_capture(st, mem, ptr);
         void *staged = NULL;
         result = setfunc(&staged, value, size);
         if (result == NULL) {
+            cdata_ptr_anchor_release(&dst_anchor);
             return -1;
         }
         /* KeepRef_defer steals a refcount from its third argument while
@@ -4612,6 +4764,7 @@ ctypes_setfunc_and_keepref(ctypes_state *st, CDataObject *mem, SETFUNC setfunc,
                 }
             }
             KeepRefDeferred_Release(&deferred);
+            cdata_ptr_anchor_release(&dst_anchor);
             return -1;
         }
         if (!deferred.superseded) {
@@ -4619,6 +4772,7 @@ ctypes_setfunc_and_keepref(ctypes_state *st, CDataObject *mem, SETFUNC setfunc,
                 &dst_anchor, ptr, (Py_ssize_t)sizeof(void *));
             if (live_ptr == NULL) {
                 KeepRefDeferred_Release(&deferred);
+                cdata_ptr_anchor_release(&dst_anchor);
                 PyErr_SetString(
                     PyExc_ValueError,
                     "ctypes destination buffer invalidated during assignment");
@@ -4627,6 +4781,7 @@ ctypes_setfunc_and_keepref(ctypes_state *st, CDataObject *mem, SETFUNC setfunc,
             memcpy(live_ptr, &staged, sizeof(void *));
         }
         KeepRefDeferred_Release(&deferred);
+        cdata_ptr_anchor_release(&dst_anchor);
         return 0;
     }
 
@@ -4670,18 +4825,20 @@ _PyCData_set(ctypes_state *st,
         */
         assert(PyType_Check(type));
         if (PyTuple_Check(value)) {
-            CDataPtrAnchor dst_anchor = cdata_ptr_anchor_capture(st, dst, ptr, 1);
+            CDataPtrAnchor dst_anchor = cdata_ptr_anchor_capture(st, dst, ptr);
             PyObject *ob;
             int result;
             ob = PyObject_CallObject(type, value);
             if (ob == NULL) {
                 _ctypes_extend_error(PyExc_RuntimeError, "(%s) ",
                                   ((PyTypeObject *)type)->tp_name);
+                cdata_ptr_anchor_release(&dst_anchor);
                 return -1;
             }
             char *live_ptr = cdata_ptr_anchor_resolve(&dst_anchor, ptr, size);
             if (live_ptr == NULL) {
                 Py_DECREF(ob);
+                cdata_ptr_anchor_release(&dst_anchor);
                 PyErr_SetString(
                     PyExc_ValueError,
                     "ctypes destination buffer invalidated during assignment");
@@ -4690,6 +4847,7 @@ _PyCData_set(ctypes_state *st,
             result = _PyCData_set(st, dst, type, setfunc, ob,
                                   index, size, live_ptr);
             Py_DECREF(ob);
+            cdata_ptr_anchor_release(&dst_anchor);
             return result;
         } else if (value == Py_None && PyCPointerTypeObject_Check(st, type)) {
             *(void **)ptr = NULL;
@@ -4703,17 +4861,20 @@ _PyCData_set(ctypes_state *st,
         }
     }
     src = (CDataObject *)value;
-    CDataPtrAnchor dst_anchor = cdata_ptr_anchor_capture(st, dst, ptr, 1);
+    CDataPtrAnchor dst_anchor = cdata_ptr_anchor_capture(st, dst, ptr);
 
     err = PyObject_IsInstance(value, type);
-    if (err == -1)
+    if (err == -1) {
+        cdata_ptr_anchor_release(&dst_anchor);
         return -1;
+    }
     if (err) {
         char stack_buf[256];
         char *staged = stack_buf;
         if (size > (Py_ssize_t)sizeof(stack_buf)) {
             staged = PyMem_Malloc((size_t)size);
             if (staged == NULL) {
+                cdata_ptr_anchor_release(&dst_anchor);
                 PyErr_NoMemory();
                 return -1;
             }
@@ -4729,6 +4890,7 @@ _PyCData_set(ctypes_state *st,
             if (staged != stack_buf) {
                 PyMem_Free(staged);
             }
+            cdata_ptr_anchor_release(&dst_anchor);
             return -1;
         }
         KeepRefDeferred deferred;
@@ -4743,6 +4905,7 @@ _PyCData_set(ctypes_state *st,
             if (staged != stack_buf) {
                 PyMem_Free(staged);
             }
+            cdata_ptr_anchor_release(&dst_anchor);
             return -1;
         }
         if (!deferred.superseded && size > 0) {
@@ -4752,6 +4915,7 @@ _PyCData_set(ctypes_state *st,
                 if (staged != stack_buf) {
                     PyMem_Free(staged);
                 }
+                cdata_ptr_anchor_release(&dst_anchor);
                 PyErr_SetString(
                     PyExc_ValueError,
                     "ctypes destination buffer invalidated during assignment");
@@ -4763,6 +4927,7 @@ _PyCData_set(ctypes_state *st,
         if (staged != stack_buf) {
             PyMem_Free(staged);
         }
+        cdata_ptr_anchor_release(&dst_anchor);
         return 0;
     }
 
@@ -4772,15 +4937,18 @@ _PyCData_set(ctypes_state *st,
 
         StgInfo *p1, *p2;
         if (PyStgInfo_FromObject(st, value, &p1) < 0) {
+            cdata_ptr_anchor_release(&dst_anchor);
             return -1;
         }
         assert(p1); /* Cannot be NULL for array instances */
         if (PyStgInfo_FromType(st, type, &p2) < 0) {
+            cdata_ptr_anchor_release(&dst_anchor);
             return -1;
         }
         assert(p2); /* Cannot be NULL for pointer types */
 
         if (p1->proto != p2->proto) {
+            cdata_ptr_anchor_release(&dst_anchor);
             PyErr_Format(PyExc_TypeError,
                          "incompatible types, %s instance instead of %s instance",
                          Py_TYPE(value)->tp_name,
@@ -4792,6 +4960,7 @@ _PyCData_set(ctypes_state *st,
         Py_XINCREF(keep);
         Py_END_CRITICAL_SECTION();
         if (keep == NULL) {
+            cdata_ptr_anchor_release(&dst_anchor);
             return -1;
         }
 
@@ -4808,6 +4977,7 @@ _PyCData_set(ctypes_state *st,
                                  PyValue_FromObjectBorrow(value)});
         Py_DECREF(keep);
         if (keep_tuple == NULL) {
+            cdata_ptr_anchor_release(&dst_anchor);
             return -1;
         }
         KeepRefDeferred deferred;
@@ -4820,6 +4990,7 @@ _PyCData_set(ctypes_state *st,
                 }
             }
             KeepRefDeferred_Release(&deferred);
+            cdata_ptr_anchor_release(&dst_anchor);
             return -1;
         }
         if (!deferred.superseded) {
@@ -4827,6 +4998,7 @@ _PyCData_set(ctypes_state *st,
                 &dst_anchor, ptr, (Py_ssize_t)sizeof(void *));
             if (live_ptr == NULL) {
                 KeepRefDeferred_Release(&deferred);
+                cdata_ptr_anchor_release(&dst_anchor);
                 PyErr_SetString(
                     PyExc_ValueError,
                     "ctypes destination buffer invalidated during assignment");
@@ -4839,8 +5011,10 @@ _PyCData_set(ctypes_state *st,
             memcpy(live_ptr, &src_ptr, sizeof(void *));
         }
         KeepRefDeferred_Release(&deferred);
+        cdata_ptr_anchor_release(&dst_anchor);
         return 0;
     }
+    cdata_ptr_anchor_release(&dst_anchor);
     PyErr_Format(PyExc_TypeError,
                  "incompatible types, %s instance instead of %s instance",
                  Py_TYPE(value)->tp_name,
@@ -7199,7 +7373,7 @@ Pointer_set_contents_lock_held(PyObject *op, PyObject *value, void *closure)
     Py_INCREF(keep);
 
     CDataPtrAnchor self_anchor = cdata_ptr_anchor_capture(
-        st, self, self->b_ptr, 0);
+        st, self, self->b_ptr);
 
     /*
        A Pointer instance must keep the value it points to alive.  So, a
@@ -7217,6 +7391,7 @@ Pointer_set_contents_lock_held(PyObject *op, PyObject *value, void *closure)
             }
         }
         KeepRefDeferred_Release(&deferred);
+        cdata_ptr_anchor_release(&self_anchor);
         Py_DECREF(keep);
         return -1;
     }
@@ -7227,6 +7402,7 @@ Pointer_set_contents_lock_held(PyObject *op, PyObject *value, void *closure)
             &self_anchor, self->b_ptr, (Py_ssize_t)sizeof(void *));
         if (live_ptr == NULL) {
             KeepRefDeferred_Release(&deferred);
+            cdata_ptr_anchor_release(&self_anchor);
             Py_DECREF(keep);
             PyErr_SetString(
                 PyExc_ValueError,
@@ -7237,6 +7413,7 @@ Pointer_set_contents_lock_held(PyObject *op, PyObject *value, void *closure)
         memcpy(live_ptr, &dst_ptr, sizeof(void *));
     }
     KeepRefDeferred_Release(&deferred);
+    cdata_ptr_anchor_release(&self_anchor);
 
     if (superseded) {
         Py_DECREF(keep);

@@ -11267,7 +11267,9 @@ _PyDict_NewKeysForClass(PyHeapTypeObject *cls)
                 PyErr_Clear();
             }
             else if (PyErr_Occurred()) {
-                PyErr_WriteUnraisable(cls->ht_type.tp_dict);
+                PyErr_FormatUnraisable(
+                    "Exception ignored in PyDict_GetItem(); "
+                    "consider using PyDict_GetItemRef() or PyDict_GetItemWithError()");
             }
             attrs = PyValue_NULL;
             goto done;

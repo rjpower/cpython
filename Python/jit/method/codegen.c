@@ -2046,9 +2046,9 @@ mj_block_deferred_close_end(const MJMethod *m, JitBlockId bid,
                 ? dc->resume_word
                 : ((spw >= 0) ? (uint32_t)spw : UINT32_MAX);
             if (rw < m->nwords &&
-                mj_fence_can_switch_at(m, bid, snap_plan, ir, ba, carries,
-                                       tpl_live_in, tpl_live_out,
-                                       nins, rw))
+                mj_fence_can_switch_before(m, bid, snap_plan, ir, ba, carries,
+                                           tpl_live_in, tpl_live_out,
+                                           nins, rw))
             {
                 return (MJDeferredFencePlan){ MJ_DEFERRED_FENCE_PRE_TERM, rw };
             }
@@ -2067,9 +2067,9 @@ mj_block_deferred_close_end(const MJMethod *m, JitBlockId bid,
             if (has_clean_pre_word &&
                 (int32_t)dc->resume_word != t_pw &&
                 (int32_t)dc->resume_word != f_pw &&
-                mj_fence_can_switch_at(m, bid, snap_plan, ir, ba, carries,
-                                       tpl_live_in, tpl_live_out,
-                                       nins, dc->resume_word))
+                mj_fence_can_switch_before(m, bid, snap_plan, ir, ba, carries,
+                                           tpl_live_in, tpl_live_out,
+                                           nins, dc->resume_word))
             {
                 return (MJDeferredFencePlan){
                     MJ_DEFERRED_FENCE_PRE_TERM, dc->resume_word
@@ -2095,9 +2095,9 @@ mj_block_deferred_close_end(const MJMethod *m, JitBlockId bid,
                 ? dc->resume_word
                 : ((jw->word < m->nwords) ? jw->word : jw->target);
             if (rw < m->nwords &&
-                mj_fence_can_switch_at(m, bid, snap_plan, ir, ba, carries,
-                                       tpl_live_in, tpl_live_out,
-                                       nins, rw))
+                mj_fence_can_switch_before(m, bid, snap_plan, ir, ba, carries,
+                                           tpl_live_in, tpl_live_out,
+                                           nins, rw))
             {
                 return (MJDeferredFencePlan){ MJ_DEFERRED_FENCE_PRE_TERM, rw };
             }
@@ -2110,9 +2110,9 @@ mj_block_deferred_close_end(const MJMethod *m, JitBlockId bid,
         case MJ_TERM_ALLOC_INIT:
         case MJ_TERM_EXIT_DISPATCH: {
             if (has_clean_pre_word &&
-                mj_fence_can_switch_at(m, bid, snap_plan, ir, ba, carries,
-                                       tpl_live_in, tpl_live_out,
-                                       nins, dc->resume_word))
+                mj_fence_can_switch_before(m, bid, snap_plan, ir, ba, carries,
+                                           tpl_live_in, tpl_live_out,
+                                           nins, dc->resume_word))
             {
                 return (MJDeferredFencePlan){
                     MJ_DEFERRED_FENCE_PRE_TERM, dc->resume_word
@@ -2126,9 +2126,9 @@ mj_block_deferred_close_end(const MJMethod *m, JitBlockId bid,
             const MJTermExit *ex = _PyMethodCfg_TermExit(m, bid);
             if (has_clean_pre_word &&
                 dc->resume_word != ex->word &&
-                mj_fence_can_switch_at(m, bid, snap_plan, ir, ba, carries,
-                                       tpl_live_in, tpl_live_out,
-                                       nins, dc->resume_word))
+                mj_fence_can_switch_before(m, bid, snap_plan, ir, ba, carries,
+                                           tpl_live_in, tpl_live_out,
+                                           nins, dc->resume_word))
             {
                 return (MJDeferredFencePlan){
                     MJ_DEFERRED_FENCE_PRE_TERM, dc->resume_word

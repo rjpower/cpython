@@ -1142,8 +1142,23 @@ whole_range_make_rw(size_t first, size_t count)
 {
     size_t page_size = memory.page_size;
     if (memory.chunks == NULL) {
-        return _PyJitOs_Protect(memory.base + first * page_size,
-                                count * page_size, JIT_PROT_RW);
+        if (_PyJitOs_Protect(memory.base + first * page_size,
+                             count * page_size, JIT_PROT_RW) < 0)
+        {
+            for (size_t p = first; p < first + count; p++) {
+                uint8_t tag = memory.used[p];
+                if (page_kind(tag) == PAGE_FREE) {
+                    (void)_PyJitOs_Protect(memory.base + p * page_size,
+                                           page_size, JIT_PROT_NONE);
+                }
+                else if (tag & PAGE_RX_BIT) {
+                    (void)_PyJitOs_Protect(memory.base + p * page_size,
+                                           page_size, JIT_PROT_RX);
+                }
+            }
+            return -1;
+        }
+        return 0;
     }
     size_t ppc = memory.pages_per_chunk;
     size_t end = first + count;
@@ -1162,7 +1177,9 @@ whole_range_make_rw(size_t first, size_t count)
             if (_PyJitOs_Protect(memory.base + p0 * page_size,
                                  (p1 - p0) * page_size, JIT_PROT_RW) < 0)
             {
-                whole_range_rollback_rw(first, end, c_first, c);
+                /* Linux mprotect can partially flip leading VMAs in [p0, p1)
+                 * before failing; include the failing chunk `c` in rollback. */
+                whole_range_rollback_rw(first, end, c_first, c + 1);
                 return -1;
             }
         }

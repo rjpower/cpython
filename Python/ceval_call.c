@@ -3330,6 +3330,18 @@ rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     relinquish_code = 1;
 commit:
+    /* Pin callee_code and its _PyCodeExec across caller-side teardown and
+     * finalizer draining while `child` is still unpublished so a __del__
+     * callback that mutates func.__code__ or upgrades _co_exec cannot free
+     * child->f_executable or child->ir_words before call_commit(). */
+    if (child->f_executable != NULL && !_PyFrame_OwnsCode(child)) {
+        Py_INCREF(child->f_executable);
+        _PyFrame_SetOwnsCode(child);
+        relinquish_code = 1;
+    }
+    _PyCodeExec *child_exec = child->ir_words != NULL
+        ? (_PyCodeExec *)child->ir_words - 1 : NULL;
+    _PyCode_BeginPendingExec(child_exec);
     /* Release and drain all caller-side temporaries/held owners while the
      * caller frame is still current so finalizers (__del__ on kwargs keys,
      * etc.) observe the caller frame instead of the unentered child frame. */
@@ -3341,6 +3353,7 @@ commit:
         _PyFinalizerQueue_Drain(tstate);
     }
     call_commit(tstate, frame, head, child);
+    _PyCode_EndPendingExec(child_exec);
     if (relinquish_code) {
         _PyFrame_RelinquishCodeIfUnchanged(child);
     }

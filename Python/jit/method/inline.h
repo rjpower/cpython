@@ -136,6 +136,7 @@ typedef struct {
     uint16_t eff_handler[MJ_INLINE_MAX_WORDS];
     uint8_t is_nested_call[MJ_INLINE_MAX_WORDS];
     uint16_t nested_next_w[MJ_INLINE_MAX_WORDS];
+    uint16_t nested_send_w[MJ_INLINE_MAX_WORDS];
     uint16_t nested_dst_slot[MJ_INLINE_MAX_WORDS];
     uint8_t is_builtin_call[MJ_INLINE_MAX_WORDS];
     uint8_t is_commit_tail[MJ_INLINE_MAX_WORDS];

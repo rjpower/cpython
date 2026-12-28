@@ -3962,11 +3962,14 @@ mj_pea_verify_oom_exit(const MJPeaCtx *ctx, MJPeaExit *ge, int nlocals,
     uint32_t stop_k = ir != NULL ? _PyJitIR_NIns(ir) : 0;
     if (ir != NULL && ge->guard_idx < MJ_PEA_TERM_EXIT0) {
         JitInsSpan sp = _PyJitIR_Span(ir);
+        uint32_t last_k = UINT32_MAX;
         for (uint32_t k = 0; k < sp.n; k++) {
             if (sp.ins[k].snap == ge->guard_idx) {
-                stop_k = k;
-                break;
+                last_k = k;
             }
+        }
+        if (last_k != UINT32_MAX) {
+            stop_k = last_k;
         }
     }
     if (ext_mut_in[bi] != 0 ||
@@ -4140,10 +4143,61 @@ mj_pea_verify_oom_locals(MJPeaCtx *ctx, int njw, int has_any_cg)
                 ext_mut_out[i] = emut;
                 changed = 1;
             }
+            JitBlockId rbid = jit_block_id((int32_t)rb->bid);
+            uint16_t ng = _PyMethodCfg_NumGuards(m, rbid);
+            if (ir != NULL && ng > 0) {
+                JitInsSpan sp = _PyJitIR_Span(ir);
+                uint32_t g_start_k = (i == 0) ? rb->start_k : 0;
+                for (uint16_t g = 0; g < ng; g++) {
+                    int32_t gdst = _PyMethodCfg_GuardTargetEx(m, rbid, g).raw;
+                    int gj = -1;
+                    for (int j = 0; j < ctx->nblks; j++) {
+                        if ((int32_t)ctx->blks[j].bid == gdst) {
+                            gj = j;
+                            break;
+                        }
+                    }
+                    if (gj < 0) {
+                        continue;
+                    }
+                    uint32_t g_last_k = UINT32_MAX;
+                    for (uint32_t k = g_start_k; k < end_k && k < sp.n; k++) {
+                        if (sp.ins[k].snap == g) {
+                            g_last_k = k;
+                        }
+                    }
+                    if (g_last_k == UINT32_MAX) {
+                        continue;
+                    }
+                    uint64_t gmask = loc_in[i];
+                    uint8_t ghi = hi_in[i];
+                    uint64_t gtmask = tpl_in[i];
+                    uint8_t gemut = ext_mut_in[i];
+                    if (rb->first_ext_mut_k >= 0 &&
+                        (uint32_t)rb->first_ext_mut_k < g_last_k)
+                    {
+                        gemut = 1;
+                    }
+                    mj_pea_scan_blk_local_stores(ctx, rb, i == 0, g_last_k,
+                                                 nlocals, cloc_p,
+                                                 &gmask, &ghi, &gtmask);
+                    if ((loc_in[gj] | gmask) != loc_in[gj] ||
+                        (hi_in[gj] | ghi) != hi_in[gj] ||
+                        (tpl_in[gj] | gtmask) != tpl_in[gj] ||
+                        (ext_mut_in[gj] | gemut) != ext_mut_in[gj])
+                    {
+                        loc_in[gj] |= gmask;
+                        hi_in[gj] |= ghi;
+                        tpl_in[gj] |= gtmask;
+                        ext_mut_in[gj] |= gemut;
+                        changed = 1;
+                    }
+                }
+            }
             if (rb->retired) {
                 continue;
             }
-            MJSuccIter sit = mj_succ_iter_init(m, jit_block_id((int32_t)rb->bid));
+            MJSuccIter sit = mj_succ_iter_init(m, rbid);
             int32_t sdst;
             while (mj_succ_next(&sit, &sdst)) {
                 if (rb->const_branch_succ >= 0 && sdst != rb->const_branch_succ) {

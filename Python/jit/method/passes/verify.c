@@ -384,6 +384,16 @@ mj_verify_slot_unchanged_between(const MJMethod *m, MJVerifyLeafCache *lc,
         {
             (void)mj_verify_leaf_cache_ensure(m, lc);
         }
+        if (ji->op == _PyJIT_OP_own_Close && ji->nargs >= 1) {
+            _PyJitRef cv = _PyJitIR_Operands(ir, ji)[0];
+            int csl = -1;
+            if (cv < j &&
+                mj_is_cur_frame_slot_load(ir, &ir->ins[cv], &csl) &&
+                csl == sl)
+            {
+                return 0;
+            }
+        }
         if (mj_verify_ins_kills_slot_leaf(lc, ir, ji, is_temp)) {
             return 0;
         }
@@ -1120,6 +1130,16 @@ mj_verify_slot_attr_borrowed(const _PyJitIR *ir, uint32_t vref,
             return orig < sval && mj_verify_attr_borrowed_live(ir, orig, close_k);
         }
         if (ji->op == _PyJIT_OP_own_Close && !_PyJitClose_MayInvokeDealloc(ji)) {
+            if (ji->nargs >= 1) {
+                _PyJitRef cv = _PyJitIR_Operands(ir, ji)[0];
+                int csl = -1;
+                if (cv < j &&
+                    mj_is_cur_frame_slot_load(ir, &ir->ins[cv], &csl) &&
+                    csl == src_sl)
+                {
+                    return 0;
+                }
+            }
             continue;
         }
         if (mj_is_frame_slot_addr_for(ji, src_sl) ||

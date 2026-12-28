@@ -819,6 +819,9 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
                                        &fc, fc_has_ext)) {
             cfg_changed = 1;
         }
+        if (m->failed) {
+            return -1;
+        }
 #if !defined(NDEBUG) || defined(Py_DEBUG)
         mj_dom_assert_no_unguarded_ext_entries(m, dt, in_f, init_in,
                                               used_cross, &fc);

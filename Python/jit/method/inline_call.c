@@ -2931,7 +2931,7 @@ inl_expand_body(MJInlineCtx *ic, MJBlockEmit *be,
     }
     for (uint32_t cw = plan->start_w + 1; cw < plan->exec->nwords; cw++) {
         if (!plan->reach[cw] || !plan->leader[cw]) continue;
-        if (plan->commit_start_w >= 0 && (int32_t)cw > plan->commit_start_w) continue;
+        if (plan->is_commit_tail[cw] && (int32_t)cw != plan->commit_start_w) continue;
         if (plan->mat_only[cw]) {
             int32_t mb = plan->use_owned
                 ? _PyMethodInline_GetMatResume(ic, cw, 0)
@@ -2966,7 +2966,7 @@ inl_expand_body(MJInlineCtx *ic, MJBlockEmit *be,
 
     for (uint32_t lw = plan->start_w; lw < plan->exec->nwords; lw++) {
         if (!plan->reach[lw] || !plan->leader[lw] || plan->mat_only[lw] ||
-            (plan->commit_start_w >= 0 && (int32_t)lw > plan->commit_start_w)) {
+            (plan->is_commit_tail[lw] && (int32_t)lw != plan->commit_start_w)) {
             continue;
         }
         MJBlockEmit cur_be;

@@ -68,12 +68,17 @@ mj_dom_step_own_close(MJDomBlockState *st, JitRewriter *rw, uint32_t k,
      *   3. v is own.Dup(src) and src is a borrowed AttrEntry.class_value load
      *      with no intervening Python/shape/dict mutation. */
     int non_dealloc = 0;
+    int bump_vsl = -1;
     if (v < k) {
         if (st->rdup_live[v]) {
             non_dealloc = 1;
+            bump_vsl = mj_dom_ref_is_live_slot(st, v);
         }
         else if (st->rattr_borrowed[v]) {
             non_dealloc = 1;
+            if (sp.ins[v].op != _PyJIT_OP_own_Dup) {
+                bump_vsl = mj_dom_ref_is_live_slot(st, v);
+            }
         }
         else if (sp.ins[v].op == _PyJIT_OP_own_Dup && sp.ins[v].nargs == 1) {
             _PyJitRef orig = _PyJitSpan_Operands(sp, &sp.ins[v])[0];
@@ -86,6 +91,9 @@ mj_dom_step_own_close(MJDomBlockState *st, JitRewriter *rw, uint32_t k,
     }
     mj_dom_clear_dup_live(st, k);
     if (non_dealloc) {
+        if (bump_vsl >= 0) {
+            st->slot_gen[bump_vsl]++;
+        }
         if (rewrite && mj_rw_set_close_safe_dealloc(rw, k)) {
             *changed = 1;
         }

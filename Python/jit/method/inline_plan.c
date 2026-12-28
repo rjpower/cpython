@@ -1865,6 +1865,10 @@ analyze_commit_tail(const _PyCodeExec *exec, uint32_t cw, MJInlinePlan *plan)
             IR_HANDLER(exec->words[rw]) != ROP_HANDLER_Return_Empty) {
             return 0;
         }
+        if ((retire_w != UINT32_MAX && plan->reach[retire_w]) ||
+            plan->reach[rw]) {
+            return 0;
+        }
         if (retire_w != UINT32_MAX &&
             IR_A(exec->words[rw]) == IR_A(exec->words[cw])) {
             return 0;
@@ -1891,6 +1895,9 @@ analyze_commit_tail(const _PyCodeExec *exec, uint32_t cw, MJInlinePlan *plan)
     }
     int saw_slot_write = 0;
     while (tw < exec->nwords && plan->is_head[tw]) {
+        if (tw != cw && plan->reach[tw]) {
+            return 0;
+        }
         int th = IR_HANDLER(exec->words[tw]);
         uint32_t tlen = plan->wlen[tw];
         plan->is_commit_tail[tw] = 1;
@@ -2094,6 +2101,9 @@ inl_cfg_visit_nested_call(MJInlinePlan *plan, uint32_t cw, int h, uint32_t len,
         }
         uint32_t next_w = nested.is_sync_coro ? nested.sync_coro_done_w : (cw + len);
         plan->nested_next_w[cw] = (uint16_t)next_w;
+        plan->nested_send_w[cw] = nested.is_sync_coro
+            ? (uint16_t)nested.sync_coro_send_w
+            : 0;
         plan->nested_dst_slot[cw] = nested.is_sync_coro
             ? nested.sync_coro_completed_slot
             : (uint16_t)IR_A(exec->words[cw]);
@@ -2524,8 +2534,8 @@ inl_compute_slot_writes(MJInlinePlan *plan)
             if ((w0 & IR_F_LOCAL_B) == 0 || h == ROP_HANDLER_Call_Init) {
                 inl_record_slot_write(plan, (int)IR_B(w0), tp, &written);
             }
-            if (plan->nested_next_w[cw] > cw + plan->wlen[cw]) {
-                uint32_t send_w = cw + plan->wlen[cw];
+            if (plan->nested_send_w[cw] != 0) {
+                uint32_t send_w = (uint32_t)plan->nested_send_w[cw];
                 if (send_w < exec->nwords) {
                     _PyIRWord sw = exec->words[send_w];
                     int rcv = (int)IR_B(sw);
@@ -3048,13 +3058,67 @@ inl_plan_own_tpl_slots(const MJInlinePlan *plan, int owned_mode)
     return 0u;
 }
 
+/* Reject a Mode-0 commit tail if any reachable word outside the tail can
+ * enter an interior commit-tail word (tw != commit_start_w), which has no
+ * block mapping in inl_expand_body(). */
+static int
+inl_commit_tail_has_side_entry(const MJInlinePlan *plan)
+{
+    if (plan->use_owned || plan->commit_start_w < 0) {
+        return 0;
+    }
+    const _PyCodeExec *exec = plan->exec;
+    uint32_t nw = exec->nwords;
+    uint32_t cstart = (uint32_t)plan->commit_start_w;
+    for (uint32_t tw = plan->start_w; tw < nw; tw++) {
+        if (plan->is_commit_tail[tw] && tw != cstart && plan->leader[tw]) {
+            return 1;
+        }
+    }
+    for (uint32_t cw = plan->start_w; cw < nw; cw++) {
+        if (!plan->reach[cw] || plan->mat_only[cw] || plan->is_commit_tail[cw]) {
+            continue;
+        }
+        int h = (int)plan->eff_handler[cw];
+        if (inl_is_return_handler(plan, h)) {
+            continue;
+        }
+        if (plan->is_nested_call[cw]) {
+            uint32_t next_w = plan->nested_next_w[cw] != 0
+                ? (uint32_t)plan->nested_next_w[cw]
+                : (cw + plan->wlen[cw]);
+            if (next_w < nw && plan->is_commit_tail[next_w] && next_w != cstart) {
+                return 1;
+            }
+            continue;
+        }
+        int tgt = _PyIR_StaticTarget(exec->words, cw);
+        if (tgt >= 0 && (uint32_t)tgt < nw &&
+            plan->is_commit_tail[tgt] && (uint32_t)tgt != cstart)
+        {
+            return 1;
+        }
+        if (h != ROP_HANDLER_Jump_Direct &&
+            h != ROP_HANDLER_Jump_Warm &&
+            h != ROP_HANDLER_Jump_Poll)
+        {
+            uint32_t next_w = cw + plan->wlen[cw];
+            if (next_w < nw && plan->is_commit_tail[next_w] && next_w != cstart) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 static int
 inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode, int depth)
 {
     if (plan->nreturns == 0) {
         return 0;
     }
-    if (!owned_mode && plan->commit_start_w >= 0 && plan->nreturns != 1) {
+    if (!owned_mode && plan->commit_start_w >= 0 &&
+        (plan->nreturns != 1 || inl_commit_tail_has_side_entry(plan))) {
         return 0;
     }
     uint8_t raw_live[MJ_INLINE_MAX_WORDS];
@@ -3265,6 +3329,7 @@ inl_reset_plan_cfg_state(MJInlinePlan *plan, int owned_mode, int reuse_heads)
     memset(plan->eff_handler, 0, exec->nwords * sizeof(uint16_t));
     memset(plan->is_nested_call, 0, exec->nwords);
     memset(plan->nested_next_w, 0, exec->nwords * sizeof(uint16_t));
+    memset(plan->nested_send_w, 0, exec->nwords * sizeof(uint16_t));
     memset(plan->nested_dst_slot, 0, exec->nwords * sizeof(uint16_t));
     memset(plan->is_builtin_call, 0, exec->nwords);
     memset(plan->is_commit_tail, 0, exec->nwords);

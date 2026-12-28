@@ -1011,27 +1011,40 @@ extern void _PyFrame_ClearUpper(PyValue *begin, PyValue *end);
  *                            nothing writes while the frame runs: NULLed
  *                            without a test;
  *   the discard slot, the free variables and the scratch above: owners. */
+/* Same as _PyFrame_ClearSlots(), taking pre-captured layout fields so the
+ * caller can safely drain finalizers (which may replace fn.__code__ and free
+ * a departed frame's borrowed f_executable / _PyCodeExec) without reading
+ * _PyFrame_Exec(frame) after any draining close. */
+static inline void
+_PyFrame_ClearSlotsWithLayout(_PyInterpreterFrame *frame, int n,
+                              uint16_t const_first, uint16_t nconst)
+{
+    PyValue *locals = frame->slots;
+    PyValue *consts = locals + const_first;
+    PyValue *discard = consts + nconst;
+    if (locals + n > discard + 1) {
+        _PyFrame_ClearUpper(discard + 1, locals + n);
+    }
+    // The zeroing writes the discard slot for an odd count: close it first
+    _PyFrame_ClearSlot(discard);
+    if (nconst) {
+        _PyFrame_ZeroConstSlots(consts, nconst);
+    }
+    _PyFrame_ClearRange(locals, consts);
+}
+
 static inline void
 _PyFrame_ClearSlots(_PyInterpreterFrame *frame, int n)
 {
 #ifdef Py_DEBUG
     _PyValue_CheckFrameExtent(frame, n);
 #endif
-    PyValue *locals = frame->slots;
     const _PyCodeExec *exec = _PyFrame_Exec(frame);
     assert(n >= (int)exec->nfixed);
-    PyValue *consts = locals + exec->const_first;
-    PyValue *discard = consts + exec->nconst;
-    assert(discard == locals + _PyFrame_DiscardSlot(frame));
-    if (locals + n > discard + 1) {
-        _PyFrame_ClearUpper(discard + 1, locals + n);
-    }
-    // The zeroing writes the discard slot for an odd count: close it first
-    _PyFrame_ClearSlot(discard);
-    if (exec->nconst) {
-        _PyFrame_ZeroConstSlots(consts, exec->nconst);
-    }
-    _PyFrame_ClearRange(locals, consts);
+    uint16_t const_first = exec->const_first;
+    uint16_t nconst = exec->nconst;
+    assert(frame->slots + const_first + nconst == frame->slots + _PyFrame_DiscardSlot(frame));
+    _PyFrame_ClearSlotsWithLayout(frame, n, const_first, nconst);
 }
 
 /* Retire the owners of an unlinked frame as upstream's

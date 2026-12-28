@@ -1696,8 +1696,7 @@ wc_try_inline_from_object_dup(WordCtx *wc, MJBlockEmit *be,
     MJMethod *m = wc->m;
     MJFramePhase phase = be->frame_phase;
     MJEbbState *ebb = be->ebb;
-    int32_t cont_bid = _PyMethodCfg_AddBlock(
-        m, -1, (uint8_t)_PyMethodCfg_IsCold(be->m, jit_block_id(be->bid))).v;
+    int32_t cont_bid = wc_split_block(wc, be);
     if (cont_bid < 0) {
         return -1;
     }

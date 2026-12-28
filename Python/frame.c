@@ -338,6 +338,13 @@ frame_clear_except_code_impl(_PyInterpreterFrame *frame, int extent, bool drain)
         _PyFrame_MaterializeLazyTB(frame);
     }
 #endif
+    /* Capture the slot layout before any draining close (including dropping a
+     * uniquely referenced PyFrameObject whose weakref callbacks can replace
+     * fn.__code__ and free a departed frame's borrowed f_executable / exec). */
+    const _PyCodeExec *exec = _PyFrame_Exec(frame);
+    assert(extent >= (int)exec->nfixed);
+    uint16_t const_first = exec->const_first;
+    uint16_t nconst = exec->nconst;
     PyFrameObject *f = FT_ATOMIC_LOAD_PTR_RELAXED(frame->frame_obj);
     // The owners parked by writes to the frame's locals while it waited: no
     // operation of the frame can read them now.  They close last.
@@ -369,6 +376,11 @@ frame_clear_except_code_impl(_PyInterpreterFrame *frame, int extent, bool drain)
             }
             return;
         }
+#ifdef Py_DEBUG
+        if (drain) {
+            _PyValue_CheckFrameExtent(frame, extent);
+        }
+#endif
         if (drain) {
             _PyObject_DecRefDraining((PyObject *)f);
         }
@@ -376,8 +388,15 @@ frame_clear_except_code_impl(_PyInterpreterFrame *frame, int extent, bool drain)
             Py_DECREF(f);
         }
     }
+    else {
+#ifdef Py_DEBUG
+        if (drain) {
+            _PyValue_CheckFrameExtent(frame, extent);
+        }
+#endif
+    }
     if (drain) {
-        _PyFrame_ClearSlots(frame, extent);
+        _PyFrame_ClearSlotsWithLayout(frame, extent, const_first, nconst);
     }
     else {
         _PyFrame_ClearSlotsNoDrain(frame, extent);

@@ -420,7 +420,6 @@ _PyRop_RetireFixed_inline(PyThreadState *tstate, _PyInterpreterFrame *dying,
 {
     assert(dying->owner == FRAME_OWNED_BY_THREAD);
     assert(tstate->current_frame != dying);
-    assert(_PyDataStack_Address(dying->slots + _PyFrame_NumSlots(dying)) == tstate->datastack_top);
     assert(!_PyFrame_IsCold(dying));
     /* An external remote sampling profiler may asynchronously update
      * tstate->last_profiled_frame to dying via process_vm_writev after the
@@ -430,25 +429,21 @@ _PyRop_RetireFixed_inline(PyThreadState *tstate, _PyInterpreterFrame *dying,
         _PyThreadState_UpdateLastProfiledFrame(tstate, dying, dying->previous);
     }
     assert(_PyFrame_GetLocalsObj(dying) == NULL);
-    // Not cold: the code is borrowed
+    /* Not cold: the code is borrowed.  Because frame.Depart already unlinked
+     * dying from tstate->current_frame, a finalizer drained before entry
+     * (e.g. mj_emit_retire_drain_guard or PEA teardown) or while closing
+     * *discard may have replaced fn.__code__ and freed dying->f_executable and
+     * its _PyCodeExec; do not dereference either here. */
     assert(!_PyFrame_OwnsCode(dying));
-    const _PyCodeExec *exec = _PyFrame_Exec(dying);
-    (void)exec;
     PyValue *locals = dying->slots;
     PyValue *consts = locals + nlocals;
     PyValue *discard = consts + nconst;
-    assert(nlocals <= exec->const_first);
-    assert((uint32_t)nlocals + (uint32_t)nconst ==
-           (uint32_t)exec->const_first + (uint32_t)exec->nconst);
-    assert(discard + 1 == locals + exec->nfixed);
-    // The zeroing writes the discard slot for an odd count: close it first
+    assert(_PyDataStack_Address(discard + 1) <= tstate->datastack_top);
+    // Close the discard slot first, then zero the const range in debug builds.
     _PyRop_CloseRetiringValue(discard, *discard);
 #ifndef NDEBUG
-    for (uint16_t s = nlocals; s < exec->const_first; s++) {
-        assert(PyValue_IsNull(locals[s]));
-    }
-    if (exec->nconst) {
-        _PyFrame_ZeroConstSlots(locals + exec->const_first, exec->nconst);
+    for (uint16_t i = 0; i < nconst; i++) {
+        consts[i] = PyValue_NULL;
     }
 #endif
 #if defined(__clang__)

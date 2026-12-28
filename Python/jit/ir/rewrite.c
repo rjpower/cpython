@@ -275,6 +275,7 @@ _PyJitRw_InsertBefore(JitRewriter *rw, uint32_t k,
     if (rw->n + rw->ninserts + 1 >= _PyJIT_MAX_INS ||
         proto->nargs > _PyJIT_MAX_ARGS + 2)
     {
+        rw->error = 1;
         return _PyJIT_NO_REF;
     }
     if (rw->ninserts == rw->inserts_cap) {

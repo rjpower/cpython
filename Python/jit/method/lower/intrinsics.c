@@ -162,6 +162,9 @@ emit_bound2_call_fallback(const MJIntrinsicCtx *ctx, uint16_t call_op,
                           const _PyRopBinding *b, int a0_slot, int a1_slot)
 {
     const MJInlineSite *site = ctx->site;
+    if (site->ic != NULL) {
+        return ctx->succ[1];
+    }
     MJMethod *m = site->m;
     int32_t fallback_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
     if (fallback_bid < 0) {

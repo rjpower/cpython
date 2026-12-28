@@ -689,7 +689,7 @@ mj_dom_ensure_block_summary(const MJMethod *m, MJDomTree *dt, uint32_t bi,
 static int
 mj_dom_loop_cold_effects(const MJMethod *m, MJDomTree *dt, uint32_t h,
                          const uint32_t *wk, uint32_t qt,
-                         const uint8_t *is_cold,
+                         const uint8_t *in_this, const uint8_t *is_cold,
                          const uint32_t *ap_off, const uint32_t *ap_edges,
                          uint8_t *cold_mark, uint32_t *cold_q,
                          MJSlotSet local_set, uint8_t *sum_done,
@@ -736,7 +736,7 @@ mj_dom_loop_cold_effects(const MJMethod *m, MJDomTree *dt, uint32_t h,
                     cold_q[cqt++] = p;
                 }
             }
-            else if (dt->rpo_idx[p] < 0 || !mj_dom_dominates(dt, h, p)) {
+            else if (dt->rpo_idx[p] < 0 || !in_this[p] || !mj_dom_dominates(dt, h, p)) {
                 ok = 0;
                 break;
             }
@@ -830,7 +830,7 @@ mj_dom_detect_loops(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
         }
         MJSlotSet cold_ws = mj_slotset_empty();
         uint8_t cold_mh = 0;
-        int ok = mj_dom_loop_cold_effects(m, dt, h, wk, qt, is_cold,
+        int ok = mj_dom_loop_cold_effects(m, dt, h, wk, qt, in_this, is_cold,
                                           ap_off, ap_edges, cold_mark, cold_q,
                                           local_set, sum_done,
                                           &cold_ws, &cold_mh);
@@ -1869,7 +1869,7 @@ mj_dom_refresh_summaries(MJMethod *m, MJDomTree *dt, int flags)
             }
             MJSlotSet cold_ws = mj_slotset_empty();
             uint8_t cold_mh = 0;
-            int ok = mj_dom_loop_cold_effects(m, dt, h, wk, qt, is_cold,
+            int ok = mj_dom_loop_cold_effects(m, dt, h, wk, qt, in_this, is_cold,
                                               ap_off, ap_edges, cold_mark, cold_q,
                                               local_set, sum_done,
                                               &cold_ws, &cold_mh);

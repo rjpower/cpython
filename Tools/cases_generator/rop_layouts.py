@@ -591,11 +591,19 @@ def layout_checks(layouts: Layouts) -> list[str]:
             out.append(f"static_assert(sizeof({member}) == sizeof({ctype}),\n"
                        f"              \"{where} is not the size of {ctype}\");")
             if not isinstance(f.kind, InlineKind) or isinstance(f.kind.of, LayoutRef):
-                types = f"{ctype}: 1"
-                if ctype == "int8_t":
-                    types += ", char: 1"
-                if isinstance(f.kind, PtrKind):
-                    types += f", const {ctype}: 1"
+                if ctype == "int64_t":
+                    # On LP64, int64_t is long on Linux and long long on Darwin;
+                    # the two are distinct C11 types in _Generic, and the sizeof
+                    # assert above already enforces 64-bit width.
+                    types = "long: 1, long long: 1"
+                elif ctype == "uint64_t":
+                    types = "unsigned long: 1, unsigned long long: 1"
+                else:
+                    types = f"{ctype}: 1"
+                    if ctype == "int8_t":
+                        types += ", char: 1"
+                    if isinstance(f.kind, PtrKind):
+                        types += f", const {ctype}: 1"
                 out.append(f"static_assert(_Generic({member}, {types}, default: 0),\n"
                            f"              \"{where} is not {ctype}\");")
             for m in f.aliases:

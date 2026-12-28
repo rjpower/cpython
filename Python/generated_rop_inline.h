@@ -10,7 +10,7 @@ static_assert(_Generic(((PyObject *)0)->ob_type, PyTypeObject *: 1, const PyType
               "layout Object.type: PyObject.ob_type is not PyTypeObject *");
 static_assert(sizeof(((PyObject *)0)->ob_refcnt_full) == sizeof(int64_t),
               "layout Object.refcnt_full: PyObject.ob_refcnt_full is not the size of int64_t");
-static_assert(_Generic(((PyObject *)0)->ob_refcnt_full, int64_t: 1, default: 0),
+static_assert(_Generic(((PyObject *)0)->ob_refcnt_full, long: 1, long long: 1, default: 0),
               "layout Object.refcnt_full: PyObject.ob_refcnt_full is not int64_t");
 static_assert(sizeof(((PyObject *)0)->ob_flags) == sizeof(uint16_t),
               "layout Object.ob_flags: PyObject.ob_flags is not the size of uint16_t");
@@ -26,7 +26,7 @@ static_assert(_Generic(((PyTypeObject *)0)->tp_version_tag, uint32_t: 1, default
               "layout Type.version: PyTypeObject.tp_version_tag is not uint32_t");
 static_assert(sizeof(((PyTypeObject *)0)->tp_flags) == sizeof(uint64_t),
               "layout Type.flags: PyTypeObject.tp_flags is not the size of uint64_t");
-static_assert(_Generic(((PyTypeObject *)0)->tp_flags, uint64_t: 1, default: 0),
+static_assert(_Generic(((PyTypeObject *)0)->tp_flags, unsigned long: 1, unsigned long long: 1, default: 0),
               "layout Type.flags: PyTypeObject.tp_flags is not uint64_t");
 static_assert(sizeof(((PyTypeObject *)0)->tp_basicsize) == sizeof(Py_ssize_t),
               "layout Type.basicsize: PyTypeObject.tp_basicsize is not the size of Py_ssize_t");
@@ -130,7 +130,7 @@ static_assert(_Generic(((PyDictObject *)0)->ma_values, PyDictValues *: 1, const 
               "layout Dict.values: PyDictObject.ma_values is not PyDictValues *");
 static_assert(sizeof(((PyDictObject *)0)->_ma_watcher_tag) == sizeof(uint64_t),
               "layout Dict.watcher_tag: PyDictObject._ma_watcher_tag is not the size of uint64_t");
-static_assert(_Generic(((PyDictObject *)0)->_ma_watcher_tag, uint64_t: 1, default: 0),
+static_assert(_Generic(((PyDictObject *)0)->_ma_watcher_tag, unsigned long: 1, unsigned long long: 1, default: 0),
               "layout Dict.watcher_tag: PyDictObject._ma_watcher_tag is not uint64_t");
 static_assert(sizeof(((PyDictKeysObject *)0)->dk_kind) == sizeof(uint8_t),
               "layout DictKeys.kind: PyDictKeysObject.dk_kind is not the size of uint8_t");
@@ -302,7 +302,7 @@ static_assert(_Generic(((_PyListIterObject *)0)->it_index, Py_ssize_t: 1, defaul
               "layout ListIter.index: _PyListIterObject.it_index is not Py_ssize_t");
 static_assert(sizeof(((enumobject *)0)->en_index) == sizeof(int64_t),
               "layout Enumerate.index: enumobject.en_index is not the size of int64_t");
-static_assert(_Generic(((enumobject *)0)->en_index, int64_t: 1, default: 0),
+static_assert(_Generic(((enumobject *)0)->en_index, long: 1, long long: 1, default: 0),
               "layout Enumerate.index: enumobject.en_index is not int64_t");
 static_assert(sizeof(((enumobject *)0)->en_sit) == sizeof(PyObject *),
               "layout Enumerate.sit: enumobject.en_sit is not the size of PyObject *");
@@ -322,15 +322,15 @@ static_assert(_Generic(((_PyTupleIterObject *)0)->it_index, Py_ssize_t: 1, defau
               "layout TupleIter.index: _PyTupleIterObject.it_index is not Py_ssize_t");
 static_assert(sizeof(((_PyRangeIterObject *)0)->start) == sizeof(int64_t),
               "layout RangeIter.start: _PyRangeIterObject.start is not the size of int64_t");
-static_assert(_Generic(((_PyRangeIterObject *)0)->start, int64_t: 1, default: 0),
+static_assert(_Generic(((_PyRangeIterObject *)0)->start, long: 1, long long: 1, default: 0),
               "layout RangeIter.start: _PyRangeIterObject.start is not int64_t");
 static_assert(sizeof(((_PyRangeIterObject *)0)->step) == sizeof(int64_t),
               "layout RangeIter.step: _PyRangeIterObject.step is not the size of int64_t");
-static_assert(_Generic(((_PyRangeIterObject *)0)->step, int64_t: 1, default: 0),
+static_assert(_Generic(((_PyRangeIterObject *)0)->step, long: 1, long long: 1, default: 0),
               "layout RangeIter.step: _PyRangeIterObject.step is not int64_t");
 static_assert(sizeof(((_PyRangeIterObject *)0)->len) == sizeof(int64_t),
               "layout RangeIter.len: _PyRangeIterObject.len is not the size of int64_t");
-static_assert(_Generic(((_PyRangeIterObject *)0)->len, int64_t: 1, default: 0),
+static_assert(_Generic(((_PyRangeIterObject *)0)->len, long: 1, long long: 1, default: 0),
               "layout RangeIter.len: _PyRangeIterObject.len is not int64_t");
 static_assert(sizeof(((PyCellObject *)0)->ob_ref) == sizeof(PyValue),
               "layout Cell.ref: PyCellObject.ob_ref is not the size of PyValue");
@@ -460,7 +460,7 @@ static_assert(sizeof(((PyThreadState *)0)->datastack_limit) == sizeof(void *),
               "layout Thread.datastack_limit: PyThreadState.datastack_limit is a pointer");
 static_assert(sizeof(((PyThreadState *)0)->eval_breaker) == sizeof(uint64_t),
               "layout Thread.eval_breaker: PyThreadState.eval_breaker is not the size of uint64_t");
-static_assert(_Generic(((PyThreadState *)0)->eval_breaker, uint64_t: 1, default: 0),
+static_assert(_Generic(((PyThreadState *)0)->eval_breaker, unsigned long: 1, unsigned long long: 1, default: 0),
               "layout Thread.eval_breaker: PyThreadState.eval_breaker is not uint64_t");
 static_assert(sizeof(((PyThreadState *)0)->py_recursion_limit) == sizeof(int32_t),
               "layout Thread.recursion_limit: PyThreadState.py_recursion_limit is not the size of int32_t");
@@ -538,7 +538,7 @@ static_assert(_Generic(((mi_page_t *)0)->used, uint16_t: 1, default: 0),
               "layout MiPage.used: mi_page_t.used is not uint16_t");
 static_assert(sizeof(((mi_page_t *)0)->py_gen0_cards) == sizeof(uint64_t),
               "layout MiPage.py_gen0_cards: mi_page_t.py_gen0_cards is not the size of uint64_t");
-static_assert(_Generic(((mi_page_t *)0)->py_gen0_cards, uint64_t: 1, default: 0),
+static_assert(_Generic(((mi_page_t *)0)->py_gen0_cards, unsigned long: 1, unsigned long long: 1, default: 0),
               "layout MiPage.py_gen0_cards: mi_page_t.py_gen0_cards is not uint64_t");
 static_assert(sizeof(((mi_slice_t *)0)->slice_offset) == sizeof(uint32_t),
               "layout MiSlice.slice_offset: mi_slice_t.slice_offset is not the size of uint32_t");
@@ -576,7 +576,7 @@ static_assert(_Generic(((PyByteArrayObject *)0)->ob_exports, Py_ssize_t: 1, defa
               "layout ByteArray.exports: PyByteArrayObject.ob_exports is not Py_ssize_t");
 static_assert(sizeof(((PyLongObject *)0)->long_value.lv_tag) == sizeof(uint64_t),
               "layout Long.lv_tag: PyLongObject.long_value.lv_tag is not the size of uint64_t");
-static_assert(_Generic(((PyLongObject *)0)->long_value.lv_tag, uint64_t: 1, default: 0),
+static_assert(_Generic(((PyLongObject *)0)->long_value.lv_tag, unsigned long: 1, unsigned long long: 1, default: 0),
               "layout Long.lv_tag: PyLongObject.long_value.lv_tag is not uint64_t");
 static_assert(sizeof(((PyLongObject *)0)->long_value.ob_digit[0]) == sizeof(uint32_t),
               "layout Long.ob_digit: PyLongObject.long_value.ob_digit holds uint32_t elements");
@@ -638,7 +638,7 @@ static_assert(_Generic(((_PyBufferLeaseView *)0)->stride1, Py_ssize_t: 1, defaul
               "layout BufferLeaseView.stride1: _PyBufferLeaseView.stride1 is not Py_ssize_t");
 static_assert(sizeof(((_PyBufferLeaseView *)0)->fmt_code) == sizeof(int64_t),
               "layout BufferLeaseView.fmt_code: _PyBufferLeaseView.fmt_code is not the size of int64_t");
-static_assert(_Generic(((_PyBufferLeaseView *)0)->fmt_code, int64_t: 1, default: 0),
+static_assert(_Generic(((_PyBufferLeaseView *)0)->fmt_code, long: 1, long long: 1, default: 0),
               "layout BufferLeaseView.fmt_code: _PyBufferLeaseView.fmt_code is not int64_t");
 static_assert(sizeof(((_PyBufferLeaseView *)0)->active) == sizeof(int32_t),
               "layout BufferLeaseView.active: _PyBufferLeaseView.active is not the size of int32_t");

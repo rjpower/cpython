@@ -1,6 +1,9 @@
 name: PyJIT macOS ARM64 Release & Paired Benchmarks
 
 on:
+  push:
+    branches:
+      - 'pyjit/macos-ci-*'
   workflow_dispatch:
     inputs:
       run_perf:
@@ -22,6 +25,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: pyjit-macos-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   FORCE_COLOR: 1
   HOMEBREW_NO_ANALYTICS: 1
@@ -33,8 +40,8 @@ env:
 jobs:
   test-asserts:
     name: Build & 3-mode JIT tests (asserts, macOS arm64)
-    runs-on: macos-15
-    timeout-minutes: 45
+    runs-on: macos-26
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -121,7 +128,8 @@ jobs:
 
   package-release:
     name: Build PGO+Full-LTO & package standalone macOS arm64
-    runs-on: macos-15
+    needs: test-asserts
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -204,9 +212,10 @@ jobs:
 
   bench-paired:
     name: Paired ARM64 benchmarks (upstream vs PyJIT, macOS arm64)
-    runs-on: macos-15
+    needs: package-release
+    runs-on: macos-26
     if: ${{ inputs.run_perf != false }}
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -274,7 +283,7 @@ jobs:
 
       - name: Checkout & build upstream CPython (matched PGO+Full-LTO)
         run: |
-          UPSTREAM_REF="${{ inputs.upstream_ref }}"
+          UPSTREAM_REF="${{ inputs.upstream_ref || '3a440b65695' }}"
           if ! git rev-parse --verify "${UPSTREAM_REF}^{commit}" >/dev/null 2>&1; then
             git fetch origin "${UPSTREAM_REF}"
           fi
@@ -311,7 +320,7 @@ jobs:
             --upstream-python "$RUNNER_TEMP/build-upstream/python.exe" \
             --pyjit-python "$RUNNER_TEMP/build-pyjit/python.exe" \
             --bench-root "${BENCH_ROOT}" \
-            --rounds "${{ inputs.bench_rounds }}" \
+            --rounds "${{ inputs.bench_rounds || '5' }}" \
             --output "$PWD/bench-out/macos-arm64-bench.json"
 
       - name: Upload paired ARM64 benchmark artifact

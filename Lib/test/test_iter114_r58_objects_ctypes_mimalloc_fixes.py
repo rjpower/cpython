@@ -248,7 +248,10 @@ class TestCtypesExactStoreReportNoUAF(unittest.TestCase):
 
     def test_pre_store_eq_reentrancy_outer_wins_consistently(self):
         # Inner KeepRef runs inside k_eq.__eq__("0") BEFORE outer's store.
-        # Outer then stores outer_obj and must win BOTH b_objects and C memory.
+        # With write-before-KeepRef ordering (matching upstream), inner's C
+        # write runs chronologically after outer's write, so inner_obj wins
+        # BOTH C memory and b_objects (outer skips clobbering b_objects[key]),
+        # preserving memory safety even after dropping external references.
         h0 = hash("0")
 
         class Box:
@@ -277,19 +280,20 @@ class TestCtypesExactStoreReportNoUAF(unittest.TestCase):
 
         x.value = outer_obj
         self.assertTrue(fired[0])
-        del inner_obj
+        del outer_obj, inner_obj
         gc.collect()
         spray = [Box(f"spray_{i}") for i in range(500)]
-        self.assertIs(d[k_eq], outer_obj)
-        self.assertIs(x.value, outer_obj)
-        self.assertEqual(x.value.tag, "outer")
+        self.assertIs(x.value, d[k_eq])
+        self.assertEqual(x.value.tag, "inner")
         del spray
 
     def test_three_level_nested_post_then_pre_store_reentrancy(self):
         # 3-level nesting:
         #   outer (stored=1) -> post-store dealloc -> middle (stored=0)
         #   -> pre-store __eq__ -> inner (stored=1)
-        # Result: middle overwrites inner and runs after outer -> middle wins!
+        # With write-before-KeepRef ordering, inner's write is the latest C
+        # write and middle skips clobbering b_objects[key], so inner wins
+        # consistently in both C memory and b_objects with zero UAF.
         h0 = hash("0")
 
         class Box:
@@ -334,12 +338,11 @@ class TestCtypesExactStoreReportNoUAF(unittest.TestCase):
             _API.PyDict_ClearWatcher(wid)
 
         self.assertEqual(stage[0], 2)
-        del outer_obj, inner_obj
+        del outer_obj, middle_obj, inner_obj
         gc.collect()
         spray = [Box(f"spray_{i}") for i in range(500)]
-        self.assertIs(d[k_eq], middle_obj)
-        self.assertIs(x.value, middle_obj)
-        self.assertEqual(x.value.tag, "middle")
+        self.assertIs(x.value, d[k_eq])
+        self.assertEqual(x.value.tag, "inner")
         del spray
 
 

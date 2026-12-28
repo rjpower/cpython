@@ -70,9 +70,38 @@ _Py_freelists_GET(void)
 
 #define _Py_FREELIST_SIZE(NAME) (int)((_Py_freelists_GET()->NAME).size)
 
+/* PyJIT-only freelists (inline_instances, ascii_48/64, functions, sets,
+ * settables, base_exceptions, attr_errors, stop_iterations, generators_small,
+ * generators_med) do not exist in upstream CPython.  Bypass them whenever
+ * tracemalloc is active so allocations and deallocations flow through the
+ * traced allocator (matching upstream tracebacks), while keeping upstream
+ * builtin freelists (lists, dicts, tuples, etc.) unchanged with zero extra
+ * checks (constant-folded at compile time). */
+static inline bool
+_PyFreeList_BypassForTracemalloc(const struct _Py_freelist *fl)
+{
+    const char *base = (const char *)_Py_freelists_GET();
+    uintptr_t off = (uintptr_t)((const char *)fl - base);
+    bool is_pyjit_only =
+        off == offsetof(struct _Py_freelists, settables) ||
+        (off >= offsetof(struct _Py_freelists, inline_instances) &&
+         off < sizeof(struct _Py_freelists) &&
+         off != offsetof(struct _Py_freelists, lists) &&
+         off != offsetof(struct _Py_freelists, embedded_lists) &&
+         off != offsetof(struct _Py_freelists, dicts));
+    if (!is_pyjit_only) {
+        return false;
+    }
+    return Py_UNLIKELY(
+        _Py_atomic_load_int_relaxed(&_PyRuntime.tracemalloc.config.tracing) != 0);
+}
+
 static inline int
 _PyFreeList_Push(struct _Py_freelist *fl, void *obj, Py_ssize_t maxsize)
 {
+    if (_PyFreeList_BypassForTracemalloc(fl)) {
+        return 0;
+    }
     if (fl->size < maxsize && fl->size >= 0) {
         FT_ATOMIC_STORE_PTR_RELAXED(*(void **)obj, fl->freelist);
         fl->freelist = obj;
@@ -107,6 +136,9 @@ _PyFreeList_PopNoStats(struct _Py_freelist *fl)
 static inline PyObject *
 _PyFreeList_Pop(struct _Py_freelist *fl)
 {
+    if (_PyFreeList_BypassForTracemalloc(fl)) {
+        return NULL;
+    }
     PyObject *op = _PyFreeList_PopNoStats(fl);
     if (op != NULL) {
         OBJECT_STAT_INC(from_freelist);
@@ -118,6 +150,9 @@ _PyFreeList_Pop(struct _Py_freelist *fl)
 static inline void *
 _PyFreeList_PopMem(struct _Py_freelist *fl)
 {
+    if (_PyFreeList_BypassForTracemalloc(fl)) {
+        return NULL;
+    }
     void *op = _PyFreeList_PopNoStats(fl);
     if (op != NULL) {
         OBJECT_STAT_INC(from_freelist);
@@ -128,6 +163,9 @@ _PyFreeList_PopMem(struct _Py_freelist *fl)
 static inline int
 _PyFreeList_PushUncountedGC(struct _Py_freelist *fl, PyObject *op, Py_ssize_t maxsize)
 {
+    if (_PyFreeList_BypassForTracemalloc(fl)) {
+        return 0;
+    }
     if (fl->size < maxsize && fl->size >= 0) {
 #ifdef _Py_NO_GC_HEAD
         _PyGC_UncountForFreeList(op);

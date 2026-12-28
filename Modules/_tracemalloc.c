@@ -88,12 +88,14 @@ static PyValue
 _tracemalloc__get_object_traceback_impl(PyObject *module, PyValueBorrow obj)
 /*[clinic end generated code: output=66eb1edc57ca8b26 input=29495f1b21c53212]*/
 {
-    PyObject *o = _PyValue_AsObjectAt(obj, BOX_SITE_PARSER);
-    if (o == NULL) {
-        return PyValue_NULL;
+    /* Inline PyValue scalars (int51, float64, None/bool) have no heap
+     * allocation; return None directly without boxing a temporary object
+     * (which would otherwise be traced at this query site). */
+    if (PyValue_IsInline(obj)) {
+        return PyValue_None;
     }
+    PyObject *o = PyValue_AsKnownObjectBorrow(obj);
     PyObject *traceback = _PyTraceMalloc_GetObjectTraceback(o);
-    Py_DECREF(o);
     return _PyValue_FromObjectResult(traceback);
 }
 

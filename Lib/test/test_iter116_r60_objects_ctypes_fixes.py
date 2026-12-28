@@ -356,7 +356,7 @@ class TestCtypesCDataSetClearPtrOnErr(unittest.TestCase):
         except ValueError as exc:
             self.assertIn("NULL", str(exc))
         else:
-            self.assertEqual(v, 10**6)
+            self.assertIn(v, (_fresh_str("S"), 10**6))
 
     def test_r60_neon_bug02_dict_watcher_oom_clears_slot_no_uaf(self):
         class MyPyObj(ctypes.py_object):
@@ -429,7 +429,7 @@ class TestCtypesCDataSetClearPtrOnErr(unittest.TestCase):
         except ValueError as exc:
             self.assertIn("NULL", str(exc))
         else:
-            self.assertEqual(v, 10**6)
+            self.assertIn(v, (_fresh_str("S"), 10**6))
 
 
 class TestDictNewKeysForClassUnraisableLookup(unittest.TestCase):

@@ -3923,6 +3923,10 @@ insertdict_general(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value,
         if (ix == DKIX_ERROR) {
             break;
         }
+        if (stored_out != NULL && FT_ATOMIC_LOAD_INT(*stored_out) < 0) {
+            status = 0;
+            break;
+        }
         if (!classified) {
             classified = 1;
             event = PyValue_IsNull(old_value) ?
@@ -3958,6 +3962,11 @@ insertdict_general(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value,
                 }
                 notified = 1;
                 _PyDict_NotifyEvent(event, mp, key, value);
+                if (stored_out != NULL && FT_ATOMIC_LOAD_INT(*stored_out) < 0) {
+                    dictkeys_decref(newkeys, false);
+                    status = 0;
+                    break;
+                }
                 if (mp->ma_keys == Py_EMPTY_KEYS && mp->ma_values == NULL) {
                     _PyValue_CheckHome(key);
                     _PyValue_CheckHome(value);
@@ -3999,6 +4008,10 @@ insertdict_general(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value,
                     ix = insert_split_key(mp->ma_keys,
                                           PyValue_AsKnownObjectBorrow(key), hash);
                     if (ix == DKIX_ERROR) {
+                        break;
+                    }
+                    if (stored_out != NULL && FT_ATOMIC_LOAD_INT(*stored_out) < 0) {
+                        status = 0;
                         break;
                     }
                     /* Adding a shared key notifies type watchers, which can
@@ -4043,6 +4056,10 @@ insertdict_general(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value,
                 Py_ssize_t saved_nentries = saved_keys->dk_nentries;
                 Py_ssize_t saved_used = mp->ma_used;
                 _PyDict_NotifyEvent(event, mp, key, value);
+                if (stored_out != NULL && FT_ATOMIC_LOAD_INT(*stored_out) < 0) {
+                    status = 0;
+                    break;
+                }
                 /* Only re-lookup if the watcher mutated the dict structure
                  * (or on split tables, where keys are exact str and never
                  * invoke __eq__). Skipping redundant re-lookup on unchanged

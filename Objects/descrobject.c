@@ -2609,47 +2609,38 @@ property_get___isabstractmethod__(PyValueBorrow op, void *closure)
 {
     propertyobject *prop = _propertyobject_CAST(
         PyValue_AsKnownObjectBorrow(op));
-    PyValue fields[3] = {
-        PyValue_IsNull(prop->prop_get) ? PyValue_NULL : PyValue_DUP(prop->prop_get),
-        PyValue_IsNull(prop->prop_set) ? PyValue_NULL : PyValue_DUP(prop->prop_set),
-        PyValue_IsNull(prop->prop_del) ? PyValue_NULL : PyValue_DUP(prop->prop_del),
+    PyValue *const slots[3] = {
+        &prop->prop_get,
+        &prop->prop_set,
+        &prop->prop_del,
     };
     for (int i = 0; i < 3; i++) {
-        if (PyValue_IsNull(fields[i]) || PyValue_IsNone(fields[i])) {
-            PyValue_XCLOSE(fields[i]);
-            fields[i] = PyValue_NULL;
+        PyValue field = PyValue_XDUP(*slots[i]);
+        if (PyValue_IsNull(field) || PyValue_IsNone(field)) {
+            PyValue_XCLOSE(field);
             continue;
         }
         _PyStatusValue attr = _PyValue_GetOptionalAttr(
-            fields[i], &_Py_ID(__isabstractmethod__));
+            field, &_Py_ID(__isabstractmethod__));
         if (attr.status < 0) {
-            goto error;
+            PyValue_CLOSE(field);
+            return PyValue_NULL;
         }
         if (attr.status == 1) {
             int truth = _PyValue_IsTrue(attr.value);
             PyValue_CLOSE(attr.value);
             if (truth < 0) {
-                goto error;
+                PyValue_CLOSE(field);
+                return PyValue_NULL;
             }
             if (truth) {
-                PyValue_CLOSE(fields[i]);
-                fields[i] = PyValue_NULL;
-                for (int j = i + 1; j < 3; j++) {
-                    PyValue_XCLOSE(fields[j]);
-                    fields[j] = PyValue_NULL;
-                }
+                PyValue_CLOSE(field);
                 return PyValue_True;
             }
         }
-        PyValue_CLOSE(fields[i]);
-        fields[i] = PyValue_NULL;
+        PyValue_CLOSE(field);
     }
     return PyValue_False;
-error:
-    for (int i = 0; i < 3; i++) {
-        PyValue_XCLOSE(fields[i]);
-    }
-    return PyValue_NULL;
 }
 
 static PyMemberDef property_members[] = {

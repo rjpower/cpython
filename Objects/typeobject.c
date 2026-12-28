@@ -866,7 +866,7 @@ type_update_primary_supers(PyTypeObject *self, PyObject *mro)
 }
 
 static inline void
-set_tp_mro(PyTypeObject *self, PyObject *mro, int initial)
+set_tp_mro_ex(PyTypeObject *self, PyObject *mro, int initial, int update_primary)
 {
     if (mro != NULL) {
         assert(PyTuple_CheckExact(mro));
@@ -891,11 +891,22 @@ set_tp_mro(PyTypeObject *self, PyObject *mro, int initial)
         mro_epoch_advance(self);
     }
     self->tp_mro = mro;
-    type_update_primary_supers(self, mro);
+    if (update_primary) {
+        type_update_primary_supers(self, mro);
+    }
+    else {
+        type_clear_primary_supers(self);
+    }
     if (!initial) {
         types_start_world();
         type_lock_allow_release(&pinned);
     }
+}
+
+static inline void
+set_tp_mro(PyTypeObject *self, PyObject *mro, int initial)
+{
+    set_tp_mro_ex(self, mro, initial, 1);
 }
 
 static inline void
@@ -3507,6 +3518,7 @@ type_get_mro(PyObject *tp, void *Py_UNUSED(closure))
 
 static PyTypeObject *find_best_base(PyObject *);
 static int mro_internal(PyTypeObject *, int, PyObject **);
+static int mro_internal_ex(PyTypeObject *, int, PyObject **, int);
 static int type_is_subtype_base_chain(PyTypeObject *, PyTypeObject *);
 static int compatible_for_assignment(PyTypeObject *, PyTypeObject *, const char *, int);
 static int add_subclass(PyTypeObject*, PyTypeObject*);
@@ -3529,7 +3541,7 @@ mro_hierarchy_for_complete_type(PyTypeObject *type, PyObject *temp)
     ASSERT_TYPE_LOCK_HELD();
 
     PyObject *old_mro;
-    int res = mro_internal(type, 0, &old_mro);
+    int res = mro_internal_ex(type, 0, &old_mro, 0);
     if (res <= 0) {
         /* error / reentrance */
         return res;
@@ -3554,7 +3566,7 @@ mro_hierarchy_for_complete_type(PyTypeObject *type, PyObject *temp)
     Py_XDECREF(tuple);
 
     if (res < 0) {
-        set_tp_mro(type, old_mro, 0);
+        set_tp_mro_ex(type, old_mro, 0, 0);
         Py_DECREF(new_mro);
         return -1;
     }
@@ -3660,6 +3672,28 @@ type_check_new_bases(PyTypeObject *type, PyObject *new_bases, PyTypeObject **bes
 }
 
 static void
+type_clear_primary_supers_tree(PyTypeObject *type)
+{
+    type_clear_primary_supers(type);
+    PyObject *subclasses = lookup_tp_subclasses(type);
+    if (subclasses == NULL) {
+        return;
+    }
+    assert(PyDict_CheckExact(subclasses));
+    Py_ssize_t pos = 0;
+    PyValue ref;
+    while (_PyDict_NextValue((PyDictObject *)subclasses, &pos, NULL, &ref, NULL) > 0) {
+        assert(PyValue_IsObject(ref));
+        PyTypeObject *child = type_from_ref(PyValue_AsKnownObjectBorrow(ref));
+        PyValue_CLOSE(ref);
+        if (child != NULL) {
+            type_clear_primary_supers_tree(child);
+            Py_DECREF(child);
+        }
+    }
+}
+
+static void
 type_update_primary_supers_tree(PyTypeObject *type)
 {
     type_update_primary_supers(type, lookup_tp_mro(type));
@@ -3699,6 +3733,10 @@ type_set_bases_unlocked(PyTypeObject *type, PyObject *new_bases, PyTypeObject *b
         mro_epoch_advance(type);
     }
     type->tp_base = (PyTypeObject *)Py_NewRef(best_base);
+    /* Clear primary-supers caches across the affected subtree before any
+     * custom Meta.mro() runs so PyType_IsSubtype() falls back to tp_mro
+     * until tp_base and every subclass MRO are finalized together. */
+    type_clear_primary_supers_tree(type);
     types_start_world();
     type_lock_allow_release(&pinned);
 
@@ -3736,6 +3774,11 @@ type_set_bases_unlocked(PyTypeObject *type, PyObject *new_bases, PyTypeObject *b
         if (update_all_slots(type) < 0) {
             goto bail;
         }
+        type_lock_prevent_release(&pinned);
+        types_stop_world();
+        type_update_primary_supers_tree(type);
+        types_start_world();
+        type_lock_allow_release(&pinned);
         /* Clear the VALID_VERSION flag of 'type' and all its subclasses
          * (and notify watchers if custom Meta.mro() re-armed `type` after
          * mro_internal() finished, matching upstream). */
@@ -3748,6 +3791,11 @@ type_set_bases_unlocked(PyTypeObject *type, PyObject *new_bases, PyTypeObject *b
         }
     }
     else {
+        type_lock_prevent_release(&pinned);
+        types_stop_world();
+        type_update_primary_supers_tree(type);
+        types_start_world();
+        type_lock_allow_release(&pinned);
         res = 0;
     }
 
@@ -3786,7 +3834,7 @@ type_set_bases_unlocked(PyTypeObject *type, PyObject *new_bases, PyTypeObject *b
         }
         /* Do not rollback if cls has a newer version of MRO.  */
         if (lookup_tp_mro(cls) == new_mro) {
-            set_tp_mro(cls, Py_XNewRef(old_mro), 0);
+            set_tp_mro_ex(cls, Py_XNewRef(old_mro), 0, 0);
             Py_DECREF(new_mro);
         }
     }
@@ -3817,6 +3865,11 @@ type_set_bases_unlocked(PyTypeObject *type, PyObject *new_bases, PyTypeObject *b
         Py_DECREF(best_base);
     }
     else {
+        type_lock_prevent_release(&pinned);
+        types_stop_world();
+        type_update_primary_supers_tree(type);
+        types_start_world();
+        type_lock_allow_release(&pinned);
         Py_DECREF(old_bases);
         Py_DECREF(old_base);
     }
@@ -4340,7 +4393,9 @@ type_alloc_no_track_impl(PyTypeObject *type, Py_ssize_t nitems)
 #ifndef Py_GIL_DISABLED
         size_t total = size + presize;
         if (type->tp_dealloc == subtype_inline_leaf_dealloc &&
-            total <= _PY_INLINE_INST_MAX_BYTES)
+            total <= _PY_INLINE_INST_MAX_BYTES &&
+            !Py_UNLIKELY(_Py_atomic_load_int_relaxed(
+                &_PyRuntime.tracemalloc.config.tracing) != 0))
         {
             assert(presize == _PY_INLINE_INST_PRESIZE);
             int bucket = (total <= _PY_INLINE_INST_BUCKET0_BYTES) ? 0
@@ -4781,7 +4836,10 @@ subtype_inline_leaf_dealloc(PyObject *self)
     }
 
 #ifndef Py_GIL_DISABLED
-    if (alloc_bucket != 0) {
+    if (alloc_bucket != 0 &&
+        !Py_UNLIKELY(_Py_atomic_load_int_relaxed(
+            &_PyRuntime.tracemalloc.config.tracing) != 0))
+    {
         assert(alloc_bucket <= _PY_INLINE_INST_NUM_BUCKETS);
         assert(_PyType_PreHeaderSize(type) == _PY_INLINE_INST_PRESIZE);
         char *alloc = (char *)self - _PY_INLINE_INST_PRESIZE;
@@ -5876,7 +5934,8 @@ mro_invoke(PyTypeObject *type)
      - Returns -1 in case of an error.
 */
 static int
-mro_internal(PyTypeObject *type, int initial, PyObject **p_old_mro)
+mro_internal_ex(PyTypeObject *type, int initial, PyObject **p_old_mro,
+                int update_primary)
 {
     ASSERT_TYPE_LOCK_HELD();
 
@@ -5899,7 +5958,7 @@ mro_internal(PyTypeObject *type, int initial, PyObject **p_old_mro)
         return 0;
     }
 
-    set_tp_mro(type, new_mro, initial);
+    set_tp_mro_ex(type, new_mro, initial, update_primary);
 
     type_mro_modified(type, new_mro);
     /* corner case: the super class might have been hidden
@@ -5922,6 +5981,12 @@ mro_internal(PyTypeObject *type, int initial, PyObject **p_old_mro)
         Py_XDECREF(old_mro);
 
     return 1;
+}
+
+static int
+mro_internal(PyTypeObject *type, int initial, PyObject **p_old_mro)
+{
+    return mro_internal_ex(type, initial, p_old_mro, 1);
 }
 
 /* Calculate the best base amongst multiple base classes.

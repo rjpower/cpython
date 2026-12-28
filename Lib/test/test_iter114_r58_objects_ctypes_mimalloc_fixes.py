@@ -40,8 +40,35 @@ _API.PyDict_Watch.argtypes = [ctypes.c_int, ctypes.py_object]
 _API.PyDict_ClearWatcher.argtypes = [ctypes.c_int]
 
 
+def _linux_overcommit_mode():
+    if sys.platform != "linux":
+        return None
+    try:
+        with open("/proc/sys/vm/overcommit_memory", "r", encoding="ascii") as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
 class TestMimallocHugeAllocNoOvercommitOOM(unittest.TestCase):
+    def test_huge_alloc_exceeding_va_raises_memoryerror(self):
+        # Exceeds 64-bit user VA space (even 5-level paging), so mmap always
+        # rejects with ENOMEM regardless of Linux vm.overcommit_memory.
+        t0 = time.monotonic()
+        with self.assertRaises((MemoryError, OverflowError)):
+            _ = 1 << (1 << 58)
+        with self.assertRaises(MemoryError):
+            _ = bytes(sys.maxsize >> 2)
+        with self.assertRaises(MemoryError):
+            _ = bytearray(sys.maxsize >> 2)
+        self.assertLess(time.monotonic() - t0, 2.0)
+
     def test_huge_lshift_bytes_bytearray_raise_memoryerror_fast(self):
+        if _linux_overcommit_mode() == 1:
+            self.skipTest(
+                "Linux vm.overcommit_memory=1 allows arbitrary committed mmap "
+                "until container OOM-kill"
+            )
         t0 = time.monotonic()
         with self.assertRaises((MemoryError, OverflowError)):
             _ = 1 << (1 << 49)
@@ -52,6 +79,11 @@ class TestMimallocHugeAllocNoOvercommitOOM(unittest.TestCase):
         self.assertLess(time.monotonic() - t0, 2.0)
 
     def test_huge_lshift_in_hot_jit_loop(self):
+        if _linux_overcommit_mode() == 1:
+            self.skipTest(
+                "Linux vm.overcommit_memory=1 allows arbitrary committed mmap "
+                "until container OOM-kill"
+            )
         def sh(a, b):
             return a << b
 

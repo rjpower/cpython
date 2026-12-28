@@ -826,6 +826,20 @@ fb_record_container_shape(_PyInstr *instr, _PyFbHeader *h, int handler)
     }
 }
 
+static void
+fb_attr_clear_cached_recipe(_PyFbAttr *fb)
+{
+    /* Clear cached recipe fields after type_version so GetAttr.Generic
+     * cannot claim a stale Property or GetattributeOverridden frame after
+     * de-specializing to generic, while preserving fb->type_version for
+     * feedback observers such as _testinternalcapi.get_feedback(). */
+    fb->func_version = 0;
+    fb->offset = 0;
+    fb->read_kind = 0;
+    fb->descr = NULL;
+    fb->class_value = (_PyValueGuarded){0};
+}
+
 int
 _PyRop_Install(_PyInstr *instr, _PyFbHeader *h, int handler)
 {
@@ -857,7 +871,7 @@ _PyRop_Install(_PyInstr *instr, _PyFbHeader *h, int handler)
                 return -1;
             }
             if (h->kind == FB_ATTR) {
-                memset(h + 1, 0, sizeof(_PyFbAttr) - sizeof(_PyFbHeader));
+                fb_attr_clear_cached_recipe((_PyFbAttr *)h);
             }
         }
         return 0;
@@ -890,7 +904,7 @@ _PyRop_Install(_PyInstr *instr, _PyFbHeader *h, int handler)
         return -1;
     }
     if (to == generic && h->kind == FB_ATTR) {
-        memset(h + 1, 0, sizeof(_PyFbAttr) - sizeof(_PyFbHeader));
+        fb_attr_clear_cached_recipe((_PyFbAttr *)h);
     }
     return 1;
 }

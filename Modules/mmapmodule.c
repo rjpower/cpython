@@ -819,9 +819,10 @@ mmap_mmap_size_impl(mmap_object *self)
         LARGE_INTEGER size;
         if (!GetFileSizeEx(self->file_handle, &size)) {
           DWORD error = GetLastError();
-          return PyErr_SetFromWindowsErr(error);
+          PyErr_SetFromWindowsErr(error);
+          return PyValue_NULL;
         }
-        return PyLong_FromLongLong(size.QuadPart);
+        return PyValue_FromInt64(size.QuadPart);
     }
 #endif /* MS_WINDOWS */
 
@@ -830,11 +831,7 @@ mmap_mmap_size_impl(mmap_object *self)
         struct _Py_stat_struct status;
         if (_Py_fstat(self->fd, &status) == -1)
             return PyValue_NULL;
-#ifdef HAVE_LARGEFILE_SUPPORT
-        return PyLong_FromLongLong(status.st_size);
-#else
         return PyValue_FromInt64(status.st_size);
-#endif
     }
 #endif /* UNIX */
     else if (self->trackfd) {
@@ -894,7 +891,7 @@ mmap_mmap_resize_impl(mmap_object *self, Py_ssize_t new_size)
                                     self->tagname);
             if (self->map_handle) {
                 PyErr_SetFromWindowsErr(ERROR_USER_MAPPED_FILE);
-                return NULL;
+                return PyValue_NULL;
             }
         } else {
             self->map_handle = NULL;
@@ -903,7 +900,8 @@ mmap_mmap_resize_impl(mmap_object *self, Py_ssize_t new_size)
         /* if it's not the paging file, unmap the view and resize the file */
         if (self->file_handle != INVALID_HANDLE_VALUE) {
             if (!UnmapViewOfFile(self->data)) {
-                return PyErr_SetFromWindowsErr(GetLastError());
+                PyErr_SetFromWindowsErr(GetLastError());
+                return PyValue_NULL;
             };
             self->data = NULL;
             /* resize the file */
@@ -962,7 +960,8 @@ mmap_mmap_resize_impl(mmap_object *self, Py_ssize_t new_size)
         }
 
         if (error) {
-            return PyErr_SetFromWindowsErr(error);
+            PyErr_SetFromWindowsErr(error);
+            return PyValue_NULL;
         }
         /* It's possible for a resize to fail, typically because another mapping
         is still held against the same underlying file. Even if nothing has
@@ -971,9 +970,9 @@ mmap_mmap_resize_impl(mmap_object *self, Py_ssize_t new_size)
         */
         if (file_resize_error) {
             PyErr_SetFromWindowsErr(file_resize_error);
-            return NULL;
+            return PyValue_NULL;
         }
-        Py_RETURN_NONE;
+        return PyValue_None;
 #endif /* MS_WINDOWS */
 
 #ifdef UNIX
@@ -1062,9 +1061,9 @@ mmap_mmap_flush_impl(mmap_object *self, Py_ssize_t offset, Py_ssize_t size,
 #if defined(MS_WINDOWS_DESKTOP) || defined(MS_WINDOWS_APP) || defined(MS_WINDOWS_SYSTEM)
     if (!FlushViewOfFile(self->data+offset, size)) {
         PyErr_SetFromWindowsErr(GetLastError());
-        return NULL;
+        return PyValue_NULL;
     }
-    Py_RETURN_NONE;
+    return PyValue_None;
 #elif defined(UNIX)
     if (flags == 0) {
         flags = MS_SYNC;
@@ -1076,7 +1075,7 @@ mmap_mmap_flush_impl(mmap_object *self, Py_ssize_t offset, Py_ssize_t size,
     return PyValue_None;
 #else
     PyErr_SetString(PyExc_ValueError, "flush not supported on this system");
-    return NULL;
+    return PyValue_NULL;
 #endif
 }
 
@@ -1162,7 +1161,7 @@ mmap_mmap_set_name_impl(mmap_object *self, const char *name)
     /* naming not supported on this platform */
     PyErr_SetString(PyExc_NotImplementedError,
                     "Annotation of mmap is not supported on this platform");
-    return NULL;
+    return PyValue_NULL;
 #endif
 }
 
@@ -1334,7 +1333,7 @@ mmap_mmap___sizeof___impl(mmap_object *self)
     if (self->tagname) {
         res += (wcslen(self->tagname) + 1) * sizeof(self->tagname[0]);
     }
-    return PyLong_FromSize_t(res);
+    return PyValue_FromUInt64(res);
 }
 #endif
 
@@ -1363,10 +1362,10 @@ mmap_mmap__protect_impl(mmap_object *self, unsigned int flNewProtect,
                         &flOldProtect))
     {
         PyErr_SetFromWindowsErr(GetLastError());
-        return NULL;
+        return PyValue_NULL;
     }
 
-    Py_RETURN_NONE;
+    return PyValue_None;
 }
 #endif
 

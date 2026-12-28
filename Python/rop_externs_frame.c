@@ -124,14 +124,23 @@ _PyRop_UnboundCell(_PyInterpreterFrame *frame, uint16_t slot)
     _PyEval_FormatExcUnbound(_PyThreadState_GET(), _PyFrame_GetCode(frame), slot);
 }
 
+static inline _PyStatusValue
+rop_load_from_dict(PyThreadState *tstate, PyValueBorrow mapping, PyObject *name)
+{
+    if (!PyValue_IsObject(mapping)) {
+        return _PyValue_GetOptionalItem(mapping, PyValue_FromObjectBorrow(name));
+    }
+    return _PyEval_value_load_from_dict(
+        tstate, PyValue_AsKnownObjectBorrow(mapping), name);
+}
+
 _PyStatusValue
 _PyRop_LoadFromDictCell(PyThreadState *tstate, _PyInterpreterFrame *frame,
                         PyValueBorrow mapping, uint16_t slot)
 {
-    assert(PyValue_IsObject(mapping));
     PyObject *name = _PyTuple_GET_OBJECT(
         _PyFrame_GetCode(frame)->co_localsplusnames, slot);
-    return _PyEval_value_load_from_dict(tstate, PyValue_AsKnownObjectBorrow(mapping), name);
+    return rop_load_from_dict(tstate, mapping, name);
 }
 
 /* ---- Python/register_ops/cleanup.rop ---- */
@@ -1296,9 +1305,7 @@ _PyStatusValue
 _PyRop_LoadFromDict(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValueBorrow mapping, uint32_t index)
 {
-    assert(PyValue_IsObject(mapping));
-    return _PyEval_value_load_from_dict(tstate, PyValue_AsKnownObjectBorrow(mapping),
-                                _PyRop_NameAt(frame, index));
+    return rop_load_from_dict(tstate, mapping, _PyRop_NameAt(frame, index));
 }
 
 int

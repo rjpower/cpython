@@ -6118,10 +6118,22 @@ static int
         return -1;
     }
     if (mp->_ma_watcher_tag & DICT_WATCHER_MASK) {
+        PyDictKeysObject *keys = mp->ma_keys;
+        PyValue selected = PyValue_DUP(value);
+        PyValue selected_key = PyValue_DUP(dict_entry_key(mp, ix));
         _PyDict_NotifyEvent(PyDict_EVENT_DELETED, mp, key, PyValue_NULL);
-        ix = _Py_dict_lookup(mp, key, hash, &value);
-        if (ix == DKIX_ERROR) {
-            return -1;
+        /* A dict watcher can run Python that mutates mp: only re-lookup if
+         * the selected entry moved or changed, avoiding duplicate __eq__
+         * calls on unchanged dicts. */
+        int matches = dict_selection_matches(mp, keys, ix, hash,
+                                             selected_key, selected);
+        PyValue_XCLOSE(selected_key);
+        PyValue_XCLOSE(selected);
+        if (!matches) {
+            ix = _Py_dict_lookup(mp, key, hash, &value);
+            if (ix == DKIX_ERROR) {
+                return -1;
+            }
         }
     }
     if (!PyValue_IsNull(value)) {
@@ -6311,10 +6323,21 @@ _PyDict_ReplaceItemIf(PyObject *op, PyObject *key,
     }
     if (!PyValue_Is(value, new_value) &&
         (mp->_ma_watcher_tag & DICT_WATCHER_MASK)) {
+        PyDictKeysObject *keys = mp->ma_keys;
+        PyValue selected = PyValue_DUP(value);
+        PyValue selected_key = PyValue_DUP(dict_entry_key(mp, ix));
         _PyDict_NotifyEvent(PyDict_EVENT_MODIFIED, mp, query, new_value);
-        ix = _Py_dict_lookup(mp, query, hash, &value);
-        if (ix == DKIX_ERROR) {
-            return -1;
+        /* Only re-lookup if the watcher mutated mp and invalidated the
+         * selected entry, avoiding duplicate __eq__ calls. */
+        int matches = dict_selection_matches(mp, keys, ix, hash,
+                                             selected_key, selected);
+        PyValue_XCLOSE(selected_key);
+        PyValue_XCLOSE(selected);
+        if (!matches) {
+            ix = _Py_dict_lookup(mp, query, hash, &value);
+            if (ix == DKIX_ERROR) {
+                return -1;
+            }
         }
     }
     if (PyValue_IsNull(value) || !PyValue_Is(value, expected_value)) {
@@ -8688,10 +8711,23 @@ static int
         if (!notified) {
             notified = 1;
             if (mp->_ma_watcher_tag & DICT_WATCHER_MASK) {
-                /* A dict watcher can run Python that mutates mp: look the
-                 * key up again. */
+                PyDictKeysObject *saved_keys = mp->ma_keys;
+                PyDictValues *saved_values = mp->ma_values;
+                Py_ssize_t saved_nentries = saved_keys->dk_nentries;
+                Py_ssize_t saved_used = mp->ma_used;
                 _PyDict_NotifyEvent(PyDict_EVENT_ADDED, mp, key, value);
-                continue;
+                /* Only re-lookup if the watcher mutated the dict structure
+                 * (or on split tables, where keys are exact str and never
+                 * invoke __eq__). Skipping redundant re-lookup on unchanged
+                 * combined tables avoids invoking __eq__ twice. */
+                if (_PyDict_HasSplitTable(mp) ||
+                    mp->ma_keys != saved_keys ||
+                    mp->ma_values != saved_values ||
+                    saved_keys->dk_nentries != saved_nentries ||
+                    mp->ma_used != saved_used)
+                {
+                    continue;
+                }
             }
         }
         output = result == NULL ? PyValue_NULL : PyValue_DUP(value);
@@ -11952,12 +11988,16 @@ PyObject_ClearManagedDict(PyObject *obj)
     if (Py_TYPE(obj)->tp_flags & Py_TPFLAGS_INLINE_VALUES) {
         PyDictValues *values = _PyObject_InlineValues(obj);
         if (dict != NULL && dict->ma_values == values) {
-            if (Py_REFCNT(dict) > 1) {
+            if (Py_REFCNT(dict) > 1 ||
+                (FT_ATOMIC_LOAD_UINT64_ACQUIRE(dict->_ma_watcher_tag) &
+                 DICT_WATCHER_MASK))
+            {
                 detach_escaped_dict(dict, obj);
             }
             else {
-                /* Only the object holds the dict: no one can see its
-                 * values after the object, so they need no copy. */
+                /* Only the object holds the dict and no watcher observes it:
+                 * no one can see its values after the object, so they need
+                 * no copy. */
                 unlink_dict_from_inline_values(dict);
             }
         }

@@ -1871,10 +1871,18 @@ _methodcaller_initialize_vectorcall(methodcallerobject *mc)
 {
     PyObject *args = mc->args;
     PyObject *kwds = mc->kwds;
-    Py_ssize_t nkw = kwds ? PyDict_GET_SIZE(kwds) : 0;
+    Py_ssize_t npos = PyTuple_GET_SIZE(args);
 
-    if (nkw > 0) {
-        Py_ssize_t npos = PyTuple_GET_SIZE(args);
+    for (;;) {
+        Py_ssize_t nkw = kwds ? PyDict_GET_SIZE(kwds) : 0;
+        if (1 + npos + nkw >= _METHODCALLER_MAX_ARGS) {
+            return 0;
+        }
+        if (nkw == 0) {
+            mc->vectorcall_args = Py_NewRef(args);
+            mc->vectorcall_kwnames = NULL;
+            break;
+        }
         PyObject *vec_args = PyTuple_New(npos + nkw);
         if (vec_args == NULL) {
             return -1;
@@ -1883,6 +1891,13 @@ _methodcaller_initialize_vectorcall(methodcallerobject *mc)
         if (kwnames == NULL) {
             Py_DECREF(vec_args);
             return -1;
+        }
+        /* Revalidate size after allocation: GC or custom allocator hooks
+           could mutate kwds during PyTuple_New(). */
+        if (Py_UNLIKELY(PyDict_GET_SIZE(kwds) != nkw)) {
+            Py_DECREF(vec_args);
+            Py_DECREF(kwnames);
+            continue;
         }
         for (Py_ssize_t i = 0; i < npos; i++) {
             PyValue v = PyTuple_GetValue(args, i);
@@ -1898,16 +1913,6 @@ _methodcaller_initialize_vectorcall(methodcallerobject *mc)
         PyValue keyv, val;
         int next;
         while ((next = PyDict_NextValue(kwds, &pos, &keyv, &val)) > 0) {
-            if (!PyValue_IsObject(keyv) ||
-                !PyUnicode_Check(PyValue_AsKnownObjectBorrow(keyv))) {
-                /* Non-string keyword key (via C API): fall back to tp_call
-                   so TypeError is raised on invocation matching upstream. */
-                PyValue_CLOSE(keyv);
-                PyValue_CLOSE(val);
-                Py_DECREF(vec_args);
-                Py_DECREF(kwnames);
-                return 0;
-            }
             assert(idx < nkw);
             PyTuple_SET_VALUE(kwnames, idx, keyv);
             PyTuple_SET_VALUE(vec_args, npos + idx, val);
@@ -1921,10 +1926,7 @@ _methodcaller_initialize_vectorcall(methodcallerobject *mc)
         assert(idx == nkw);
         mc->vectorcall_args = vec_args;
         mc->vectorcall_kwnames = kwnames;
-    }
-    else {
-        mc->vectorcall_args = Py_NewRef(args);
-        mc->vectorcall_kwnames = NULL;
+        break;
     }
 
     mc->vectorcall = _PyValue_VectorcallThunk;

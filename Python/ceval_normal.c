@@ -67,7 +67,7 @@ _PyRop_TypeHasFlag(uint32_t kind, PyValueBorrow v)
 
 /* The subject, the class and the tuple of attribute names */
 PyValue
-_PyRop_MatchClass(uint16_t count, PyValueBorrow subject, PyValueBorrow type,
+_PyRop_MatchClass(uint32_t count, PyValueBorrow subject, PyValueBorrow type,
                   PyValueBorrow names)
 {
     assert(PyTuple_CheckExact(PyValue_AsKnownObjectBorrow(names)));

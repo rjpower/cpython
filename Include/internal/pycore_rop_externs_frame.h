@@ -567,8 +567,8 @@ PyAPI_FUNC(int) _PyRop_DeleteGlobal(PyThreadState *tstate, _PyInterpreterFrame *
                                     uint32_t index);
 PyAPI_FUNC(int) _PyRop_SetupAnnotations(PyThreadState *tstate, _PyInterpreterFrame *frame);
 PyValue _PyRop_ImportName(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                          PyObject *name, PyValue level, PyValue fromlist,
-                          uint32_t kind);
+                          uint32_t name_idx, PyValueBorrow level,
+                          PyValueBorrow fromlist, uint32_t kind);
 PyAPI_FUNC(PyValue) _PyRop_ImportFrom(PyThreadState *tstate, _PyInterpreterFrame *frame,
                                       PyValue module, uint32_t index);
 

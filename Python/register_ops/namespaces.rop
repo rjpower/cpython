@@ -293,79 +293,84 @@ arm py.SetupAnnotations.Setup shared
   cf.Raise py.SetupAnnotations.Failed, %e
 }
 
-// Import: `import m` (IMPORT_NAME).  level and fromlist are consumed.  The
-// compiler fixes how the import may be lazy: Eager is forced eager (inside
-// a handler or a function); Policy is lazy when the interpreter's policy
-// or __lazy_modules__ says so; Lazy is `lazy import`.
-// The name is a name field (an index below 4096): the head has no room for a
-// wider one beside dst, level and fromlist.
-family py.Import(dst: Dst, level: Src, fromlist: Src, name: Name)
+// Import: `import m` (IMPORT_NAME).  level and fromlist are spent via the
+// two-element span `parts`, leaving room in the head word for a 24-bit name
+// index.  The compiler fixes how the import may be lazy: Eager is forced
+// eager (inside a handler or a function); Policy is lazy when the
+// interpreter's policy or __lazy_modules__ says so; Lazy is `lazy import`.
+family py.Import(dst: Dst, parts: Span<Src>, name: U24)
   exits(next, raise);
 
-point py.Import.Failed(current, site, pending) keep() spent(level, fromlist) defs();
+point py.Import.Failed(current, site, pending) keep() spent(parts) defs();
 
-point py.Import.Done(current, next_head, clear) keep() spent(level, fromlist) defs(dst);
+point py.Import.Done(current, next_head, clear) keep() spent(parts) defs(dst);
 
 enum ImportKind(IMPORT_EAGER, IMPORT_POLICY, IMPORT_LAZY);
 
-extern frame.ImportName(%t: Thread, %fr: Frame, %n: Name, %level: O, %fromlist: O, %kind: Enum<ImportKind>)
+extern frame.ImportName(%t: Thread, %fr: Frame, %n: U24, %level: B, %fromlist: B, %kind: Enum<ImportKind>)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, raises, releases, runs_python)
   c _PyRop_ImportName as value_or_null
   evidence(
-    review: "ceval_leaves.c _PyRop_ImportName: IMPORT_NAME: the level as a C int, then _PyEval_ImportName"
+    review: "rop_externs_frame.c _PyRop_ImportName: IMPORT_NAME: the level as a C int, then _PyEval_ImportName"
             "(IMPORT_EAGER) or _PyEval_LazyImportName with the explicit flag (LAZY).",
-    contract: "Consumes level and fromlist on every path. The result owned, or NULL with an"
-              "exception set. Callbacks: arbitrary Python (the import system).");
+    contract: "Borrows level and fromlist on every path; the caller retires parts. The result owned,"
+              "or NULL with an exception set. Callbacks: arbitrary Python (the import system).");
 
-arm py.Import.Eager shared select(eager_import)
-  effects(runs_python, raises, releases on (dst))
+arm py.Import.Eager(parts: [level: Src, fromlist: Src]) shared select(eager_import)
+  effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
 ^entry:
-  %l = own.Take level : O
-  %f = own.Take fromlist : O
+  %l = frame.Use level : B
+  %f = frame.Use fromlist : B
   frame.ImportName %thread, %frame, %name, %l, %f, IMPORT_EAGER -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
+  own.RetireSources parts : Unit
   frame.Publish {dst = %z} retire [old dst] at py.Import.Done
   cf.Exit next
 ^Failed(%e: Err):
-  cf.Raise py.Import.Failed, %e
+  %saved = own.RetireFailedCall parts, %e : Err
+  cf.Raise py.Import.Failed, %saved
 }
 
-arm py.Import.Policy shared select(policy_import)
-  effects(runs_python, raises, releases on (dst))
+arm py.Import.Policy(parts: [level: Src, fromlist: Src]) shared select(policy_import)
+  effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
 ^entry:
-  %l = own.Take level : O
-  %f = own.Take fromlist : O
+  %l = frame.Use level : B
+  %f = frame.Use fromlist : B
   frame.ImportName %thread, %frame, %name, %l, %f, IMPORT_POLICY ->
       ok ^Done,
       cold err ^Failed
 ^Done(%z: O):
+  own.RetireSources parts : Unit
   frame.Publish {dst = %z} retire [old dst] at py.Import.Done
   cf.Exit next
 ^Failed(%e: Err):
-  cf.Raise py.Import.Failed, %e
+  %saved = own.RetireFailedCall parts, %e : Err
+  cf.Raise py.Import.Failed, %saved
 }
 
-arm py.Import.Lazy shared select(lazy_import)
-  effects(runs_python, raises, releases on (dst))
+arm py.Import.Lazy(parts: [level: Src, fromlist: Src]) shared select(lazy_import)
+  effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
 ^entry:
-  %l = own.Take level : O
-  %f = own.Take fromlist : O
+  %l = frame.Use level : B
+  %f = frame.Use fromlist : B
   frame.ImportName %thread, %frame, %name, %l, %f, IMPORT_LAZY -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
+  own.RetireSources parts : Unit
   frame.Publish {dst = %z} retire [old dst] at py.Import.Done
   cf.Exit next
 ^Failed(%e: Err):
-  cf.Raise py.Import.Failed, %e
+  %saved = own.RetireFailedCall parts, %e : Err
+  cf.Raise py.Import.Failed, %saved
 }
 
 // ImportFrom: `from m import name` (IMPORT_FROM).  From leaves the module

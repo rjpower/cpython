@@ -1883,7 +1883,7 @@ viter_match_slice_op(const MJMethod *m, const uint32_t *prev_head,
             {
                 return 0;
             }
-            uint32_t cidx = IR_B(words[pw]);
+            uint32_t cidx = IR_BC(words[pw]);
             if (m->code->co_consts == NULL || !PyTuple_Check(m->code->co_consts) ||
                 cidx >= (uint32_t)PyTuple_GET_SIZE(m->code->co_consts))
             {
@@ -2089,7 +2089,7 @@ viter_match_prologue(MJMethod *m, const uint32_t *prev_head,
                      m->winfo[w_before].handler == ROP_HANDLER_Const_Small &&
                      (int)IR_A(words[w_before]) == sslot)
             {
-                cstart = (int64_t)IR_B(words[w_before]);
+                cstart = (int64_t)IR_BC(words[w_before]);
                 has_cstart = 1;
                 w_before = prev_head[w_before];
             }

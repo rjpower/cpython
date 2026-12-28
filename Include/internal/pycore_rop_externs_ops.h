@@ -579,7 +579,7 @@ PyAPI_FUNC(PyValue) _PyRop_AppendText(PyValue left, PyValueBorrow right);
 /* patterns.rop */
 PyAPI_FUNC(PyValue) _PyRop_ValueLength(PyValueBorrow v);
 PyAPI_FUNC(bool) _PyRop_TypeHasFlag(uint32_t kind, PyValueBorrow v);
-PyAPI_FUNC(PyValue) _PyRop_MatchClass(uint16_t count, PyValueBorrow subject, PyValueBorrow type,
+PyAPI_FUNC(PyValue) _PyRop_MatchClass(uint32_t count, PyValueBorrow subject, PyValueBorrow type,
                                       PyValueBorrow names);
 PyAPI_FUNC(PyValue) _PyRop_MatchKeys(PyValueBorrow subject, PyValueBorrow keys);
 

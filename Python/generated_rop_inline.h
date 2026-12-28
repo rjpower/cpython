@@ -1574,7 +1574,7 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DeleteGlobal), int
               "extern frame.DeleteGlobal: _PyRop_DeleteGlobal has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SetupAnnotations), int (*)(PyThreadState *, _PyInterpreterFrame *)),
               "extern frame.SetupAnnotations: _PyRop_SetupAnnotations has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ImportName), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyObject *, PyValue, PyValue, uint32_t)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ImportName), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, uint32_t, PyValueBorrow, PyValueBorrow, uint32_t)),
               "extern frame.ImportName: _PyRop_ImportName has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ImportFrom), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, uint32_t)),
               "extern frame.ImportFrom: _PyRop_ImportFrom has another prototype");
@@ -1594,7 +1594,7 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ValueLength), PyVa
               "extern obj.ValueLength: _PyRop_ValueLength has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_TypeHasFlag), bool (*)(uint32_t, PyValueBorrow)),
               "extern val.TypeHasFlag: _PyRop_TypeHasFlag has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MatchClass), PyValue (*)(uint16_t, PyValueBorrow, PyValueBorrow, PyValueBorrow)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MatchClass), PyValue (*)(uint32_t, PyValueBorrow, PyValueBorrow, PyValueBorrow)),
               "extern obj.MatchClass: _PyRop_MatchClass has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MatchKeys), PyValue (*)(PyValueBorrow, PyValueBorrow)),
               "extern obj.MatchKeys: _PyRop_MatchKeys has another prototype");

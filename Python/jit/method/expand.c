@@ -4789,9 +4789,22 @@ wc_expand_block_op(WordCtx *wc, MJBlockEmit *be, const _PyJitTplBlock *tb,
         case _PyJIT_TPL_CHECK: {
             _PyJitRef cond = wc_arg_ref(wc, be, TPL_ARG(t, op, 0), _PyJIT_REP_BOOL);
             JitInsSpan bsp = _PyJitIR_Span(_PyMethodCfg_BlockIR(m, jit_block_id(be->bid)));
-            if (bsp.ins[cond].op == _PyJIT_OP_core_Const &&
-                bsp.ins[cond].imm != 0) {
-                return 0;  /* statically true guard */
+            if (cond < bsp.n && bsp.ins[cond].op == _PyJIT_OP_core_Const) {
+                if (bsp.ins[cond].imm != 0) {
+                    m->stats.const_guards_folded++;
+                    _PyMethodCfg_OrAnnotFlags(m, jit_block_id(be->bid),
+                                              MJ_ANNOT_F_CONST_GUARD_FOLD);
+                    return 0;  /* statically true guard */
+                }
+                int32_t miss_bid = wc->raw_miss_bid >= 0
+                    ? wc->raw_miss_bid
+                    : _PyMethodCfg_GetMissBlock(m, wc->w).v;
+                if (miss_bid < 0) {
+                    return -1;
+                }
+                wc_term_jump(wc, be, miss_bid);
+                *op_idx = tb->nops;  /* stop expanding unreachable post-check body */
+                return 0;
             }
             int32_t miss_bid = wc_try_index_elide_target(wc, be, cond);
             if (miss_bid < 0) {

@@ -4662,7 +4662,7 @@ static int rop_leaf_357(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_358(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_Extern(0, "frame.ImportName", _PyRop_ImportName((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyObject *)(uintptr_t)in[2], (PyValue){.bits = in[3]}, (PyValue){.bits = in[4]}, (uint32_t)in[5]));
+    PyValue r = _PyRop_Extern(0, "frame.ImportName", _PyRop_ImportName((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (uint32_t)in[2], (PyValueBorrow){.bits = in[3]}, (PyValueBorrow){.bits = in[4]}, (uint32_t)in[5]));
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;
@@ -4786,7 +4786,7 @@ static int rop_leaf_367(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_368(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_Extern(0, "obj.MatchClass", _PyRop_MatchClass((uint16_t)in[0], (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]}, (PyValueBorrow){.bits = in[3]}));
+    PyValue r = _PyRop_Extern(0, "obj.MatchClass", _PyRop_MatchClass((uint32_t)in[0], (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]}, (PyValueBorrow){.bits = in[3]}));
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;

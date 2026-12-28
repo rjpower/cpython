@@ -90,7 +90,7 @@ arm py.Pattern.Flag inline
 // subject, the class and the names are spent.
 
 // The sources are a span of three: the subject, the class and the names
-family py.PatternClass(dst: Dst, parts: Span<Src>, count: U16)
+family py.PatternClass(dst: Dst, parts: Span<Src>, count: U24)
   exits(next, raise, redirect);
 
 point py.PatternClass.Failed(current, site, pending) keep() spent(parts) defs();
@@ -98,7 +98,7 @@ point py.PatternClass.Failed(current, site, pending) keep() spent(parts) defs();
 point py.PatternClass.Done(current, next_head, clear) keep() spent(parts) defs(dst);
 
 // The subject, the class and the tuple of attribute names
-extern obj.MatchClass(%count: U16, %subject: B, %cls: B, %names: B)
+extern obj.MatchClass(%count: U24, %subject: B, %cls: B, %names: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   c _PyRop_MatchClass as value_or_null

@@ -775,7 +775,7 @@ enumerate_iter_is_unescaped_temp(const _PyJitIR *in, _PyJitRef en_obj,
     int fn_decl = _PyIR_DeclaredArm(IR_HANDLER(w_fn));
     int unescaped_kind = 0;
     if (fn_fam == IR_FAMILY_Const && fn_decl == ROP_HANDLER_Const_Pool) {
-        uint32_t ci = (uint32_t)IR_B(w_fn);
+        uint32_t ci = (uint32_t)IR_BC(w_fn);
         if (root->co_consts != NULL && PyTuple_Check(root->co_consts) &&
             ci < (uint32_t)PyTuple_GET_SIZE(root->co_consts))
         {

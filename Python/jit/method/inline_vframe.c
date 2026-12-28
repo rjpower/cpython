@@ -1855,6 +1855,19 @@ iwc_expand_block_op(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
         }
         case _PyJIT_TPL_CHECK: {
             _PyJitRef cond = iwc_arg_ref(iwc, be, TPL_ARG(t, op, 0), _PyJIT_REP_BOOL);
+            JitInsSpan bsp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
+            if (cond < bsp.n && bsp.ins[cond].op == _PyJIT_OP_core_Const) {
+                if (bsp.ins[cond].imm != 0) {
+                    be->m->stats.const_guards_folded++;
+                    _PyMethodCfg_OrAnnotFlags(be->m, jit_block_id(be->bid),
+                                              MJ_ANNOT_F_CONST_GUARD_FOLD);
+                    return 0;  /* statically true guard */
+                }
+                _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid),
+                                     jit_block_id(bail_miss));
+                *out_ret = -1;
+                return 1;
+            }
             return _PyMethodJit_BeEmitGuard(be, cond, bail_miss);
         }
         case _PyJIT_TPL_CASES:

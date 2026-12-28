@@ -2583,7 +2583,7 @@ class PilotTests(unittest.TestCase):
         # retire_failed_call: without spends(s) the row may no longer receive
         # the list, which the checker refuses before the verifier runs
         refined = []
-        for filename in ("attrs.rop", "patterns.rop", "text.rop"):
+        for filename in ("attrs.rop", "namespaces.rop", "patterns.rop", "text.rop"):
             arm = None
             for number, source in enumerate(
                     (ROP_DIR / filename).read_text().splitlines(), 1):

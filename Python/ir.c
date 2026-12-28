@@ -3281,6 +3281,10 @@ pyc_ir_validate_words(const uint8_t *raw_words, const uint8_t *raw_fb,
                  h == ROP_HANDLER_NamespaceRead_Name ||
                  h == ROP_HANDLER_NamespaceRead_Global)
         {
+            if (fam == IR_FAMILY_Import && IR_B(w) != 2u) {
+                ok = 0;
+                break;
+            }
             if (fmt->imm == _PyIR_LOC_FBARG) {
                 uint32_t fb_val = (fmt->fb != _PyIR_LOC_NONE)
                     ? read_field(w, fmt->fb)

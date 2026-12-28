@@ -61653,6 +61653,32 @@ IR_OUTLINED_FN(Cold_NamespaceReadFrom_Mapping_Failed) {
             PROCESS_ERROR_AT(RAISE, 185, this_instr);
         }
 
+IR_OUTLINED_FN(Cold_Import_Eager_Failed);
+
+IR_OUTLINED_FN(Cold_Import_Eager_Failed) {
+    // Import.Eager: the cold region from rop_Import_Eager_Failed
+    int opcode = ROP_HANDLER_Import_Eager;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
+    PyValue *const home_level = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 0));
+    PyValueBorrow l;
+    PyValue *const home_fromlist = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 1));
+    PyValueBorrow f;
+    PyValue ret1;
+    _PyRopSpan span2;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    _PyRopSpan span3;
+    PyValue z;
+    goto rop_Import_Eager_Failed;
+    rop_Import_Eager_Failed:
+    span3 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&span3));
+    PROCESS_ERROR_AT(RAISE, 121, this_instr);
+}
+
         TARGET(Import_Eager) {
             // Import.Eager (shared)
             int opcode = ROP_HANDLER_Import_Eager;
@@ -61660,25 +61686,31 @@ IR_OUTLINED_FN(Cold_NamespaceReadFrom_Mapping_Failed) {
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
             IR_PUBLISH_IP_ENTRY();
-            next_instr += 1;
+            next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_Import_Eager);
-            PyValue *const home_level = &IR_SLOT(IR_B(ir_word));
-            PyValue l;
-            PyValue *const home_fromlist = &IR_SLOT(IR_C(ir_word));
-            PyValue f;
+            PyValue *const home_level = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 0));
+            PyValueBorrow l;
+            PyValue *const home_fromlist = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 1));
+            PyValueBorrow f;
             PyValue ret1;
+            _PyRopSpan span2;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            _PyRopSpan span3;
             PyValue z;
-            l = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_level, B, 0)) : IR_HOME_TAKE(home_level, B, 0));
-            f = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_fromlist, C, 0)) : IR_HOME_TAKE(home_fromlist, C, 0));
+            assert(IR_B(ir_word) == 2);
+            l = PyValue_Borrow((*home_level));
+            f = PyValue_Borrow((*home_fromlist));
             IR_PUBLISH_IP();
-            ret1 = _PyRop_Extern(0, "frame.ImportName", _PyRop_ImportName(tstate, frame, _PyRop_NameAt(frame, IR_D(ir_word)), l, f, ROP_IMPORTKIND_IMPORT_EAGER));
+            ret1 = _PyRop_Extern(0, "frame.ImportName", _PyRop_ImportName(tstate, frame, ((uint32_t)IR_C(ir_word) | ((uint32_t)IR_D(ir_word) << 12)), l, f, ROP_IMPORTKIND_IMPORT_EAGER));
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Import_Eager_Failed;
             }
             z = ret1;
+            span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span2));
+            ROP_LEAF_DRAIN();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -61688,7 +61720,7 @@ IR_OUTLINED_FN(Cold_NamespaceReadFrom_Mapping_Failed) {
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
             rop_Import_Eager_Failed:
-            PROCESS_ERROR_AT(RAISE, 121, this_instr);
+            IR_OUTLINE_GOTO(Cold_Import_Eager_Failed);
         }
 
         TARGET(Import_Policy) {
@@ -61698,25 +61730,31 @@ IR_OUTLINED_FN(Cold_NamespaceReadFrom_Mapping_Failed) {
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
             IR_PUBLISH_IP_ENTRY();
-            next_instr += 1;
+            next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_Import_Policy);
-            PyValue *const home_level = &IR_SLOT(IR_B(ir_word));
-            PyValue l;
-            PyValue *const home_fromlist = &IR_SLOT(IR_C(ir_word));
-            PyValue f;
+            PyValue *const home_level = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 0));
+            PyValueBorrow l;
+            PyValue *const home_fromlist = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 1));
+            PyValueBorrow f;
             PyValue ret1;
+            _PyRopSpan span2;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            _PyRopSpan span3;
             PyValue z;
-            l = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_level, B, 0)) : IR_HOME_TAKE(home_level, B, 0));
-            f = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_fromlist, C, 0)) : IR_HOME_TAKE(home_fromlist, C, 0));
+            assert(IR_B(ir_word) == 2);
+            l = PyValue_Borrow((*home_level));
+            f = PyValue_Borrow((*home_fromlist));
             IR_PUBLISH_IP();
-            ret1 = _PyRop_Extern(0, "frame.ImportName", _PyRop_ImportName(tstate, frame, _PyRop_NameAt(frame, IR_D(ir_word)), l, f, ROP_IMPORTKIND_IMPORT_POLICY));
+            ret1 = _PyRop_Extern(0, "frame.ImportName", _PyRop_ImportName(tstate, frame, ((uint32_t)IR_C(ir_word) | ((uint32_t)IR_D(ir_word) << 12)), l, f, ROP_IMPORTKIND_IMPORT_POLICY));
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Import_Policy_Failed;
             }
             z = ret1;
+            span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span2));
+            ROP_LEAF_DRAIN();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -61726,7 +61764,7 @@ IR_OUTLINED_FN(Cold_NamespaceReadFrom_Mapping_Failed) {
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
             rop_Import_Policy_Failed:
-            PROCESS_ERROR_AT(RAISE, 121, this_instr);
+            IR_OUTLINE_GOTO(Cold_Import_Eager_Failed);
         }
 
         TARGET(Import_Lazy) {
@@ -61736,25 +61774,31 @@ IR_OUTLINED_FN(Cold_NamespaceReadFrom_Mapping_Failed) {
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
             IR_PUBLISH_IP_ENTRY();
-            next_instr += 1;
+            next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_Import_Lazy);
-            PyValue *const home_level = &IR_SLOT(IR_B(ir_word));
-            PyValue l;
-            PyValue *const home_fromlist = &IR_SLOT(IR_C(ir_word));
-            PyValue f;
+            PyValue *const home_level = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 0));
+            PyValueBorrow l;
+            PyValue *const home_fromlist = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 1));
+            PyValueBorrow f;
             PyValue ret1;
+            _PyRopSpan span2;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            _PyRopSpan span3;
             PyValue z;
-            l = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_level, B, 0)) : IR_HOME_TAKE(home_level, B, 0));
-            f = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_fromlist, C, 0)) : IR_HOME_TAKE(home_fromlist, C, 0));
+            assert(IR_B(ir_word) == 2);
+            l = PyValue_Borrow((*home_level));
+            f = PyValue_Borrow((*home_fromlist));
             IR_PUBLISH_IP();
-            ret1 = _PyRop_Extern(0, "frame.ImportName", _PyRop_ImportName(tstate, frame, _PyRop_NameAt(frame, IR_D(ir_word)), l, f, ROP_IMPORTKIND_IMPORT_LAZY));
+            ret1 = _PyRop_Extern(0, "frame.ImportName", _PyRop_ImportName(tstate, frame, ((uint32_t)IR_C(ir_word) | ((uint32_t)IR_D(ir_word) << 12)), l, f, ROP_IMPORTKIND_IMPORT_LAZY));
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Import_Lazy_Failed;
             }
             z = ret1;
+            span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span2));
+            ROP_LEAF_DRAIN();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -61764,7 +61808,7 @@ IR_OUTLINED_FN(Cold_NamespaceReadFrom_Mapping_Failed) {
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
             rop_Import_Lazy_Failed:
-            PROCESS_ERROR_AT(RAISE, 121, this_instr);
+            IR_OUTLINE_GOTO(Cold_Import_Eager_Failed);
         }
 
         TARGET(ImportFrom_From) {

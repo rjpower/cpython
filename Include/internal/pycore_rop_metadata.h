@@ -1039,6 +1039,9 @@ _PyRop_ArmAdmits(int handler, _PyIRWord word)
         case ROP_HANDLER_Call_Bound2_TT:
         case ROP_HANDLER_Call_Bound2:
             return (_PyIR_CallSlotOperands(word) - _PyIR_CallHasSelf(word)) == 2;
+        case ROP_HANDLER_Import_Eager:
+        case ROP_HANDLER_Import_Policy:
+        case ROP_HANDLER_Import_Lazy:
         case ROP_HANDLER_BuildText_Interpolation:
         case ROP_HANDLER_BuildText_Template:
             return IR_B(word) == 2;
@@ -1456,7 +1459,7 @@ static const _PyRopOperand _PyRop_Operands_Completion[] = {
 };
 static const _PyRopOperand _PyRop_Operands_Const[] = {
     {"dst", ROP_FIELD_HOME, ROP_ROLE_DST, 0, 12, 16, IR_F_LOCAL_A},  /* Dst */
-    {"index", ROP_FIELD_IMM, ROP_ROLE_NONE, 0, 16, 28, 0},  /* U16 */
+    {"index", ROP_FIELD_IMM, ROP_ROLE_NONE, 0, 24, 28, 0},  /* U24 */
 };
 static const _PyRopOperand _PyRop_Operands_Contains[] = {
     {"dst", ROP_FIELD_HOME, ROP_ROLE_DST, 0, 12, 16, IR_F_LOCAL_A},  /* Dst */
@@ -1551,9 +1554,8 @@ static const _PyRopOperand _PyRop_Operands_Identity[] = {
 };
 static const _PyRopOperand _PyRop_Operands_Import[] = {
     {"dst", ROP_FIELD_HOME, ROP_ROLE_DST, 0, 12, 16, IR_F_LOCAL_A},  /* Dst */
-    {"level", ROP_FIELD_HOME, ROP_ROLE_SRC, 0, 12, 28, IR_F_LOCAL_B},  /* Src */
-    {"fromlist", ROP_FIELD_HOME, ROP_ROLE_SRC, 0, 12, 40, IR_F_LOCAL_C},  /* Src */
-    {"name", ROP_FIELD_NAME, ROP_ROLE_NONE, 0, 12, 52, 0},  /* Name */
+    {"parts", ROP_FIELD_VECTOR, ROP_ROLE_SRC, 1, 12, 28, 0},  /* Span<Src> */
+    {"name", ROP_FIELD_IMM, ROP_ROLE_NONE, 0, 24, 40, 0},  /* U24 */
 };
 static const _PyRopOperand _PyRop_Operands_ImportFrom[] = {
     {"dst", ROP_FIELD_HOME, ROP_ROLE_DST, 0, 12, 16, IR_F_LOCAL_A},  /* Dst */
@@ -1631,7 +1633,7 @@ static const _PyRopOperand _PyRop_Operands_Pattern[] = {
 static const _PyRopOperand _PyRop_Operands_PatternClass[] = {
     {"dst", ROP_FIELD_HOME, ROP_ROLE_DST, 0, 12, 16, IR_F_LOCAL_A},  /* Dst */
     {"parts", ROP_FIELD_VECTOR, ROP_ROLE_SRC, 1, 12, 28, 0},  /* Span<Src> */
-    {"count", ROP_FIELD_IMM, ROP_ROLE_NONE, 0, 16, 40, 0},  /* U16 */
+    {"count", ROP_FIELD_IMM, ROP_ROLE_NONE, 0, 24, 40, 0},  /* U24 */
 };
 static const _PyRopOperand _PyRop_Operands_PatternKeys[] = {
     {"dst", ROP_FIELD_HOME, ROP_ROLE_DST, 0, 12, 16, IR_F_LOCAL_A},  /* Dst */
@@ -1822,7 +1824,7 @@ static const _PyRopFamily _PyRop_Families[ROP_NUM_FAMILIES] = {
     [ROP_FAMILY_GetMethod] = {"GetMethod", 5, 1, ROP_HANDLER_GetMethod_Generic, _PyRop_Operands_GetMethod},
     [ROP_FAMILY_GlobalRead] = {"GlobalRead", 3, 0, ROP_HANDLER_GlobalRead_Generic, _PyRop_Operands_GlobalRead},
     [ROP_FAMILY_Identity] = {"Identity", 4, 0, -1, _PyRop_Operands_Identity},
-    [ROP_FAMILY_Import] = {"Import", 4, 0, -1, _PyRop_Operands_Import},
+    [ROP_FAMILY_Import] = {"Import", 3, 0, -1, _PyRop_Operands_Import},
     [ROP_FAMILY_ImportFrom] = {"ImportFrom", 3, 0, -1, _PyRop_Operands_ImportFrom},
     [ROP_FAMILY_Intrinsic] = {"Intrinsic", 3, 0, -1, _PyRop_Operands_Intrinsic},
     [ROP_FAMILY_IntrinsicPair] = {"IntrinsicPair", 4, 0, -1, _PyRop_Operands_IntrinsicPair},
@@ -2559,9 +2561,9 @@ static const uint16_t _PyRop_ArmEffects[ROP_NUM_ARMS] = {
     [ROP_HANDLER_NamespaceWrite_Name - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* NamespaceWrite.Name */
     [ROP_HANDLER_NamespaceWrite_Global - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* NamespaceWrite.Global */
     [ROP_HANDLER_SetupAnnotations_Setup - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* SetupAnnotations.Setup */
-    [ROP_HANDLER_Import_Eager - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* Import.Eager */
-    [ROP_HANDLER_Import_Policy - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* Import.Policy */
-    [ROP_HANDLER_Import_Lazy - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* Import.Lazy */
+    [ROP_HANDLER_Import_Eager - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* Import.Eager */
+    [ROP_HANDLER_Import_Policy - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* Import.Policy */
+    [ROP_HANDLER_Import_Lazy - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* Import.Lazy */
     [ROP_HANDLER_ImportFrom_From - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* ImportFrom.From */
     [ROP_HANDLER_ImportFrom_FromLast - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* ImportFrom.FromLast */
     [ROP_HANDLER_Binary_Int_NB_INPLACE_ADD_LLL - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* Binary.Int_NB_INPLACE_ADD_LLL */
@@ -3000,9 +3002,9 @@ static const _PyRopArmLog _PyRop_ArmLog[ROP_NUM_ARMS] = {
     [ROP_HANDLER_NamespaceWrite_Name - ROP_FIRST_HANDLER] = {1, 0, {{1, 40, 12, 0}}},  /* NamespaceWrite.Name */
     [ROP_HANDLER_NamespaceWrite_Global - ROP_FIRST_HANDLER] = {1, 0, {{1, 40, 12, 0}}},  /* NamespaceWrite.Global */
     [ROP_HANDLER_SetupAnnotations_Setup - ROP_FIRST_HANDLER] = {0, 0},  /* SetupAnnotations.Setup */
-    [ROP_HANDLER_Import_Eager - ROP_FIRST_HANDLER] = {2, 0, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* Import.Eager */
-    [ROP_HANDLER_Import_Policy - ROP_FIRST_HANDLER] = {2, 0, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* Import.Policy */
-    [ROP_HANDLER_Import_Lazy - ROP_FIRST_HANDLER] = {2, 0, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* Import.Lazy */
+    [ROP_HANDLER_Import_Eager - ROP_FIRST_HANDLER] = {0, 0},  /* Import.Eager */
+    [ROP_HANDLER_Import_Policy - ROP_FIRST_HANDLER] = {0, 0},  /* Import.Policy */
+    [ROP_HANDLER_Import_Lazy - ROP_FIRST_HANDLER] = {0, 0},  /* Import.Lazy */
     [ROP_HANDLER_ImportFrom_From - ROP_FIRST_HANDLER] = {1, 0, {{1, 28, 12, 0}}},  /* ImportFrom.From */
     [ROP_HANDLER_ImportFrom_FromLast - ROP_FIRST_HANDLER] = {1, 0, {{1, 28, 12, 0}}},  /* ImportFrom.FromLast */
     [ROP_HANDLER_Binary_Int_NB_INPLACE_ADD_LLL - ROP_FIRST_HANDLER] = {2, 0, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* Binary.Int_NB_INPLACE_ADD_LLL */
@@ -3305,8 +3307,8 @@ static const _PyRopPoint _PyRop_Points[223] = {
     {"GlobalRead.Done", ROP_FAMILY_GlobalRead, 117, 0, 1, 0, 0, 0, (1 << 0)},
     {"GlobalRead.Failed", ROP_FAMILY_GlobalRead, 118, 0, 0, 1, 0, 0, 0},
     {"Identity.Done", ROP_FAMILY_Identity, 119, 0, 1, 0, 0, (1 << 2) | (1 << 1), (1 << 0)},
-    {"Import.Done", ROP_FAMILY_Import, 120, 0, 1, 0, 0, (1 << 1) | (1 << 2), (1 << 0)},
-    {"Import.Failed", ROP_FAMILY_Import, 121, 0, 0, 1, 0, (1 << 1) | (1 << 2), 0},
+    {"Import.Done", ROP_FAMILY_Import, 120, 0, 1, 0, 0, (1 << 1), (1 << 0)},
+    {"Import.Failed", ROP_FAMILY_Import, 121, 0, 0, 1, 0, (1 << 1), 0},
     {"ImportFrom.Done", ROP_FAMILY_ImportFrom, 122, 0, 1, 0, (1 << 1), 0, (1 << 0)},
     {"ImportFrom.Failed", ROP_FAMILY_ImportFrom, 123, 0, 0, 1, (1 << 1), 0, 0},
     {"ImportFrom.LastDone", ROP_FAMILY_ImportFrom, 124, 0, 1, 0, 0, (1 << 1), (1 << 0)},

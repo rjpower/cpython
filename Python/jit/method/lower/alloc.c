@@ -818,7 +818,7 @@ resolve_map_key_const_word(const MJInlineSite *site, const MJBlockEmit *be,
         if ((ph == ROP_HANDLER_Const_Pool || ph == ROP_HANDLER_Const_Pool_T) &&
             (int)IR_A(m->words[pw]) == slot)
         {
-            Py_ssize_t cidx = (Py_ssize_t)IR_B(m->words[pw]);
+            Py_ssize_t cidx = (Py_ssize_t)IR_BC(m->words[pw]);
             if (cidx >= 0 && cidx < PyTuple_GET_SIZE(m->code->co_consts)) {
                 *out_word = (int64_t)_PyValue_Word(
                     PyTuple_GET_VALUE(m->code->co_consts, cidx));

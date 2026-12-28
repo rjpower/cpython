@@ -120,7 +120,7 @@ value_frame_is_current(PyThreadState *tstate, _PyInterpreterFrame *frame)
 /* IMPORT_NAME's level as a C int, PyLong_AsInt() of it: -1 with an exception
  * set on error.  The compiler's level is an inline int. */
 static inline int
-value_import_level(PyValue level)
+value_import_level(PyValueBorrow level)
 {
     if (PyValue_IsInlineInt(level)) {
         int64_t i = PyValue_InlineInt64(level);
@@ -128,13 +128,7 @@ value_import_level(PyValue level)
             return (int)i;
         }
     }
-    PyObject *level_o = PyValue_AsObject(level);
-    if (level_o == NULL) {
-        return -1;
-    }
-    int ilevel = _PyValue_AsInt(PyValue_FromObjectBorrow(level_o));
-    Py_DECREF(level_o);
-    return ilevel;
+    return _PyValue_AsInt(level);
 }
 
 /* namespace[name] for the load rows, with a lazy import reified (Python/ceval.c) */

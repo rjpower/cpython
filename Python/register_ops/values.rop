@@ -3,13 +3,13 @@
 // The arm is the kind of constant, chosen by the lowering: Pool, the
 // code's constant `index`; Small, the immediate int `index`; Common, the
 // interpreter root `index`
-family py.Const(dst: Dst, index: U16)
+family py.Const(dst: Dst, index: U24)
   exits(next);
 
 point py.Const.Done(current, next_head, clear) keep() spent() defs(dst);
 
 // A new owner of the code's constant i; the compiler's index is in range
-macro obj.CodeConstant(%fr: Frame, %i: U16)
+macro obj.CodeConstant(%fr: Frame, %i: U24)
   -> O
   effects(reads(Frame.executable, Code.consts, Tuple.items))
   feedback()

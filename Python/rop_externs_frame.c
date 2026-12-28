@@ -1334,9 +1334,10 @@ _PyRop_SetupAnnotations(PyThreadState *tstate, _PyInterpreterFrame *frame)
 
 PyValue
 _PyRop_ImportName(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  PyObject *name, PyValue level, PyValue fromlist,
-                  uint32_t kind)
+                  uint32_t name_idx, PyValueBorrow level,
+                  PyValueBorrow fromlist, uint32_t kind)
 {
+    PyObject *name = _PyRop_NameAt(frame, name_idx);
     // The compiler loads fromlist from a constant: None or a tuple of str
     PyObject *fromlist_o = PyValue_AsKnownObjectBorrow(fromlist);
     // The level is an inline int: read it without a box
@@ -1357,8 +1358,6 @@ _PyRop_ImportName(PyThreadState *tstate, _PyInterpreterFrame *frame,
                                        name, fromlist_o, ilevel);
         }
     }
-    PyValue_XCLOSE(level);
-    PyValue_XCLOSE(fromlist);
     return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
 }
 

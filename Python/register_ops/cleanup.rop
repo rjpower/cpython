@@ -46,7 +46,7 @@ extern obj.StopIterationValue(%e: B)
     review: "the former CLEANUP_THROW: _PyStopIteration_GetValue.",
     contract: "Reads the exception's value attribute; a new owner. No callback.");
 
-arm py.CleanupThrow.Generic(exc: Exception) split
+arm py.CleanupThrow.Generic split
   effects(reads, writes, allocates, releases on (completed), runs_python, raises)
   feedback()
   exits(jump, unwind, raise, redirect)
@@ -116,8 +116,8 @@ extern frame.EndAsyncForEvent(%t: Thread, %f: Frame, %at: Site)
     contract: "The operands stay in their homes. A callback may raise, or move the frame, whose"
               "return_pc then names the word to run.");
 
-arm py.EndAsyncFor.Generic(exc: Exception) split
-  effects(reads, writes, releases, runs_python, raises)
+arm py.EndAsyncFor.Generic split
+  effects(reads, allocates, writes, releases, runs_python, raises)
   feedback()
   exits(next, unwind)
 {
@@ -137,7 +137,7 @@ arm py.EndAsyncFor.Generic(exc: Exception) split
 
 // The observed twin: the event first, then the word
 arm py.EndAsyncFor.Observed split observes
-  effects(reads, writes, releases, runs_python, raises)
+  effects(reads, allocates, writes, releases, runs_python, raises)
   feedback()
   exits(next, unwind, raise, redirect)
 {
@@ -197,7 +197,7 @@ extern frame.WithExitBound(%fn: B, %exc: B)
     review: "the former WITH_EXCEPT_START with a NULL exit_self.",
     contract: "As with_exit_call, with the exit function bound.");
 
-arm py.WithExit.Generic(exc: Exception) shared
+arm py.WithExit.Generic shared
   effects(reads, allocates, releases on (dst), runs_python, raises)
   feedback()
   exits(next, raise)

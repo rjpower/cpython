@@ -3247,8 +3247,18 @@ emit_fast_call_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                 _PyMethodTarget_ReloadPinnedLocals(c, m);
             }
             uint32_t ok_box = a64_cbnz_fwd(&c->a, A64_X0);
-            a64_mov_imm(&c->a, A64_SCRATCH0, (int64_t)st->ret_w);
-            a64_b(&c->a, jit_label_from_raw(tramps->tramp_raise_word));
+            if (st->ret_w <= 0xFFFFu) {
+                a64_mov_imm(&c->a, A64_SCRATCH0, (int64_t)st->ret_w);
+                tramps->used |= MJ_TRAMP_RAISE_WORD;
+                a64_b(&c->a, jit_label_from_raw(tramps->tramp_raise_word));
+            }
+            else {
+                a64_mov_imm(&c->a, A64_SCRATCH0,
+                            (int64_t)(uintptr_t)&m->words[st->ret_w]);
+                a64_mov_imm(&c->a, A64_SCRATCH1, 0);
+                tramps->used |= MJ_TRAMP_RAISE;
+                a64_b(&c->a, jit_label_from_raw(tramps->tramp_raise));
+            }
             a64_patch_fwd(&c->a, ok_box);
             tramps->used |= MJ_TRAMP_FAST_DRAIN | MJ_TRAMP_INTERPRET;
             a64_mov_rr(&c->a, A64_X2, A64_X0);

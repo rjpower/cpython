@@ -2578,7 +2578,9 @@ lower_memory(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             int32_t imm, item_imm;
             int list = use_gpr(c, v.l, R10);
             x64_load(&c->a, R10, list, NO_INDEX, 1, (int32_t)offsetof(PyListObject, ob_item), 8, 0);
-            if (const_imm32(c, v.i, &imm)) {
+            if (const_imm32(c, v.i, &imm) &&
+                imm >= INT32_MIN / 8 && imm <= INT32_MAX / 8)
+            {
                 if (const_imm32(c, v.item, &item_imm)) {
                     x64_store_imm32(&c->a, item_imm, R10, NO_INDEX, 1, imm * 8, 8);
                 }
@@ -2595,7 +2597,14 @@ lower_memory(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                 }
             }
             else {
-                _PyTRACE_FAIL(c, "%%%u: obj.ListPlaceItem at an index outside a register", k);
+                int idx = use_gpr(c, v.i, R11);
+                x64_lea(&c->a, R10, R10, idx, 8, 0);
+                if (const_imm32(c, v.item, &item_imm)) {
+                    x64_store_imm32(&c->a, item_imm, R10, NO_INDEX, 1, 0, 8);
+                }
+                else {
+                    x64_store(&c->a, use_gpr(c, v.item, R11), R10, NO_INDEX, 1, 0, 8);
+                }
             }
             return;
         }
@@ -2605,7 +2614,9 @@ lower_memory(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             int s = use_gpr(c, v.s, R10);
             int dst = def_reg(c, k);
             int32_t imm;
-            if (const_imm32(c, v.i, &imm)) {
+            if (const_imm32(c, v.i, &imm) &&
+                imm >= 0 && imm <= INT32_MAX - (int32_t)sizeof(PyASCIIObject))
+            {
                 x64_load(&c->a, dst, s, NO_INDEX, 1,
                          (int32_t)sizeof(PyASCIIObject) + imm, 1, 0);
             }

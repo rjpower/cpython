@@ -2218,10 +2218,14 @@ static int rop_leaf_146(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_147(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.SwapHandled", _PyRop_SwapHandled((PyThreadState *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]}));
-    if (1) {
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.SwapHandled", _PyRop_SwapHandled((PyThreadState *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]}));
+    if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;
+    }
+    if ((r).bits == 0) {
+        out[0] = 0;
+        return 1;
     }
     return -1;
 }

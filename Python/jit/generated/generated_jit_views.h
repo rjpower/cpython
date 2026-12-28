@@ -5916,12 +5916,12 @@ _PyJitB_own_RetireFailedOperand(_PyJitRef f, _PyJitRef x)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_own_RetireFailedOperand, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 2}, .args = {f, x}};
 }
 
-typedef struct { _PyJitRef t; _PyJitRef x; } _PyJitV_obj_SwapHandled;
+typedef struct { _PyJitRef t; _PyJitRef x; int64_t ncase; } _PyJitV_obj_SwapHandled;
 static inline _PyJitV_obj_SwapHandled
 _PyJitV_obj_SwapHandled_from(const _PyJitIns *ins, const _PyJitRef *x)
 {
     _PyJitView_Check(ins, _PyJIT_OP_obj_SwapHandled, 2, 2);
-    return (_PyJitV_obj_SwapHandled){x[0], x[1]};
+    return (_PyJitV_obj_SwapHandled){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_obj_SwapHandled
 _PyJitV_obj_SwapHandled_sp(JitInsSpan sp, uint32_t k)
@@ -5940,9 +5940,9 @@ _PyJitV_obj_SwapHandled_of(const _PyJitIR *ir, uint32_t k)
     return _PyJitV_obj_SwapHandled_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
-_PyJitB_obj_SwapHandled(_PyJitRef t, _PyJitRef x)
+_PyJitB_obj_SwapHandled(_PyJitRef t, _PyJitRef x, int64_t ncase)
 {
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_SwapHandled, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 2}, .args = {t, x}};
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_SwapHandled, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 2}, .args = {t, x}};
 }
 
 typedef struct { _PyJitRef t; _PyJitRef x; } _PyJitV_obj_RestoreHandled;

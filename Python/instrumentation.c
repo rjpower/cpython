@@ -1052,7 +1052,7 @@ call_one_instrument(
 {
     assert(0 <= tool && tool < 8);
     assert(tstate->tracing == 0);
-    PyObject *instrument = interp->monitoring_callables[tool][event];
+    PyObject *instrument = Py_XNewRef(interp->monitoring_callables[tool][event]);
     if (instrument == NULL) {
         return 0;
     }
@@ -1071,6 +1071,7 @@ call_one_instrument(
     impl->observed_frame = old_observed;
     tstate->tracing--;
     tstate->what_event = old_what;
+    Py_DECREF(instrument);
     if (PyValue_IsNull(res)) {
         return -1;
     }
@@ -5073,8 +5074,12 @@ branch_handler_vectorcall(
         /* Already disabled */
         return disable;
     }
+    bool right = self->right;
+    int tool_id = self->tool_id;
+    PyObject *handler = Py_NewRef(self->handler);
     PyValue res = _PyValue_VectorcallTstate(
-        tstate, _borrowed_word(self->handler), args, nargsf, kwnames);
+        tstate, _borrowed_word(handler), args, nargsf, kwnames);
+    Py_DECREF(handler);
     if (PyValue_IsObject(res) &&
         PyValue_AsKnownObjectBorrow(res) == &_PyInstrumentation_DISABLE) {
         int offset;
@@ -5082,8 +5087,8 @@ branch_handler_vectorcall(
         if (is_branch(base)) {
             // Both branches are events of the jump's own location
             offset = src_offset;
-            other_event = self->right ? PY_MONITORING_EVENT_BRANCH_LEFT
-                                      : PY_MONITORING_EVENT_BRANCH_RIGHT;
+            other_event = right ? PY_MONITORING_EVENT_BRANCH_LEFT
+                                : PY_MONITORING_EVENT_BRANCH_RIGHT;
         }
         else {
             // The BRANCH_LEFT of an `async for`: its other branch is the
@@ -5092,9 +5097,13 @@ branch_handler_vectorcall(
         }
         PyInterpreterState *interp = _PyInterpreterState_GET();
         _PyEval_StopTheWorld(interp);
-        bool had = location_has_tools(code, offset);
-        remove_tools(code, offset, other_event, 1 << self->tool_id);
-        observation_disabled(code, offset, had);
+        if (word_has_events(code, offset) && code->_co_monitoring != NULL &&
+            code->_co_monitoring->tools != NULL)
+        {
+            bool had = location_has_tools(code, offset);
+            remove_tools(code, offset, other_event, 1 << tool_id);
+            observation_disabled(code, offset, had);
+        }
         _PyEval_StartTheWorld(interp);
     }
     return res;

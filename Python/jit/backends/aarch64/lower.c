@@ -2656,7 +2656,9 @@ lower_memory(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             int s = use_gpr(c, v.s, A64_SCRATCH0);
             int dst = def_reg(c, k);
             int32_t imm;
-            if (const_imm32(c, v.i, &imm)) {
+            if (const_imm32(c, v.i, &imm) &&
+                imm >= 0 && imm <= INT32_MAX - (int32_t)sizeof(PyASCIIObject))
+            {
                 a64_load(&c->a, dst, s, (int32_t)sizeof(PyASCIIObject) + imm, 1, 0);
             }
             else {

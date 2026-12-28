@@ -234,7 +234,7 @@ _PyRop_Complete_ForIter_Complete(
     ROP_TAIL_PARK_FIRST(own_pair_cursor);
     ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_ForIter_Complete_ExitEventFailed:
-    PROCESS_ERROR_AT(RAISE, 98, frame->instr_ptr);
+    PROCESS_ERROR_AT(RAISE, 99, frame->instr_ptr);
     rop_ForIter_Complete_ExitMoved:
     IR_REDIRECT();
 }
@@ -293,11 +293,11 @@ _PyRop_Complete_ForIter_CompleteObserved(
     rop_ForIter_CompleteObserved_Tail0_Rest2:
     ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_ForIter_CompleteObserved_StopFailed:
-    PROCESS_ERROR_AT(RAISE, 95, this_instr);
+    PROCESS_ERROR_AT(RAISE, 96, this_instr);
     rop_ForIter_CompleteObserved_StopMoved:
     IR_REDIRECT();
     rop_ForIter_CompleteObserved_ExitEventFailed:
-    PROCESS_ERROR_AT(RAISE, 98, frame->instr_ptr);
+    PROCESS_ERROR_AT(RAISE, 99, frame->instr_ptr);
     rop_ForIter_CompleteObserved_ExitMoved:
     IR_REDIRECT();
 }
@@ -478,11 +478,11 @@ _PyRop_Complete_Send_CompleteObserved(
     }
     IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_Send_CompleteObserved_Failed:
-    PROCESS_ERROR_AT(RAISE, 175, this_instr);
+    PROCESS_ERROR_AT(RAISE, 176, this_instr);
     rop_Send_CompleteObserved_Moved:
     IR_REDIRECT();
     rop_Send_CompleteObserved_ExitFailed:
-    PROCESS_ERROR_AT(RAISE, 177, this_instr);
+    PROCESS_ERROR_AT(RAISE, 178, this_instr);
     rop_Send_CompleteObserved_ExitMoved:
     IR_REDIRECT();
 }

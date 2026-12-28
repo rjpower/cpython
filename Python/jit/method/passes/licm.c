@@ -2088,7 +2088,13 @@ mj_licm_detect_loop_lease(const MJMethod *m,
         switch (_PyMethodCfg_TermKind(m, bid)) {
             case MJ_TERM_JUMP:
             case MJ_TERM_BRANCH:
+                break;
             case MJ_TERM_JUMP_WARM:
+                /* Poll-release rewrite redirects JUMP_WARM to ph_bid (which
+                 * re-enters hdr), so only backedges targeting hdr are valid. */
+                if (_PyMethodCfg_Succ(m, bid, 0).v != hdr) {
+                    return 0;
+                }
                 break;
             case MJ_TERM_CASES: {
                 const MJTermCases *cases = _PyMethodCfg_TermCases(m, bid);
@@ -2198,6 +2204,7 @@ mj_licm_rewrite_loop_for_lease(MJMethod *m, const uint8_t *in_lease,
             uint32_t jw_target = jw->target;
             uint32_t jw_site = jw->site_idx;
             JitBlockId jw_succ = _PyMethodCfg_Succ(m, bid, 0);
+            assert(lqt > 0 && jw_succ.v == (int32_t)loop_wk[0]);
             JitBlockId rjw = _PyMethodCfg_AddBlockInRegion(m, -1, 1, bi_vm, 0u);
             if (!jit_block_is_valid(rjw)) {
                 return -1;

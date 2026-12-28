@@ -3844,8 +3844,17 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             }
             x64_test_rr(&c->a, RAX, RAX);
             uint32_t ok_box = x64_jcc_short_fwd(&c->a, CC_NE);
-            mov_word_idx(&c->a, R10, st->ret_w);
-            x64_jmp(&c->a, jit_label_from_raw(tramps->tramp_raise_word));
+            if (st->ret_w <= 0xFFFFu) {
+                mov_word_idx(&c->a, R10, st->ret_w);
+                tramps->used |= MJ_TRAMP_RAISE_WORD;
+                x64_jmp(&c->a, jit_label_from_raw(tramps->tramp_raise_word));
+            }
+            else {
+                x64_mov_imm(&c->a, R10, (int64_t)(uintptr_t)&m->words[st->ret_w]);
+                x64_xor_rr32(&c->a, R11, R11);
+                tramps->used |= MJ_TRAMP_RAISE;
+                x64_jmp(&c->a, jit_label_from_raw(tramps->tramp_raise));
+            }
             x64_patch_short_fwd(&c->a, ok_box);
             tramps->used |= MJ_TRAMP_FAST_DRAIN | MJ_TRAMP_INTERPRET;
             x64_mov_rr(&c->a, R8, RAX);

@@ -1132,141 +1132,142 @@ _PyRop_ArmAdmits(int handler, _PyIRWord word)
 #define ROP_POINT_EndAsyncFor_EventFailed 85
 #define ROP_POINT_EndAsyncFor_Raised 86
 #define ROP_POINT_ExceptEnter_Done 87
-#define ROP_POINT_ExceptGroupMatch_Done 88
-#define ROP_POINT_ExceptGroupMatch_Failed 89
-#define ROP_POINT_ExceptLeave_Done 90
-#define ROP_POINT_ExceptMatch_Done 91
-#define ROP_POINT_ExceptMatch_Invalid 92
-#define ROP_POINT_ForIter_Advanced 93
-#define ROP_POINT_ForIter_AllocFailed 94
-#define ROP_POINT_ForIter_Closed 95
-#define ROP_POINT_ForIter_Entered 96
-#define ROP_POINT_ForIter_Exhausted 97
-#define ROP_POINT_ForIter_ExitEvent 98
-#define ROP_POINT_ForIter_Failed 99
-#define ROP_POINT_ForIter_StepEvent 100
-#define ROP_POINT_ForIter_Stepped 101
-#define ROP_POINT_Format_Done 102
-#define ROP_POINT_Format_Failed 103
-#define ROP_POINT_FormatSpec_Done 104
-#define ROP_POINT_FormatSpec_Failed 105
-#define ROP_POINT_Function_Done 106
-#define ROP_POINT_Function_Failed 107
-#define ROP_POINT_GetAttr_Done 108
-#define ROP_POINT_GetAttr_Entered 109
-#define ROP_POINT_GetAttr_Failed 110
-#define ROP_POINT_GetItem_Done 111
-#define ROP_POINT_GetItem_Entered 112
-#define ROP_POINT_GetItem_Failed 113
-#define ROP_POINT_GetMethod_Done 114
-#define ROP_POINT_GetMethod_Failed 115
-#define ROP_POINT_GlobalRead_Done 116
-#define ROP_POINT_GlobalRead_Failed 117
-#define ROP_POINT_Identity_Done 118
-#define ROP_POINT_Import_Done 119
-#define ROP_POINT_Import_Failed 120
-#define ROP_POINT_ImportFrom_Done 121
-#define ROP_POINT_ImportFrom_Failed 122
-#define ROP_POINT_ImportFrom_LastDone 123
-#define ROP_POINT_ImportFrom_LastFailed 124
-#define ROP_POINT_Intrinsic_Done 125
-#define ROP_POINT_Intrinsic_Failed 126
-#define ROP_POINT_IntrinsicPair_Done 127
-#define ROP_POINT_IntrinsicPair_Failed 128
-#define ROP_POINT_IterClose_Done 129
-#define ROP_POINT_IterClose_Event 130
-#define ROP_POINT_IterOpen_Done 131
-#define ROP_POINT_IterOpen_Failed 132
-#define ROP_POINT_Jump_EventFailed 133
-#define ROP_POINT_Jump_PollFailed 134
-#define ROP_POINT_Length_Done 135
-#define ROP_POINT_Length_Failed 136
-#define ROP_POINT_LocalDelete_Done 137
-#define ROP_POINT_LocalDelete_Unbound 138
-#define ROP_POINT_LocalRead_Done 139
-#define ROP_POINT_LocalRead_Unbound 140
-#define ROP_POINT_LocalWrite_Done 141
-#define ROP_POINT_MaterializeKwargs_AllocFailed 142
-#define ROP_POINT_MaterializeKwargs_Done 143
-#define ROP_POINT_MergeKeywords_Done 144
-#define ROP_POINT_MergeKeywords_Failed 145
-#define ROP_POINT_Move_Copied 146
-#define ROP_POINT_Move_Done 147
-#define ROP_POINT_NamespaceRead_Done 148
-#define ROP_POINT_NamespaceRead_Failed 149
-#define ROP_POINT_NamespaceReadFrom_Done 150
-#define ROP_POINT_NamespaceReadFrom_Failed 151
-#define ROP_POINT_NamespaceWrite_DeleteFailed 152
-#define ROP_POINT_NamespaceWrite_Deleted 153
-#define ROP_POINT_NamespaceWrite_Done 154
-#define ROP_POINT_NamespaceWrite_Failed 155
-#define ROP_POINT_Pattern_Done 156
-#define ROP_POINT_PatternClass_Done 157
-#define ROP_POINT_PatternClass_Failed 158
-#define ROP_POINT_PatternKeys_Done 159
-#define ROP_POINT_PatternKeys_Failed 160
-#define ROP_POINT_Raise_Failed 161
-#define ROP_POINT_Raise_Reraised 162
-#define ROP_POINT_Reraise_Origin 163
-#define ROP_POINT_Reraise_Raised 164
-#define ROP_POINT_Resume_EventFailed 165
-#define ROP_POINT_Resume_InstrumentFailed 166
-#define ROP_POINT_Resume_PollFailed 167
-#define ROP_POINT_Retire_Done 168
-#define ROP_POINT_Return_ConsumerFailed 169
-#define ROP_POINT_Return_Delivered 170
-#define ROP_POINT_Return_EventFailed 171
-#define ROP_POINT_Rotate_Done 172
-#define ROP_POINT_SaveLocal_Done 173
-#define ROP_POINT_Send_Abandoned 174
-#define ROP_POINT_Send_Closed 175
-#define ROP_POINT_Send_Completed 176
-#define ROP_POINT_Send_ExitEvent 177
-#define ROP_POINT_Send_Failed 178
-#define ROP_POINT_Send_Stepped 179
-#define ROP_POINT_Send_Yielded 180
-#define ROP_POINT_SetItem_Done 181
-#define ROP_POINT_SetItem_Failed 182
-#define ROP_POINT_SetupAnnotations_Done 183
-#define ROP_POINT_SetupAnnotations_Failed 184
-#define ROP_POINT_SliceRead_Done 185
-#define ROP_POINT_SliceRead_Failed 186
-#define ROP_POINT_SliceWrite_Done 187
-#define ROP_POINT_SliceWrite_Failed 188
-#define ROP_POINT_SpecialLookup_Done 189
-#define ROP_POINT_SpecialLookup_Failed 190
-#define ROP_POINT_Start_Failed 191
-#define ROP_POINT_SuperAttr_Done 192
-#define ROP_POINT_SuperAttr_Failed 193
-#define ROP_POINT_SuperAttrExplicit_Done 194
-#define ROP_POINT_SuperAttrExplicit_Failed 195
-#define ROP_POINT_SuperMethod_Done 196
-#define ROP_POINT_SuperMethod_Failed 197
-#define ROP_POINT_SuperMethodExplicit_Done 198
-#define ROP_POINT_SuperMethodExplicit_Failed 199
-#define ROP_POINT_TestBranch_Event 200
-#define ROP_POINT_TestBranch_Failed 201
-#define ROP_POINT_TestBranch_Fell 202
-#define ROP_POINT_TestBranch_Jumped 203
-#define ROP_POINT_Truth_Done 204
-#define ROP_POINT_Truth_Failed 205
-#define ROP_POINT_Unary_AllocFailed 206
-#define ROP_POINT_Unary_Done 207
-#define ROP_POINT_Unary_Failed 208
-#define ROP_POINT_Unpack_Done 209
-#define ROP_POINT_Unpack_Failed 210
-#define ROP_POINT_UnpackStar_Done 211
-#define ROP_POINT_UnpackStar_Failed 212
-#define ROP_POINT_UpdateContainer_Done 213
-#define ROP_POINT_UpdateContainer_Failed 214
-#define ROP_POINT_WithExit_Done 215
-#define ROP_POINT_WithExit_Failed 216
-#define ROP_POINT_Yield_EventFailed 217
-#define ROP_POINT_Yield_Resumed 218
-#define ROP_POINT_Yield_Retire 219
-#define ROP_POINT_YieldFrom_EventFailed 220
-#define ROP_POINT_YieldFrom_Resumed 221
-#define ROP_POINT_YieldFrom_Retire 222
+#define ROP_POINT_ExceptEnter_Failed 88
+#define ROP_POINT_ExceptGroupMatch_Done 89
+#define ROP_POINT_ExceptGroupMatch_Failed 90
+#define ROP_POINT_ExceptLeave_Done 91
+#define ROP_POINT_ExceptMatch_Done 92
+#define ROP_POINT_ExceptMatch_Invalid 93
+#define ROP_POINT_ForIter_Advanced 94
+#define ROP_POINT_ForIter_AllocFailed 95
+#define ROP_POINT_ForIter_Closed 96
+#define ROP_POINT_ForIter_Entered 97
+#define ROP_POINT_ForIter_Exhausted 98
+#define ROP_POINT_ForIter_ExitEvent 99
+#define ROP_POINT_ForIter_Failed 100
+#define ROP_POINT_ForIter_StepEvent 101
+#define ROP_POINT_ForIter_Stepped 102
+#define ROP_POINT_Format_Done 103
+#define ROP_POINT_Format_Failed 104
+#define ROP_POINT_FormatSpec_Done 105
+#define ROP_POINT_FormatSpec_Failed 106
+#define ROP_POINT_Function_Done 107
+#define ROP_POINT_Function_Failed 108
+#define ROP_POINT_GetAttr_Done 109
+#define ROP_POINT_GetAttr_Entered 110
+#define ROP_POINT_GetAttr_Failed 111
+#define ROP_POINT_GetItem_Done 112
+#define ROP_POINT_GetItem_Entered 113
+#define ROP_POINT_GetItem_Failed 114
+#define ROP_POINT_GetMethod_Done 115
+#define ROP_POINT_GetMethod_Failed 116
+#define ROP_POINT_GlobalRead_Done 117
+#define ROP_POINT_GlobalRead_Failed 118
+#define ROP_POINT_Identity_Done 119
+#define ROP_POINT_Import_Done 120
+#define ROP_POINT_Import_Failed 121
+#define ROP_POINT_ImportFrom_Done 122
+#define ROP_POINT_ImportFrom_Failed 123
+#define ROP_POINT_ImportFrom_LastDone 124
+#define ROP_POINT_ImportFrom_LastFailed 125
+#define ROP_POINT_Intrinsic_Done 126
+#define ROP_POINT_Intrinsic_Failed 127
+#define ROP_POINT_IntrinsicPair_Done 128
+#define ROP_POINT_IntrinsicPair_Failed 129
+#define ROP_POINT_IterClose_Done 130
+#define ROP_POINT_IterClose_Event 131
+#define ROP_POINT_IterOpen_Done 132
+#define ROP_POINT_IterOpen_Failed 133
+#define ROP_POINT_Jump_EventFailed 134
+#define ROP_POINT_Jump_PollFailed 135
+#define ROP_POINT_Length_Done 136
+#define ROP_POINT_Length_Failed 137
+#define ROP_POINT_LocalDelete_Done 138
+#define ROP_POINT_LocalDelete_Unbound 139
+#define ROP_POINT_LocalRead_Done 140
+#define ROP_POINT_LocalRead_Unbound 141
+#define ROP_POINT_LocalWrite_Done 142
+#define ROP_POINT_MaterializeKwargs_AllocFailed 143
+#define ROP_POINT_MaterializeKwargs_Done 144
+#define ROP_POINT_MergeKeywords_Done 145
+#define ROP_POINT_MergeKeywords_Failed 146
+#define ROP_POINT_Move_Copied 147
+#define ROP_POINT_Move_Done 148
+#define ROP_POINT_NamespaceRead_Done 149
+#define ROP_POINT_NamespaceRead_Failed 150
+#define ROP_POINT_NamespaceReadFrom_Done 151
+#define ROP_POINT_NamespaceReadFrom_Failed 152
+#define ROP_POINT_NamespaceWrite_DeleteFailed 153
+#define ROP_POINT_NamespaceWrite_Deleted 154
+#define ROP_POINT_NamespaceWrite_Done 155
+#define ROP_POINT_NamespaceWrite_Failed 156
+#define ROP_POINT_Pattern_Done 157
+#define ROP_POINT_PatternClass_Done 158
+#define ROP_POINT_PatternClass_Failed 159
+#define ROP_POINT_PatternKeys_Done 160
+#define ROP_POINT_PatternKeys_Failed 161
+#define ROP_POINT_Raise_Failed 162
+#define ROP_POINT_Raise_Reraised 163
+#define ROP_POINT_Reraise_Origin 164
+#define ROP_POINT_Reraise_Raised 165
+#define ROP_POINT_Resume_EventFailed 166
+#define ROP_POINT_Resume_InstrumentFailed 167
+#define ROP_POINT_Resume_PollFailed 168
+#define ROP_POINT_Retire_Done 169
+#define ROP_POINT_Return_ConsumerFailed 170
+#define ROP_POINT_Return_Delivered 171
+#define ROP_POINT_Return_EventFailed 172
+#define ROP_POINT_Rotate_Done 173
+#define ROP_POINT_SaveLocal_Done 174
+#define ROP_POINT_Send_Abandoned 175
+#define ROP_POINT_Send_Closed 176
+#define ROP_POINT_Send_Completed 177
+#define ROP_POINT_Send_ExitEvent 178
+#define ROP_POINT_Send_Failed 179
+#define ROP_POINT_Send_Stepped 180
+#define ROP_POINT_Send_Yielded 181
+#define ROP_POINT_SetItem_Done 182
+#define ROP_POINT_SetItem_Failed 183
+#define ROP_POINT_SetupAnnotations_Done 184
+#define ROP_POINT_SetupAnnotations_Failed 185
+#define ROP_POINT_SliceRead_Done 186
+#define ROP_POINT_SliceRead_Failed 187
+#define ROP_POINT_SliceWrite_Done 188
+#define ROP_POINT_SliceWrite_Failed 189
+#define ROP_POINT_SpecialLookup_Done 190
+#define ROP_POINT_SpecialLookup_Failed 191
+#define ROP_POINT_Start_Failed 192
+#define ROP_POINT_SuperAttr_Done 193
+#define ROP_POINT_SuperAttr_Failed 194
+#define ROP_POINT_SuperAttrExplicit_Done 195
+#define ROP_POINT_SuperAttrExplicit_Failed 196
+#define ROP_POINT_SuperMethod_Done 197
+#define ROP_POINT_SuperMethod_Failed 198
+#define ROP_POINT_SuperMethodExplicit_Done 199
+#define ROP_POINT_SuperMethodExplicit_Failed 200
+#define ROP_POINT_TestBranch_Event 201
+#define ROP_POINT_TestBranch_Failed 202
+#define ROP_POINT_TestBranch_Fell 203
+#define ROP_POINT_TestBranch_Jumped 204
+#define ROP_POINT_Truth_Done 205
+#define ROP_POINT_Truth_Failed 206
+#define ROP_POINT_Unary_AllocFailed 207
+#define ROP_POINT_Unary_Done 208
+#define ROP_POINT_Unary_Failed 209
+#define ROP_POINT_Unpack_Done 210
+#define ROP_POINT_Unpack_Failed 211
+#define ROP_POINT_UnpackStar_Done 212
+#define ROP_POINT_UnpackStar_Failed 213
+#define ROP_POINT_UpdateContainer_Done 214
+#define ROP_POINT_UpdateContainer_Failed 215
+#define ROP_POINT_WithExit_Done 216
+#define ROP_POINT_WithExit_Failed 217
+#define ROP_POINT_Yield_EventFailed 218
+#define ROP_POINT_Yield_Resumed 219
+#define ROP_POINT_Yield_Retire 220
+#define ROP_POINT_YieldFrom_EventFailed 221
+#define ROP_POINT_YieldFrom_Resumed 222
+#define ROP_POINT_YieldFrom_Retire 223
 
 /* How a family's operands sit in its words (Program.encodings): the field
  * kind, the role of a home, the bit offset in the 64-bit-per-word image of
@@ -2429,8 +2430,8 @@ static const uint16_t _PyRop_ArmEffects[ROP_NUM_ARMS] = {
     [ROP_HANDLER_CellStore_Set - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_READS | _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* CellStore.Set */
     [ROP_HANDLER_CellDelete_Unbind - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_READS | _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* CellDelete.Unbind */
     [ROP_HANDLER_CleanupThrow_Generic - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_READS | _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES,  /* CleanupThrow.Generic */
-    [ROP_HANDLER_EndAsyncFor_Generic - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_READS | _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* EndAsyncFor.Generic */
-    [ROP_HANDLER_EndAsyncFor_Observed - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_READS | _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* EndAsyncFor.Observed */
+    [ROP_HANDLER_EndAsyncFor_Generic - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_READS | _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* EndAsyncFor.Generic */
+    [ROP_HANDLER_EndAsyncFor_Observed - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_READS | _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* EndAsyncFor.Observed */
     [ROP_HANDLER_WithExit_Generic - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_READS | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* WithExit.Generic */
     [ROP_HANDLER_Build_Tuple - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_READS | _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* Build.Tuple */
     [ROP_HANDLER_Build_List - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* Build.List */
@@ -2449,9 +2450,9 @@ static const uint16_t _PyRop_ArmEffects[ROP_NUM_ARMS] = {
     [ROP_HANDLER_Unpack_List - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_READS | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* Unpack.List */
     [ROP_HANDLER_UnpackStar_Iterable - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* UnpackStar.Iterable */
     [ROP_HANDLER_Raise_Throw - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES,  /* Raise.Throw */
-    [ROP_HANDLER_Reraise_Plain - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_RAISES,  /* Reraise.Plain */
-    [ROP_HANDLER_Reraise_Origin - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_RAISES,  /* Reraise.Origin */
-    [ROP_HANDLER_ExceptEnter_Install - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_READS | _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* ExceptEnter.Install */
+    [ROP_HANDLER_Reraise_Plain - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES,  /* Reraise.Plain */
+    [ROP_HANDLER_Reraise_Origin - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES,  /* Reraise.Origin */
+    [ROP_HANDLER_ExceptEnter_Install - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_READS | _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* ExceptEnter.Install */
     [ROP_HANDLER_ExceptLeave_Restore - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_READS | _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* ExceptLeave.Restore */
     [ROP_HANDLER_ExceptMatch_Match - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_READS | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* ExceptMatch.Match */
     [ROP_HANDLER_ExceptGroupMatch_Split - ROP_FIRST_HANDLER] = _PyROP_ARM_EFF_READS | _PyROP_ARM_EFF_WRITES_FRAME | _PyROP_ARM_EFF_WRITES_HEAP | _PyROP_ARM_EFF_RUNS_PYTHON | _PyROP_ARM_EFF_ALLOCATES | _PyROP_ARM_EFF_RAISES | _PyROP_ARM_EFF_CAN_FALLTHROUGH | _PyROP_ARM_EFF_STRAIGHT_LINE,  /* ExceptGroupMatch.Split */
@@ -2871,7 +2872,7 @@ static const _PyRopArmLog _PyRop_ArmLog[ROP_NUM_ARMS] = {
     [ROP_HANDLER_CleanupThrow_Generic - ROP_FIRST_HANDLER] = {2, 0, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* CleanupThrow.Generic */
     [ROP_HANDLER_EndAsyncFor_Generic - ROP_FIRST_HANDLER] = {2, 0, {{0, 16, 12, 0}, {1, 28, 12, 0}}},  /* EndAsyncFor.Generic */
     [ROP_HANDLER_EndAsyncFor_Observed - ROP_FIRST_HANDLER] = {2, 0, {{0, 16, 12, 0}, {1, 28, 12, 0}}},  /* EndAsyncFor.Observed */
-    [ROP_HANDLER_WithExit_Generic - ROP_FIRST_HANDLER] = {2, 0, {{2, 40, 12, 0}, {3, 52, 12, 0}}},  /* WithExit.Generic */
+    [ROP_HANDLER_WithExit_Generic - ROP_FIRST_HANDLER] = {2, 0, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* WithExit.Generic */
     [ROP_HANDLER_Build_Tuple - ROP_FIRST_HANDLER] = {0, 0},  /* Build.Tuple */
     [ROP_HANDLER_Build_List - ROP_FIRST_HANDLER] = {0, 0},  /* Build.List */
     [ROP_HANDLER_Build_Set - ROP_FIRST_HANDLER] = {0, 0},  /* Build.Set */
@@ -3178,7 +3179,7 @@ static const _PyRopArmLog _PyRop_ArmLog[ROP_NUM_ARMS] = {
     [ROP_HANDLER_Retire_Close - ROP_FIRST_HANDLER] = {0, 0},  /* Retire.Close */
 };
 
-static const _PyRopPoint _PyRop_Points[222] = {
+static const _PyRopPoint _PyRop_Points[223] = {
     {"Add.AllocFailed", ROP_FAMILY_Add, 1, 0, 0, 1, (1 << 1) | (1 << 2), 0, 0},
     {"Add.Done", ROP_FAMILY_Add, 2, 0, 1, 0, 0, (1 << 2) | (1 << 1), (1 << 0)},
     {"Add.Entered", ROP_FAMILY_Add, 3, 1, 1, 0, (1 << 2) | (1 << 1), 0, 0},
@@ -3266,141 +3267,142 @@ static const _PyRopPoint _PyRop_Points[222] = {
     {"EndAsyncFor.EventFailed", ROP_FAMILY_EndAsyncFor, 85, 0, 5, 1, (1 << 0) | (1 << 1), 0, 0},
     {"EndAsyncFor.Raised", ROP_FAMILY_EndAsyncFor, 86, 0, 0, 1, (1 << 0) | (1 << 1), 0, 0},
     {"ExceptEnter.Done", ROP_FAMILY_ExceptEnter, 87, 0, 1, 2, 0, (1 << 2), (1 << 0) | (1 << 1)},
-    {"ExceptGroupMatch.Done", ROP_FAMILY_ExceptGroupMatch, 88, 0, 1, 2, 0, (1 << 2) | (1 << 3), (1 << 0) | (1 << 1)},
-    {"ExceptGroupMatch.Failed", ROP_FAMILY_ExceptGroupMatch, 89, 0, 0, 1, 0, (1 << 2) | (1 << 3), 0},
-    {"ExceptLeave.Done", ROP_FAMILY_ExceptLeave, 90, 0, 1, 2, 0, (1 << 0), 0},
-    {"ExceptMatch.Done", ROP_FAMILY_ExceptMatch, 91, 0, 1, 0, (1 << 1), (1 << 2), (1 << 0)},
-    {"ExceptMatch.Invalid", ROP_FAMILY_ExceptMatch, 92, 0, 0, 1, (1 << 1), (1 << 2), 0},
-    {"ForIter.Advanced", ROP_FAMILY_ForIter, 93, 0, 1, 0, (1 << 1), 0, (1 << 0)},
-    {"ForIter.AllocFailed", ROP_FAMILY_ForIter, 94, 0, 0, 1, (1 << 1), 0, 0},
-    {"ForIter.Closed", ROP_FAMILY_ForIter, 95, 0, 0, 1, (1 << 1), 0, 0},
-    {"ForIter.Entered", ROP_FAMILY_ForIter, 96, 1, 1, 0, (1 << 1), 0, (1 << 0)},
-    {"ForIter.Exhausted", ROP_FAMILY_ForIter, 97, 0, 2, 0, 0, (1 << 1), 0},
-    {"ForIter.ExitEvent", ROP_FAMILY_ForIter, 98, 0, 5, 1, (1 << 1), 0, 0},
-    {"ForIter.Failed", ROP_FAMILY_ForIter, 99, 0, 0, 1, (1 << 1), 0, 0},
-    {"ForIter.StepEvent", ROP_FAMILY_ForIter, 100, 0, 5, 1, (1 << 1), 0, 0},
-    {"ForIter.Stepped", ROP_FAMILY_ForIter, 101, 0, 1, 0, (1 << 1), (1 << 1), (1 << 0) | (1 << 1)},
-    {"Format.Done", ROP_FAMILY_Format, 102, 0, 1, 0, 0, (1 << 1), (1 << 0)},
-    {"Format.Failed", ROP_FAMILY_Format, 103, 0, 0, 1, 0, (1 << 1), 0},
-    {"FormatSpec.Done", ROP_FAMILY_FormatSpec, 104, 0, 1, 0, 0, (1 << 1) | (1 << 2), (1 << 0)},
-    {"FormatSpec.Failed", ROP_FAMILY_FormatSpec, 105, 0, 0, 1, 0, (1 << 1) | (1 << 2), 0},
-    {"Function.Done", ROP_FAMILY_Function, 106, 0, 1, 0, 0, (1 << 1) | (1 << 2), (1 << 0)},
-    {"Function.Failed", ROP_FAMILY_Function, 107, 0, 0, 1, 0, (1 << 1) | (1 << 2), 0},
-    {"GetAttr.Done", ROP_FAMILY_GetAttr, 108, 0, 1, 0, 0, (1 << 1), (1 << 0)},
-    {"GetAttr.Entered", ROP_FAMILY_GetAttr, 109, 1, 1, 0, (1 << 1), 0, 0},
-    {"GetAttr.Failed", ROP_FAMILY_GetAttr, 110, 0, 0, 1, 0, (1 << 1), 0},
-    {"GetItem.Done", ROP_FAMILY_GetItem, 111, 0, 1, 0, 0, (1 << 2) | (1 << 1), (1 << 0)},
-    {"GetItem.Entered", ROP_FAMILY_GetItem, 112, 1, 1, 0, (1 << 2) | (1 << 1), 0, 0},
-    {"GetItem.Failed", ROP_FAMILY_GetItem, 113, 0, 0, 1, 0, (1 << 2) | (1 << 1), 0},
-    {"GetMethod.Done", ROP_FAMILY_GetMethod, 114, 0, 1, 0, 0, (1 << 2), (1 << 0) | (1 << 1)},
-    {"GetMethod.Failed", ROP_FAMILY_GetMethod, 115, 0, 0, 1, 0, (1 << 2), 0},
-    {"GlobalRead.Done", ROP_FAMILY_GlobalRead, 116, 0, 1, 0, 0, 0, (1 << 0)},
-    {"GlobalRead.Failed", ROP_FAMILY_GlobalRead, 117, 0, 0, 1, 0, 0, 0},
-    {"Identity.Done", ROP_FAMILY_Identity, 118, 0, 1, 0, 0, (1 << 2) | (1 << 1), (1 << 0)},
-    {"Import.Done", ROP_FAMILY_Import, 119, 0, 1, 0, 0, (1 << 1) | (1 << 2), (1 << 0)},
-    {"Import.Failed", ROP_FAMILY_Import, 120, 0, 0, 1, 0, (1 << 1) | (1 << 2), 0},
-    {"ImportFrom.Done", ROP_FAMILY_ImportFrom, 121, 0, 1, 0, (1 << 1), 0, (1 << 0)},
-    {"ImportFrom.Failed", ROP_FAMILY_ImportFrom, 122, 0, 0, 1, (1 << 1), 0, 0},
-    {"ImportFrom.LastDone", ROP_FAMILY_ImportFrom, 123, 0, 1, 0, 0, (1 << 1), (1 << 0)},
-    {"ImportFrom.LastFailed", ROP_FAMILY_ImportFrom, 124, 0, 0, 1, 0, (1 << 1), 0},
-    {"Intrinsic.Done", ROP_FAMILY_Intrinsic, 125, 0, 1, 0, 0, (1 << 2), (1 << 0)},
-    {"Intrinsic.Failed", ROP_FAMILY_Intrinsic, 126, 0, 0, 1, 0, (1 << 2), 0},
-    {"IntrinsicPair.Done", ROP_FAMILY_IntrinsicPair, 127, 0, 1, 0, 0, (1 << 2) | (1 << 3), (1 << 0)},
-    {"IntrinsicPair.Failed", ROP_FAMILY_IntrinsicPair, 128, 0, 0, 1, 0, (1 << 2) | (1 << 3), 0},
-    {"IterClose.Done", ROP_FAMILY_IterClose, 129, 0, 1, 0, 0, (1 << 0), 0},
-    {"IterClose.Event", ROP_FAMILY_IterClose, 130, 0, 5, 1, (1 << 0), 0, 0},
-    {"IterOpen.Done", ROP_FAMILY_IterOpen, 131, 0, 1, 0, 0, (1 << 1) | (1 << 0), (1 << 0)},
-    {"IterOpen.Failed", ROP_FAMILY_IterOpen, 132, 0, 0, 1, (1 << 0), (1 << 1), 0},
-    {"Jump.EventFailed", ROP_FAMILY_Jump, 133, 0, 5, 1, 0, 0, 0},
-    {"Jump.PollFailed", ROP_FAMILY_Jump, 134, 0, 0, 1, 0, 0, 0},
-    {"Length.Done", ROP_FAMILY_Length, 135, 0, 1, 0, (1 << 1), 0, (1 << 0)},
-    {"Length.Failed", ROP_FAMILY_Length, 136, 0, 0, 1, (1 << 1), 0, 0},
-    {"LocalDelete.Done", ROP_FAMILY_LocalDelete, 137, 0, 1, 0, 0, (1 << 0), (1 << 0)},
-    {"LocalDelete.Unbound", ROP_FAMILY_LocalDelete, 138, 0, 0, 1, (1 << 0), 0, 0},
-    {"LocalRead.Done", ROP_FAMILY_LocalRead, 139, 0, 1, 0, (1 << 1), 0, (1 << 0)},
-    {"LocalRead.Unbound", ROP_FAMILY_LocalRead, 140, 0, 0, 1, (1 << 1), 0, 0},
-    {"LocalWrite.Done", ROP_FAMILY_LocalWrite, 141, 0, 1, 0, 0, (1 << 1) | (1 << 0), (1 << 0)},
-    {"MaterializeKwargs.AllocFailed", ROP_FAMILY_MaterializeKwargs, 142, 0, 0, 1, (1 << 0), 0, 0},
-    {"MaterializeKwargs.Done", ROP_FAMILY_MaterializeKwargs, 143, 0, 1, 0, 0, (1 << 0), (1 << 0)},
-    {"MergeKeywords.Done", ROP_FAMILY_MergeKeywords, 144, 0, 1, 0, (1 << 0) | (1 << 1), (1 << 2), 0},
-    {"MergeKeywords.Failed", ROP_FAMILY_MergeKeywords, 145, 0, 0, 1, (1 << 0) | (1 << 1) | (1 << 2), 0, 0},
-    {"Move.Copied", ROP_FAMILY_Move, 146, 0, 1, 0, (1 << 1), 0, (1 << 0)},
-    {"Move.Done", ROP_FAMILY_Move, 147, 0, 1, 0, 0, (1 << 1), (1 << 0)},
-    {"NamespaceRead.Done", ROP_FAMILY_NamespaceRead, 148, 0, 1, 0, 0, 0, (1 << 0)},
-    {"NamespaceRead.Failed", ROP_FAMILY_NamespaceRead, 149, 0, 0, 1, 0, 0, 0},
-    {"NamespaceReadFrom.Done", ROP_FAMILY_NamespaceReadFrom, 150, 0, 1, 0, 0, (1 << 1), (1 << 0)},
-    {"NamespaceReadFrom.Failed", ROP_FAMILY_NamespaceReadFrom, 151, 0, 0, 1, 0, (1 << 1), 0},
-    {"NamespaceWrite.DeleteFailed", ROP_FAMILY_NamespaceWrite, 152, 0, 0, 1, (1 << 1), 0, 0},
-    {"NamespaceWrite.Deleted", ROP_FAMILY_NamespaceWrite, 153, 0, 1, 0, (1 << 1), 0, 0},
-    {"NamespaceWrite.Done", ROP_FAMILY_NamespaceWrite, 154, 0, 1, 0, 0, (1 << 1), 0},
-    {"NamespaceWrite.Failed", ROP_FAMILY_NamespaceWrite, 155, 0, 0, 1, 0, (1 << 1), 0},
-    {"Pattern.Done", ROP_FAMILY_Pattern, 156, 0, 1, 0, (1 << 1), 0, (1 << 0)},
-    {"PatternClass.Done", ROP_FAMILY_PatternClass, 157, 0, 1, 0, 0, (1 << 1), (1 << 0)},
-    {"PatternClass.Failed", ROP_FAMILY_PatternClass, 158, 0, 0, 1, 0, (1 << 1), 0},
-    {"PatternKeys.Done", ROP_FAMILY_PatternKeys, 159, 0, 1, 0, (1 << 1) | (1 << 2), 0, (1 << 0)},
-    {"PatternKeys.Failed", ROP_FAMILY_PatternKeys, 160, 0, 0, 1, (1 << 1) | (1 << 2), 0, 0},
-    {"Raise.Failed", ROP_FAMILY_Raise, 161, 0, 0, 1, 0, (1 << 0), 0},
-    {"Raise.Reraised", ROP_FAMILY_Raise, 162, 0, 0, 1, 0, (1 << 0), 0},
-    {"Reraise.Origin", ROP_FAMILY_Reraise, 163, 0, 4, 1, (1 << 0), (1 << 1), 0},
-    {"Reraise.Raised", ROP_FAMILY_Reraise, 164, 0, 0, 1, (1 << 0), (1 << 1), 0},
-    {"Resume.EventFailed", ROP_FAMILY_Resume, 165, 0, 0, 1, 0, 0, 0},
-    {"Resume.InstrumentFailed", ROP_FAMILY_Resume, 166, 0, 0, 1, 0, 0, 0},
-    {"Resume.PollFailed", ROP_FAMILY_Resume, 167, 0, 0, 1, 0, 0, 0},
-    {"Retire.Done", ROP_FAMILY_Retire, 168, 0, 1, 0, 0, (1 << 0), 0},
-    {"Return.ConsumerFailed", ROP_FAMILY_Return, 169, 3, 4, 1, 0, (1 << 0), 0},
-    {"Return.Delivered", ROP_FAMILY_Return, 170, 1, 3, 0, 0, (1 << 0), 0},
-    {"Return.EventFailed", ROP_FAMILY_Return, 171, 0, 0, 1, 0, (1 << 0), 0},
-    {"Rotate.Done", ROP_FAMILY_Rotate, 172, 0, 1, 0, (1 << 0), 0, 0},
-    {"SaveLocal.Done", ROP_FAMILY_SaveLocal, 173, 0, 1, 0, 0, (1 << 1), (1 << 0)},
-    {"Send.Abandoned", ROP_FAMILY_Send, 174, 0, 0, 1, 0, (1 << 1), 0},
-    {"Send.Closed", ROP_FAMILY_Send, 175, 0, 0, 1, (1 << 1), (1 << 1), 0},
-    {"Send.Completed", ROP_FAMILY_Send, 176, 0, 1, 0, 0, (1 << 1), (1 << 0)},
-    {"Send.ExitEvent", ROP_FAMILY_Send, 177, 0, 0, 1, 0, (1 << 1), (1 << 0)},
-    {"Send.Failed", ROP_FAMILY_Send, 178, 0, 0, 1, (1 << 1), 0, 0},
-    {"Send.Stepped", ROP_FAMILY_Send, 179, 0, 1, 0, (1 << 1), (1 << 1), (1 << 1)},
-    {"Send.Yielded", ROP_FAMILY_Send, 180, 1, 1, 0, (1 << 1), (1 << 1), (1 << 1)},
-    {"SetItem.Done", ROP_FAMILY_SetItem, 181, 0, 1, 0, 0, (1 << 1) | (1 << 0) | (1 << 2), 0},
-    {"SetItem.Failed", ROP_FAMILY_SetItem, 182, 0, 0, 1, 0, (1 << 1) | (1 << 0) | (1 << 2), 0},
-    {"SetupAnnotations.Done", ROP_FAMILY_SetupAnnotations, 183, 0, 1, 0, 0, 0, 0},
-    {"SetupAnnotations.Failed", ROP_FAMILY_SetupAnnotations, 184, 0, 0, 1, 0, 0, 0},
-    {"SliceRead.Done", ROP_FAMILY_SliceRead, 185, 0, 1, 0, 0, (1 << 3) | (1 << 2) | (1 << 1), (1 << 0)},
-    {"SliceRead.Failed", ROP_FAMILY_SliceRead, 186, 0, 0, 1, 0, (1 << 3) | (1 << 2) | (1 << 1), 0},
-    {"SliceWrite.Done", ROP_FAMILY_SliceWrite, 187, 0, 1, 0, 0, (1 << 2) | (1 << 1) | (1 << 0) | (1 << 3), 0},
-    {"SliceWrite.Failed", ROP_FAMILY_SliceWrite, 188, 0, 0, 1, 0, (1 << 2) | (1 << 1) | (1 << 0) | (1 << 3), 0},
-    {"SpecialLookup.Done", ROP_FAMILY_SpecialLookup, 189, 0, 1, 0, 0, (1 << 2), (1 << 0) | (1 << 1)},
-    {"SpecialLookup.Failed", ROP_FAMILY_SpecialLookup, 190, 0, 0, 1, 0, (1 << 2), 0},
-    {"Start.Failed", ROP_FAMILY_Start, 191, 0, 0, 1, 0, 0, 0},
-    {"SuperAttr.Done", ROP_FAMILY_SuperAttr, 192, 0, 1, 0, 0, (1 << 1), (1 << 0)},
-    {"SuperAttr.Failed", ROP_FAMILY_SuperAttr, 193, 0, 0, 1, 0, (1 << 1), 0},
-    {"SuperAttrExplicit.Done", ROP_FAMILY_SuperAttrExplicit, 194, 0, 1, 0, 0, (1 << 1), (1 << 0)},
-    {"SuperAttrExplicit.Failed", ROP_FAMILY_SuperAttrExplicit, 195, 0, 0, 1, 0, (1 << 1), 0},
-    {"SuperMethod.Done", ROP_FAMILY_SuperMethod, 196, 0, 1, 0, 0, (1 << 2), (1 << 0) | (1 << 1)},
-    {"SuperMethod.Failed", ROP_FAMILY_SuperMethod, 197, 0, 0, 1, 0, (1 << 2), 0},
-    {"SuperMethodExplicit.Done", ROP_FAMILY_SuperMethodExplicit, 198, 0, 1, 0, 0, (1 << 2), (1 << 0) | (1 << 1)},
-    {"SuperMethodExplicit.Failed", ROP_FAMILY_SuperMethodExplicit, 199, 0, 0, 1, 0, (1 << 2), 0},
-    {"TestBranch.Event", ROP_FAMILY_TestBranch, 200, 0, 5, 1, 0, (1 << 1) | (1 << 0), 0},
-    {"TestBranch.Failed", ROP_FAMILY_TestBranch, 201, 0, 0, 1, 0, (1 << 1) | (1 << 0), 0},
-    {"TestBranch.Fell", ROP_FAMILY_TestBranch, 202, 0, 1, 0, 0, (1 << 1) | (1 << 0), 0},
-    {"TestBranch.Jumped", ROP_FAMILY_TestBranch, 203, 0, 2, 0, 0, (1 << 1) | (1 << 0), 0},
-    {"Truth.Done", ROP_FAMILY_Truth, 204, 0, 1, 0, 0, (1 << 1), (1 << 0)},
-    {"Truth.Failed", ROP_FAMILY_Truth, 205, 0, 0, 1, 0, (1 << 1), 0},
-    {"Unary.AllocFailed", ROP_FAMILY_Unary, 206, 0, 0, 1, (1 << 1), 0, 0},
-    {"Unary.Done", ROP_FAMILY_Unary, 207, 0, 1, 0, 0, (1 << 1), (1 << 0)},
-    {"Unary.Failed", ROP_FAMILY_Unary, 208, 0, 0, 1, 0, (1 << 1), 0},
-    {"Unpack.Done", ROP_FAMILY_Unpack, 209, 0, 1, 0, 0, (1 << 1), (1 << 0)},
-    {"Unpack.Failed", ROP_FAMILY_Unpack, 210, 0, 0, 1, (1 << 1), 0, 0},
-    {"UnpackStar.Done", ROP_FAMILY_UnpackStar, 211, 0, 1, 0, 0, (1 << 1), (1 << 0)},
-    {"UnpackStar.Failed", ROP_FAMILY_UnpackStar, 212, 0, 0, 1, (1 << 1), 0, 0},
-    {"UpdateContainer.Done", ROP_FAMILY_UpdateContainer, 213, 0, 1, 0, (1 << 0), (1 << 1), 0},
-    {"UpdateContainer.Failed", ROP_FAMILY_UpdateContainer, 214, 0, 0, 1, (1 << 0) | (1 << 1), 0, 0},
-    {"WithExit.Done", ROP_FAMILY_WithExit, 215, 0, 1, 2, (1 << 1) | (1 << 2) | (1 << 3), 0, (1 << 0)},
-    {"WithExit.Failed", ROP_FAMILY_WithExit, 216, 0, 0, 1, (1 << 1) | (1 << 2) | (1 << 3), 0, 0},
-    {"Yield.EventFailed", ROP_FAMILY_Yield, 217, 0, 0, 1, (1 << 0), 0, 0},
-    {"Yield.Resumed", ROP_FAMILY_Yield, 218, 0, 1, 0, 0, (1 << 0), (1 << 1)},
-    {"Yield.Retire", ROP_FAMILY_Yield, 219, 0, 0, 0, 0, (1 << 0), 0},
-    {"YieldFrom.EventFailed", ROP_FAMILY_YieldFrom, 220, 0, 0, 1, (1 << 0), 0, 0},
-    {"YieldFrom.Resumed", ROP_FAMILY_YieldFrom, 221, 0, 1, 0, 0, (1 << 0), (1 << 1)},
-    {"YieldFrom.Retire", ROP_FAMILY_YieldFrom, 222, 0, 0, 0, 0, (1 << 0), 0},
+    {"ExceptEnter.Failed", ROP_FAMILY_ExceptEnter, 88, 0, 0, 1, 0, (1 << 2), 0},
+    {"ExceptGroupMatch.Done", ROP_FAMILY_ExceptGroupMatch, 89, 0, 1, 2, 0, (1 << 2) | (1 << 3), (1 << 0) | (1 << 1)},
+    {"ExceptGroupMatch.Failed", ROP_FAMILY_ExceptGroupMatch, 90, 0, 0, 1, 0, (1 << 2) | (1 << 3), 0},
+    {"ExceptLeave.Done", ROP_FAMILY_ExceptLeave, 91, 0, 1, 2, 0, (1 << 0), 0},
+    {"ExceptMatch.Done", ROP_FAMILY_ExceptMatch, 92, 0, 1, 0, (1 << 1), (1 << 2), (1 << 0)},
+    {"ExceptMatch.Invalid", ROP_FAMILY_ExceptMatch, 93, 0, 0, 1, (1 << 1), (1 << 2), 0},
+    {"ForIter.Advanced", ROP_FAMILY_ForIter, 94, 0, 1, 0, (1 << 1), 0, (1 << 0)},
+    {"ForIter.AllocFailed", ROP_FAMILY_ForIter, 95, 0, 0, 1, (1 << 1), 0, 0},
+    {"ForIter.Closed", ROP_FAMILY_ForIter, 96, 0, 0, 1, (1 << 1), 0, 0},
+    {"ForIter.Entered", ROP_FAMILY_ForIter, 97, 1, 1, 0, (1 << 1), 0, (1 << 0)},
+    {"ForIter.Exhausted", ROP_FAMILY_ForIter, 98, 0, 2, 0, 0, (1 << 1), 0},
+    {"ForIter.ExitEvent", ROP_FAMILY_ForIter, 99, 0, 5, 1, (1 << 1), 0, 0},
+    {"ForIter.Failed", ROP_FAMILY_ForIter, 100, 0, 0, 1, (1 << 1), 0, 0},
+    {"ForIter.StepEvent", ROP_FAMILY_ForIter, 101, 0, 5, 1, (1 << 1), 0, 0},
+    {"ForIter.Stepped", ROP_FAMILY_ForIter, 102, 0, 1, 0, (1 << 1), (1 << 1), (1 << 0) | (1 << 1)},
+    {"Format.Done", ROP_FAMILY_Format, 103, 0, 1, 0, 0, (1 << 1), (1 << 0)},
+    {"Format.Failed", ROP_FAMILY_Format, 104, 0, 0, 1, 0, (1 << 1), 0},
+    {"FormatSpec.Done", ROP_FAMILY_FormatSpec, 105, 0, 1, 0, 0, (1 << 1) | (1 << 2), (1 << 0)},
+    {"FormatSpec.Failed", ROP_FAMILY_FormatSpec, 106, 0, 0, 1, 0, (1 << 1) | (1 << 2), 0},
+    {"Function.Done", ROP_FAMILY_Function, 107, 0, 1, 0, 0, (1 << 1) | (1 << 2), (1 << 0)},
+    {"Function.Failed", ROP_FAMILY_Function, 108, 0, 0, 1, 0, (1 << 1) | (1 << 2), 0},
+    {"GetAttr.Done", ROP_FAMILY_GetAttr, 109, 0, 1, 0, 0, (1 << 1), (1 << 0)},
+    {"GetAttr.Entered", ROP_FAMILY_GetAttr, 110, 1, 1, 0, (1 << 1), 0, 0},
+    {"GetAttr.Failed", ROP_FAMILY_GetAttr, 111, 0, 0, 1, 0, (1 << 1), 0},
+    {"GetItem.Done", ROP_FAMILY_GetItem, 112, 0, 1, 0, 0, (1 << 2) | (1 << 1), (1 << 0)},
+    {"GetItem.Entered", ROP_FAMILY_GetItem, 113, 1, 1, 0, (1 << 2) | (1 << 1), 0, 0},
+    {"GetItem.Failed", ROP_FAMILY_GetItem, 114, 0, 0, 1, 0, (1 << 2) | (1 << 1), 0},
+    {"GetMethod.Done", ROP_FAMILY_GetMethod, 115, 0, 1, 0, 0, (1 << 2), (1 << 0) | (1 << 1)},
+    {"GetMethod.Failed", ROP_FAMILY_GetMethod, 116, 0, 0, 1, 0, (1 << 2), 0},
+    {"GlobalRead.Done", ROP_FAMILY_GlobalRead, 117, 0, 1, 0, 0, 0, (1 << 0)},
+    {"GlobalRead.Failed", ROP_FAMILY_GlobalRead, 118, 0, 0, 1, 0, 0, 0},
+    {"Identity.Done", ROP_FAMILY_Identity, 119, 0, 1, 0, 0, (1 << 2) | (1 << 1), (1 << 0)},
+    {"Import.Done", ROP_FAMILY_Import, 120, 0, 1, 0, 0, (1 << 1) | (1 << 2), (1 << 0)},
+    {"Import.Failed", ROP_FAMILY_Import, 121, 0, 0, 1, 0, (1 << 1) | (1 << 2), 0},
+    {"ImportFrom.Done", ROP_FAMILY_ImportFrom, 122, 0, 1, 0, (1 << 1), 0, (1 << 0)},
+    {"ImportFrom.Failed", ROP_FAMILY_ImportFrom, 123, 0, 0, 1, (1 << 1), 0, 0},
+    {"ImportFrom.LastDone", ROP_FAMILY_ImportFrom, 124, 0, 1, 0, 0, (1 << 1), (1 << 0)},
+    {"ImportFrom.LastFailed", ROP_FAMILY_ImportFrom, 125, 0, 0, 1, 0, (1 << 1), 0},
+    {"Intrinsic.Done", ROP_FAMILY_Intrinsic, 126, 0, 1, 0, 0, (1 << 2), (1 << 0)},
+    {"Intrinsic.Failed", ROP_FAMILY_Intrinsic, 127, 0, 0, 1, 0, (1 << 2), 0},
+    {"IntrinsicPair.Done", ROP_FAMILY_IntrinsicPair, 128, 0, 1, 0, 0, (1 << 2) | (1 << 3), (1 << 0)},
+    {"IntrinsicPair.Failed", ROP_FAMILY_IntrinsicPair, 129, 0, 0, 1, 0, (1 << 2) | (1 << 3), 0},
+    {"IterClose.Done", ROP_FAMILY_IterClose, 130, 0, 1, 0, 0, (1 << 0), 0},
+    {"IterClose.Event", ROP_FAMILY_IterClose, 131, 0, 5, 1, (1 << 0), 0, 0},
+    {"IterOpen.Done", ROP_FAMILY_IterOpen, 132, 0, 1, 0, 0, (1 << 1) | (1 << 0), (1 << 0)},
+    {"IterOpen.Failed", ROP_FAMILY_IterOpen, 133, 0, 0, 1, (1 << 0), (1 << 1), 0},
+    {"Jump.EventFailed", ROP_FAMILY_Jump, 134, 0, 5, 1, 0, 0, 0},
+    {"Jump.PollFailed", ROP_FAMILY_Jump, 135, 0, 0, 1, 0, 0, 0},
+    {"Length.Done", ROP_FAMILY_Length, 136, 0, 1, 0, (1 << 1), 0, (1 << 0)},
+    {"Length.Failed", ROP_FAMILY_Length, 137, 0, 0, 1, (1 << 1), 0, 0},
+    {"LocalDelete.Done", ROP_FAMILY_LocalDelete, 138, 0, 1, 0, 0, (1 << 0), (1 << 0)},
+    {"LocalDelete.Unbound", ROP_FAMILY_LocalDelete, 139, 0, 0, 1, (1 << 0), 0, 0},
+    {"LocalRead.Done", ROP_FAMILY_LocalRead, 140, 0, 1, 0, (1 << 1), 0, (1 << 0)},
+    {"LocalRead.Unbound", ROP_FAMILY_LocalRead, 141, 0, 0, 1, (1 << 1), 0, 0},
+    {"LocalWrite.Done", ROP_FAMILY_LocalWrite, 142, 0, 1, 0, 0, (1 << 1) | (1 << 0), (1 << 0)},
+    {"MaterializeKwargs.AllocFailed", ROP_FAMILY_MaterializeKwargs, 143, 0, 0, 1, (1 << 0), 0, 0},
+    {"MaterializeKwargs.Done", ROP_FAMILY_MaterializeKwargs, 144, 0, 1, 0, 0, (1 << 0), (1 << 0)},
+    {"MergeKeywords.Done", ROP_FAMILY_MergeKeywords, 145, 0, 1, 0, (1 << 0) | (1 << 1), (1 << 2), 0},
+    {"MergeKeywords.Failed", ROP_FAMILY_MergeKeywords, 146, 0, 0, 1, (1 << 0) | (1 << 1) | (1 << 2), 0, 0},
+    {"Move.Copied", ROP_FAMILY_Move, 147, 0, 1, 0, (1 << 1), 0, (1 << 0)},
+    {"Move.Done", ROP_FAMILY_Move, 148, 0, 1, 0, 0, (1 << 1), (1 << 0)},
+    {"NamespaceRead.Done", ROP_FAMILY_NamespaceRead, 149, 0, 1, 0, 0, 0, (1 << 0)},
+    {"NamespaceRead.Failed", ROP_FAMILY_NamespaceRead, 150, 0, 0, 1, 0, 0, 0},
+    {"NamespaceReadFrom.Done", ROP_FAMILY_NamespaceReadFrom, 151, 0, 1, 0, 0, (1 << 1), (1 << 0)},
+    {"NamespaceReadFrom.Failed", ROP_FAMILY_NamespaceReadFrom, 152, 0, 0, 1, 0, (1 << 1), 0},
+    {"NamespaceWrite.DeleteFailed", ROP_FAMILY_NamespaceWrite, 153, 0, 0, 1, (1 << 1), 0, 0},
+    {"NamespaceWrite.Deleted", ROP_FAMILY_NamespaceWrite, 154, 0, 1, 0, (1 << 1), 0, 0},
+    {"NamespaceWrite.Done", ROP_FAMILY_NamespaceWrite, 155, 0, 1, 0, 0, (1 << 1), 0},
+    {"NamespaceWrite.Failed", ROP_FAMILY_NamespaceWrite, 156, 0, 0, 1, 0, (1 << 1), 0},
+    {"Pattern.Done", ROP_FAMILY_Pattern, 157, 0, 1, 0, (1 << 1), 0, (1 << 0)},
+    {"PatternClass.Done", ROP_FAMILY_PatternClass, 158, 0, 1, 0, 0, (1 << 1), (1 << 0)},
+    {"PatternClass.Failed", ROP_FAMILY_PatternClass, 159, 0, 0, 1, 0, (1 << 1), 0},
+    {"PatternKeys.Done", ROP_FAMILY_PatternKeys, 160, 0, 1, 0, (1 << 1) | (1 << 2), 0, (1 << 0)},
+    {"PatternKeys.Failed", ROP_FAMILY_PatternKeys, 161, 0, 0, 1, (1 << 1) | (1 << 2), 0, 0},
+    {"Raise.Failed", ROP_FAMILY_Raise, 162, 0, 0, 1, 0, (1 << 0), 0},
+    {"Raise.Reraised", ROP_FAMILY_Raise, 163, 0, 0, 1, 0, (1 << 0), 0},
+    {"Reraise.Origin", ROP_FAMILY_Reraise, 164, 0, 4, 1, (1 << 0), (1 << 1), 0},
+    {"Reraise.Raised", ROP_FAMILY_Reraise, 165, 0, 0, 1, (1 << 0), (1 << 1), 0},
+    {"Resume.EventFailed", ROP_FAMILY_Resume, 166, 0, 0, 1, 0, 0, 0},
+    {"Resume.InstrumentFailed", ROP_FAMILY_Resume, 167, 0, 0, 1, 0, 0, 0},
+    {"Resume.PollFailed", ROP_FAMILY_Resume, 168, 0, 0, 1, 0, 0, 0},
+    {"Retire.Done", ROP_FAMILY_Retire, 169, 0, 1, 0, 0, (1 << 0), 0},
+    {"Return.ConsumerFailed", ROP_FAMILY_Return, 170, 3, 4, 1, 0, (1 << 0), 0},
+    {"Return.Delivered", ROP_FAMILY_Return, 171, 1, 3, 0, 0, (1 << 0), 0},
+    {"Return.EventFailed", ROP_FAMILY_Return, 172, 0, 0, 1, 0, (1 << 0), 0},
+    {"Rotate.Done", ROP_FAMILY_Rotate, 173, 0, 1, 0, (1 << 0), 0, 0},
+    {"SaveLocal.Done", ROP_FAMILY_SaveLocal, 174, 0, 1, 0, 0, (1 << 1), (1 << 0)},
+    {"Send.Abandoned", ROP_FAMILY_Send, 175, 0, 0, 1, 0, (1 << 1), 0},
+    {"Send.Closed", ROP_FAMILY_Send, 176, 0, 0, 1, (1 << 1), (1 << 1), 0},
+    {"Send.Completed", ROP_FAMILY_Send, 177, 0, 1, 0, 0, (1 << 1), (1 << 0)},
+    {"Send.ExitEvent", ROP_FAMILY_Send, 178, 0, 0, 1, 0, (1 << 1), (1 << 0)},
+    {"Send.Failed", ROP_FAMILY_Send, 179, 0, 0, 1, (1 << 1), 0, 0},
+    {"Send.Stepped", ROP_FAMILY_Send, 180, 0, 1, 0, (1 << 1), (1 << 1), (1 << 1)},
+    {"Send.Yielded", ROP_FAMILY_Send, 181, 1, 1, 0, (1 << 1), (1 << 1), (1 << 1)},
+    {"SetItem.Done", ROP_FAMILY_SetItem, 182, 0, 1, 0, 0, (1 << 1) | (1 << 0) | (1 << 2), 0},
+    {"SetItem.Failed", ROP_FAMILY_SetItem, 183, 0, 0, 1, 0, (1 << 1) | (1 << 0) | (1 << 2), 0},
+    {"SetupAnnotations.Done", ROP_FAMILY_SetupAnnotations, 184, 0, 1, 0, 0, 0, 0},
+    {"SetupAnnotations.Failed", ROP_FAMILY_SetupAnnotations, 185, 0, 0, 1, 0, 0, 0},
+    {"SliceRead.Done", ROP_FAMILY_SliceRead, 186, 0, 1, 0, 0, (1 << 3) | (1 << 2) | (1 << 1), (1 << 0)},
+    {"SliceRead.Failed", ROP_FAMILY_SliceRead, 187, 0, 0, 1, 0, (1 << 3) | (1 << 2) | (1 << 1), 0},
+    {"SliceWrite.Done", ROP_FAMILY_SliceWrite, 188, 0, 1, 0, 0, (1 << 2) | (1 << 1) | (1 << 0) | (1 << 3), 0},
+    {"SliceWrite.Failed", ROP_FAMILY_SliceWrite, 189, 0, 0, 1, 0, (1 << 2) | (1 << 1) | (1 << 0) | (1 << 3), 0},
+    {"SpecialLookup.Done", ROP_FAMILY_SpecialLookup, 190, 0, 1, 0, 0, (1 << 2), (1 << 0) | (1 << 1)},
+    {"SpecialLookup.Failed", ROP_FAMILY_SpecialLookup, 191, 0, 0, 1, 0, (1 << 2), 0},
+    {"Start.Failed", ROP_FAMILY_Start, 192, 0, 0, 1, 0, 0, 0},
+    {"SuperAttr.Done", ROP_FAMILY_SuperAttr, 193, 0, 1, 0, 0, (1 << 1), (1 << 0)},
+    {"SuperAttr.Failed", ROP_FAMILY_SuperAttr, 194, 0, 0, 1, 0, (1 << 1), 0},
+    {"SuperAttrExplicit.Done", ROP_FAMILY_SuperAttrExplicit, 195, 0, 1, 0, 0, (1 << 1), (1 << 0)},
+    {"SuperAttrExplicit.Failed", ROP_FAMILY_SuperAttrExplicit, 196, 0, 0, 1, 0, (1 << 1), 0},
+    {"SuperMethod.Done", ROP_FAMILY_SuperMethod, 197, 0, 1, 0, 0, (1 << 2), (1 << 0) | (1 << 1)},
+    {"SuperMethod.Failed", ROP_FAMILY_SuperMethod, 198, 0, 0, 1, 0, (1 << 2), 0},
+    {"SuperMethodExplicit.Done", ROP_FAMILY_SuperMethodExplicit, 199, 0, 1, 0, 0, (1 << 2), (1 << 0) | (1 << 1)},
+    {"SuperMethodExplicit.Failed", ROP_FAMILY_SuperMethodExplicit, 200, 0, 0, 1, 0, (1 << 2), 0},
+    {"TestBranch.Event", ROP_FAMILY_TestBranch, 201, 0, 5, 1, 0, (1 << 1) | (1 << 0), 0},
+    {"TestBranch.Failed", ROP_FAMILY_TestBranch, 202, 0, 0, 1, 0, (1 << 1) | (1 << 0), 0},
+    {"TestBranch.Fell", ROP_FAMILY_TestBranch, 203, 0, 1, 0, 0, (1 << 1) | (1 << 0), 0},
+    {"TestBranch.Jumped", ROP_FAMILY_TestBranch, 204, 0, 2, 0, 0, (1 << 1) | (1 << 0), 0},
+    {"Truth.Done", ROP_FAMILY_Truth, 205, 0, 1, 0, 0, (1 << 1), (1 << 0)},
+    {"Truth.Failed", ROP_FAMILY_Truth, 206, 0, 0, 1, 0, (1 << 1), 0},
+    {"Unary.AllocFailed", ROP_FAMILY_Unary, 207, 0, 0, 1, (1 << 1), 0, 0},
+    {"Unary.Done", ROP_FAMILY_Unary, 208, 0, 1, 0, 0, (1 << 1), (1 << 0)},
+    {"Unary.Failed", ROP_FAMILY_Unary, 209, 0, 0, 1, 0, (1 << 1), 0},
+    {"Unpack.Done", ROP_FAMILY_Unpack, 210, 0, 1, 0, 0, (1 << 1), (1 << 0)},
+    {"Unpack.Failed", ROP_FAMILY_Unpack, 211, 0, 0, 1, (1 << 1), 0, 0},
+    {"UnpackStar.Done", ROP_FAMILY_UnpackStar, 212, 0, 1, 0, 0, (1 << 1), (1 << 0)},
+    {"UnpackStar.Failed", ROP_FAMILY_UnpackStar, 213, 0, 0, 1, (1 << 1), 0, 0},
+    {"UpdateContainer.Done", ROP_FAMILY_UpdateContainer, 214, 0, 1, 0, (1 << 0), (1 << 1), 0},
+    {"UpdateContainer.Failed", ROP_FAMILY_UpdateContainer, 215, 0, 0, 1, (1 << 0) | (1 << 1), 0, 0},
+    {"WithExit.Done", ROP_FAMILY_WithExit, 216, 0, 1, 2, (1 << 1) | (1 << 2) | (1 << 3), 0, (1 << 0)},
+    {"WithExit.Failed", ROP_FAMILY_WithExit, 217, 0, 0, 1, (1 << 1) | (1 << 2) | (1 << 3), 0, 0},
+    {"Yield.EventFailed", ROP_FAMILY_Yield, 218, 0, 0, 1, (1 << 0), 0, 0},
+    {"Yield.Resumed", ROP_FAMILY_Yield, 219, 0, 1, 0, 0, (1 << 0), (1 << 1)},
+    {"Yield.Retire", ROP_FAMILY_Yield, 220, 0, 0, 0, 0, (1 << 0), 0},
+    {"YieldFrom.EventFailed", ROP_FAMILY_YieldFrom, 221, 0, 0, 1, (1 << 0), 0, 0},
+    {"YieldFrom.Resumed", ROP_FAMILY_YieldFrom, 222, 0, 1, 0, 0, (1 << 0), (1 << 1)},
+    {"YieldFrom.Retire", ROP_FAMILY_YieldFrom, 223, 0, 0, 0, 0, (1 << 0), 0},
 };
 
 /* Static selection (rop_catalog.Select): the members of each dimension */

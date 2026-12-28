@@ -379,7 +379,7 @@ extern obj.ListAppend(%list: B, %item: O)
 // owner of the home stays with the arm.
 extern frame.RestoreException(%t: Thread, %f: Frame, %at: Site, %e: B)
   cases(err(%x: Err))
-  effects(runs_python, raises)
+  effects(allocates, runs_python, raises)
   c _PyRop_RestoreException as raised
   evidence(
     review: "the former RERAISE: _PyErr_SetRaisedException, then monitor_reraise.",

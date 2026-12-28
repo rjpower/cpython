@@ -542,10 +542,18 @@ void
 _PyRop_RestoreException(PyThreadState *tstate, _PyInterpreterFrame *frame,
                         _PyInstr *at, PyValueBorrow home)
 {
-    // An exception being handled is an instance of BaseException
-    PyObject *exc = PyValue_AsKnownObjectBorrow(home);
-    assert(exc && PyExceptionInstance_Check(exc));
-    _PyErr_SetRaisedException(tstate, Py_NewRef(exc));
+    PyObject *exc = PyValue_ObjectOrNull(home);
+    if (exc != NULL) {
+        _PyErr_SetRaisedException(tstate, Py_NewRef(exc));
+    }
+    else {
+        /* A custom ExceptionGroup.split() can return an inline scalar remainder
+         * that PREP_RERAISE_STAR returns directly as the sole raised value. */
+        exc = _PyValue_AsObjectAt(home, BOX_SITE_INTERPRETER);
+        if (exc != NULL) {
+            _PyErr_SetRaisedException(tstate, exc);
+        }
+    }
     monitor_reraise(tstate, frame, at);
 }
 
@@ -576,12 +584,23 @@ _PyRop_RetireFailedOperand(_PyInterpreterFrame *frame, PyValue *home)
 PyValue
 _PyRop_SwapHandled(PyThreadState *tstate, PyValueBorrow home)
 {
+    PyObject *exc_o = PyValue_ObjectOrNull(home);
+    if (exc_o != NULL) {
+        Py_INCREF(exc_o);
+    }
+    else {
+        /* Materialize an inline scalar from a custom ExceptionGroup.split()
+         * remainder before mutating exc_info so OOM leaves state unchanged. */
+        exc_o = _PyValue_AsObjectAt(home, BOX_SITE_INTERPRETER);
+        if (exc_o == NULL) {
+            return PyValue_NULL;
+        }
+    }
     _PyErr_StackItem *exc_info = tstate->exc_info;
     PyObject *prev_o = _PyErr_StackItemTakeValue(exc_info);
     PyValue prev = prev_o != NULL ? PyValue_FromObjectSteal(prev_o)
                                   : PyValue_None;
-    assert(PyValue_ExceptionInstanceCheck(home));
-    exc_info->exc_value = PyValue_AsPyObjectNew(home);
+    exc_info->exc_value = exc_o;
     return prev;
 }
 
@@ -596,7 +615,11 @@ _PyRop_RestoreHandled(PyThreadState *tstate, PyValue x)
         Py_CLEAR(exc_info->exc_value);
         return;
     }
-    Py_XSETREF(exc_info->exc_value, PyValue_AsKnownObjectSteal(x));
+    PyObject *exc_o = _PyValue_AsObjectStealAt(x, BOX_SITE_INTERPRETER);
+    if (exc_o == NULL) {
+        _PyErr_Clear(tstate);
+    }
+    Py_XSETREF(exc_info->exc_value, exc_o);
 }
 
 int
@@ -608,19 +631,21 @@ _PyRop_CheckExceptType(PyThreadState *tstate, PyValueBorrow home)
 bool
 _PyRop_ExceptionMatches(PyValueBorrow exc, PyValueBorrow pattern)
 {
-    assert(PyValue_IsObject(exc) && PyValue_IsObject(pattern));
+    if (!PyValue_IsObject(exc)) {
+        return false;
+    }
+    assert(PyValue_IsObject(pattern));
     return PyErr_GivenExceptionMatches(PyValue_AsKnownObjectBorrow(exc),
                                        PyValue_AsKnownObjectBorrow(pattern));
 }
 
-/* The exception that a handler holds is an instance of BaseException */
+/* The exception that a handler holds is usually an instance of BaseException,
+ * though a custom ExceptionGroup.split() remainder may be any value. */
 bool
 _PyRop_IsStopIteration(PyValueBorrow exc)
 {
-    assert(PyValue_IsObject(exc));
-    PyObject *o = PyValue_AsKnownObjectBorrow(exc);
-    assert(PyExceptionInstance_Check(o));
-    return PyErr_GivenExceptionMatches(o, PyExc_StopIteration);
+    PyObject *o = PyValue_ObjectOrNull(exc);
+    return o != NULL && PyErr_GivenExceptionMatches(o, PyExc_StopIteration);
 }
 
 PyValue
@@ -632,10 +657,8 @@ _PyRop_StopIterationValue(PyValueBorrow exc)
 bool
 _PyRop_IsStopAsyncIteration(PyValueBorrow exc)
 {
-    assert(PyValue_IsObject(exc));
-    PyObject *o = PyValue_AsKnownObjectBorrow(exc);
-    assert(PyExceptionInstance_Check(o));
-    return PyErr_GivenExceptionMatches(o, PyExc_StopAsyncIteration);
+    PyObject *o = PyValue_ObjectOrNull(exc);
+    return o != NULL && PyErr_GivenExceptionMatches(o, PyExc_StopAsyncIteration);
 }
 
 /* exit_func(self, type(exc), exc, tb), or exit_func(type(exc), exc, tb) when
@@ -646,11 +669,22 @@ static Py_NO_INLINE PyValue
 with_exit_vectorcall(PyValueBorrow exit_func, PyValueBorrow exit_self,
                      PyValueBorrow exc)
 {
-    PyObject *val_o = PyValue_AsKnownObjectBorrow(exc);
-    assert(val_o && PyExceptionInstance_Check(val_o));
-    PyObject *type_o = PyExceptionInstance_Class(val_o);
+    PyObject *val_o = PyValue_ObjectOrNull(exc);
+    PyObject *boxed = NULL;
+    if (val_o == NULL) {
+        boxed = _PyValue_AsObjectAt(exc, BOX_SITE_INTERPRETER);
+        if (boxed == NULL) {
+            return PyValue_NULL;
+        }
+        val_o = boxed;
+    }
+    PyObject *type_o = PyExceptionInstance_Check(val_o)
+        ? PyExceptionInstance_Class(val_o)
+        : (PyObject *)Py_TYPE(val_o);
     // A new reference or NULL
-    PyObject *original_tb = PyException_GetTraceback(val_o);
+    PyObject *original_tb = PyExceptionInstance_Check(val_o)
+        ? PyException_GetTraceback(val_o)
+        : NULL;
     PyValue stack[4];
     int has_self = !PyValue_IsNull(exit_self);
     _PyValue_WindowPut(&stack[0], exit_self);
@@ -661,6 +695,7 @@ with_exit_vectorcall(PyValueBorrow exit_func, PyValueBorrow exit_self,
     PyValue res = _PyValue_Vectorcall(exit_func, stack + 1 - has_self,
                                       3 + has_self, NULL);
     Py_XDECREF(original_tb);
+    Py_XDECREF(boxed);
     return res;
 }
 

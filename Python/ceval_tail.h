@@ -74,9 +74,17 @@
  * that names its section is not split into hot and cold parts by the
  * compiler.) */
 #if IR_OBSERVING
-#  define IR_TAIL_SECTION ".text.ir_observing"
+#  ifdef __APPLE__
+#    define IR_TAIL_SECTION "__TEXT,__ir_observing"
+#  else
+#    define IR_TAIL_SECTION ".text.ir_observing"
+#  endif
 #else
-#  define IR_TAIL_SECTION ".text.ir_normal"
+#  ifdef __APPLE__
+#    define IR_TAIL_SECTION "__TEXT,__ir_normal"
+#  else
+#    define IR_TAIL_SECTION ".text.ir_normal"
+#  endif
 #endif
 #if defined(__has_attribute) && __has_attribute(no_reorder)
 #  define IR_TAIL_NO_REORDER no_reorder

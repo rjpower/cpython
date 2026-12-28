@@ -1274,10 +1274,11 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
  * values that the region reads in the activation (IR_OUTLINE_IN).  The
  * region's code is out of the arm, so the arm's hot path holds none of it
  * and keeps no register or frame for it. */
-/* Place cold outlined regions (`Cold_*`) in `.text.ir_cold` on ELF so cold
- * slow-path bodies stay out of hot `.text.ir_normal` pages, while keeping
- * declared hot shared regions (`Out_*`) in `IR_TAIL_SECTION`. */
-#if !IR_OBSERVING && defined(__ELF__)
+/* Place cold outlined regions (`Cold_*`) in `.text.ir_cold` on ELF
+ * (`__TEXT,__ir_cold` on Mach-O) so cold slow-path bodies stay out of hot
+ * `IR_TAIL_SECTION` pages, while keeping declared hot shared regions (`Out_*`)
+ * in `IR_TAIL_SECTION`. */
+#if !IR_OBSERVING && (defined(__ELF__) || defined(__APPLE__))
 #  define IR_OUTLINE_HOT_Out_Add_Generic_Framed           ~, IR_TAIL_SECTION
 #  define IR_OUTLINE_HOT_Out_AttrWrite_Generic_Store      ~, IR_TAIL_SECTION
 #  define IR_OUTLINE_HOT_Out_AttrWrite_Generic_Delete     ~, IR_TAIL_SECTION
@@ -1294,8 +1295,13 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
 #  define IR_OUTLINE_HOT_Out_Send_AsyncGen_entry          ~, IR_TAIL_SECTION
 #  define IR_OUTLINE_PICK_2_(A, B, ...) B
 #  define IR_OUTLINE_PICK_(...) IR_OUTLINE_PICK_2_(__VA_ARGS__)
+#  ifdef __APPLE__
+#    define IR_OUTLINE_COLD_SECTION "__TEXT,__ir_cold"
+#  else
+#    define IR_OUTLINE_COLD_SECTION ".text.ir_cold"
+#  endif
 #  define IR_OUTLINE_SECTION(NAME) \
-       IR_OUTLINE_PICK_(IR_TAIL_CAT(IR_OUTLINE_HOT_, NAME), ".text.ir_cold")
+       IR_OUTLINE_PICK_(IR_TAIL_CAT(IR_OUTLINE_HOT_, NAME), IR_OUTLINE_COLD_SECTION)
 #  define IR_OUTLINED_FN(NAME) \
        static Py_NO_INLINE \
        __attribute__((section(IR_OUTLINE_SECTION(NAME)), IR_TAIL_NO_REORDER, IR_TAIL_NO_PROTECTOR)) \

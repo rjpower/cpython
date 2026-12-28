@@ -1,0 +1,322 @@
+name: PyJIT macOS ARM64 Release & Paired Benchmarks
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_perf:
+        description: "Run paired Apple Silicon ARM64 benchmarks (upstream vs PyJIT)"
+        required: false
+        type: boolean
+        default: true
+      upstream_ref:
+        description: "Upstream CPython commit/ref for paired benchmark baseline"
+        required: false
+        type: string
+        default: "3a440b65695"
+      bench_rounds:
+        description: "Interleaved ABABAB rounds per benchmark"
+        required: false
+        type: string
+        default: "5"
+
+permissions:
+  contents: read
+
+env:
+  FORCE_COLOR: 1
+  HOMEBREW_NO_ANALYTICS: 1
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+  MACOSX_DEPLOYMENT_TARGET: "13.0"
+
+jobs:
+  test-asserts:
+    name: Build & 3-mode JIT tests (asserts, macOS arm64)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Homebrew dependencies
+        run: |
+          brew install openssl@3.5 xz zstd mpdecimal gdbm sqlite pkg-config
+
+      - name: Select Clang with preserve_none + musttail
+        run: |
+          cat <<'EOF' > /tmp/check_cc.c
+          #if !defined(__clang__) || !__has_attribute(preserve_none) || !__has_attribute(musttail)
+          #error "missing preserve_none or musttail"
+          #endif
+          static __attribute__((preserve_none)) int g(int x);
+          static __attribute__((preserve_none)) int f(int x) {
+              if (x <= 0) return x;
+              __attribute__((musttail)) return g(x - 1);
+          }
+          static __attribute__((preserve_none)) int g(int x) {
+              if (x <= 0) return x;
+              __attribute__((musttail)) return f(x - 1);
+          }
+          int main(void) { return f(4); }
+          EOF
+          if clang -O2 /tmp/check_cc.c -o /tmp/check_cc 2>/dev/null; then
+            echo "CC=clang" >> "$GITHUB_ENV"
+            clang --version
+          else
+            brew install llvm@21
+            LLVM_BIN="$(brew --prefix llvm@21)/bin"
+            echo "$LLVM_BIN" >> "$GITHUB_PATH"
+            echo "CC=$LLVM_BIN/clang" >> "$GITHUB_ENV"
+            echo "SDKROOT=$(xcrun --show-sdk-path)" >> "$GITHUB_ENV"
+            "$LLVM_BIN/clang" --version
+          fi
+
+      - name: Configure & build (asserts)
+        run: |
+          OPENSSL_PREFIX="$(brew --prefix openssl@3.5)"
+          XZ_PREFIX="$(brew --prefix xz)"
+          ZSTD_PREFIX="$(brew --prefix zstd)"
+          MPDEC_PREFIX="$(brew --prefix mpdecimal)"
+          GDBM_PREFIX="$(brew --prefix gdbm)"
+          SQLITE_PREFIX="$(brew --prefix sqlite)"
+          export CPPFLAGS="-I${SQLITE_PREFIX}/include -I${XZ_PREFIX}/include -I${ZSTD_PREFIX}/include -I${MPDEC_PREFIX}/include -I${GDBM_PREFIX}/include"
+          export LDFLAGS="-L${SQLITE_PREFIX}/lib -L${XZ_PREFIX}/lib -L${ZSTD_PREFIX}/lib -L${MPDEC_PREFIX}/lib -L${GDBM_PREFIX}/lib"
+          export PKG_CONFIG_PATH="${OPENSSL_PREFIX}/lib/pkgconfig:${XZ_PREFIX}/lib/pkgconfig:${ZSTD_PREFIX}/lib/pkgconfig:${SQLITE_PREFIX}/lib/pkgconfig:${MPDEC_PREFIX}/lib/pkgconfig"
+          ./configure \
+            --with-assertions \
+            --with-mimalloc \
+            --with-shapes \
+            --with-openssl="${OPENSSL_PREFIX}" \
+            --enable-ipv6
+          make -j"$(sysctl -n hw.ncpu)"
+
+      - name: Run 3-mode targeted JIT test suites (off, on, always)
+        run: |
+          TESTS=$(python3 -c '
+          import pathlib
+          root = pathlib.Path("Lib/test")
+          wanted = []
+          prefixes = ("test_jit", "test_method_jit", "test_trace_", "test_register_", "test_rop_")
+          for p in sorted(root.iterdir()):
+              name = p.stem if p.is_file() else p.name
+              if name == "test_monitoring" or name.startswith(prefixes):
+                  if p.is_dir() or p.suffix == ".py":
+                      wanted.append(name)
+          print(" ".join(wanted))
+          ')
+          echo "Targeted suites: ${TESTS}"
+          NCPU="$(sysctl -n hw.ncpu)"
+          for mode in off on always; do
+            echo "=== Running targeted JIT suites: PYTHON_JIT=${mode} ==="
+            if [ "${mode}" = "off" ]; then
+              trace="off"
+            else
+              trace="on"
+            fi
+            PYTHON_JIT="${mode}" PYTHON_TRACE="${trace}" PYTHONMALLOC=debug \
+              ./python.exe -m test -j"${NCPU}" --timeout=600 ${TESTS}
+          done
+
+  package-release:
+    name: Build PGO+Full-LTO & package standalone macOS arm64
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Homebrew dependencies
+        run: |
+          brew install openssl@3.5 xz zstd mpdecimal gdbm sqlite pkg-config
+
+      - name: Select Clang with preserve_none + musttail
+        run: |
+          cat <<'EOF' > /tmp/check_cc.c
+          #if !defined(__clang__) || !__has_attribute(preserve_none) || !__has_attribute(musttail)
+          #error "missing preserve_none or musttail"
+          #endif
+          static __attribute__((preserve_none)) int g(int x);
+          static __attribute__((preserve_none)) int f(int x) {
+              if (x <= 0) return x;
+              __attribute__((musttail)) return g(x - 1);
+          }
+          static __attribute__((preserve_none)) int g(int x) {
+              if (x <= 0) return x;
+              __attribute__((musttail)) return f(x - 1);
+          }
+          int main(void) { return f(4); }
+          EOF
+          if clang -O2 /tmp/check_cc.c -o /tmp/check_cc 2>/dev/null; then
+            echo "CC=clang" >> "$GITHUB_ENV"
+            clang --version
+          else
+            brew install llvm@21
+            LLVM_BIN="$(brew --prefix llvm@21)/bin"
+            echo "$LLVM_BIN" >> "$GITHUB_PATH"
+            echo "CC=$LLVM_BIN/clang" >> "$GITHUB_ENV"
+            echo "SDKROOT=$(xcrun --show-sdk-path)" >> "$GITHUB_ENV"
+            "$LLVM_BIN/clang" --version
+          fi
+
+      - name: Configure, PGO+Full-LTO build, and install
+        run: |
+          OPENSSL_PREFIX="$(brew --prefix openssl@3.5)"
+          XZ_PREFIX="$(brew --prefix xz)"
+          ZSTD_PREFIX="$(brew --prefix zstd)"
+          MPDEC_PREFIX="$(brew --prefix mpdecimal)"
+          GDBM_PREFIX="$(brew --prefix gdbm)"
+          SQLITE_PREFIX="$(brew --prefix sqlite)"
+          export CPPFLAGS="-I${SQLITE_PREFIX}/include -I${XZ_PREFIX}/include -I${ZSTD_PREFIX}/include -I${MPDEC_PREFIX}/include -I${GDBM_PREFIX}/include"
+          export LDFLAGS="-L${SQLITE_PREFIX}/lib -L${XZ_PREFIX}/lib -L${ZSTD_PREFIX}/lib -L${MPDEC_PREFIX}/lib -L${GDBM_PREFIX}/lib"
+          export PKG_CONFIG_PATH="${OPENSSL_PREFIX}/lib/pkgconfig:${XZ_PREFIX}/lib/pkgconfig:${ZSTD_PREFIX}/lib/pkgconfig:${SQLITE_PREFIX}/lib/pkgconfig:${MPDEC_PREFIX}/lib/pkgconfig"
+          ./configure \
+            --prefix=/opt/python-jit \
+            --with-mimalloc \
+            --with-shapes \
+            --enable-optimizations \
+            --with-lto=full \
+            --with-openssl="${OPENSSL_PREFIX}" \
+            --enable-ipv6 \
+            PROFILE_TASK="Tools/pyjit/pgo_train.py --with-pgo-tests"
+          make -j"$(sysctl -n hw.ncpu)"
+          make install DESTDIR="$PWD/stage-root"
+
+      - name: Package standalone macOS arm64 tarball & smoke test
+        run: |
+          python3 Tools/pyjit/package_macos.py \
+            --prefix "$PWD/stage-root/opt/python-jit" \
+            --output-dir "$PWD/dist" \
+            --entitlements "$PWD/Tools/pyjit/macos-entitlements.plist" \
+            --smoke-test
+
+      - name: Upload standalone macOS arm64 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pyjit-macos-arm64-release
+          path: |
+            dist/python-jit-3.16-macos-arm64.tar.gz
+            dist/python-jit-3.16-macos-arm64.tar.gz.sha256
+            dist/python-downloads-macos-arm64.json
+          if-no-files-found: error
+
+  bench-paired:
+    name: Paired ARM64 benchmarks (upstream vs PyJIT, macOS arm64)
+    runs-on: macos-15
+    if: ${{ inputs.run_perf != false }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Homebrew dependencies & pyperformance benchmark sources
+        run: |
+          brew install openssl@3.5 xz zstd mpdecimal gdbm sqlite pkg-config
+          python3 -m venv "$RUNNER_TEMP/bench-host"
+          "$RUNNER_TEMP/bench-host/bin/pip" install --upgrade pip
+          "$RUNNER_TEMP/bench-host/bin/pip" install --no-deps pyperformance
+
+      - name: Select Clang with preserve_none + musttail
+        run: |
+          cat <<'EOF' > /tmp/check_cc.c
+          #if !defined(__clang__) || !__has_attribute(preserve_none) || !__has_attribute(musttail)
+          #error "missing preserve_none or musttail"
+          #endif
+          static __attribute__((preserve_none)) int g(int x);
+          static __attribute__((preserve_none)) int f(int x) {
+              if (x <= 0) return x;
+              __attribute__((musttail)) return g(x - 1);
+          }
+          static __attribute__((preserve_none)) int g(int x) {
+              if (x <= 0) return x;
+              __attribute__((musttail)) return f(x - 1);
+          }
+          int main(void) { return f(4); }
+          EOF
+          if clang -O2 /tmp/check_cc.c -o /tmp/check_cc 2>/dev/null; then
+            echo "CC=clang" >> "$GITHUB_ENV"
+            clang --version
+          else
+            brew install llvm@21
+            LLVM_BIN="$(brew --prefix llvm@21)/bin"
+            echo "$LLVM_BIN" >> "$GITHUB_PATH"
+            echo "CC=$LLVM_BIN/clang" >> "$GITHUB_ENV"
+            echo "SDKROOT=$(xcrun --show-sdk-path)" >> "$GITHUB_ENV"
+            "$LLVM_BIN/clang" --version
+          fi
+
+      - name: Build PyJIT HEAD (PGO+Full-LTO)
+        run: |
+          OPENSSL_PREFIX="$(brew --prefix openssl@3.5)"
+          XZ_PREFIX="$(brew --prefix xz)"
+          ZSTD_PREFIX="$(brew --prefix zstd)"
+          MPDEC_PREFIX="$(brew --prefix mpdecimal)"
+          GDBM_PREFIX="$(brew --prefix gdbm)"
+          SQLITE_PREFIX="$(brew --prefix sqlite)"
+          export CPPFLAGS="-I${SQLITE_PREFIX}/include -I${XZ_PREFIX}/include -I${ZSTD_PREFIX}/include -I${MPDEC_PREFIX}/include -I${GDBM_PREFIX}/include"
+          export LDFLAGS="-L${SQLITE_PREFIX}/lib -L${XZ_PREFIX}/lib -L${ZSTD_PREFIX}/lib -L${MPDEC_PREFIX}/lib -L${GDBM_PREFIX}/lib"
+          export PKG_CONFIG_PATH="${OPENSSL_PREFIX}/lib/pkgconfig:${XZ_PREFIX}/lib/pkgconfig:${ZSTD_PREFIX}/lib/pkgconfig:${SQLITE_PREFIX}/lib/pkgconfig:${MPDEC_PREFIX}/lib/pkgconfig"
+          mkdir -p "$RUNNER_TEMP/build-pyjit"
+          cd "$RUNNER_TEMP/build-pyjit"
+          "$GITHUB_WORKSPACE/configure" \
+            --with-mimalloc \
+            --with-shapes \
+            --enable-optimizations \
+            --with-lto=full \
+            --with-openssl="${OPENSSL_PREFIX}" \
+            --enable-ipv6 \
+            PROFILE_TASK="$GITHUB_WORKSPACE/Tools/pyjit/pgo_train.py --with-pgo-tests"
+          make -j"$(sysctl -n hw.ncpu)"
+
+      - name: Checkout & build upstream CPython (matched PGO+Full-LTO)
+        run: |
+          UPSTREAM_REF="${{ inputs.upstream_ref }}"
+          if ! git rev-parse --verify "${UPSTREAM_REF}^{commit}" >/dev/null 2>&1; then
+            git fetch origin "${UPSTREAM_REF}"
+          fi
+          git worktree add --detach "$RUNNER_TEMP/upstream-src" "${UPSTREAM_REF}"
+          OPENSSL_PREFIX="$(brew --prefix openssl@3.5)"
+          XZ_PREFIX="$(brew --prefix xz)"
+          ZSTD_PREFIX="$(brew --prefix zstd)"
+          MPDEC_PREFIX="$(brew --prefix mpdecimal)"
+          GDBM_PREFIX="$(brew --prefix gdbm)"
+          SQLITE_PREFIX="$(brew --prefix sqlite)"
+          export CPPFLAGS="-I${SQLITE_PREFIX}/include -I${XZ_PREFIX}/include -I${ZSTD_PREFIX}/include -I${MPDEC_PREFIX}/include -I${GDBM_PREFIX}/include"
+          export LDFLAGS="-L${SQLITE_PREFIX}/lib -L${XZ_PREFIX}/lib -L${ZSTD_PREFIX}/lib -L${MPDEC_PREFIX}/lib -L${GDBM_PREFIX}/lib"
+          export PKG_CONFIG_PATH="${OPENSSL_PREFIX}/lib/pkgconfig:${XZ_PREFIX}/lib/pkgconfig:${ZSTD_PREFIX}/lib/pkgconfig:${SQLITE_PREFIX}/lib/pkgconfig:${MPDEC_PREFIX}/lib/pkgconfig"
+          mkdir -p "$RUNNER_TEMP/build-upstream"
+          cd "$RUNNER_TEMP/build-upstream"
+          TAIL_FLAG=""
+          if grep -q -- "--with-tail-call-interp" "$RUNNER_TEMP/upstream-src/configure"; then
+            TAIL_FLAG="--with-tail-call-interp"
+          fi
+          "$RUNNER_TEMP/upstream-src/configure" \
+            ${TAIL_FLAG} \
+            --enable-optimizations \
+            --with-lto=full \
+            --with-openssl="${OPENSSL_PREFIX}" \
+            --enable-ipv6 \
+            PROFILE_TASK="$GITHUB_WORKSPACE/Tools/pyjit/pgo_train.py --with-pgo-tests"
+          make -j"$(sysctl -n hw.ncpu)"
+
+      - name: Run interleaved ABABAB paired ARM64 benchmarks
+        run: |
+          BENCH_ROOT=$("$RUNNER_TEMP/bench-host/bin/python" -c 'import pathlib, pyperformance._manifest as pm; print(pathlib.Path(pm.__file__).parent / "data-files" / "benchmarks")')
+          mkdir -p "$PWD/bench-out"
+          "$RUNNER_TEMP/bench-host/bin/python" Tools/pyjit/bench_macos_paired.py \
+            --upstream-python "$RUNNER_TEMP/build-upstream/python.exe" \
+            --pyjit-python "$RUNNER_TEMP/build-pyjit/python.exe" \
+            --bench-root "${BENCH_ROOT}" \
+            --rounds "${{ inputs.bench_rounds }}" \
+            --output "$PWD/bench-out/macos-arm64-bench.json"
+
+      - name: Upload paired ARM64 benchmark artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pyjit-macos-arm64-bench
+          path: bench-out/macos-arm64-bench.json
+          if-no-files-found: error

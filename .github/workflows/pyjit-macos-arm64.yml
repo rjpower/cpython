@@ -1,6 +1,9 @@
 name: PyJIT macOS ARM64 Release & Paired Benchmarks
 
 on:
+  push:
+    branches:
+      - 'pyjit/macos-ci-*'
   workflow_dispatch:
     inputs:
       run_perf:
@@ -205,7 +208,7 @@ jobs:
   bench-paired:
     name: Paired ARM64 benchmarks (upstream vs PyJIT, macOS arm64)
     runs-on: macos-15
-    if: ${{ inputs.run_perf != false }}
+    if: ${{ github.event_name == 'push' || inputs.run_perf != false }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -274,7 +277,7 @@ jobs:
 
       - name: Checkout & build upstream CPython (matched PGO+Full-LTO)
         run: |
-          UPSTREAM_REF="${{ inputs.upstream_ref }}"
+          UPSTREAM_REF="${{ inputs.upstream_ref || '3a440b65695' }}"
           if ! git rev-parse --verify "${UPSTREAM_REF}^{commit}" >/dev/null 2>&1; then
             git fetch origin "${UPSTREAM_REF}"
           fi
@@ -311,7 +314,7 @@ jobs:
             --upstream-python "$RUNNER_TEMP/build-upstream/python.exe" \
             --pyjit-python "$RUNNER_TEMP/build-pyjit/python.exe" \
             --bench-root "${BENCH_ROOT}" \
-            --rounds "${{ inputs.bench_rounds }}" \
+            --rounds "${{ inputs.bench_rounds || '5' }}" \
             --output "$PWD/bench-out/macos-arm64-bench.json"
 
       - name: Upload paired ARM64 benchmark artifact

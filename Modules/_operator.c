@@ -1905,9 +1905,14 @@ methodcaller_call(PyObject *op, PyObject *args, PyObject *kw)
     if (PyValue_IsNull(obj)) {
         return NULL;
     }
-    PyValue res = methodcaller_invoke(_PyThreadState_GET(), mc,
-                                      PyValue_Borrow(obj));
+    PyValue method = _PyValue_GetAttr(PyValue_Borrow(obj), mc->name);
     PyValue_CLOSE(obj);
+    if (PyValue_IsNull(method)) {
+        return NULL;
+    }
+    PyValue res = _PyValue_Call(_PyThreadState_GET(), method,
+                                mc->args, mc->kwds);
+    PyValue_CLOSE(method);
     return _PyValue_AsObjectResultAt(res, BOX_SITE_CALL);
 }
 

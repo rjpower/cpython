@@ -838,6 +838,30 @@ _PyRop_Install(_PyInstr *instr, _PyFbHeader *h, int handler)
         set_counter(h, adaptive_counter_backoff(load_counter(h)));
         return -1;
     }
+    _PyInterpreterFrame *frame = current_frame();
+    int generic = _PyIR_DeclaredArm(_PyCode_InstrHandler(
+        _PyFrame_GetCode(frame), _PyFrame_InstrOffset(frame, instr)));
+    if (_PyIR_DeclaredArm(handler) == generic) {
+        /* Explicit unspecialize back to generic: advance exponential backoff
+         * (without resetting to cooldown), consume the current call's tick to
+         * match upstream DISPATCH_SAME_OPARG() after unspecialize(instr),
+         * clear any stale FB_ATTR recipe once generic is installed, and return
+         * 0 ("same") so GetAttr.Generic runs directly. */
+        _Py_BackoffCounter cur = load_counter(h);
+        if (!backoff_counter_is_unreachable(cur)) {
+            set_counter(h, advance_backoff_counter(adaptive_counter_backoff(cur)));
+        }
+        _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*instr);
+        if (IR_HANDLER(word) != _PyIR_LocalsArm(generic, word)) {
+            if (!set_opcode(instr, generic)) {
+                return -1;
+            }
+            if (h->kind == FB_ATTR) {
+                memset(h + 1, 0, sizeof(_PyFbAttr) - sizeof(_PyFbHeader));
+            }
+        }
+        return 0;
+    }
     /* A nomination that does not change the word still consumes the
      * attempt, so the site does not sample again at once */
     set_counter(h, adaptive_counter_cooldown());
@@ -864,6 +888,9 @@ _PyRop_Install(_PyInstr *instr, _PyFbHeader *h, int handler)
     }
     if (!set_opcode(instr, to)) {
         return -1;
+    }
+    if (to == generic && h->kind == FB_ATTR) {
+        memset(h + 1, 0, sizeof(_PyFbAttr) - sizeof(_PyFbHeader));
     }
     return 1;
 }

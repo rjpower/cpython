@@ -185,8 +185,8 @@ macro fb.AdaptBeforeUseGetattr(%f: Fb<Attr>, o: Src, %n: Name)
   %cLGetattribute = fb.Candidate py.GetAttr.GetattributeOverridden, %rGetattribute : Candidate<Attr>
   fb.Install %site, %f, %cLGetattribute -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Other:
-  fb.Backoff %f : Unit
-  cf.Exit run
+  %cGeneric = fb.Candidate py.GetAttr.Generic : Candidate<Attr>
+  fb.Install %site, %f, %cGeneric -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Changed(%t: Ticket<Attr>):
   cf.Exit changed(%t)
 ^Run:
@@ -435,13 +435,24 @@ arm py.GetAttr.Generic split
   cf.Exit again(%t)
 ^Run:
   // Only claim a property or __getattribute__ frame in place when this site
-  // holds a live non-zero type_version matching the current receiver's type.
-  // Cold sites, module-only sites (type_version == 0), polymorphic type
-  // misses, and invalidated type versions route straight to _PyValue_GetAttr
-  // so AttributeError.name/.obj context is preserved, matching upstream.
+  // holds a live Property/GetattributeOverridden recipe (type_version != 0,
+  // kind == 0, func_version > 1, non-null cached PyFunctionObject) whose
+  // type_version and func_version BOTH match the current receiver and callee.
+  // Cold sites, shape/instance/slot/non-descriptor recipes, polymorphic
+  // misses, __code__ swaps (func_version mismatch), and de-specialized sites
+  // route straight to _PyValue_GetAttr so AttributeError.name/.obj context is
+  // preserved, matching upstream LOAD_ATTR.
   %tv = fb.Load %fb, type_version : U32
   %has_tv = arith.Ne %tv, 0 : Bool
-  cf.Branch %has_tv -> ^CheckRecipe, ^Lookup
+  cf.Branch %has_tv -> ^CheckKind, ^Lookup
+^CheckKind:
+  %rk = fb.Load %fb, kind : U32
+  %no_read_kind = arith.Eq %rk, 0 : Bool
+  cf.Branch %no_read_kind -> ^CheckHasFuncVersion, ^Lookup
+^CheckHasFuncVersion:
+  %fv = fb.Load %fb, keys_version : U32
+  %has_fv = arith.LtU 1, %fv : Bool
+  cf.Branch %has_fv -> ^CheckRecipe, ^Lookup
 ^CheckRecipe:
   fb.AdmittedRecipe %fb -> hit ^CheckOwner, absent ^Lookup
 ^CheckOwner(%r: Recipe<Attr>):
@@ -451,7 +462,15 @@ arm py.GetAttr.Generic split
 ^CheckVersion(%rv: Recipe<Attr>, %ov: B):
   %o = val.AsObject %ov : Obj
   %instance_version = obj.InstanceVersion %o, %rv : Bool
-  cf.Branch %instance_version -> ^CheckClaim, ^Lookup
+  cf.Branch %instance_version -> ^CheckFunc(%rv), ^Lookup
+^CheckFunc(%rf: Recipe<Attr>):
+  %cached = fb.Load %rf, class_value : B
+  %is_fn = obj.ExactFunction %cached : Bool
+  cf.Branch %is_fn -> ^CheckFuncVersion(%rf, %cached), ^Lookup
+^CheckFuncVersion(%rfv: Recipe<Attr>, %fn_b: B):
+  %func = obj.As %fn_b, Function : Obj<Function>
+  %want_fv = fb.Load %rfv, aux : U32
+  obj.FuncVersionMatches %func, %want_fv -> match ^CheckClaim, no ^Lookup
 ^CheckClaim:
   %obj_m = frame.Use obj : B
   %may_claim = obj.AttrMayClaimFrame %thread, %frame, %obj_m, %name : Bool

@@ -2051,14 +2051,61 @@ prelower_process_item(PyObject *callable, PyTypeObject *owner_type,
             Py_DECREF(closure);
         }
 
+        PyObject *probe_names = (co->co_names != NULL &&
+                                 PyTuple_CheckExact(co->co_names))
+            ? co->co_names
+            : NULL;
+
         PyObject *defaults = PyFunction_GET_DEFAULTS(callable);
         if (defaults != NULL && PyTuple_CheckExact(defaults)) {
-            prelower_walk_tuple_items(defaults, owner_type, st, depth + 1);
+            Py_INCREF(defaults);
+            Py_ssize_t n = PyTuple_GET_SIZE(defaults);
+            int probed_default_containers = 0;
+            for (Py_ssize_t i = 0;
+                 i < n && st->qtail < PRELOWER_MAX_VISITED; i++)
+            {
+                PyValueBorrow dv = PyTuple_GET_VALUE(defaults, i);
+                if (PyValue_IsObject(dv)) {
+                    PyValue owned = PyValue_DUP(dv);
+                    PyObject *dobj = PyValue_AsKnownObjectBorrow(owned);
+                    prelower_enqueue(dobj, owner_type, st, depth + 1);
+                    if (probe_names != NULL &&
+                        probed_default_containers < PRELOWER_MAX_CONTAINERS_PER_FUNC &&
+                        prelower_probe_container_attrs(
+                            dobj, probe_names, st, depth + 1))
+                    {
+                        probed_default_containers++;
+                    }
+                    PyValue_CLOSE(owned);
+                }
+            }
+            Py_DECREF(defaults);
         }
 
         PyObject *kwdefaults = PyFunction_GET_KW_DEFAULTS(callable);
         if (kwdefaults != NULL && PyDict_CheckExact(kwdefaults)) {
-            prelower_walk_dict_values(kwdefaults, owner_type, st, depth + 1);
+            Py_INCREF(kwdefaults);
+            Py_ssize_t pos = 0;
+            PyValueBorrow k, v;
+            int probed_kwdefault_containers = 0;
+            while (st->qtail < PRELOWER_MAX_VISITED &&
+                   _PyDict_NextBorrowed(kwdefaults, &pos, &k, &v))
+            {
+                if (PyValue_IsObject(v)) {
+                    PyValue owned = PyValue_DUP(v);
+                    PyObject *dobj = PyValue_AsKnownObjectBorrow(owned);
+                    prelower_enqueue(dobj, owner_type, st, depth + 1);
+                    if (probe_names != NULL &&
+                        probed_kwdefault_containers < PRELOWER_MAX_CONTAINERS_PER_FUNC &&
+                        prelower_probe_container_attrs(
+                            dobj, probe_names, st, depth + 1))
+                    {
+                        probed_kwdefault_containers++;
+                    }
+                    PyValue_CLOSE(owned);
+                }
+            }
+            Py_DECREF(kwdefaults);
         }
 
         Py_DECREF(co);

@@ -3146,13 +3146,11 @@ mj_alloc_codegen_tpl_slot(MJMethod *m, uint64_t *used_mask, int *mask_ready)
 {
     if (m->plan.max_tpl_slots < MJ_EBB_MAX_TPL) {
         int16_t s = (int16_t)m->plan.max_tpl_slots++;
-        if (*mask_ready) {
-            *used_mask |= (uint64_t)1 << s;
-        }
+        *used_mask |= (uint64_t)1 << s;
         return s;
     }
     if (!*mask_ready) {
-        *used_mask = mj_collect_used_tpl_mask(m);
+        *used_mask |= mj_collect_used_tpl_mask(m);
         *mask_ready = 1;
     }
     uint64_t free_bits = ~(*used_mask);

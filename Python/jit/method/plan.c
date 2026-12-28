@@ -2021,10 +2021,10 @@ viter_match_prologue(MJMethod *m, const uint32_t *prev_head,
         }
     }
 
-    /* Pattern C: zip(seq[:-1], seq[1:]) with Unpack(2) (non-unpack zip
-     * retains the yielded pair across zip_next(), so lz->result recycling
-     * depends on iteration parity and whether the body retains the pair). */
-    if (cand->kind == MJ_VITER_NONE && cand->has_unpack2 &&
+    /* Pattern C: zip(seq[:-1], seq[1:]) (both unpacked and non-unpacked;
+     * non-unpack maintains a 1-slot recycled result tuple mirroring CPython's
+     * zip_next() lz->result refcnt==1 state machine). */
+    if (cand->kind == MJ_VITER_NONE &&
         viter_is_call_noself(m->winfo[p1].handler, words[p1], open_src, 2, 2))
     {
         int zip_fn_slot = (int)IR_B(words[p1]);

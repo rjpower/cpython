@@ -1428,20 +1428,63 @@ mj_pea_is_retire_only_block(const MJMethod *m, int32_t gt,
     return 0;
 }
 
+static int
+mj_pea_retire_tgt_slot_is_cleared(const MJMethod *m, int32_t orig_tgt, int slot)
+{
+    int32_t cur = orig_tgt;
+    for (int hop = 0; hop < 8; hop++) {
+        if (cur < 0 || (uint32_t)cur >= _PyMethodCfg_NumBlocks(m)) {
+            return 0;
+        }
+        JitBlockId obid = jit_block_id(cur);
+        const _PyJitIR *oir = _PyMethodCfg_BlockIR(m, obid);
+        if (!_PyMethodCfg_IsCold(m, obid) || oir == NULL) {
+            return 0;
+        }
+        JitInsSpan osp = _PyJitIR_Span(oir);
+        for (uint32_t k = 0; k < osp.n; k++) {
+            const _PyJitIns *ins = &osp.ins[k];
+            if (ins->op == _PyJIT_OP_own_RetireFixed ||
+                ins->op == _PyJIT_OP_own_RetireFrame) {
+                return 0;
+            }
+            int sl = -1;
+            if (mj_is_cur_frame_slot_store(oir, ins, &sl) &&
+                sl == slot && ins->nargs >= 2)
+            {
+                _PyJitRef sv = _PyJitSpan_Operands(osp, ins)[1];
+                if (sv < k && osp.ins[sv].op == _PyJIT_OP_core_Const &&
+                    osp.ins[sv].imm == 0)
+                {
+                    return 1;
+                }
+            }
+        }
+        if (_PyMethodCfg_TermKind(m, obid) != MJ_TERM_JUMP) {
+            return 0;
+        }
+        cur = _PyMethodCfg_Succ(m, obid, 0).v;
+    }
+    return 0;
+}
+
 static void
 mj_pea_retire_tgt_drain_info(const MJMethod *m, int32_t orig_tgt,
                              int *out_has_drain, int *out_has_retire,
                              int *out_retire_live, int64_t *out_hwm,
-                             uint64_t *out_cleared_mask)
+                             uint64_t *out_cleared_mask,
+                             int *out_cleared_ge64)
 {
     *out_has_drain = 0;
     *out_has_retire = 0;
     *out_retire_live = 0;
     *out_hwm = -1;
     *out_cleared_mask = 0;
+    *out_cleared_ge64 = 0;
     int32_t cur = orig_tgt;
     int saw_drain = 0;
     uint64_t cleared = 0;
+    int cleared_ge64 = 0;
     for (int hop = 0; hop < 8; hop++) {
         if (cur < 0 || (uint32_t)cur >= _PyMethodCfg_NumBlocks(m)) {
             return;
@@ -1466,6 +1509,7 @@ mj_pea_retire_tgt_drain_info(const MJMethod *m, int32_t orig_tgt,
                     *out_has_drain = 1;
                     *out_hwm = osp.ins[a[2]].imm;
                     *out_cleared_mask = cleared;
+                    *out_cleared_ge64 = cleared_ge64;
                 }
                 return;
             }
@@ -1477,13 +1521,18 @@ mj_pea_retire_tgt_drain_info(const MJMethod *m, int32_t orig_tgt,
             else {
                 int sl = -1;
                 if (mj_is_cur_frame_slot_store(oir, ins, &sl) &&
-                    sl >= 0 && sl < 64 && ins->nargs >= 2)
+                    sl >= 0 && ins->nargs >= 2)
                 {
                     _PyJitRef sv = _PyJitSpan_Operands(osp, ins)[1];
                     if (sv < k && osp.ins[sv].op == _PyJIT_OP_core_Const &&
                         osp.ins[sv].imm == 0)
                     {
-                        cleared |= (1ULL << sl);
+                        if (sl < 64) {
+                            cleared |= (1ULL << sl);
+                        }
+                        else {
+                            cleared_ge64 = 1;
+                        }
                     }
                 }
             }
@@ -1509,8 +1558,10 @@ mj_pea_emit_close_only_stub(MJMethod *m, int n, uint8_t live_mask,
     int retire_live = 0;
     int64_t retire_hwm = -1;
     uint64_t cleared_mask = 0;
+    int cleared_ge64 = 0;
     mj_pea_retire_tgt_drain_info(m, orig_tgt, &has_drain, &has_retire,
-                                 &retire_live, &retire_hwm, &cleared_mask);
+                                 &retire_live, &retire_hwm, &cleared_mask,
+                                 &cleared_ge64);
     int32_t ppw = (parent_bid >= 0 && (uint32_t)parent_bid < _PyMethodCfg_NumBlocks(m))
         ? _PyMethodCfg_PyWord(m, jit_block_id(parent_bid)) : -1;
     uint32_t parent_cw = (ppw >= 0 && (uint32_t)ppw < m->nwords)
@@ -1532,7 +1583,13 @@ mj_pea_emit_close_only_stub(MJMethod *m, int n, uint8_t live_mask,
             retire_hwm > (int64_t)loc_idx + 1)
         {
             for (int s = (int)retire_hwm - 1; s > (int)loc_idx; s--) {
-                if (s < 64 && (cleared_mask & (1ULL << s)) != 0) {
+                if (s < 64) {
+                    if ((cleared_mask & (1ULL << s)) != 0) {
+                        continue;
+                    }
+                }
+                else if (cleared_ge64 &&
+                         mj_pea_retire_tgt_slot_is_cleared(m, orig_tgt, s)) {
                     continue;
                 }
                 _PyJitRef sv = _PyMethodJit_BeLoadHome(&cbe, s);

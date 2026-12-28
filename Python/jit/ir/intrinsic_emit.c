@@ -1394,7 +1394,35 @@ _pyjit_sink_isinstance_load_dm1(const _PyJitEmitSink *s, _PyJitRef co,
     return 0;
 }
 
-/* Shared straight-line isinstance(obj, cls) fast path for an exact
+/* Guard that val is an object whose metaclass uses type.__instancecheck__
+ * unmodified (_Py_TPATTR_PLAIN_INSTANCECHECK set on Py_TYPE(val)->_tp_attr_flags,
+ * which covers both &PyType_Type and custom metaclasses that inherit
+ * type.__instancecheck__). */
+static inline int
+_pyjit_sink_guard_plain_type(const _PyJitEmitSink *s, _PyJitRef val,
+                             _PyJitRef *out_obj)
+{
+    _PyJitRef obj = _PyJIT_NO_REF;
+    if (_PyJitEmit_GuardObject(s, val, &obj) < 0) {
+        return -1;
+    }
+    _PyJitRef ctp = _pyjit_sink_load_field(s, obj, JIT_FIELD(Object_type),
+                                           _PyJIT_REP_PTR, -1);
+    _PyJitRef aflags = _pyjit_sink_load_field(s, ctp, JIT_FIELD(Type_attr_flags),
+                                              _PyJIT_REP_I64, -1);
+    _PyJitRef has_plain = _pyjit_sink_and(
+        s, _PyJIT_REP_I64, aflags,
+        s->emit_const(s->ctx, _PyJIT_REP_I64,
+                      (int64_t)_Py_TPATTR_PLAIN_INSTANCECHECK));
+    if (_pyjit_sink_guard_ne(
+            s, has_plain, s->emit_const(s->ctx, _PyJIT_REP_I64, 0)) < 0) {
+        return -1;
+    }
+    *out_obj = obj;
+    return 0;
+}
+
+/* Shared straight-line isinstance(obj, cls) fast path for a plain-instancecheck
  * PyTypeObject (or constant 1..4-tuple of immortal immutable exact
  * PyTypeObjects) with 1 <= tp_primary_depth <= 8.
  *
@@ -1403,13 +1431,14 @@ _pyjit_sink_isinstance_load_dm1(const _PyJitEmitSink *s, _PyJitRef co,
  * cls_known != 0 means the caller already proved cls_val matches (or for
  * ntypes == 1 and cls_known == 0, cls_val is guarded against expected_types[0]).
  * When ntypes == 0, cls_val is guarded dynamically at runtime (sound for
- * mutable heap types across __bases__ mutation and GC); cls_known != 0 means
- * the caller already proved cls_val is an exact &PyType_Type object.
+ * mutable heap types and custom metaclasses across __bases__ / __instancecheck__
+ * mutation and GC); cls_known != 0 means the caller already proved cls_val is
+ * a PyTypeObject whose metaclass carries _Py_TPATTR_PLAIN_INSTANCECHECK.
  *
  * Emits both True and False results branchlessly via val.TruthObject; exits
  * to the C fallback only on multiple-inheritance mismatch, depth > 8, custom
- * __class__ descriptor/proxy, uncached _tp_attr_flags, ABCs/custom metaclasses,
- * or non-matching x kind. */
+ * __class__ descriptor/proxy, uncached _tp_attr_flags, ABCs/custom-instancecheck
+ * metaclasses, or non-matching x kind. */
 int
 _PyJitIntrinsic_EmitIsInstance(const _PyJitEmitSink *s, int x_kind,
                                _PyJitRef x_val, _PyJitRef cls_val,
@@ -1473,7 +1502,7 @@ _PyJitIntrinsic_EmitIsInstance(const _PyJitEmitSink *s, int x_kind,
             co = _pyjit_sink_unary(s, _PyJIT_OP_val_AsObject,
                                    _PyJIT_REP_PTR, cls_val);
         }
-        else if (_pyjit_sink_guard_exact_type(s, cls_val, &PyType_Type, &co) < 0) {
+        else if (_pyjit_sink_guard_plain_type(s, cls_val, &co) < 0) {
             return -1;
         }
         _PyJitRef hit = _pyjit_sink_isinstance_nonobj_type_hit(
@@ -1536,7 +1565,7 @@ _PyJitIntrinsic_EmitIsInstance(const _PyJitEmitSink *s, int x_kind,
             co = _pyjit_sink_unary(s, _PyJIT_OP_val_AsObject,
                                    _PyJIT_REP_PTR, cls_val);
         }
-        else if (_pyjit_sink_guard_exact_type(s, cls_val, &PyType_Type, &co) < 0) {
+        else if (_pyjit_sink_guard_plain_type(s, cls_val, &co) < 0) {
             return -1;
         }
         _PyJitRef dm1 = _PyJIT_NO_REF;
@@ -1592,8 +1621,8 @@ _PyJitIntrinsic_EmitIsInstanceTuple2(const _PyJitEmitSink *s, int x_kind,
         _PyJitRef tv1 = _pyjit_sink_load_field(
             s, tup, JIT_FIELD(Tuple_items), _PyJIT_REP_WORD, 1);
         _PyJitRef t0 = _PyJIT_NO_REF, t1 = _PyJIT_NO_REF;
-        if (_pyjit_sink_guard_exact_type(s, tv0, &PyType_Type, &t0) < 0 ||
-            _pyjit_sink_guard_exact_type(s, tv1, &PyType_Type, &t1) < 0) {
+        if (_pyjit_sink_guard_plain_type(s, tv0, &t0) < 0 ||
+            _pyjit_sink_guard_plain_type(s, tv1, &t1) < 0) {
             return -1;
         }
         _PyJitRef m0 = _pyjit_sink_isinstance_nonobj_type_hit(s, is_int, is_flt, t0);
@@ -1626,9 +1655,9 @@ _PyJitIntrinsic_EmitIsInstanceTuple2(const _PyJitEmitSink *s, int x_kind,
         s, tup, JIT_FIELD(Tuple_items), _PyJIT_REP_WORD, 1);
     _PyJitRef t0 = _PyJIT_NO_REF, t1 = _PyJIT_NO_REF;
     _PyJitRef d0m1 = _PyJIT_NO_REF, d1m1 = _PyJIT_NO_REF;
-    if (_pyjit_sink_guard_exact_type(s, tv0, &PyType_Type, &t0) < 0 ||
+    if (_pyjit_sink_guard_plain_type(s, tv0, &t0) < 0 ||
         _pyjit_sink_isinstance_load_dm1(s, t0, &d0m1) < 0 ||
-        _pyjit_sink_guard_exact_type(s, tv1, &PyType_Type, &t1) < 0 ||
+        _pyjit_sink_guard_plain_type(s, tv1, &t1) < 0 ||
         _pyjit_sink_isinstance_load_dm1(s, t1, &d1m1) < 0) {
         return -1;
     }

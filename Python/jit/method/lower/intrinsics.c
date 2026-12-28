@@ -285,17 +285,22 @@ emit_isinstance_dynamic_in_block(const MJInlineSite *site, MJBlockEmit *be,
 
     _PyJitRef ctp = _PyMethodJit_BeLoadFieldCached(
         cur_be, cur_co, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
-    _PyJitRef is_type = be_cmp_bool(
-        cur_be, _PyJIT_OP_arith_Eq, ctp,
-        _PyMethodJit_BeConst(cur_be, _PyJIT_REP_PTR,
-                             (int64_t)(uintptr_t)&PyType_Type));
 
     if (!mj_should_expand_rich_fallback(
             m, site->py_word,
             _PyMethodCfg_IsCold(cur_be->m, jit_block_id(cur_be->bid))) &&
         !isinstance_cls_is_local_tuple2(site, a1_slot))
     {
-        if (_PyMethodJit_BeEmitGuard(cur_be, is_type, fallback_bid) < 0) {
+        _PyJitRef caflags = _PyMethodJit_BeLoadFieldCached(
+            cur_be, ctp, JIT_FIELD(Type_attr_flags), _PyJIT_REP_I64, -1);
+        _PyJitRef has_plain = be_arith_i64(
+            cur_be, _PyJIT_OP_arith_And, caflags,
+            _PyMethodJit_BeConst(cur_be, _PyJIT_REP_I64,
+                                 (int64_t)_Py_TPATTR_PLAIN_INSTANCECHECK));
+        _PyJitRef is_plain = be_cmp_bool(
+            cur_be, _PyJIT_OP_arith_Ne, has_plain,
+            _PyMethodJit_BeConst(cur_be, _PyJIT_REP_I64, 0));
+        if (_PyMethodJit_BeEmitGuard(cur_be, is_plain, fallback_bid) < 0) {
             return -1;
         }
         MJIntrinsicSinkCtx ssctx = {cur_be, fallback_bid};
@@ -311,18 +316,40 @@ emit_isinstance_dynamic_in_block(const MJInlineSite *site, MJBlockEmit *be,
         return m->failed ? -1 : 0;
     }
 
+    /* Compare ctp == &PyTuple_Type before inspecting Type.attr_flags so PEA
+     * constant-folds local 2-tuple cls arguments straight to tup2_bid and
+     * eliminates the single-type arm without escaping the virtual tuple. */
+    _PyJitRef is_tuple = be_cmp_bool(
+        cur_be, _PyJIT_OP_arith_Eq, ctp,
+        _PyMethodJit_BeConst(cur_be, _PyJIT_REP_PTR,
+                             (int64_t)(uintptr_t)&PyTuple_Type));
     int32_t single_bid = _PyMethodCfg_AddBlock(m, -1, _PyMethodCfg_IsCold(cur_be->m, jit_block_id(cur_be->bid))).v;
     int32_t tup2_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
     if (single_bid < 0 || tup2_bid < 0) {
         return -1;
     }
-    _PyMethodCfg_SetBranch(cur_be->m, jit_block_id(cur_be->bid), is_type,
-                           jit_block_id(single_bid), jit_block_id(tup2_bid));
+    _PyMethodCfg_SetBranch(cur_be->m, jit_block_id(cur_be->bid), is_tuple,
+                           jit_block_id(tup2_bid), jit_block_id(single_bid));
 
     MJBlockEmit sbe;
     _PyMethodJit_BeInit(&sbe, m, single_bid, site->py_word, be->frame_phase, NULL);
     _PyJitRef sx = site_load_slot(site, &sbe, a0_slot);
     _PyJitRef scls = site_load_slot(site, &sbe, a1_slot);
+    _PyJitRef sco = mj_emit_node(&sbe, _PyJitB_val_AsObject(scls), _PyJIT_REP_PTR);
+    _PyJitRef sctp = _PyMethodJit_BeLoadFieldCached(
+        &sbe, sco, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
+    _PyJitRef saflags = _PyMethodJit_BeLoadFieldCached(
+        &sbe, sctp, JIT_FIELD(Type_attr_flags), _PyJIT_REP_I64, -1);
+    _PyJitRef shas_plain = be_arith_i64(
+        &sbe, _PyJIT_OP_arith_And, saflags,
+        _PyMethodJit_BeConst(&sbe, _PyJIT_REP_I64,
+                             (int64_t)_Py_TPATTR_PLAIN_INSTANCECHECK));
+    _PyJitRef sis_plain = be_cmp_bool(
+        &sbe, _PyJIT_OP_arith_Ne, shas_plain,
+        _PyMethodJit_BeConst(&sbe, _PyJIT_REP_I64, 0));
+    if (_PyMethodJit_BeEmitGuard(&sbe, sis_plain, fallback_bid) < 0) {
+        return -1;
+    }
     MJIntrinsicSinkCtx ssctx = {&sbe, fallback_bid};
     _PyJitEmitSink ssink = mj_make_intrinsic_sink(&ssctx);
     _PyJitRef sres = _PyJIT_NO_REF;
@@ -347,6 +374,111 @@ emit_isinstance_dynamic_in_block(const MJInlineSite *site, MJBlockEmit *be,
     mj_store_tpl(&t2be, JIT_TPL_SLOT(ok_pslot), t2res);
     _PyMethodCfg_SetJump(t2be.m, jit_block_id(t2be.bid), jit_block_id(ok_bid));
     return m->failed ? -1 : 0;
+}
+
+/* Pure-C cold rescue block for builtin isinstance(x, cls) when the inline
+ * fast path declines (1-tuple / 3+-tuple cls such as ensure_list's
+ * (list, tuple, set), multiple-inheritance x with tp_mro_in_primary == 0,
+ * depth > 8, or uncached _tp_attr_flags).
+ *
+ * Uses only no-Python / no-alloc / no-raise builtins.* ops so inlined callees
+ * (site->ic != NULL) resolve pure plain-metaclass / plain-__class__ checks
+ * without materializing a virtual frame, while still routing any custom
+ * __instancecheck__, custom __class__, UnionType, nested tuple, or TypeError
+ * to fallback_bid (mat_interp for inlined sites). */
+static int32_t
+emit_isinstance_plain_rescue(const MJInlineSite *site, uint8_t frame_phase,
+                             int a0_slot, int a1_slot,
+                             int32_t ok_bid, int16_t ok_pslot,
+                             int32_t fallback_bid)
+{
+    MJMethod *m = site->m;
+    int32_t rescue_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
+    int32_t rtup_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
+    int32_t rcls_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
+    if (rescue_bid < 0 || rtup_bid < 0 || rcls_bid < 0) {
+        return -1;
+    }
+
+    MJBlockEmit rbe;
+    _PyMethodJit_BeInit(&rbe, m, rescue_bid, site->py_word, frame_phase, NULL);
+    _PyJitRef rcls = site_load_slot(site, &rbe, a1_slot);
+    if (_PyMethodJit_BeEmitGuard(
+            &rbe, mj_emit_node(&rbe, _PyJitB_val_Present(rcls), _PyJIT_REP_BOOL),
+            fallback_bid) < 0 ||
+        _PyMethodJit_BeEmitGuard(
+            &rbe, mj_emit_node(&rbe, _PyJitB_val_IsObject(rcls), _PyJIT_REP_BOOL),
+            fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef rco = mj_emit_node(&rbe, _PyJitB_val_AsObject(rcls), _PyJIT_REP_PTR);
+    _PyJitRef rctp = _PyMethodJit_BeLoadFieldCached(
+        &rbe, rco, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
+    _PyJitRef is_tup = be_cmp_bool(
+        &rbe, _PyJIT_OP_arith_Eq, rctp,
+        _PyMethodJit_BeConst(&rbe, _PyJIT_REP_PTR,
+                             (int64_t)(uintptr_t)&PyTuple_Type));
+    _PyMethodCfg_SetBranch(m, jit_block_id(rescue_bid), is_tup,
+                           jit_block_id(rtup_bid), jit_block_id(rcls_bid));
+
+    /* Tuple of plain classes (len 0, 1, 2, 3, ...). */
+    MJBlockEmit tbe;
+    _PyMethodJit_BeInit(&tbe, m, rtup_bid, site->py_word, frame_phase, NULL);
+    _PyJitRef tx = site_load_slot(site, &tbe, a0_slot);
+    _PyJitRef tcls = site_load_slot(site, &tbe, a1_slot);
+    _PyJitRef tco = mj_emit_node(&tbe, _PyJitB_val_AsObject(tcls), _PyJIT_REP_PTR);
+    _PyJitRef tok = mj_emit_node(&tbe, _PyJitB_builtins_PlainClasses(tco),
+                                 _PyJIT_REP_BOOL);
+    if (_PyMethodJit_BeEmitGuard(&tbe, tok, fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef thit = mj_emit_node(&tbe, _PyJitB_builtins_IsInstanceOfAny(tx, tco),
+                                  _PyJIT_REP_BOOL);
+    _PyJitRef toc = mj_emit_node(&tbe, _PyJitB_builtins_HasObjectClass(tx),
+                                 _PyJIT_REP_BOOL);
+    _PyJitRef tdec = mj_emit_node(&tbe, _PyJitB_arith_Or(thit, toc),
+                                  _PyJIT_REP_BOOL);
+    if (_PyMethodJit_BeEmitGuard(&tbe, tdec, fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef tres = mj_emit_node(
+        &tbe,
+        _PyJitB_val_TruthObject(thit, _PyMethodJit_BeConst(&tbe, _PyJIT_REP_BOOL, 0)),
+        _PyJIT_REP_WORD);
+    mj_store_tpl(&tbe, JIT_TPL_SLOT(ok_pslot), tres);
+    _PyMethodCfg_SetJump(m, jit_block_id(rtup_bid), jit_block_id(ok_bid));
+
+    /* Single plain-metaclass type (covers MI tp_mro_in_primary == 0, depth > 8,
+     * and uncached _tp_attr_flags). */
+    MJBlockEmit cbe;
+    _PyMethodJit_BeInit(&cbe, m, rcls_bid, site->py_word, frame_phase, NULL);
+    _PyJitRef cx = site_load_slot(site, &cbe, a0_slot);
+    _PyJitRef ccls = site_load_slot(site, &cbe, a1_slot);
+    _PyJitRef cco = mj_emit_node(&cbe, _PyJitB_val_AsObject(ccls), _PyJIT_REP_PTR);
+    _PyJitRef cctp = _PyMethodJit_BeLoadFieldCached(
+        &cbe, cco, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
+    _PyJitRef cok = mj_emit_node(&cbe, _PyJitB_builtins_PlainMetaclass(cctp),
+                                 _PyJIT_REP_BOOL);
+    if (_PyMethodJit_BeEmitGuard(&cbe, cok, fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef chit = mj_emit_node(&cbe, _PyJitB_builtins_IsInstanceOf(cx, cco),
+                                  _PyJIT_REP_BOOL);
+    _PyJitRef coc = mj_emit_node(&cbe, _PyJitB_builtins_HasObjectClass(cx),
+                                 _PyJIT_REP_BOOL);
+    _PyJitRef cdec = mj_emit_node(&cbe, _PyJitB_arith_Or(chit, coc),
+                                  _PyJIT_REP_BOOL);
+    if (_PyMethodJit_BeEmitGuard(&cbe, cdec, fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef cres = mj_emit_node(
+        &cbe,
+        _PyJitB_val_TruthObject(chit, _PyMethodJit_BeConst(&cbe, _PyJIT_REP_BOOL, 0)),
+        _PyJIT_REP_WORD);
+    mj_store_tpl(&cbe, JIT_TPL_SLOT(ok_pslot), cres);
+    _PyMethodCfg_SetJump(m, jit_block_id(rcls_bid), jit_block_id(ok_bid));
+
+    return m->failed ? -1 : rescue_bid;
 }
 
 static int
@@ -409,6 +541,12 @@ emit_intrinsic_isinstance(const MJIntrinsicCtx *ctx)
         }
     }
 
+    int32_t rescue_bid = emit_isinstance_plain_rescue(
+        site, be->frame_phase, a0_slot, a1_slot, ok_bid, ok_pslot, fallback_bid);
+    if (rescue_bid < 0) {
+        return -1;
+    }
+
     const PyTypeObject *types[4] = {NULL, NULL, NULL, NULL};
     int ntypes = 0;
     int cls_known_type = 0;
@@ -422,10 +560,10 @@ emit_intrinsic_isinstance(const MJIntrinsicCtx *ctx)
     if (has_const) {
         if (from_hint &&
             _PyMethodSpecial_EmitBakedHintGuard(be, cls_ref, hint_word, hint_builtin,
-                                                need_cell, fallback_bid) < 0) {
+                                                need_cell, rescue_bid) < 0) {
             return -1;
         }
-        MJIntrinsicSinkCtx sctx = {be, fallback_bid};
+        MJIntrinsicSinkCtx sctx = {be, rescue_bid};
         _PyJitEmitSink sink = mj_make_intrinsic_sink(&sctx);
         _PyJitRef res = _PyJIT_NO_REF;
         if ((xflags & MJ_FACT_NUMBER) != 0) {
@@ -452,7 +590,7 @@ emit_intrinsic_isinstance(const MJIntrinsicCtx *ctx)
                 _PyMethodJit_BeInit(&nbe, m, nonobj_bid, site->py_word,
                                     be->frame_phase, NULL);
                 _PyJitRef nx = site_load_slot(site, &nbe, a0_slot);
-                MJIntrinsicSinkCtx nsctx = {&nbe, fallback_bid};
+                MJIntrinsicSinkCtx nsctx = {&nbe, rescue_bid};
                 _PyJitEmitSink nsink = mj_make_intrinsic_sink(&nsctx);
                 _PyJitRef nres = _PyJIT_NO_REF;
                 if (_PyJitIntrinsic_EmitIsInstance(&nsink, _PyJIT_ISINSTANCE_X_NONOBJ,
@@ -483,7 +621,7 @@ emit_intrinsic_isinstance(const MJIntrinsicCtx *ctx)
         if (emit_isinstance_dynamic_in_block(site, be, _PyJIT_ISINSTANCE_X_NONOBJ,
                                              x_ref, cls_ref, a0_slot, a1_slot,
                                              cls_known_type, ok_bid, ok_pslot,
-                                             fallback_bid) < 0) {
+                                             rescue_bid) < 0) {
             return -1;
         }
         return m->failed ? -1 : 1;
@@ -501,7 +639,7 @@ emit_intrinsic_isinstance(const MJIntrinsicCtx *ctx)
         if (emit_isinstance_dynamic_in_block(site, &nbe, _PyJIT_ISINSTANCE_X_NONOBJ,
                                              nx, ncls, a0_slot, a1_slot,
                                              cls_known_type, ok_bid, ok_pslot,
-                                             fallback_bid) < 0) {
+                                             rescue_bid) < 0) {
             return -1;
         }
         _PyJitRef is_obj = mj_emit_node(be, _PyJitB_val_IsObject(x_ref), _PyJIT_REP_BOOL);
@@ -512,7 +650,7 @@ emit_intrinsic_isinstance(const MJIntrinsicCtx *ctx)
     if (emit_isinstance_dynamic_in_block(site, be, _PyJIT_ISINSTANCE_X_KNOWN_OBJ,
                                          x_ref, cls_ref, a0_slot, a1_slot,
                                          cls_known_type, ok_bid, ok_pslot,
-                                         fallback_bid) < 0) {
+                                         rescue_bid) < 0) {
         return -1;
     }
     return m->failed ? -1 : 1;

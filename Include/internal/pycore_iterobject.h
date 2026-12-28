@@ -20,6 +20,11 @@ extern PyObject *_PyCallIter_NewEx(PyObject *callable, PyObject *sentinel,
 extern PyObject *_PyZip_RestoreResult(PyObject *zip_obj,
                                       PyValueBorrow v0, PyValueBorrow v1);
 
+// Install an existing 2-tuple directly as a freshly-created 2-arg zip
+// object's recycled result tuple, preserving refcount/identity parity when
+// materializing a non-unpacked virtual adjacent-zip iterator.
+extern void _PyZip_SetResult(PyObject *zip_obj, PyObject *result);
+
 #ifdef __cplusplus
 }
 #endif

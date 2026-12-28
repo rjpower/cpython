@@ -2161,6 +2161,15 @@ trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
                         cls_known = 1;
                     }
                 }
+                else if (PyType_Check(co) &&
+                         _PyType_HasPlainInstanceCheckFast(Py_TYPE(co)))
+                {
+                    const PyTypeObject *ctp = (const PyTypeObject *)co;
+                    if (ctp->tp_primary_depth < 1 ||
+                        ctp->tp_primary_depth > _Py_PRIMARY_SUPERS_DEPTH) {
+                        return 0;
+                    }
+                }
                 else if (PyTuple_CheckExact(co)) {
                     Py_ssize_t n = PyTuple_GET_SIZE(co);
                     int all_const = (n >= 1 && n <= 4);
@@ -2203,12 +2212,20 @@ trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
             else {
                 const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
                 uint32_t at = _PyJitIR_NIns(c->ir);
-                if (_PyJitFacts_Decide(facts, _PyJIT_FACT_EXACT,
-                                       &PyTuple_Type, cls_val, at) == 1) {
+                const PyTypeObject *kt =
+                    (const PyTypeObject *)_PyJitFacts_Type(facts, cls_val, at);
+                if (kt == &PyTuple_Type) {
                     use_tuple2 = 1;
                 }
-                else if (_PyJitFacts_Decide(facts, _PyJIT_FACT_EXACT,
-                                            &PyType_Type, cls_val, at) == 0) {
+                else if (kt != NULL && kt != &PyType_Type &&
+                         (kt->tp_flags & Py_TPFLAGS_TYPE_SUBCLASS) == 0)
+                {
+                    return 0;
+                }
+                else if (kt == NULL &&
+                         _PyJitFacts_Decide(facts, _PyJIT_FACT_OBJECT,
+                                            NULL, cls_val, at) == 0)
+                {
                     return 0;
                 }
             }

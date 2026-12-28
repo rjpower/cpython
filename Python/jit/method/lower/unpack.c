@@ -95,7 +95,7 @@ mj_unpack_dsts_may_be_pinned(const MJMethod *m, uint32_t w, int n)
     uint64_t rmask = m->plan.local_read_mask;
     for (int k = 0; k < n; k++) {
         int slot = _PyIR_SpanElement(head, ROP_HANDLER_Unpack_Generic, k);
-        if (slot < 64 && (rmask & (1ULL << slot)) != 0) {
+        if (slot < 0 || slot >= 64 || (rmask & (1ULL << slot)) != 0) {
             return 1;
         }
     }

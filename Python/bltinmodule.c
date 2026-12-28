@@ -3767,6 +3767,16 @@ _PyZip_RestoreResult(PyObject *zip_obj, PyValueBorrow v0, PyValueBorrow v1)
     return res;
 }
 
+void
+_PyZip_SetResult(PyObject *zip_obj, PyObject *result)
+{
+    assert(Py_IS_TYPE(zip_obj, &PyZip_Type));
+    assert(result != NULL && PyTuple_CheckExact(result) &&
+           PyTuple_GET_SIZE(result) == 2);
+    zipobject *lz = _zipobject_CAST(zip_obj);
+    Py_XSETREF(lz->result, Py_NewRef(result));
+}
+
 #ifndef Py_GIL_DISABLED
 /* Inline next-element fetch for exact list_iterator or tuple_iterator inside
  * the 2-arg zip() fast path. Returns 1 on item produced (owned in *out),

@@ -326,7 +326,12 @@ static void* unix_mmap(void* addr, size_t size, size_t try_alignment, int protec
   void* p = NULL;
   const int fd = unix_mmap_fd();
   int flags = MAP_PRIVATE | MAP_ANONYMOUS;
-  if (_mi_os_has_overcommit()) {
+  // CPython: only pass MAP_NORESERVE for uncommitted (PROT_NONE) virtual
+  // reservations. Setting MAP_NORESERVE on committed (PROT_READ|PROT_WRITE)
+  // mappings bypasses Linux overcommit_memory=0 heuristics on huge single
+  // allocations (e.g. 1 << (1 << 49) or bytes(1 << 45)), letting mmap succeed
+  // for tens of TB and OOM-killing the host when zero-filled.
+  if (_mi_os_has_overcommit() && protect_flags == PROT_NONE) {
     flags |= MAP_NORESERVE;
   }
   #if defined(PROT_MAX)

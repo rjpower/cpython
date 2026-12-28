@@ -3616,9 +3616,9 @@ _PyDict_InsertSplitValue(PyDictObject *mp, PyValue key, PyValue value,
 }
 
 // Replace a value at an existing entry. Steals the new value reference.
-static void
-replace_value(PyDictObject *mp, PyValueBorrow key, Py_ssize_t ix,
-              PyValueBorrow old_value, PyValue value)
+static inline Py_ALWAYS_INLINE void
+replace_value_impl(PyDictObject *mp, PyValueBorrow key, Py_ssize_t ix,
+                   PyValueBorrow old_value, PyValue value, int *stored_out)
 {
     assert(can_modify_dict(mp));
     assert(PyValue_IsLanguageValue(value));
@@ -3641,8 +3641,18 @@ replace_value(PyDictObject *mp, PyValueBorrow key, Py_ssize_t ix,
     }
     assert(PyValue_IsLanguageValue(owner));
     assert(_PyValue_IsSameWord(owner, old_value));
+    if (stored_out != NULL) {
+        FT_ATOMIC_STORE_INT(*stored_out, 1);
+    }
     /* The replacement owner is published before this callback boundary. */
     PyValue_XCLOSE(owner);
+}
+
+static void
+replace_value(PyDictObject *mp, PyValueBorrow key, Py_ssize_t ix,
+              PyValueBorrow old_value, PyValue value)
+{
+    replace_value_impl(mp, key, ix, old_value, value, NULL);
 }
 
 /* Fill the empty slot IX of a split table, which has its key already.
@@ -3888,9 +3898,10 @@ split tables included. Returns -1 if an error occurred, or 0 on success.
 Consumes key and value references.
 */
 static Py_NO_INLINE int
-insertdict_general(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value)
+insertdict_general(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value,
+                   int *stored_out)
 {
-    if (insertdict_split_key(mp, key, hash, value)) {
+    if (stored_out == NULL && insertdict_split_key(mp, key, hash, value)) {
         return 0;
     }
     int notified = 0, classified = 0;
@@ -3915,6 +3926,9 @@ insertdict_general(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value)
             !_PyDict_HasSplitTable(mp) &&
             PyValue_Is(old_value, value))
         {
+            if (stored_out != NULL) {
+                FT_ATOMIC_STORE_INT(*stored_out, 1);
+            }
             status = 0;
             break;
         }
@@ -3961,6 +3975,9 @@ insertdict_general(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value)
                     STORE_KEYS_NENTRIES(newkeys, 1);
                     STORE_USED(mp, 1);
                     set_keys(mp, newkeys);
+                    if (stored_out != NULL) {
+                        FT_ATOMIC_STORE_INT(*stored_out, 1);
+                    }
                     key = value = PyValue_NULL;
                     status = 0;
                     break;
@@ -4041,17 +4058,24 @@ insertdict_general(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value)
             }
         }
         if (!PyValue_IsNull(old_value)) {
-            replace_value(mp, PyValue_Borrow(key), ix, old_value, value);
+            replace_value_impl(mp, PyValue_Borrow(key), ix, old_value, value,
+                               stored_out);
             value = PyValue_NULL;
         }
         else if (_PyDict_HasSplitTable(mp)) {
             assert(ix >= 0);
             fill_split_value(mp, ix, value, next_shape);
+            if (stored_out != NULL) {
+                FT_ATOMIC_STORE_INT(*stored_out, 1);
+            }
             value = PyValue_NULL;
         }
         else {
             insert_combined_dict(mp, hash, find_empty_slot(mp->ma_keys, hash),
                                  key, value);
+            if (stored_out != NULL) {
+                FT_ATOMIC_STORE_INT(*stored_out, 1);
+            }
             key = value = PyValue_NULL;
         }
         status = 0;
@@ -4216,7 +4240,7 @@ insertdict(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value)
     if (fast != 0) {
         return fast < 0 ? -1 : 0;
     }
-    return insertdict_general(mp, key, hash, value);
+    return insertdict_general(mp, key, hash, value, NULL);
 }
 
 // Same as insertdict but specialized for ma_keys == Py_EMPTY_KEYS: the entry
@@ -5349,6 +5373,53 @@ int
         return -1;
     }
     return _PyDict_SetValue((PyDictObject *)op, key, value);
+}
+
+int
+(_PyDict_SetValueReportStore)(PyObject *op, PyValueBorrow key,
+                              PyValueBorrow value, int *stored_out)
+{
+    assert(PyValue_IsLanguageValue(key) && PyValue_IsLanguageValue(value));
+    if (stored_out != NULL) {
+        FT_ATOMIC_STORE_INT(*stored_out, 0);
+    }
+    if (!PyDict_Check(op)) {
+        if (PyFrozenDict_Check(op)) {
+            frozendict_does_not_support("assignment");
+        }
+        else {
+            PyErr_BadInternalCall();
+        }
+        return -1;
+    }
+    PyDictObject *mp = (PyDictObject *)op;
+    PyValue owned_key = PyValue_DUP(key);
+    PyValue owned_val = PyValue_DUP(value);
+    int status;
+    Py_BEGIN_CRITICAL_SECTION(mp);
+    assert(can_modify_dict(mp));
+    Py_hash_t hash;
+    if (value_is_exact_unicode(owned_key)) {
+        hash = hash_unicode_key(PyValue_AsKnownObjectBorrow(owned_key));
+        if (Py_UNLIKELY(hash == -1)) {
+            status = setitem_unhashable(mp, owned_key, owned_val);
+            goto done;
+        }
+    }
+    else if (PyValue_IsInlineInt(owned_key)) {
+        hash = _PyLong_WordHash(PyValue_InlineInt64(owned_key));
+    }
+    else {
+        hash = _PyValue_Hash(owned_key);
+        if (hash == -1) {
+            status = setitem_unhashable(mp, owned_key, owned_val);
+            goto done;
+        }
+    }
+    status = insertdict_general(mp, owned_key, hash, owned_val, stored_out);
+done:;
+    Py_END_CRITICAL_SECTION();
+    return status;
 }
 
 #ifndef Py_GIL_DISABLED

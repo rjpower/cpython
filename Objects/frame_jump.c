@@ -149,6 +149,19 @@ _PyFrameJump_StoppedState(PyFrameObject *self, int current, int what_event,
 {
     _PyFrameJumpStoppedState phase = {.kind = _PY_FRAME_JUMP_OTHER, .pc = current};
     _PyInterpreterFrame *frame = self->f_frame;
+    if (frame->owner == FRAME_OWNED_BY_GENERATOR) {
+        PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+        if (FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_SUSPENDED &&
+            self->f_source_event < 0 && self->f_source_event_error < 0 &&
+            current >= 0 && current < _PyCode_IRSize(_PyFrame_GetCode(frame)) &&
+            frame->instr_ptr == _PyFrame_InstrAt(frame, current))
+        {
+            phase.kind = _PY_FRAME_JUMP_PRE_WORD;
+            phase.scope.frame = frame;
+            phase.scope.loc = _PyIR_NO_BC_LOC;
+            return phase;
+        }
+    }
     _PyIRObserverSpec context;
     if (!_PyEval_GetObserverContext(PyThreadState_GET(), frame, what_event, &context)) {
         return phase;
@@ -2105,6 +2118,19 @@ register_preserved_temps_plan(_PyInterpreterFrame *frame, int current,
         }
         if (plan_fills_temp(plan, nl, j)) {
             dst_filled[j] = 1;
+        }
+    }
+    /* A suspended generator at yield_pc + 1 has not received the incoming
+     * send() value into frame->return_slot yet; if return_slot is a temporary,
+     * it is still NULL and must never be preserved or relocated as a live
+     * producer output. */
+    if (frame->owner == FRAME_OWNED_BY_GENERATOR &&
+        FT_ATOMIC_LOAD_INT8_RELAXED(
+            _PyGen_GetGeneratorFromFrame(frame)->gi_frame_state) == FRAME_SUSPENDED)
+    {
+        int ret_rel = (int)frame->return_slot - nl;
+        if (ret_rel >= 0 && ret_rel < nt) {
+            src_used[ret_rel] = 1;
         }
     }
 

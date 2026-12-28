@@ -1545,21 +1545,23 @@ frame_context_depth_chain(const _PyFrameJumpAnalysis *analysis, int ctx,
 
 static bool
 frame_pop_except_slot(_PyInterpreterFrame *frame, int slot, int fixed,
-                      unsigned char *detached)
+                      unsigned char *detached, bool is_suspended)
 {
     PyValue exc_val = frame->slots[slot];
     frame->slots[slot] = PyValue_NULL;
     detached[slot - fixed] = 1;
-    PyThreadState *ts = PyThreadState_GET();
-    PyObject *old_exc = ts->exc_info->exc_value;
+    _PyErr_StackItem *exc_info = is_suspended
+        ? &_PyGen_GetGeneratorFromFrame(frame)->gi_exc_state
+        : PyThreadState_GET()->exc_info;
+    PyObject *old_exc = exc_info->exc_value;
     if (PyValue_IsNone(exc_val)) {
-        ts->exc_info->exc_value = NULL;
+        exc_info->exc_value = NULL;
         PyValue_CLOSE(exc_val);
     }
     else {
         assert(PyValue_IsObject(exc_val) &&
                PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(exc_val)));
-        ts->exc_info->exc_value = PyValue_AsKnownObjectSteal(exc_val);
+        exc_info->exc_value = PyValue_AsKnownObjectSteal(exc_val);
     }
     if (old_exc != NULL) {
         _PyValue_XCloseDraining(PyValue_FromObjectSteal(old_exc));
@@ -1785,18 +1787,22 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         }
     }
 
-    /* Suspended resumptions need explicit owner/exception recipes.
-     * Active PY_YIELD callbacks fire in YIELD_READY before suspension
-     * (is_suspended == false) with an explicit YIELD_VALUE anchor in phase.scope. */
+    /* Delegated yield-from suspensions (FRAME_SUSPENDED_YIELD_FROM*) retain a
+     * delegated receiver contract on resume/close; only ordinary yield
+     * suspensions (FRAME_SUSPENDED) can be redirected directly at yield_pc + 1. */
+    PyGenObject *suspended_gen = NULL;
     if (is_suspended) {
-        PyErr_SetString(PyExc_ValueError,
-                        "jump requires a suspended or protected owner recipe");
-        return -1;
+        suspended_gen = _PyGen_GetGeneratorFromFrame(self->f_frame);
+        if (FT_ATOMIC_LOAD_INT8_RELAXED(suspended_gen->gi_frame_state) != FRAME_SUSPENDED) {
+            PyErr_SetString(PyExc_ValueError,
+                            "jump requires a suspended or protected owner recipe");
+            return -1;
+        }
     }
     _PyFrameJumpAnalysis analysis = {0};
     _PyFrameJumpPlan plan = {0};
     int current = _PyFrame_InstrOffset(self->f_frame, self->f_frame->instr_ptr);
-    assert(observed == self->f_frame);
+    assert(is_suspended || observed == self->f_frame);
     if (self->f_source_event >= 0) {
         _PyIRObservationEvent event;
         _PyIRObservation_Event(&source, (uint32_t)self->f_source_event, &event);
@@ -2065,14 +2071,43 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     _PyInstr *before_return = frame->return_pc;
     int before_event = self->f_source_event;
     uint64_t before_generation = self->f_lineno_generation;
+    bool claimed_suspended = false;
+    if (suspended_gen != NULL) {
+#ifdef Py_GIL_DISABLED
+        int8_t expected_state = FRAME_SUSPENDED;
+        if (!_Py_atomic_compare_exchange_int8(
+                &suspended_gen->gi_frame_state, &expected_state, FRAME_EXECUTING))
+        {
+            _PyFrameJump_PlanClear(&plan);
+            PyErr_SetString(PyExc_ValueError, "can't jump during a call");
+            return -1;
+        }
+#else
+        if (suspended_gen->gi_frame_state != FRAME_SUSPENDED) {
+            _PyFrameJump_PlanClear(&plan);
+            PyErr_SetString(PyExc_ValueError, "can't jump during a call");
+            return -1;
+        }
+        suspended_gen->gi_frame_state = FRAME_EXECUTING;
+#endif
+        claimed_suspended = true;
+    }
     if (unbound) {
         const char *e = "assigning None to %d unbound local%s";
         const char *s = (unbound == 1) ? "" : "s";
         if (PyErr_WarnFormat(PyExc_RuntimeWarning, 0, e, unbound, s)) {
+            if (claimed_suspended) {
+                FT_ATOMIC_STORE_INT8_RELEASE(suspended_gen->gi_frame_state,
+                                             FRAME_SUSPENDED);
+            }
             _PyFrameJump_PlanClear(&plan);
             return -1;
         }
         if (self->f_frame != frame) {
+            if (claimed_suspended) {
+                FT_ATOMIC_STORE_INT8_RELEASE(suspended_gen->gi_frame_state,
+                                             FRAME_SUSPENDED);
+            }
             _PyFrameJump_PlanClear(&plan);
             return 0;
         }
@@ -2081,6 +2116,10 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             self->f_source_event != before_event ||
             self->f_lineno_generation != before_generation)
         {
+            if (claimed_suspended) {
+                FT_ATOMIC_STORE_INT8_RELEASE(suspended_gen->gi_frame_state,
+                                             FRAME_SUSPENDED);
+            }
             _PyFrameJump_PlanClear(&plan);
             PyErr_SetString(PyExc_ValueError,
                             "PyJIT DIV-JUMP-001: frame redirected during warning");
@@ -2093,6 +2132,10 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     unsigned char *detached = PyMem_Calloc((size_t)Py_MAX(nt, 1), 1);
     PyValue *temp_reloc_vals = PyMem_Calloc((size_t)Py_MAX(plan.nrestores, 1), sizeof(PyValue));
     if (detached == NULL || temp_reloc_vals == NULL) {
+        if (claimed_suspended) {
+            FT_ATOMIC_STORE_INT8_RELEASE(suspended_gen->gi_frame_state,
+                                         FRAME_SUSPENDED);
+        }
         PyMem_Free(detached);
         PyMem_Free(temp_reloc_vals);
         _PyFrameJump_PlanClear(&plan);
@@ -2201,7 +2244,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             did_unwind = true;
             min_unwound_slot = -1;
             int eslot = exc_slots[k];
-            frame_pop_except_slot(frame, eslot, fixed, detached);
+            frame_pop_except_slot(frame, eslot, fixed, detached, is_suspended);
             if (self->f_frame != frame ||
                 self->f_lineno_generation != before_generation)
             {
@@ -2282,10 +2325,23 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     self->f_source_event = -1;
     self->f_source_event_error = -1;
     self->f_frame->instr_ptr = self->f_frame->return_pc;
+    if (claimed_suspended) {
+        /* Redirect the incoming send() value on resume to the discard slot so
+         * it never overwrites a local or clobbers a temporary expected at the
+         * new line. */
+        self->f_frame->return_slot =
+            (uint16_t)_PyFrame_DiscardSlotForCodeObject(code);
+        FT_ATOMIC_STORE_INT8_RELEASE(suspended_gen->gi_frame_state,
+                                     FRAME_SUSPENDED);
+    }
     _PyEval_InvalidateSourceErrors(PyThreadState_GET(), self->f_frame);
     return 0;
 
 unwind_aborted:
+    if (claimed_suspended) {
+        FT_ATOMIC_STORE_INT8_RELEASE(suspended_gen->gi_frame_state,
+                                     FRAME_SUSPENDED);
+    }
     if (did_unwind) {
         self->f_lineno_unwind_generation++;
         self->f_lineno_min_unwound_slot = -1;

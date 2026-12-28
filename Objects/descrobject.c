@@ -2363,8 +2363,6 @@ property_copy(PyObject *old, PyValueBorrow get, PyValueBorrow set,
         PyValue_DUP(pold->prop_del);
     PyValue old_doc = PyValue_IsNull(pold->prop_doc) ? PyValue_NULL :
         PyValue_DUP(pold->prop_doc);
-    PyValue old_name = PyValue_IsNull(pold->prop_name) ? PyValue_NULL :
-        PyValue_DUP(pold->prop_name);
     int getter_doc = pold->getter_doc;
     PyObject *type_obj = PyObject_Type(old);
     if (type_obj == NULL) {
@@ -2406,8 +2404,13 @@ property_copy(PyObject *old, PyValueBorrow get, PyValueBorrow set,
     {
         propertyobject *new_prop = (propertyobject *)
             PyValue_AsKnownObjectBorrow(result);
-        PyValue new_name = PyValue_IsNull(old_name) ? PyValue_NULL :
-            PyValue_DUP(old_name);
+        /* Match upstream property_copy(): read pold->prop_name AFTER the
+         * subclass constructor returns (in case __init__ mutated it via
+         * __set_name__), while keeping save-overwrite-close so concurrent
+         * readers or __del__ on prev_name never observe a dying object. */
+        PyValue cur_name = pold->prop_name;
+        PyValue new_name = PyValue_IsNull(cur_name) ? PyValue_NULL :
+            PyValue_DUP(cur_name);
         PyValue prev_name = new_prop->prop_name;
         new_prop->prop_name = new_name;
         PyValue_XCLOSE(prev_name);
@@ -2416,14 +2419,12 @@ property_copy(PyObject *old, PyValueBorrow get, PyValueBorrow set,
     PyValue_XCLOSE(old_set);
     PyValue_XCLOSE(old_del);
     PyValue_XCLOSE(old_doc);
-    PyValue_XCLOSE(old_name);
     return result;
 error:
     PyValue_XCLOSE(old_get);
     PyValue_XCLOSE(old_set);
     PyValue_XCLOSE(old_del);
     PyValue_XCLOSE(old_doc);
-    PyValue_XCLOSE(old_name);
     return PyValue_NULL;
 }
 

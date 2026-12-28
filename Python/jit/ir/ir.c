@@ -1406,7 +1406,7 @@ _PyJitIR_Depend(_PyJitIR *ir, uint32_t at, _PyJitRef by, int want)
         ir->error = 1;
         return -1;
     }
-    ir->deps[ir->ndeps++] = (_PyTraceDep){at, by, (uint8_t)(want != 0)};
+    ir->deps[ir->ndeps++] = (_PyTraceDep){at, by, (uint8_t)want};
     return 0;
 }
 

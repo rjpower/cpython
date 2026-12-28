@@ -1429,8 +1429,9 @@ class Builder:
         dominating points (one predecessor at a time), the statement or
         edge after which the verifier first proves the fact of the row's
         operands.  A cf.Check gives its Bool, true; a cf.Branch's edge its
-        condition and the edge's truth.  Anything else (a select item, a
-        case's ensures, a join) is no witness the trace can carry."""
+        condition and the edge's truth; a multi-case CallTerm edge its
+        CASES template op and case index.  Anything else (a select item, a
+        join) is no witness the trace can carry."""
         if not self.witnessed_rows:
             return
         preds: dict[str, list[str]] = {}
@@ -1450,15 +1451,16 @@ class Builder:
                 if not all(s in names for s in f.subjects):
                     self.tpl.unwitnessed.append(f"{text}, of a value that is not a name")
                     continue
-                found = self.witness_of(f, [names[s] for s in f.subjects], label, at, preds)
+                found = self.witness_of(f, [names[s] for s in f.subjects], label, at, preds, index)
                 if found is None:
                     self.tpl.unwitnessed.append(f"{text} at ^{label}: no check in the arm "
                                                 "establishes it")
                     continue
-                self.tpl.witnesses.append((index[id(op)], found[0], found[1]))
+                self.tpl.witnesses.append((index[id(op)], found[0], found[1], found[2]))
 
     def witness_of(self, f, subjects: list[str], label: str, at: int,
-                   preds: Mapping[str, list[str]]) -> tuple[tuple[Arg, int], int] | None:
+                   preds: Mapping[str, list[str]],
+                   index: Mapping[int, int]) -> tuple[tuple[Arg, int], int, int] | None:
         pf_at = self.fg.facts_at((label, (at,)))
         canon_at = tuple(pf_at.canonical(s) for s in subjects)
 
@@ -1476,7 +1478,7 @@ class Builder:
             for k in range(j - 1, -1, -1):
                 if not holds(lab, k):
                     check = self.checks.get((lab, k))
-                    return None if check is None else (check, 1)
+                    return None if check is None else (check, 1, 0)
             ps = preds.get(lab, [])
             if len(ps) != 1:
                 return None
@@ -1484,11 +1486,25 @@ class Builder:
             n = len(self.fg.blocks[p].stmts)
             if not holds(p, n):
                 t = self.term_of(p)
-                if not isinstance(t, Branch) or t.if_true.target is None or \
-                        t.if_false.target is None or \
-                        t.if_true.target.label == t.if_false.target.label:
-                    return None
-                return (self.arg(t.cond), int(t.if_true.target.label == lab))
+                if isinstance(t, Branch):
+                    if t.if_true.target is None or t.if_false.target is None or \
+                            t.if_true.target.label == t.if_false.target.label:
+                        return None
+                    return (self.arg(t.cond), int(t.if_true.target.label == lab), 0)
+                if isinstance(t, CallTerm):
+                    pb = self.tpl.blocks[self.block_index[p]]
+                    if not pb.ops:
+                        return None
+                    term_op = pb.ops[-1]
+                    if term_op.code is not Code.CASES or term_op.flags <= 1:
+                        return None
+                    target_blk = self.block_index[lab]
+                    matches = [ci for ci in range(term_op.flags)
+                               if self.tpl.edges[term_op.aux + ci].block == target_blk]
+                    if len(matches) != 1:
+                        return None
+                    return ((Arg.VALUE, index[id(term_op)]), matches[0], 1)
+                return None
             lab, j = p, n
 
     def reachable(self) -> list[str]:
@@ -2198,11 +2214,13 @@ typedef struct {
 } _PyJitTplLoc;
 
 /* The witness of a witnessed requirement of row op `op` (an index among the
- * template's ops): the Bool `by` that a check established with truth want,
- * on which the row's instruction depends (_PyTraceDep) */
+ * template's ops): when `by_case == 0`, the Bool `by` that a check established
+ * with truth `want`; when `by_case == 1`, the CASES template op `by.index`
+ * whose case `want` established the fact (_PyTraceDep). */
 typedef struct {
     uint16_t op;
     uint8_t want;
+    uint8_t by_case;
     _PyJitTplArg by;
 } _PyJitTplWitness;
 
@@ -2334,7 +2352,8 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
         # runs a call residually (trace_reduce.c's residual calls)
         if not walked_template(t):
             continue
-        witnesses.extend(f"{{{op}, {want}, {arg_text(by)}}}" for op, by, want in t.witnesses)
+        witnesses.extend(f"{{{op}, {want}, {by_case}, {arg_text(by)}}}"
+                         for op, by, want, by_case in t.witnesses)
         for e in t.edges:
             first = len(args) - head["args"]
             args.extend(e.args)

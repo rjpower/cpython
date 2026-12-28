@@ -1117,12 +1117,13 @@ mj_verify_attr_borrowed_live(const _PyJitIR *ir, _PyJitRef orig, uint32_t k)
 }
 
 /* Return 1 if `src_sl` loaded at `vref` was written earlier in the same block
- * from own.Dup(AttrEntry.class_value) with no intervening write to `src_sl` or
- * attr-invalidating op through `close_k`. */
+ * from own.Dup(AttrEntry.class_value) with no intervening write to `src_sl`,
+ * close of the stored value, or attr-invalidating op through `close_k`. */
 static int
 mj_verify_slot_attr_borrowed(const _PyJitIR *ir, uint32_t vref,
                              int src_sl, uint32_t close_k)
 {
+    uint32_t store_j = UINT32_MAX;
     for (uint32_t j = vref; j-- > 0; ) {
         const _PyJitIns *ji = &ir->ins[j];
         int wsl = -1;
@@ -1130,29 +1131,10 @@ mj_verify_slot_attr_borrowed(const _PyJitIR *ir, uint32_t vref,
             if (wsl != src_sl) {
                 continue;
             }
-            if (ji->nargs < 2) {
-                return 0;
-            }
-            _PyJitRef sval = _PyJitIR_Operands(ir, ji)[1];
-            if (sval >= j || ir->ins[sval].op != _PyJIT_OP_own_Dup ||
-                ir->ins[sval].nargs != 1)
-            {
-                return 0;
-            }
-            _PyJitRef orig = _PyJitIR_Operands(ir, &ir->ins[sval])[0];
-            return orig < sval && mj_verify_attr_borrowed_live(ir, orig, close_k);
+            store_j = j;
+            break;
         }
         if (ji->op == _PyJIT_OP_own_Close && !_PyJitClose_MayInvokeDealloc(ji)) {
-            if (ji->nargs >= 1) {
-                _PyJitRef cv = _PyJitIR_Operands(ir, ji)[0];
-                int csl = -1;
-                if (cv < j &&
-                    mj_is_cur_frame_slot_load(ir, &ir->ins[cv], &csl) &&
-                    csl == src_sl)
-                {
-                    return 0;
-                }
-            }
             continue;
         }
         if (mj_is_frame_slot_addr_for(ji, src_sl) ||
@@ -1161,7 +1143,35 @@ mj_verify_slot_attr_borrowed(const _PyJitIR *ir, uint32_t vref,
             return 0;
         }
     }
-    return 0;
+    if (store_j == UINT32_MAX) {
+        return 0;
+    }
+    const _PyJitIns *st = &ir->ins[store_j];
+    if (st->nargs < 2) {
+        return 0;
+    }
+    _PyJitRef sval = _PyJitIR_Operands(ir, st)[1];
+    if (sval >= store_j || ir->ins[sval].op != _PyJIT_OP_own_Dup ||
+        ir->ins[sval].nargs != 1)
+    {
+        return 0;
+    }
+    for (uint32_t j = store_j + 1; j < vref; j++) {
+        const _PyJitIns *ji = &ir->ins[j];
+        if (ji->op == _PyJIT_OP_own_Close && ji->nargs >= 1) {
+            _PyJitRef cv = _PyJitIR_Operands(ir, ji)[0];
+            int csl = -1;
+            if (cv == sval ||
+                (cv > store_j && cv < j &&
+                 mj_is_cur_frame_slot_load(ir, &ir->ins[cv], &csl) &&
+                 csl == src_sl))
+            {
+                return 0;
+            }
+        }
+    }
+    _PyJitRef orig = _PyJitIR_Operands(ir, &ir->ins[sval])[0];
+    return orig < sval && mj_verify_attr_borrowed_live(ir, orig, close_k);
 }
 
 /* Rule V63: non-circular proof that own.Close(vref, SAFE_DEALLOC) cannot

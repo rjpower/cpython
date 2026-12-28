@@ -93,6 +93,7 @@ mj_dom_step_own_close(MJDomBlockState *st, JitRewriter *rw, uint32_t k,
     if (non_dealloc) {
         if (bump_vsl >= 0) {
             st->slot_gen[bump_vsl]++;
+            st->slot_src[bump_vsl] = _PyJIT_NO_REF;
         }
         if (rewrite && mj_rw_set_close_safe_dealloc(rw, k)) {
             *changed = 1;

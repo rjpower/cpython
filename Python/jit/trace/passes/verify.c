@@ -519,10 +519,18 @@ check_elided(pass_check *pc, const _PyTraceElided *e, uint32_t k)
         }
         return 0;
     }
-    int proved = (pc->guarded[cond] >> (e->want ? 0 : 1)) & 1;
-    if (!proved && !(e->want && _PyJitFacts_Test(pc->facts, cond, k) == 1)) {
-        return fail(pc->msg, pc->size, "%%%u: nothing proves the elided guard on %%%u",
-                    k, cond);
+    if (_PyJit_Ops[c->op].ncases > 1) {
+        if (c->snap == _PyJIT_NO_SNAP || c->imm != e->want) {
+            return fail(pc->msg, pc->size, "%%%u: nothing proves the elided guard on %%%u",
+                        k, cond);
+        }
+    }
+    else {
+        int proved = (pc->guarded[cond] >> (e->want ? 0 : 1)) & 1;
+        if (!proved && !(e->want && _PyJitFacts_Test(pc->facts, cond, k) == 1)) {
+            return fail(pc->msg, pc->size, "%%%u: nothing proves the elided guard on %%%u",
+                        k, cond);
+        }
     }
     if (summarize(pc, cond) < 0) {
         return -1;
@@ -637,7 +645,8 @@ check_witness_identity(const pass_check *pc, uint32_t k, const _PyTraceDep *dep)
                             k, _PyJit_Ops[ins->op].name);
             }
             _PyJitRef fn_root = _PyTraceRoots_Word(&pc->roots, args[fn_idx]);
-            if (w->op == _PyJIT_OP_call_PythonTargetSnap && !dep->want &&
+            if (w->op == _PyJIT_OP_call_PythonTargetSnap && dep->want == 1 &&
+                w->imm == 1 && w->snap != _PyJIT_NO_SNAP &&
                 w->nargs >= 2 &&
                 _PyTraceRoots_Word(&pc->roots, wargs[1]) == fn_root)
             {
@@ -649,7 +658,8 @@ check_witness_identity(const pass_check *pc, uint32_t k, const _PyTraceDep *dep)
             {
                 return 0;
             }
-            if (w->op == _PyJIT_OP_call_ClassifyGenericTarget && !dep->want &&
+            if (w->op == _PyJIT_OP_call_ClassifyGenericTarget && dep->want == 0 &&
+                w->imm == 0 && w->snap != _PyJIT_NO_SNAP &&
                 w->nargs >= 3 && wargs[1] == args[1] &&
                 _PyTraceRoots_Word(&pc->roots, wargs[2]) == fn_root)
             {

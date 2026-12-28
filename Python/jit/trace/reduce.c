@@ -602,7 +602,8 @@ _PyTraceReduce_Residual(compiler *c, _PyTraceReduceTarget target)
     if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
         return -1;
     }
-    /* Guard that the callable is not a direct Python target before entering
+    /* Guard that the callable classifies as native (neither a direct Python
+     * function nor a temporary weakref-bearing bound method) before entering
      * Call.Generic / CallKw.Generic's ^Native block so a dynamic Python callee
      * never borrows caller temporaries across call.Native. */
     const _PyIRWord *head = &c->act.words[c->w.entry->word];
@@ -610,38 +611,28 @@ _PyTraceReduce_Residual(compiler *c, _PyTraceReduceTarget target)
     if (failed(c)) {
         return -1;
     }
-    _PyJitRef pt_args[4] = {
+    _PyJitRef ct_args[4] = {
         c->thread,
         c->act.frame,
         fn_v,
         konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)head),
     };
     if (failed(c) ||
-        _PyTraceState_BeforeCall(c, _PyJIT_OP_call_PythonTarget, pt_args, 4) < 0)
+        _PyTraceState_BeforeCall(c, _PyJIT_OP_call_ClassifyGenericTarget, ct_args, 4) < 0)
     {
         return -1;
     }
-    pt_args[1] = c->act.frame;
-    _PyJitRef is_py = emit(c, _PyJIT_OP_call_PythonTarget, _PyJIT_REP_BOOL, 0,
-                           _PyJIT_NO_REF, _PyJIT_NO_SNAP, 0, 0, pt_args, 4);
-    if (failed(c) || _PyTraceExpand_GuardWith(c, is_py, 0, 0) < 0) {
+    ct_args[1] = c->act.frame;
+    uint16_t snap = _PyTraceState_Snapshot(c, _PyJIT_SNAP_BEFORE, c->w.entry->word);
+    if (failed(c)) {
         return -1;
     }
-    _PyJitRef wk_args[3] = {
-        c->act.frame,
-        fn_v,
-        pt_args[3],
-    };
-    if (_PyTraceState_BeforeCall(c, _PyJIT_OP_call_IsWeakBoundMethod, wk_args, 3) < 0) {
+    _PyJitRef classified = emit(c, _PyJIT_OP_call_ClassifyGenericTarget, _PyJIT_REP_NONE, 0,
+                                _PyJIT_NO_REF, snap, 0, 0, ct_args, 4);
+    if (failed(c)) {
         return -1;
     }
-    wk_args[0] = c->act.frame;
-    _PyJitRef is_wk = emit(c, _PyJIT_OP_call_IsWeakBoundMethod, _PyJIT_REP_BOOL, 0,
-                           _PyJIT_NO_REF, _PyJIT_NO_SNAP, 0, 0, wk_args, 3);
-    if (failed(c) || _PyTraceExpand_GuardWith(c, is_wk, 0, 0) < 0) {
-        return -1;
-    }
-    c->w.residual_native_witness_plus1 = (uint32_t)is_py + 1u;
+    c->w.residual_native_witness_plus1 = (uint32_t)classified + 1u;
     return _PyTraceExpand_From(c, target.block);
 }
 

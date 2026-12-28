@@ -1448,6 +1448,13 @@ expand_cases(compiler *c, const _PyJitTplOp *op, int *block)
         uint8_t own = _PyTraceExpand_OwnOf(c, pvalue, rep, &keeper);
         payload = emit(c, op->op, _PyJIT_REP_NONE, own, keeper, snap, 0, chosen,
                        args, n);
+        if (payload != _PyJIT_NO_REF &&
+            c->w.ncase_refs < (int)Py_ARRAY_LENGTH(c->w.case_ref_op))
+        {
+            c->w.case_ref_op[c->w.ncase_refs] = (uint16_t)(op - TPL_OP(c->w.tpl, 0));
+            c->w.case_ref_val[c->w.ncase_refs] = payload;
+            c->w.ncase_refs++;
+        }
         if (_PyTraceExpand_Witness(c, op, payload) < 0) {
             return -1;
         }
@@ -1946,17 +1953,27 @@ _PyTraceExpand_From(compiler *c, int block)
         ? (_PyJitRef)(c->w.residual_native_witness_plus1 - 1u)
         : _PyJIT_NO_REF;
     c->w.residual_native_witness_plus1 = 0;
+    c->w.ncase_refs = 0;
     for (int i = 0; i < t->nvalues; i++) {
         c->w.val[i] = _PyJIT_NO_REF;
     }
     if (block > 0 && !c->w.completing && res_witness != _PyJIT_NO_REF) {
-        /* Residual entry into ^Native skipped ^Run's call.PythonTarget;
-         * bind the pre-guarded witness to the template's witness value. */
+        /* Residual entry into ^Native skipped ^Run's call.ClassifyGenericTarget;
+         * bind the pre-guarded witness to the template's witness entry. */
         for (int i = 0; i < t->nwitnesses; i++) {
             const _PyJitTplWitness *w = TPL_WITNESS(t, i);
-            if (w->by.kind == _PyJIT_TPLARG_VALUE &&
-                w->by.index < t->nvalues &&
-                TPL_OP(t, w->op)->op == _PyJIT_OP_call_Native)
+            if (TPL_OP(t, w->op)->op != _PyJIT_OP_call_Native) {
+                continue;
+            }
+            if (w->by_case) {
+                if (c->w.ncase_refs < (int)Py_ARRAY_LENGTH(c->w.case_ref_op)) {
+                    c->w.case_ref_op[c->w.ncase_refs] = w->by.index;
+                    c->w.case_ref_val[c->w.ncase_refs] = res_witness;
+                    c->w.ncase_refs++;
+                }
+            }
+            else if (w->by.kind == _PyJIT_TPLARG_VALUE &&
+                     w->by.index < t->nvalues)
             {
                 c->w.val[w->by.index] = res_witness;
             }

@@ -503,7 +503,18 @@ _PyTraceExpand_Witness(compiler *c, const _PyJitTplOp *op, _PyJitRef r)
         if (w->op != index) {
             continue;
         }
-        _PyJitRef by = _PyTraceExpand_ArgRef(c, &w->by, _PyJIT_REP_BOOL);
+        _PyJitRef by = _PyJIT_NO_REF;
+        if (w->by_case) {
+            for (int j = c->w.ncase_refs - 1; j >= 0; j--) {
+                if (c->w.case_ref_op[j] == w->by.index) {
+                    by = c->w.case_ref_val[j];
+                    break;
+                }
+            }
+        }
+        else {
+            by = _PyTraceExpand_ArgRef(c, &w->by, _PyJIT_REP_BOOL);
+        }
         if (failed(c) || by == _PyJIT_NO_REF) {
             return refuse(c, "%s's witness has no value", _PyJit_Ops[op->op].name);
         }

@@ -72,9 +72,13 @@ typedef struct {
     int completing;
     _PyJitRef complete_value;
     int complete_slot;
-    /* Pre-guard witness for residual entry into ^Native (1 + call.PythonTarget
-     * Bool guarded false before entering target.block, or 0 if unset). */
+    /* Pre-guard witness for residual entry into ^Native (1 + emitted
+     * call.ClassifyGenericTarget ref guarded on case 0 = native, or 0). */
     uint32_t residual_native_witness_plus1;
+    /* Emitted IR refs of CASES template ops in this word, for by_case witnesses. */
+    uint16_t case_ref_op[16];
+    _PyJitRef case_ref_val[16];
+    int ncase_refs;
     int started;            // the word before was an inlined callee's Start word
     int cur_block, cur_op;  // the template op being expanded
     /* The out slot of the op being expanded (_PyJitOpInfo.out_size),

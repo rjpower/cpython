@@ -448,7 +448,7 @@ extern call.NewGenerator(%t: Thread, %f: Frame, fn: Src, a: Args)
 // Any callable
 
 // Single-pass classification for Call.Generic / CallKw.Generic into native
-// (0), direct Python frame push (1), or temporary weakref-bearing bound method
+// (0), direct Python frame entry (1), or temporary weakref-bearing bound method
 // requiring snapshot+drain before dispatch (2).
 extern call.ClassifyGenericTarget(%t: Thread, %f: Frame, %fn: B, a: Args)
   cases(native(), python(), weak_method())
@@ -457,7 +457,7 @@ extern call.ClassifyGenericTarget(%t: Thread, %f: Frame, %fn: B, a: Args)
   c _PyRop_ClassifyGenericTarget as case_index
   evidence(
     review: "rop_externs_frame.c: _PyRop_ClassifyGenericTarget, single-pass classification of"
-            "Call.Generic and CallKw.Generic into native (0), direct Python frame push (1),"
+            "Call.Generic and CallKw.Generic into native (0), direct Python frame entry (1),"
             "or temporary bound method with weakrefs (2).",
     contract: "Reads the call word, callable, type, Method.weakrefs/func, code flags, and self"
               "slot; no memory, no Python, no failure.");

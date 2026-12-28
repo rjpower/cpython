@@ -30,13 +30,40 @@ report_left_exception(PyThreadState *tstate, const char *what, PyObject *obj)
     }
 }
 
-/* Marker stored in _PyFinalizerEntry.fn for _PyFinalizer_FINALIZE entries
- * queued from _PyFinalizerQueue_PushDying() (whose PyRefTracer_DESTROY is
- * deferred until run_finalize() confirms the object was not rescued),
- * distinguishing them from cyclic GC entries queued via
- * _PyFinalizerQueue_PushFinalize() (which have not entered _Py_Dealloc yet). */
+/* Object whose PyRefTracer_DESTROY was already emitted by py_dealloc_invoke()
+ * immediately before invoking (*tp_dealloc)(op) on this OS thread.
+ * _PyFinalizerQueue_PushDying() and _PyFinalizerQueue_PushDyingCall() check
+ * this so an extension tp_dealloc that unexpectedly defers finalization never
+ * emits a second DESTROY. */
+static _Py_thread_local PyObject *tracked_in_dealloc;
+
+PyObject *
+_PyFinalizerQueue_SwapTrackedInDealloc(PyObject *op)
+{
+    PyObject *prev = tracked_in_dealloc;
+    tracked_in_dealloc = op;
+    return prev;
+}
+
+/* Markers stored in _PyFinalizerEntry.fn for _PyFinalizer_FINALIZE entries
+ * queued from _PyFinalizerQueue_PushDying(), distinguishing them from cyclic
+ * GC entries queued via _PyFinalizerQueue_PushFinalize() (fn == NULL, which
+ * have not entered _Py_Dealloc yet):
+ *   - dying_finalizer_marker: PyRefTracer_DESTROY was deferred in
+ *     py_dealloc_invoke() and must fire once run_finalize() confirms the
+ *     object was not rescued.
+ *   - dying_finalizer_tracked_marker: PyRefTracer_DESTROY already fired
+ *     before (*tp_dealloc)(op) (e.g. a C extension tp_dealloc calling
+ *     PyObject_CallFinalizerFromDealloc()), so run_finalize() must not emit a
+ *     second DESTROY. */
 static void
 dying_finalizer_marker(PyObject *Py_UNUSED(a), PyObject *Py_UNUSED(b))
+{
+    Py_UNREACHABLE();
+}
+
+static void
+dying_finalizer_tracked_marker(PyObject *Py_UNUSED(a), PyObject *Py_UNUSED(b))
 {
     Py_UNREACHABLE();
 }
@@ -82,7 +109,8 @@ release_finalized(PyThreadState *tstate, PyObject *op)
  * cyclic-GC entries from _PyFinalizerQueue_PushFinalize() have not yet
  * entered _Py_Dealloc() and already have _PyGC_FINALIZED set. */
 static void
-run_finalize(PyThreadState *tstate, PyObject *op, bool from_dealloc)
+run_finalize(PyThreadState *tstate, PyObject *op,
+             bool from_dealloc, bool needs_destroy_track)
 {
     if (from_dealloc) {
         if (_Py_IsImmortal(op) || Py_REFCNT(op) > 1) {
@@ -93,7 +121,9 @@ run_finalize(PyThreadState *tstate, PyObject *op, bool from_dealloc)
             Py_DECREF(op);
             return;
         }
-        _PyReftracerTrack(op, PyRefTracer_DESTROY);
+        if (needs_destroy_track) {
+            _PyReftracerTrack(op, PyRefTracer_DESTROY);
+        }
     }
     PyTypeObject *tp = Py_TYPE(op);
     destructor finalize = tp->tp_finalize;
@@ -137,7 +167,10 @@ run_entry(PyThreadState *tstate, _PyFinalizerEntry *e)
     _PyHonesty_CHECK(_PyHonesty_PYTHON, "the finalizer drain");
     switch (e->kind) {
     case _PyFinalizer_FINALIZE:
-        run_finalize(tstate, e->a, e->fn == dying_finalizer_marker);
+        run_finalize(tstate, e->a,
+                     e->fn == dying_finalizer_marker ||
+                     e->fn == dying_finalizer_tracked_marker,
+                     e->fn == dying_finalizer_marker);
         return;
     case _PyFinalizer_CALLBACK:
         run_callback(e->a, e->b);
@@ -488,21 +521,31 @@ _PyFinalizerQueue_PushDying(PyThreadState *tstate, PyObject *op)
     assert(Py_TYPE(op)->tp_finalize != NULL);
     _PyHonesty_NARROW(_PyHonesty_PYTHON, "the finalizer queue's push");
     _PyFinalizerQueue *q = queue_of(tstate);
+    bool already_tracked = (q->releasing == op || tracked_in_dealloc == op);
+    _PyFinalizerCall marker = already_tracked
+        ? dying_finalizer_tracked_marker : dying_finalizer_marker;
     _PyObject_ResurrectStart(op);
     if (reserve(q) == 0) {
         store(tstate, q, (_PyFinalizerEntry){.kind = _PyFinalizer_FINALIZE,
-                                             .fn = dying_finalizer_marker,
+                                             .fn = marker,
                                              .a = op});
         return;
     }
 #if !defined(Py_GIL_DISABLED)
-    if (_PyObject_IS_GC(op) && _PyObject_GC_IS_TRACKED(op)) {
+    /* Prefer the preallocated reserve when already_tracked is set so the
+     * dying_finalizer_tracked_marker is preserved; only fall back to
+     * spill_dying() if the reserve is unavailable/full. */
+    if ((!already_tracked ||
+         q->reserve == NULL ||
+         (q->reserve_tail == RESERVE_SIZE && q->reserve_head == 0)) &&
+        _PyObject_IS_GC(op) && _PyObject_GC_IS_TRACKED(op))
+    {
         spill_dying(tstate, q, op);
         return;
     }
 #endif
     store_reserved_or_lose(tstate, q, (_PyFinalizerEntry){
-        .kind = _PyFinalizer_FINALIZE, .fn = dying_finalizer_marker, .a = op});
+        .kind = _PyFinalizer_FINALIZE, .fn = marker, .a = op});
 }
 
 void
@@ -557,7 +600,8 @@ _PyFinalizerQueue_PushDyingCall(PyThreadState *tstate, _PyFinalizerCall fn,
     assert(tstate != NULL);
     assert(op != NULL);
     assert(Py_REFCNT(op) == 0);
-    PyObject *marker = _PyFinalizerQueue_IsReleasing(tstate, op)
+    PyObject *marker = (_PyFinalizerQueue_IsReleasing(tstate, op) ||
+                        tracked_in_dealloc == op)
         ? DYING_CALL_TRACKED_MARKER : DYING_CALL_MARKER;
     _PyObject_ResurrectStart(op);
     push(tstate, (_PyFinalizerEntry){.kind = _PyFinalizer_CALL, .fn = fn,

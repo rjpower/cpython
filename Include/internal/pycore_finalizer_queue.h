@@ -70,14 +70,25 @@ PyAPI_FUNC(void) _PyFinalizerQueue_PushCall(PyThreadState *tstate,
                                             _PyFinalizerCall fn,
                                             PyObject *a, PyObject *b);
 
-/* Queue fn(op, NULL) for op, a dying object whose refcount is zero and whose
- * PyRefTracer_DESTROY already fired on initial deallocation: op is resurrected
- * and held by the entry; after fn runs, the drain releases op via
+/* Queue fn(op, NULL) for op, a dying object whose refcount is zero: op is
+ * resurrected and held by the entry; unless PyRefTracer_DESTROY already fired
+ * (releasing or tracked_in_dealloc), it is deferred until the drain confirms
+ * op was not rescued.  After fn runs, the drain releases op via
  * release_finalized() so the follow-up deallocation suppresses duplicate
  * PyRefTracer_DESTROY and trashcan deferral. */
 extern void _PyFinalizerQueue_PushDyingCall(PyThreadState *tstate,
                                             _PyFinalizerCall fn,
                                             PyObject *op);
+
+/* Whether dealloc is one of typeobject.c's subtype_dealloc variants
+ * (subtype_dealloc or subtype_inline_leaf_dealloc). */
+extern bool _PyType_IsSubtypeDealloc(destructor dealloc);
+
+/* Swap the current thread's tracked-in-dealloc object pointer used by
+ * py_dealloc_invoke() to record objects whose PyRefTracer_DESTROY was emitted
+ * before (*tp_dealloc)(op), preventing duplicate DESTROY if tp_dealloc defers
+ * to the finalizer queue. */
+extern PyObject *_PyFinalizerQueue_SwapTrackedInDealloc(PyObject *op);
 
 /* The cyclic collector's pushes, at a safe point: an entry that the array
  * has no room for runs in place.  A finalize entry for op, which is alive

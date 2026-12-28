@@ -4869,6 +4869,12 @@ is_subtype_dealloc(destructor dealloc)
     return dealloc == subtype_dealloc || dealloc == subtype_inline_leaf_dealloc;
 }
 
+bool
+_PyType_IsSubtypeDealloc(destructor dealloc)
+{
+    return is_subtype_dealloc(dealloc);
+}
+
 static bool
 type_can_use_inline_leaf_dealloc(PyTypeObject *type)
 {

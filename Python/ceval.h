@@ -85,9 +85,7 @@
         } \
         _Py_DECREF_STAT_INC(); \
         if (Py_UNLIKELY(--op->ob_refcnt == 0)) { \
-            _PyReftracerTrack(op, PyRefTracer_DESTROY); \
-            destructor dealloc = Py_TYPE(op)->tp_dealloc; \
-            (*dealloc)(op); \
+            _Py_Dealloc(op); \
         } \
     } while (0)
 
@@ -101,9 +99,13 @@
         } \
         _Py_DECREF_STAT_INC(); \
         if (Py_UNLIKELY(--op->ob_refcnt == 0)) { \
-            _PyReftracerTrack(op, PyRefTracer_DESTROY); \
-            destructor d = (destructor)(dealloc); \
-            d(op); \
+            if (Py_UNLIKELY(_PyRuntime.ref_tracer.tracer_func != NULL)) { \
+                _Py_Dealloc(op); \
+            } \
+            else { \
+                destructor d = (destructor)(dealloc); \
+                d(op); \
+            } \
         } \
     } while (0)
 

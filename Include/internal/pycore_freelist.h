@@ -70,13 +70,14 @@ _Py_freelists_GET(void)
 
 #define _Py_FREELIST_SIZE(NAME) (int)((_Py_freelists_GET()->NAME).size)
 
-/* PyJIT-only freelists (inline_instances, ascii_48/64, functions, sets,
- * settables, base_exceptions, attr_errors, stop_iterations, generators_small,
- * generators_med) do not exist in upstream CPython.  Bypass them whenever
- * tracemalloc is active so allocations and deallocations flow through the
- * traced allocator (matching upstream tracebacks), while keeping upstream
- * builtin freelists (lists, dicts, tuples, etc.) unchanged with zero extra
- * checks (constant-folded at compile time). */
+/* PyJIT-only freelists (inline_instances, ascii_48/64, functions,
+ * embedded_lists, sets, settables, base_exceptions, attr_errors,
+ * stop_iterations, generators_small, generators_med) do not exist in upstream
+ * CPython.  Bypass them whenever tracemalloc is active so allocations and
+ * deallocations flow through the traced allocator (matching upstream
+ * tracebacks and traced-memory accounting), while keeping upstream builtin
+ * freelists (lists, dicts, tuples, etc.) unchanged with zero extra checks
+ * (constant-folded at compile time). */
 static inline bool
 _PyFreeList_BypassForTracemalloc(const struct _Py_freelist *fl)
 {
@@ -87,7 +88,6 @@ _PyFreeList_BypassForTracemalloc(const struct _Py_freelist *fl)
         (off >= offsetof(struct _Py_freelists, inline_instances) &&
          off < sizeof(struct _Py_freelists) &&
          off != offsetof(struct _Py_freelists, lists) &&
-         off != offsetof(struct _Py_freelists, embedded_lists) &&
          off != offsetof(struct _Py_freelists, dicts));
     if (!is_pyjit_only) {
         return false;

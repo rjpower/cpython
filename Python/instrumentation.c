@@ -6,6 +6,7 @@
 #include "pycore_code.h"          // _PyCode_InitAddressRange()
 #include "pycore_critical_section.h" // _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED()
 #include "pycore_dict.h"          // PyDict_SetValueString()
+#include "pycore_finalizer_queue.h" // _PyObject_DecRefDraining()
 #include "pycore_frame.h"         // PyFrameObject
 #include "pycore_genobject.h"     // _PyGen_SetStopIterationValue()
 #include "pycore_interpframe.h"   // _PyFrame_GetBytecode()
@@ -1069,9 +1070,12 @@ call_one_instrument(
         tstate, _borrowed_word(instrument), args, nargsf, NULL);
     _PyEval_LeaveObserverContext(tstate, &scope);
     impl->observed_frame = old_observed;
+    /* Drop instrument and drain any finalizer queued by its release while
+     * tstate->tracing is still incremented so a self-unregistering callback's
+     * __del__ is not spuriously monitored (matching upstream). */
+    _PyObject_DecRefDraining(instrument);
     tstate->tracing--;
     tstate->what_event = old_what;
-    Py_DECREF(instrument);
     if (PyValue_IsNull(res)) {
         return -1;
     }
@@ -1421,7 +1425,9 @@ call_instrumentation_vector_offset(
         tstate_impl->pending_call_disables.count > 0)
     {
         uint8_t extra = pending_call_disable_take(tstate, frame, instr);
-        if (extra && code->_co_monitoring != NULL) {
+        if (extra && code->_co_monitoring != NULL &&
+            !code->_co_monitoring->multitools)
+        {
             tools |= extra & code->_co_monitoring->active_monitors.tools[PY_MONITORING_EVENT_CALL];
         }
     }
@@ -5079,7 +5085,7 @@ branch_handler_vectorcall(
     PyObject *handler = Py_NewRef(self->handler);
     PyValue res = _PyValue_VectorcallTstate(
         tstate, _borrowed_word(handler), args, nargsf, kwnames);
-    Py_DECREF(handler);
+    _PyObject_DecRefDraining(handler);
     if (PyValue_IsObject(res) &&
         PyValue_AsKnownObjectBorrow(res) == &_PyInstrumentation_DISABLE) {
         int offset;

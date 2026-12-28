@@ -1,5 +1,6 @@
 #include "Python.h"
 #include "pycore_dict.h"          // PyDict_SetValue()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending()
 #include "pycore_frame.h"         // PyFrameObject
 #include "pycore_genobject.h"     // PyAsyncGenObject
 #include "pycore_import.h"        // _PyImport_GetModules()
@@ -68,14 +69,31 @@ warnings_get_state(PyInterpreterState *interp)
     return &interp->warnings;
 }
 
+static inline void
+warnings_drain_finalizers(PyInterpreterState *interp)
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (tstate != NULL && tstate->interp == interp) {
+        _PyFinalizerQueue_DrainPending(tstate);
+    }
+}
+
 /* Clear the given warnings module state. */
 static void
-warnings_clear_state(WarningsState *st)
+warnings_clear_state(PyInterpreterState *interp)
 {
+    WarningsState *st = &interp->warnings;
+    // Drain queued finalizers after each clear to match upstream's synchronous
+    // deallocation order so filters/once_registry/default_action destructors
+    // run while st->context (and subsequent fields) are still intact.
     Py_CLEAR(st->filters);
+    warnings_drain_finalizers(interp);
     Py_CLEAR(st->once_registry);
+    warnings_drain_finalizers(interp);
     Py_CLEAR(st->default_action);
+    warnings_drain_finalizers(interp);
     Py_CLEAR(st->context);
+    warnings_drain_finalizers(interp);
 }
 
 #ifndef Py_DEBUG
@@ -306,6 +324,9 @@ static PyObject *
 get_warnings_context(PyInterpreterState *interp)
 {
     WarningsState *st = warnings_get_state(interp);
+    if (st->context == NULL) {
+        Py_RETURN_NONE;
+    }
     assert(PyContextVar_CheckExact(st->context));
     PyObject *ctx;
     if (PyContextVar_Get(st->context, NULL, &ctx) < 0) {
@@ -1897,5 +1918,5 @@ _PyWarnings_Init(void)
 void
 _PyWarnings_Fini(PyInterpreterState *interp)
 {
-    warnings_clear_state(&interp->warnings);
+    warnings_clear_state(interp);
 }

@@ -75,6 +75,13 @@ typedef struct _PyTraceRecorder {
     uintptr_t version;
     /* Monotonic timestamp when recording started (nanoseconds) */
     PyTime_t start_ns;
+    /* Whether log.codes[0..ncodes-1] currently hold strong references (1 while
+     * recording and compiling, 0 after end_recording() drops them).  When 0,
+     * _PyTrace_LastLog() validates the borrowed pointers against
+     * interp->_code_object_generation == code_gen before returning &log. */
+    uint8_t codes_owned;
+    uint64_t code_gen;
+    uint64_t log_seq;
     /* The memory of the compilation of a closed log, kept between
      * compilations: its first chunk stays, so that a steady state does not
      * call malloc */
@@ -129,12 +136,56 @@ _PyTrace_StatusName(int status)
 }
 
 static void
-release_codes(_PyTraceLog *log)
+release_codes(_PyTraceRecorder *rec)
 {
-    for (int i = 0; i < log->ncodes; i++) {
-        Py_CLEAR(log->codes[i].code);
+    _PyTraceLog *log = &rec->log;
+    if (rec->codes_owned) {
+        rec->codes_owned = 0;
+        for (int i = 0; i < log->ncodes; i++) {
+            Py_CLEAR(log->codes[i].code);
+        }
+    }
+    else {
+        for (int i = 0; i < log->ncodes; i++) {
+            log->codes[i].code = NULL;
+        }
     }
     log->ncodes = 0;
+}
+
+/* Drop strong references to recorded code objects once _PyTrace_Recorded()
+ * finishes so dead code objects are not retained by the thread's recorder.
+ * Keep the borrowed code pointers readable by _PyTrace_LastLog() as long as
+ * interp->_code_object_generation has not advanced (no code object destroyed). */
+static void
+unown_codes(PyThreadState *tstate, _PyTraceRecorder *rec)
+{
+    if (!rec->codes_owned) {
+        return;
+    }
+    int n = rec->log.ncodes;
+    PyCodeObject *refs[_PyTrace_MAX_CODES];
+    for (int i = 0; i < n; i++) {
+        refs[i] = rec->log.codes[i].code;
+    }
+    rec->codes_owned = 0;
+    uint64_t seq = rec->log_seq;
+    uint64_t gen = _Py_atomic_load_uint64_relaxed(
+        &tstate->interp->_code_object_generation);
+    rec->code_gen = gen;
+    PyObject *saved_exc = _PyErr_GetRaisedException(tstate);
+    for (int i = 0; i < n; i++) {
+        Py_XDECREF(refs[i]);
+    }
+    if (saved_exc != NULL) {
+        _PyErr_SetRaisedException(tstate, saved_exc);
+    }
+    if (rec->log_seq == seq && !rec->codes_owned &&
+        _Py_atomic_load_uint64_relaxed(
+            &tstate->interp->_code_object_generation) != gen)
+    {
+        release_codes(rec);
+    }
 }
 
 /* The index of code in the log's code table, added with a strong reference
@@ -191,7 +242,9 @@ start(PyThreadState *tstate, _PyInterpreterFrame *const *frames, uint32_t nframe
         }
         impl->trace_recorder = rec;
     }
-    release_codes(&rec->log);
+    release_codes(rec);
+    rec->log_seq++;
+    rec->codes_owned = 1;
     rec->log.status = _PyTrace_RECORDING;
     rec->log.nentries = 0;
     rec->log.side = 0;
@@ -283,6 +336,7 @@ end_recording(PyThreadState *tstate, _PyTraceRecorder *rec, int status)
         _PyErr_SetRaisedException(tstate, saved_exc);
     }
     _PyTrace_Recorded(tstate, &rec->log);
+    unown_codes(tstate, rec);
     return 1;
 }
 
@@ -803,6 +857,13 @@ _PyTrace_LastLog(PyThreadState *tstate)
     if (rec == NULL || rec->log.status == _PyTrace_RECORDING) {
         return NULL;
     }
+    if (!rec->codes_owned &&
+        _Py_atomic_load_uint64_relaxed(
+            &tstate->interp->_code_object_generation) != rec->code_gen)
+    {
+        release_codes(rec);
+        return NULL;
+    }
     return &rec->log;
 }
 
@@ -832,7 +893,7 @@ _PyTrace_ClearThread(PyThreadState *tstate)
     }
     impl->trace_activation = NULL;
     impl->trace_recorder = NULL;
-    release_codes(&rec->log);
+    release_codes(rec);
     _PyJitZone_Fini(&rec->zone);
     PyMem_RawFree(rec);
 }

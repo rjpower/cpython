@@ -833,6 +833,14 @@ common_constants_clear(PyInterpreterState *interp)
 }
 
 
+static inline void
+interpreter_clear_drain(PyInterpreterState *interp, PyThreadState *tstate)
+{
+    if (tstate->interp == interp) {
+        _PyFinalizerQueue_Drain(tstate);
+    }
+}
+
 static void
 interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
 {
@@ -880,6 +888,7 @@ interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
     // XXX Make sure we properly deal with problematic finalizers.
 
     Py_CLEAR(interp->audit_hooks);
+    interpreter_clear_drain(interp, tstate);
 
     // gh-140257: Threads have already been cleared, but daemon threads may
     // still access eval_breaker atomically via take_gil() right before they
@@ -895,9 +904,13 @@ interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
             Py_CLEAR(interp->monitoring_callables[t][e]);
         }
     }
+    interpreter_clear_drain(interp, tstate);
     for (int t = 0; t < PY_MONITORING_TOOL_IDS; t++) {
         Py_CLEAR(interp->monitoring_tool_names[t]);
     }
+    // Drain finalizers queued by monitoring callables/tool names before
+    // PyConfig_Clear() and _PyCodec_Fini() (matching upstream synchronous order).
+    interpreter_clear_drain(interp, tstate);
     interp->_code_object_generation = 0;
 #ifdef Py_GIL_DISABLED
     interp->tlbc_indices.tlbc_generation = 0;
@@ -905,6 +918,7 @@ interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
 
     PyConfig_Clear(&interp->config);
     _PyCodec_Fini(interp);
+    interpreter_clear_drain(interp, tstate);
 
     assert(interp->imports.modules == NULL);
     assert(interp->imports.modules_by_index == NULL);
@@ -912,25 +926,27 @@ interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
     assert(interp->imports.import_func == NULL);
 
     Py_CLEAR(interp->sysdict_copy);
+    interpreter_clear_drain(interp, tstate);
     Py_CLEAR(interp->builtins_copy);
+    interpreter_clear_drain(interp, tstate);
     Py_CLEAR(interp->dict);
+    interpreter_clear_drain(interp, tstate);
 #ifdef HAVE_FORK
     Py_CLEAR(interp->before_forkers);
+    interpreter_clear_drain(interp, tstate);
     Py_CLEAR(interp->after_forkers_parent);
+    interpreter_clear_drain(interp, tstate);
     Py_CLEAR(interp->after_forkers_child);
+    interpreter_clear_drain(interp, tstate);
 #endif
 
+    // Drain finalizers queued by codec/dict/fork-hook teardown before
+    // _PyAST_Fini() and again after _PyAST_Fini() before _PyAtExit_Fini()
+    // (matching upstream synchronous order).
     _PyAST_Fini(interp);
-    if (tstate->interp == interp) {
-        // Drain finalizers queued by audit_hooks, monitoring, codecs,
-        // sysdict_copy/builtins_copy/dict, fork hooks, and AST teardown
-        // before running C atexit hooks (matching upstream synchronous order).
-        _PyFinalizerQueue_Drain(tstate);
-    }
+    interpreter_clear_drain(interp, tstate);
     _PyAtExit_Fini(interp);
-    if (tstate->interp == interp) {
-        _PyFinalizerQueue_Drain(tstate);
-    }
+    interpreter_clear_drain(interp, tstate);
 
     // All Python types must be destroyed before the last GC collection. Python
     // types create a reference cycle to themselves in their in their
@@ -939,28 +955,26 @@ interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
     /* Last garbage collection on this interpreter */
     _PyGC_CollectNoFail(tstate);
     _PyGC_Fini(interp);
-    if (tstate->interp == interp) {
-        // Drain finalizers queued by _PyGC_Fini() (gc.garbage / gc.callbacks)
-        // while warnings, sysdict, builtins, and common_consts are intact.
-        _PyFinalizerQueue_Drain(tstate);
-    }
+    // Drain finalizers queued by _PyGC_Fini() (gc.garbage / gc.callbacks)
+    // while warnings, sysdict, builtins, and common_consts are intact.
+    interpreter_clear_drain(interp, tstate);
 
     // Finalize warnings after last gc so that any finalizers can
     // access warnings state
     _PyWarnings_Fini(interp);
-    if (tstate->interp == interp) {
-        // Drain finalizers queued by _PyWarnings_Fini() (warnings.filters /
-        // _warnings._onceregistry) while sysdict, builtins, and common_consts
-        // are still intact.
-        _PyFinalizerQueue_Drain(tstate);
-    }
+    // Drain any residual finalizers queued by _PyWarnings_Fini() while
+    // sysdict, builtins, and common_consts are still intact.
+    interpreter_clear_drain(interp, tstate);
 
     /* We don't clear sysdict and builtins until the end of this function.
        Because clearing other attributes can execute arbitrary Python code
        which requires sysdict and builtins. */
     PyDict_Clear(interp->sysdict);
+    interpreter_clear_drain(interp, tstate);
     PyDict_Clear(interp->builtins);
+    interpreter_clear_drain(interp, tstate);
     Py_CLEAR(interp->sysdict);
+    interpreter_clear_drain(interp, tstate);
     Py_CLEAR(interp->builtins);
 
     if (tstate->interp == interp) {

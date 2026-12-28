@@ -2240,30 +2240,34 @@ property_missing_error(propertyobject *prop, PyValueBorrow obj,
     if (name_status < 0) {
         return;
     }
-    PyObject *name_repr = name_status ? _PyValue_Repr(name) : NULL;
-    PyValue_XCLOSE(name);
-    if (name_status && name_repr == NULL) {
-        return;
-    }
     PyObject *qualname = PyValue_IsNull(obj) ? NULL :
         PyType_GetQualName(PyValue_TYPE(obj));
     if (!PyValue_IsNull(obj) && qualname == NULL) {
-        Py_XDECREF(name_repr);
+        PyValue_XCLOSE(name);
         return;
     }
-    if (name_repr != NULL && qualname != NULL) {
+    if (name_status && qualname != NULL) {
+        PyObject *name_repr = _PyValue_Repr(name);
+        PyValue_XCLOSE(name);
+        if (name_repr == NULL) {
+            Py_DECREF(qualname);
+            return;
+        }
         PyErr_Format(PyExc_AttributeError, "property %U of %R object has no %s",
                      name_repr, qualname, action);
+        Py_DECREF(name_repr);
+        Py_DECREF(qualname);
+        return;
     }
-    else if (qualname != NULL) {
+    PyValue_XCLOSE(name);
+    if (qualname != NULL) {
         PyErr_Format(PyExc_AttributeError, "property of %R object has no %s",
                      qualname, action);
+        Py_DECREF(qualname);
     }
     else {
         PyErr_Format(PyExc_AttributeError, "property has no %s", action);
     }
-    Py_XDECREF(name_repr);
-    Py_XDECREF(qualname);
 }
 
 static PyValue

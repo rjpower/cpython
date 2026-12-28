@@ -4928,6 +4928,61 @@ py_dealloc_gc(PyObject *op, PyTypeObject *type)
 #endif
 #endif
 
+/* Return true iff (*type->tp_dealloc)(op) will defer finalization or
+ * deallocator work onto the thread's finalizer queue (via
+ * _PyFinalizerQueue_PushDying or _PyFinalizerQueue_PushDyingCall) instead of
+ * freeing op immediately.  In that case PyRefTracer_DESTROY is deferred until
+ * the queue drain confirms op was not rescued by an earlier finalizer. */
+static bool
+py_dealloc_will_defer_finalizer(PyThreadState *tstate, PyObject *op,
+                                PyTypeObject *type)
+{
+    if (tstate == NULL) {
+        return false;
+    }
+    if (type->tp_finalize != NULL &&
+        !(_PyType_IS_GC(type) && _PyGC_FINALIZED(op)) &&
+        !_PyGen_FinalizerIsNoop(op) &&
+        !(Py_IS_TYPE(op, &_PyAsyncGenASend_Type) &&
+          _PyAsyncGenASend_CAST(op)->ags_state != AWAITABLE_STATE_INIT))
+    {
+        /* Exact _io.BytesIO / _io.StringIO / _io.BufferedRWPair inherit
+         * iobase_finalize for subclasses and cyclic GC, but their own
+         * tp_dealloc frees directly without PyObject_CallFinalizerFromDealloc
+         * (likewise xxlimited_3_13.Xxo calls Xxo_finalize directly). */
+        if ((type->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) &&
+            type->tp_name != NULL &&
+            (strcmp(type->tp_name, "_io.BytesIO") == 0 ||
+             strcmp(type->tp_name, "_io.StringIO") == 0 ||
+             strcmp(type->tp_name, "_io.BufferedRWPair") == 0))
+        {
+            /* Not deferred; falls through to tp_del check (NULL for these). */
+        }
+        else if (!(type->tp_flags & Py_TPFLAGS_BASETYPE) &&
+                 type->tp_name != NULL &&
+                 strcmp(type->tp_name, "xxlimited_3_13.Xxo") == 0)
+        {
+            /* Not deferred. */
+        }
+        else {
+            return true;
+        }
+    }
+    if ((type->tp_flags & Py_TPFLAGS_HEAPTYPE) && type->tp_del != NULL) {
+        return true;
+    }
+    if (Py_IS_TYPE(op, &_PyManagedBuffer_Type)) {
+        _PyManagedBufferObject *mbuf = (_PyManagedBufferObject *)op;
+        if (!(mbuf->flags & _Py_MANAGED_BUFFER_RELEASED) &&
+            mbuf->master.obj != NULL &&
+            _PyBuffer_ReleaseRunsPython(mbuf->master.obj))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 static Py_NO_INLINE void
 py_dealloc(PyObject *op)
 {
@@ -4939,11 +4994,11 @@ py_dealloc(PyObject *op)
     destructor dealloc = type->tp_dealloc;
     PyThreadState *tstate = _PyThreadState_GET();
     /* release_finalized() drops the queue's temporary reference after a
-     * deferred finalizer for a dying object (_PyFinalizerQueue_PushDying).
-     * PyRefTracer_DESTROY already fired when the object first entered
-     * deallocation, so suppress both the duplicate DESTROY event and
-     * trashcan deferral (which would otherwise emit DESTROY later when
-     * drained after finalizers.releasing is cleared). */
+     * deferred finalizer for a dying object (_PyFinalizerQueue_PushDying or
+     * _PyFinalizerQueue_PushDyingCall).  PyRefTracer_DESTROY already fired in
+     * run_finalize()/run_entry() once rescue was ruled out, so suppress both
+     * the duplicate DESTROY event and trashcan deferral (which would otherwise
+     * emit DESTROY later when drained after finalizers.releasing is cleared). */
     int is_releasing = _PyFinalizerQueue_IsReleasing(tstate, op);
     if (gc_flag && !_PyObject_HasNoCountedRefs(op) && !is_releasing &&
         tstate != NULL)
@@ -4965,7 +5020,10 @@ py_dealloc(PyObject *op)
 #ifdef Py_TRACE_REFS
     _Py_ForgetReference(op);
 #endif
-    if (!is_releasing) {
+    if (!is_releasing &&
+        Py_UNLIKELY(_PyRuntime.ref_tracer.tracer_func != NULL) &&
+        !py_dealloc_will_defer_finalizer(tstate, op, type))
+    {
         _PyReftracerTrack(op, PyRefTracer_DESTROY);
     }
     (*dealloc)(op);

@@ -379,6 +379,7 @@ typedef struct {
     uint8_t cg_filled;
     uint8_t cg_norder;
     uint8_t cg_order[MJ_PEA_MAX_ATTRS];
+    uint32_t pending_close_defer_cw;
     int32_t last_shape_guard_idx;
     int32_t active_recipe_k;
     int64_t recipe_off;
@@ -426,6 +427,19 @@ static inline int
 mj_pea_is_tpl_loc_kind(uint8_t kind)
 {
     return kind == MJ_PEA_LOC_TPL || kind == MJ_PEA_LOC_TPL_OBJ;
+}
+
+static inline int
+mj_pea_has_visible_local_alias(const MJPeaBlkState *bs, int nfixed)
+{
+    for (int i = 0; i < MJ_PEA_MAX_ALIASES; i++) {
+        if ((bs->alias_live & (1u << i)) &&
+            bs->alias_kind[i] == MJ_PEA_LOC_FRAME &&
+            bs->alias_idx[i] >= 0 && bs->alias_idx[i] < nfixed) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static inline int
@@ -5657,7 +5671,7 @@ mj_pea_step_close(MJPeaStep *st, uint32_t k)
         if (st->bs.alias_owned != 0 || st->bs.pending_dups != 0) {
             return 0;
         }
-        if (st->retired ||
+        if (st->retired || st->pending_close_defer_cw != UINT32_MAX ||
             (st->bs.loc_kind == MJ_PEA_LOC_FRAME &&
              !st->bs.cleared && !st->bs.departed)) {
             return 0;
@@ -5694,10 +5708,17 @@ mj_pea_step_close(MJPeaStep *st, uint32_t k)
                 ? ~0ULL : ((1ULL << ctx->nfixed) - 1ULL);
             st->bs.cslot_mask &= ~lmask;
         }
-        if (st->retired || st->bs.departed ||
-            st->bs.loc_kind == MJ_PEA_LOC_TPL ||
-            st->bs.loc_idx >= ctx->nfixed || st->bs.cleared ||
-            mj_ins_close_is_nodrain(ins)) {
+        if (st->retired || st->bs.departed || mj_ins_close_is_nodrain(ins)) {
+            return 1;
+        }
+        if (st->bs.loc_kind == MJ_PEA_LOC_TPL ||
+            st->bs.loc_idx >= ctx->nfixed || st->bs.cleared) {
+            /* Even when the primary tuple location is not a visible fixed
+             * local, a live alias in a visible fixed local currently holds
+             * NULL (0) in the frame and cannot be exposed to a draining close. */
+            if (mj_pea_has_visible_local_alias(&st->bs, ctx->nfixed)) {
+                return 0;
+            }
             return 1;
         }
         /* Tuple lives in a visible local frame slot across a draining close:
@@ -5708,13 +5729,26 @@ mj_pea_step_close(MJPeaStep *st, uint32_t k)
                                          st->record_exits)) {
             return 0;
         }
+        int32_t cw_i = mj_close_ip_word(ctx->m, st->ir, k, NULL, NULL);
+        if (cw_i < 0) {
+            return 0;
+        }
+        uint32_t cw = (uint32_t)cw_i;
+        if (st->pending_close_defer_cw != UINT32_MAX &&
+            st->pending_close_defer_cw != cw) {
+            return 0;
+        }
         if (nw != UINT32_MAX &&
             (st->bs.alias_live != 0 || st->bs.pending_dups != 0)) {
             return 0;
         }
         st->tag[k] = (nw == UINT32_MAX) ? MJ_PEA_TAG_CLOSE_DEFER
                                         : MJ_PEA_TAG_CLOSE_GUARD;
-        if (nw != UINT32_MAX) {
+        if (nw == UINT32_MAX) {
+            st->pending_close_defer_cw = cw;
+        }
+        else {
+            st->pending_close_defer_cw = UINT32_MAX;
             if (st->has_close_guard &&
                 (st->cg_loc_kind != st->bs.loc_kind ||
                  st->cg_loc_idx != st->bs.loc_idx)) {
@@ -5736,13 +5770,26 @@ mj_pea_step_close(MJPeaStep *st, uint32_t k)
                                                        st->record_exits)) {
         return 0;
     }
+    int32_t cw_i = mj_close_ip_word(ctx->m, st->ir, k, NULL, NULL);
+    if (cw_i < 0) {
+        return 0;
+    }
+    uint32_t cw = (uint32_t)cw_i;
+    if (st->pending_close_defer_cw != UINT32_MAX &&
+        st->pending_close_defer_cw != cw) {
+        return 0;
+    }
     if (nw != UINT32_MAX &&
         (st->bs.alias_live != 0 || st->bs.pending_dups != 0)) {
         return 0;
     }
     st->tag[k] = (nw == UINT32_MAX) ? MJ_PEA_TAG_CLOSE_DEFER
                                     : MJ_PEA_TAG_CLOSE_GUARD;
-    if (nw != UINT32_MAX) {
+    if (nw == UINT32_MAX) {
+        st->pending_close_defer_cw = cw;
+    }
+    else {
+        st->pending_close_defer_cw = UINT32_MAX;
         if (st->has_close_guard &&
             (st->cg_loc_kind != st->bs.loc_kind ||
              st->cg_loc_idx != st->bs.loc_idx ||
@@ -5968,7 +6015,8 @@ mj_pea_step_retire_frame(MJPeaStep *st, uint32_t k)
     JitInsSpan sp = st->sp;
     const _PyJitIns *ins = &sp.ins[k];
     const _PyJitRef *a = _PyJitSpan_Operands(sp, ins);
-    if (st->retired || st->bs.cleared || st->bs.pending_dups != 0) {
+    if (st->retired || st->bs.cleared || st->bs.pending_dups != 0 ||
+        st->pending_close_defer_cw != UINT32_MAX) {
         return 0;
     }
     int64_t limit = INT64_MAX;
@@ -6026,6 +6074,9 @@ mj_pea_step_ins(MJPeaStep *st, uint32_t k)
         return 1;
     }
     if (ins->op == _PyJIT_OP_frame_MarkDeparture) {
+        if (st->pending_close_defer_cw != UINT32_MAX) {
+            return 0;
+        }
         st->bs.departed = 1;
         return 1;
     }
@@ -6333,7 +6384,9 @@ mj_pea_classify_block(MJPeaCtx *ctx, MJPeaBlk *rb,
         .afb_off = afb_off, .has_afb_off = has_afb,
         .guard_off_ref = g_oref, .guard_off_val = g_oval,
         .guard_off_gidx = g_ogidx, .record_exits = record_exits,
-        .bs = rb->in, .sole_dup_ref = -1, .last_shape_guard_idx = -1,
+        .bs = rb->in, .sole_dup_ref = -1,
+        .pending_close_defer_cw = UINT32_MAX,
+        .last_shape_guard_idx = -1,
         .active_recipe_k = -1, .recipe_off = -1, .recipe_shape_to = -1,
     };
     for (uint32_t k = rb->start_k; k < nins; k++) {
@@ -6354,6 +6407,9 @@ mj_pea_classify_block(MJPeaCtx *ctx, MJPeaBlk *rb,
             mj_ref_used_by_term(ctx->m, bid, (_PyJitRef)k)) {
             return 0;
         }
+    }
+    if (st.pending_close_defer_cw != UINT32_MAX) {
+        return 0;
     }
     rb->out = st.bs;
     rb->retired = st.retired;

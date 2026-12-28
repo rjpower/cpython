@@ -31,22 +31,34 @@ report_left_exception(PyThreadState *tstate, const char *what, PyObject *obj)
 }
 
 /* Marker stored in _PyFinalizerEntry.fn for _PyFinalizer_FINALIZE entries
- * queued from _PyFinalizerQueue_PushDying() (whose PyRefTracer_DESTROY
- * already fired on initial deallocation), distinguishing them from cyclic
- * GC entries queued via _PyFinalizerQueue_PushFinalize() (which have not
- * entered _Py_Dealloc yet). */
+ * queued from _PyFinalizerQueue_PushDying() (whose PyRefTracer_DESTROY is
+ * deferred until run_finalize() confirms the object was not rescued),
+ * distinguishing them from cyclic GC entries queued via
+ * _PyFinalizerQueue_PushFinalize() (which have not entered _Py_Dealloc yet). */
 static void
 dying_finalizer_marker(PyObject *Py_UNUSED(a), PyObject *Py_UNUSED(b))
 {
     Py_UNREACHABLE();
 }
 
-/* Sentinel stored in _PyFinalizerEntry.b for _PyFinalizer_CALL entries
- * queued from _PyFinalizerQueue_PushDyingCall() (whose PyRefTracer_DESTROY
- * already fired on initial deallocation), so run_entry() passes NULL as the
- * second argument and drops e->a via release_finalized(). */
+/* Sentinels stored in _PyFinalizerEntry.b for _PyFinalizer_CALL entries
+ * queued from _PyFinalizerQueue_PushDyingCall(), so run_entry() passes NULL
+ * as the second argument and drops e->a via release_finalized().
+ * DYING_CALL_MARKER indicates PyRefTracer_DESTROY was deferred in py_dealloc()
+ * and must fire once run_entry() confirms the object was not rescued;
+ * DYING_CALL_TRACKED_MARKER indicates DESTROY already fired earlier (e.g. a
+ * type with both tp_finalize and legacy tp_del where PushDyingCall ran inside
+ * release_finalized()). */
 _Alignas(PyObject) static unsigned char dying_call_sentinel;
+_Alignas(PyObject) static unsigned char dying_call_tracked_sentinel;
 #define DYING_CALL_MARKER ((PyObject *)&dying_call_sentinel)
+#define DYING_CALL_TRACKED_MARKER ((PyObject *)&dying_call_tracked_sentinel)
+
+static inline bool
+is_dying_call_marker(PyObject *b)
+{
+    return b == DYING_CALL_MARKER || b == DYING_CALL_TRACKED_MARKER;
+}
 
 /* Drop the reference of op's finalize entry, after its finalizer ran or in
  * place of running it.  The deallocator that may run goes on without
@@ -65,19 +77,23 @@ release_finalized(PyThreadState *tstate, PyObject *op)
 /* A finalizer runs at most once per GC object: the flag is set before the
  * call (upstream sets it after), so a deallocation that the finalizer
  * causes does not queue the object again.  Only entries queued from
- * _PyFinalizerQueue_PushDying() (from_dealloc == true) use
- * release_finalized(): they already emitted PyRefTracer_DESTROY on initial
- * deallocation, whereas cyclic-GC entries from _PyFinalizerQueue_PushFinalize()
- * have not yet entered _Py_Dealloc() and already have _PyGC_FINALIZED set. */
+ * _PyFinalizerQueue_PushDying() (from_dealloc == true) emit the deferred
+ * PyRefTracer_DESTROY (once rescue is ruled out) and use release_finalized();
+ * cyclic-GC entries from _PyFinalizerQueue_PushFinalize() have not yet
+ * entered _Py_Dealloc() and already have _PyGC_FINALIZED set. */
 static void
 run_finalize(PyThreadState *tstate, PyObject *op, bool from_dealloc)
 {
-    if (from_dealloc && (_Py_IsImmortal(op) || Py_REFCNT(op) > 1)) {
-        /* Rescued while waiting in the queue (e.g. via a weakref or
-         * gc.get_objects() in an earlier finalizer): leave op unfinalized
-         * and drop only the queue's own reference. */
-        Py_DECREF(op);
-        return;
+    if (from_dealloc) {
+        if (_Py_IsImmortal(op) || Py_REFCNT(op) > 1) {
+            /* Rescued while waiting in the queue (e.g. via a weakref or
+             * gc.get_objects() in an earlier finalizer): leave op unfinalized,
+             * do not emit PyRefTracer_DESTROY, and drop only the queue's own
+             * reference. */
+            Py_DECREF(op);
+            return;
+        }
+        _PyReftracerTrack(op, PyRefTracer_DESTROY);
     }
     PyTypeObject *tp = Py_TYPE(op);
     destructor finalize = tp->tp_finalize;
@@ -127,12 +143,16 @@ run_entry(PyThreadState *tstate, _PyFinalizerEntry *e)
         run_callback(e->a, e->b);
         return;
     case _PyFinalizer_CALL:
-        if (e->b == DYING_CALL_MARKER) {
+        if (is_dying_call_marker(e->b)) {
             if (_Py_IsImmortal(e->a) || Py_REFCNT(e->a) > 1) {
                 /* Rescued while waiting in the queue: skip the deferred
-                 * deallocator call and drop only the queue's own reference. */
+                 * deallocator call, do not emit PyRefTracer_DESTROY, and drop
+                 * only the queue's own reference. */
                 Py_DECREF(e->a);
                 return;
+            }
+            if (e->b == DYING_CALL_MARKER) {
+                _PyReftracerTrack(e->a, PyRefTracer_DESTROY);
             }
             e->fn(e->a, NULL);
             if (PyErr_Occurred()) {
@@ -162,7 +182,7 @@ run_inline(PyThreadState *tstate, _PyFinalizerEntry *e)
 {
     assert(tstate != NULL ||
            (e->kind != _PyFinalizer_FINALIZE &&
-            !(e->kind == _PyFinalizer_CALL && e->b == DYING_CALL_MARKER)));
+            !(e->kind == _PyFinalizer_CALL && is_dying_call_marker(e->b))));
     PyObject *exc = PyErr_GetRaisedException();
     run_entry(tstate, e);
     PyErr_SetRaisedException(exc);
@@ -525,7 +545,7 @@ void
 _PyFinalizerQueue_PushCall(PyThreadState *tstate, _PyFinalizerCall fn,
                            PyObject *a, PyObject *b)
 {
-    assert(b != DYING_CALL_MARKER);
+    assert(!is_dying_call_marker(b));
     push(tstate, (_PyFinalizerEntry){.kind = _PyFinalizer_CALL, .fn = fn,
                                      .a = a, .b = b});
 }
@@ -537,9 +557,11 @@ _PyFinalizerQueue_PushDyingCall(PyThreadState *tstate, _PyFinalizerCall fn,
     assert(tstate != NULL);
     assert(op != NULL);
     assert(Py_REFCNT(op) == 0);
+    PyObject *marker = _PyFinalizerQueue_IsReleasing(tstate, op)
+        ? DYING_CALL_TRACKED_MARKER : DYING_CALL_MARKER;
     _PyObject_ResurrectStart(op);
     push(tstate, (_PyFinalizerEntry){.kind = _PyFinalizer_CALL, .fn = fn,
-                                     .a = op, .b = DYING_CALL_MARKER});
+                                     .a = op, .b = marker});
 }
 
 /* The call of a queued unraisable report: exc is the exception, msg the
@@ -666,7 +688,7 @@ static int
 visit_entry(const _PyFinalizerEntry *e, visitproc visit, void *arg)
 {
     Py_VISIT(e->a);
-    if (e->b != DYING_CALL_MARKER) {
+    if (!is_dying_call_marker(e->b)) {
         Py_VISIT(e->b);
     }
     return 0;

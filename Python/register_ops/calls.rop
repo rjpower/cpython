@@ -2152,8 +2152,8 @@ extern call.PlanGenerator(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>
   call_homes(transfer)
   c _PyRop_PlanGenerator as value_or_null
   evidence(
-    review: "2A. ceval_call.h: call_bind_core's generator branch (_PyGen_NewCall, the binding,"
-            "gen_prologue), with the result handed back as an owner instead of published.",
+    review: "2A. ceval_call.c: _PyRop_PlanGenerator binds the plan directly into _PyGen_NewCall"
+            "and runs gen_prologue, returning the generator as an owner without touching dst.",
     contract: "plan_fits proved every test.  The operands are closed on both cases; a failure"
               "leaves the destination as it was.");
 

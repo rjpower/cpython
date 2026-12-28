@@ -2594,36 +2594,137 @@ _PyRop_PushPlan(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return pushed.child;
 }
 
-/* The generator that CallKw.Generator makes: call_bind_core's generator
- * branch publishes it into the destination, and this takes it back as an
- * owner for the arm to publish.  A failure after the publication (the release
- * of the operands) closes it and leaves the destination empty. */
+/* The generator that Call.PlanGenerator / CallKw.Generator makes: bind the
+ * arguments directly into _PyGen_NewCall and run gen_prologue, returning the
+ * new generator as an owner without touching dst so the ROP arm performs the
+ * single publication (retiring old dst and running its finalizer after dst
+ * holds the generator). */
 Py_NO_INLINE PyValue
 _PyRop_PlanGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
                      PyValue *fn, const _PyIRWord *head_ro, const _PyFbCall *fb)
 {
-    // The binding helpers take the word array as mutable
+#ifdef Py_GIL_DISABLED
+    (void)tstate;
+    (void)frame;
+    (void)fn;
+    (void)head_ro;
+    (void)fb;
+    Py_UNREACHABLE();
+#else
     _PyInstr *head = (_PyInstr *)head_ro;
-    assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
-    PyValue *dst = &_PyFrame_Slots(frame)[IR_A(head[0])];
-    PyValue before = *dst;
-    _PyCallResult made = _PyEval_call_bind_positional(tstate, frame, head, PyValue_Borrow(*fn),
-                                              PyValue_NULL, &fb->plan);
-    /* plan_fits proved every test of the binding: it does not decline */
-    assert(made.status <= 0 && made.child == NULL);
-    PyValue generator = PyValue_NULL;
-    if ((*dst).bits != before.bits) {
-        generator = *dst;
-        *dst = PyValue_NULL;
+    _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*head);
+    PyValue *slots = _PyFrame_Slots(frame);
+    assert(fn == &slots[IR_B(word)]);
+
+    const _PyBindPlan *plan = &fb->plan;
+    int bits = plan->flags;
+    assert((bits & _Py_CALL_BIND_VALID) != 0);
+    assert((bits & _Py_CALL_BIND_GENERATOR) != 0);
+
+    PyValueBorrow callable = PyValue_Borrow(*fn);
+    PyFunctionObject *func =
+        (PyFunctionObject *)_PyValue_AsKnownObjectBorrowPointer(callable);
+    PyCodeObject *code = (PyCodeObject *)func->func_code;
+
+    int skip = call_skipped_operands(slots, head, word);
+    assert(skip == !!(bits & _Py_CALL_BIND_SKIP));
+
+    int argcount = code->co_argcount;
+    int kwcount = plan->keywords;
+    int positional = plan->positional;
+    int filled = plan->filled;
+    int extras = positional - filled;
+    PyObject *defaults = func->func_defaults;
+    Py_ssize_t ndefaults = defaults == NULL ? 0 : PyTuple_GET_SIZE(defaults);
+    int need = plan->need;
+    assert((size_t)(ndefaults - need) <= (size_t)(argcount - need));
+    (void)need;
+
+    unsigned int kwonly_mask = plan->kwonly_mask;
+    PyValue kwdefaults[CALL_BIND_KWONLY_MAX];
+    if (kwonly_mask) {
+        int ok = _PyEval_call_bind_kwdefaults(func, code, kwonly_mask,
+                                              kwdefaults);
+        assert(ok);
+        (void)ok;
     }
-    if (made.status < 0) {
-        PyValue_XCLOSE(generator);
-        if (PyValue_IsNull(generator)) {
+
+    PyObject *extras_tuple = NULL;
+    PyObject *kwargs = NULL;
+    if (extras > 0) {
+        extras_tuple = _PyEval_call_bind_extras(slots, head, NULL, skip,
+                                                filled, 0, extras);
+        if (extras_tuple == NULL) {
+            _PyEval_call_bind_discard(kwdefaults, kwonly_mask, NULL, NULL);
             _PyEval_rop_call_retire_operands(frame, head);
+            return PyValue_NULL;
         }
+    }
+    if (bits & _Py_CALL_BIND_NEW_KWARGS) {
+        kwargs = _PyEval_call_bind_kwargs(frame, slots, head, word, skip, 0,
+                                          positional, kwcount,
+                                          plan->keyword_dest);
+        if (kwargs == NULL) {
+            _PyEval_call_bind_discard(kwdefaults, kwonly_mask,
+                                      extras_tuple, NULL);
+            _PyEval_rop_call_retire_operands(frame, head);
+            return PyValue_NULL;
+        }
+    }
+
+    PyValue function;
+    if (word & IR_F_LOCAL_B) {
+        function = PyValue_DUP(callable);
+    }
+    else {
+        function = slots[IR_B(word)];
+        slots[IR_B(word)] = PyValue_NULL;
+    }
+    PyGenObject *gen = _PyGen_NewCall(tstate, function, NULL, code, frame);
+    if (gen == NULL) {
+        _PyEval_call_bind_discard(kwdefaults, kwonly_mask,
+                                  extras_tuple, kwargs);
+        _PyEval_rop_call_retire_operands(frame, head);
         return PyValue_NULL;
     }
-    return generator;
+
+    PyValue *base = gen->gi_iframe.slots;
+    call_take_operands(slots, head, skip, filled, base);
+    if (kwcount > 0 || extras > 0) {
+        _PyEval_call_bind_take_rest(slots, head, skip, 0, filled, extras,
+                                    positional, kwcount, plan->keyword_dest,
+                                    base);
+    }
+    int first_default = argcount - (int)ndefaults;
+    for (unsigned int mask = plan->default_mask; mask; mask &= mask - 1) {
+        int slot = __builtin_ctz(mask);
+        base[slot] = PyValue_DUP(_PyTuple_ITEMS(defaults)[slot - first_default]);
+    }
+    for (unsigned int mask = kwonly_mask; mask; mask &= mask - 1) {
+        int j = __builtin_ctz(mask);
+        base[argcount + j] = kwdefaults[j];
+    }
+    int slot = argcount + code->co_kwonlyargcount;
+    if (bits & _Py_CALL_BIND_VARARGS) {
+        base[slot++] = extras_tuple != NULL
+            ? PyValue_FromObjectSteal(extras_tuple)
+            : (PyValue)_PyValue_STATIC_IMMORTAL(&_Py_SINGLETON(tuple_empty));
+    }
+    if (kwargs != NULL) {
+        base[slot] = PyValue_FromObjectSteal(kwargs);
+    }
+    if (bits & _Py_CALL_BIND_VIRTUAL_KWARGS) {
+        _PyFrame_SetPendingKwargs(&gen->gi_iframe);
+    }
+    if (kwcount) {
+        CALL_STAT_INC(keyword_plan_hits);
+    }
+    if (gen_prologue(tstate, gen, code) < 0) {
+        _PyGen_DiscardCall(gen);
+        return PyValue_NULL;
+    }
+    return PyValue_FromObjectSteal((PyObject *)gen);
+#endif
 }
 
 /* Snapshot all evaluated operands of the call at head (moving temporaries

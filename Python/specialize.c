@@ -870,9 +870,9 @@ _PyRop_Install(_PyInstr *instr, _PyFbHeader *h, int handler)
             if (!set_opcode(instr, generic)) {
                 return -1;
             }
-            if (h->kind == FB_ATTR) {
-                fb_attr_clear_cached_recipe((_PyFbAttr *)h);
-            }
+        }
+        if (h->kind == FB_ATTR) {
+            fb_attr_clear_cached_recipe((_PyFbAttr *)h);
         }
         return 0;
     }
@@ -882,6 +882,9 @@ _PyRop_Install(_PyInstr *instr, _PyFbHeader *h, int handler)
     int to = _PySpec_TowardGeneric(instr, h, handler);
     if (to == handler) {
         fb_record_container_shape(instr, h, handler);
+    }
+    if (to == generic && h->kind == FB_ATTR) {
+        fb_attr_clear_cached_recipe((_PyFbAttr *)h);
     }
     _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*instr);
     if (IR_HANDLER(word) == _PyIR_LocalsArm(to, word)) {
@@ -902,9 +905,6 @@ _PyRop_Install(_PyInstr *instr, _PyFbHeader *h, int handler)
     }
     if (!set_opcode(instr, to)) {
         return -1;
-    }
-    if (to == generic && h->kind == FB_ATTR) {
-        fb_attr_clear_cached_recipe((_PyFbAttr *)h);
     }
     return 1;
 }

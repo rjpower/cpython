@@ -785,23 +785,15 @@ mj_collect_attr_pic(const MJInlineSite *site, const _PyFbHeader *fh,
             continue;
         }
         if (op_mode == 0) {
-            int allow_prop = 0;
-            if (site->ic == NULL && site->m->tier == MJ_TIER_OPT &&
-                site->words != NULL &&
-                IR_HANDLER(site->words[site->word_idx]) == ROP_HANDLER_GetAttr_Generic)
-            {
-                uint32_t pw = site->py_word;
-                uint32_t wlen = (uint32_t)_PyIR_WordLength(site->m->words[pw]);
-                uint32_t ret_w = pw + wlen;
-                if (ret_w < site->m->nwords && site->m->winfo[ret_w].is_head &&
-                    site->m->winfo[ret_w].lowered &&
-                    site->m->winfo[ret_w].entry_block >= 0)
-                {
-                    allow_prop = 1;
-                }
-            }
+            /* Do not emit MJ_PIC_PROPERTY for polymorphic/megamorphic
+             * GetAttr.Generic sites: invoking the property getter directly via
+             * MJ_FC_POST_PROPERTY bypasses _PyValue_GetAttr and drops
+             * AttributeError.name/.obj context when the getter raises
+             * AttributeError.  Route polymorphic GetAttr.Generic properties to
+             * _PyValue_GetAttr (matching upstream unspecialized LOAD_ATTR),
+             * while monomorphic GetAttr.Property remains JIT-inlined. */
             MJAttrPicRow row;
-            if (mj_classify_getattr_pic_row(tp, tv, name, allow_prop, &row)) {
+            if (mj_classify_getattr_pic_row(tp, tv, name, 0, &row)) {
                 out[nrows++] = row;
             }
             continue;

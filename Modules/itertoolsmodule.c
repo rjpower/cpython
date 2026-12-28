@@ -4004,18 +4004,19 @@ static PyObject *
 repeat_repr(PyObject *op)
 {
     repeatobject *ro = repeatobject_CAST(op);
+    Py_ssize_t cnt = FT_ATOMIC_LOAD_SSIZE_RELAXED(ro->cnt);
     PyObject *element_repr = _PyValue_Repr(ro->element);
     if (element_repr == NULL) {
         return NULL;
     }
     PyObject *result;
-    if (ro->cnt == -1)
+    if (cnt == -1)
         result = PyUnicode_FromFormat("%s(%U)",
                                       _PyType_Name(Py_TYPE(ro)), element_repr);
     else
         result = PyUnicode_FromFormat("%s(%U, %zd)",
                                       _PyType_Name(Py_TYPE(ro)), element_repr,
-                                      ro->cnt);
+                                      cnt);
     Py_DECREF(element_repr);
     return result;
 }

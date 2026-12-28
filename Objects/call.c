@@ -1259,12 +1259,28 @@ PyObject_CallFunctionObjArgs(PyObject *callable, ...)
 
 /* --- PyStack functions ------------------------------------------ */
 
+static inline bool
+kwnames_all_exact_unicode(PyObject *kwnames, Py_ssize_t nkwargs)
+{
+    for (Py_ssize_t i = 0; i < nkwargs; i++) {
+        PyValueBorrow k = PyTuple_GET_VALUE(kwnames, i);
+        if (!PyValue_IsObject(k) ||
+            !PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(k)))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 PyObject *
 _PyStack_AsDict(PyObject *const *values, PyObject *kwnames)
 {
     assert(kwnames != NULL);
     Py_ssize_t nkwargs = PyTuple_GET_SIZE(kwnames);
-    PyObject *dict = _PyDict_NewPresized(nkwargs);
+    PyObject *dict = kwnames_all_exact_unicode(kwnames, nkwargs)
+        ? _PyDict_NewPresizedUnicode(nkwargs)
+        : _PyDict_NewPresized(nkwargs);
     if (dict == NULL) {
         return NULL;
     }
@@ -1904,7 +1920,9 @@ _PyValue_StackAsDict(const PyValue *values, PyObject *kwnames)
 {
     assert(kwnames != NULL);
     Py_ssize_t nkwargs = PyTuple_GET_SIZE(kwnames);
-    PyObject *dict = _PyDict_NewPresized(nkwargs);
+    PyObject *dict = kwnames_all_exact_unicode(kwnames, nkwargs)
+        ? _PyDict_NewPresizedUnicode(nkwargs)
+        : _PyDict_NewPresized(nkwargs);
     if (dict == NULL) {
         return NULL;
     }

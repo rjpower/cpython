@@ -642,6 +642,10 @@ init_interpreter(PyInterpreterState *interp,
         interp->monitoring_tool_versions[t] = 0;
     }
     interp->_code_object_generation = 0;
+    interp->prelower_cache.code_epoch = 1;
+    interp->prelower_cache.dict_epoch = 1;
+    interp->prelower_cache.table = NULL;
+    interp->prelower_cache.disabled = 0;
     interp->opt_config.specialization_enabled = !is_env_enabled("PYTHON_SPECIALIZATION_OFF");
     if (interp != &runtime->_main_interpreter) {
         /* Fix the self-referential, statically initialized fields. */
@@ -916,6 +920,11 @@ interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
     // PyConfig_Clear() and _PyCodec_Fini() (matching upstream synchronous order).
     interpreter_clear_drain(interp, tstate);
     interp->_code_object_generation = 0;
+    interp->prelower_cache.disabled = 1;
+    if (interp->prelower_cache.table != NULL) {
+        PyMem_RawFree(interp->prelower_cache.table);
+        interp->prelower_cache.table = NULL;
+    }
 #ifdef Py_GIL_DISABLED
     interp->tlbc_indices.tlbc_generation = 0;
 #endif

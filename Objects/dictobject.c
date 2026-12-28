@@ -4597,6 +4597,12 @@ _PyDict_NewPresized(Py_ssize_t minused)
 }
 
 PyObject *
+_PyDict_NewPresizedUnicode(Py_ssize_t minused)
+{
+    return dict_new_presized(minused, true);
+}
+
+PyObject *
 _PyDict_FromValueItems(const PyValue *keys, Py_ssize_t key_stride,
                        const PyValue *values, Py_ssize_t value_stride,
                        Py_ssize_t count)
@@ -7550,13 +7556,20 @@ dict_dealloc(PyObject *self)
 {
     PyDictObject *mp = (PyDictObject *)self;
     uint64_t watcher_tag = FT_ATOMIC_LOAD_UINT64_ACQUIRE(mp->_ma_watcher_tag);
-    if (Py_UNLIKELY(watcher_tag & (DICT_WATCHER_MASK | DICT_DEALLOC_HOOK_BIT))) {
+    if (Py_UNLIKELY(watcher_tag & (DICT_WATCHER_MASK | DICT_DEALLOC_HOOK_BIT |
+                                   DICT_PRELOWER_TRACKED_BIT)))
+    {
         if (watcher_tag & DICT_WATCHER_MASK) {
             _PyObject_ResurrectStart(self);
             _PyDict_NotifyEvent(PyDict_EVENT_DEALLOCATED, mp, PyValue_NULL, PyValue_NULL);
             if (_PyObject_ResurrectEnd(self)) {
                 return;
             }
+        }
+        if (FT_ATOMIC_LOAD_UINT64_ACQUIRE(mp->_ma_watcher_tag) &
+            DICT_PRELOWER_TRACKED_BIT)
+        {
+            _PyDict_InvalidatePrelowerTracked(mp);
         }
         if (FT_ATOMIC_LOAD_UINT64_ACQUIRE(mp->_ma_watcher_tag) &
             DICT_DEALLOC_HOOK_BIT)
@@ -12199,8 +12212,27 @@ PyDict_Watch(int watcher_id, PyObject* dict)
     if (validate_watcher_id(interp, watcher_id)) {
         return -1;
     }
-    FT_ATOMIC_OR_UINT64(((PyDictObject*)dict)->_ma_watcher_tag,
-                        1ULL << watcher_id);
+    if (watcher_id == MODULE_WATCHER_ID) {
+        PyDictObject *mp = (PyDictObject *)dict;
+#ifdef Py_GIL_DISABLED
+        uint64_t tag = FT_ATOMIC_LOAD_UINT64_RELAXED(mp->_ma_watcher_tag);
+        for (;;) {
+            uint64_t next = (tag | (UINT64_C(1) << MODULE_WATCHER_ID)) &
+                            ~DICT_PRELOWER_OWNED_WATCHER_BIT;
+            if (_Py_atomic_compare_exchange_uint64(&mp->_ma_watcher_tag, &tag, next)) {
+                break;
+            }
+        }
+#else
+        mp->_ma_watcher_tag = (mp->_ma_watcher_tag |
+                               (UINT64_C(1) << MODULE_WATCHER_ID)) &
+                              ~DICT_PRELOWER_OWNED_WATCHER_BIT;
+#endif
+    }
+    else {
+        FT_ATOMIC_OR_UINT64(((PyDictObject*)dict)->_ma_watcher_tag,
+                            1ULL << watcher_id);
+    }
     return 0;
 }
 
@@ -12215,9 +12247,57 @@ PyDict_Unwatch(int watcher_id, PyObject* dict)
     if (validate_watcher_id(interp, watcher_id)) {
         return -1;
     }
+    if (watcher_id == MODULE_WATCHER_ID &&
+        (FT_ATOMIC_LOAD_UINT64_ACQUIRE(((PyDictObject *)dict)->_ma_watcher_tag) &
+         DICT_PRELOWER_TRACKED_BIT))
+    {
+        _PyDict_InvalidatePrelowerTracked((PyDictObject *)dict);
+    }
     FT_ATOMIC_AND_UINT64(((PyDictObject*)dict)->_ma_watcher_tag,
                          ~(1ULL << watcher_id));
     return 0;
+}
+
+void
+_PyDict_InvalidatePrelowerTracked(PyDictObject *mp)
+{
+    assert(PyDict_Check(mp));
+#ifdef Py_GIL_DISABLED
+    uint64_t tag = FT_ATOMIC_LOAD_UINT64_ACQUIRE(mp->_ma_watcher_tag);
+    for (;;) {
+        if ((tag & DICT_PRELOWER_TRACKED_BIT) == 0) {
+            return;
+        }
+        uint64_t clear = DICT_PRELOWER_TRACKED_BIT;
+        if ((tag & DICT_PRELOWER_OWNED_WATCHER_BIT) != 0) {
+            clear |= DICT_PRELOWER_OWNED_WATCHER_BIT |
+                     (UINT64_C(1) << MODULE_WATCHER_ID);
+        }
+        uint64_t next = tag & ~clear;
+        if (_Py_atomic_compare_exchange_uint64(&mp->_ma_watcher_tag, &tag, next)) {
+            break;
+        }
+    }
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (tstate != NULL && tstate->interp != NULL) {
+        _Py_atomic_add_uint64(&tstate->interp->prelower_cache.dict_epoch, 1);
+    }
+#else
+    uint64_t tag = mp->_ma_watcher_tag;
+    if ((tag & DICT_PRELOWER_TRACKED_BIT) == 0) {
+        return;
+    }
+    uint64_t clear = DICT_PRELOWER_TRACKED_BIT;
+    if ((tag & DICT_PRELOWER_OWNED_WATCHER_BIT) != 0) {
+        clear |= DICT_PRELOWER_OWNED_WATCHER_BIT |
+                 (UINT64_C(1) << MODULE_WATCHER_ID);
+    }
+    mp->_ma_watcher_tag = tag & ~clear;
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (tstate != NULL && tstate->interp != NULL) {
+        tstate->interp->prelower_cache.dict_epoch++;
+    }
+#endif
 }
 
 int

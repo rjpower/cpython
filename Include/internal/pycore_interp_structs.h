@@ -1239,6 +1239,16 @@ struct _is {
     struct _py_func_state func_state;
     struct _py_code_state code_state;
 
+    /* Per-interpreter memoization state for _PyCode_PrelowerCallableGraph()
+     * (Python/ir.c). The table is allocated lazily via PyMem_RawCalloc and
+     * freed during interpreter teardown (Python/pystate.c). */
+    struct {
+        uint64_t code_epoch;
+        uint64_t dict_epoch;
+        struct _PyPrelowerCache *table;
+        uint8_t disabled;
+    } prelower_cache;
+
     struct _Py_dict_state dict_state;
     struct _Py_exc_state exc_state;
     struct _Py_mem_interp_free_queue mem_free_queue;

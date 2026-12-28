@@ -213,6 +213,7 @@ PyAPI_FUNC(int) _PyDict_SetValue_Take2_KnownHash(PyDictObject *, PyValue, PyValu
  * allowed). Return a new dict or NULL with an error; never consume the arrays. */
 PyAPI_FUNC(PyObject *) _PyDict_FromValueItems(const PyValue *, Py_ssize_t,
                                             const PyValue *, Py_ssize_t, Py_ssize_t);
+PyAPI_FUNC(PyObject *) _PyDict_NewPresizedUnicode(Py_ssize_t minused);
 
 /* Immutable descriptor for constructing a small combined exact-Unicode dict
  * with 1..8 distinct pre-hashed compile-time string keys without probing. */
@@ -552,6 +553,13 @@ static inline PyDictUnicodeEntry* DK_UNICODE_ENTRIES(PyDictKeysObject *dk) {
 #define DICT_UNIQUE_ID_SHIFT (32)
 #define DICT_UNIQUE_ID_MAX ((UINT64_C(1) << (64 - DICT_UNIQUE_ID_SHIFT)) - 1)
 
+/* Internal one-shot bits in _ma_watcher_tag for prelower memo invalidation.
+ * Uses bits 29..30, disjoint from DICT_WATCHER_MASK (bits 0..7),
+ * DICT_WATCHED_MUTATION_BITS (bits 8..11), DICT_DEALLOC_HOOK_BIT (bit 31),
+ * and DICT_UNIQUE_ID_SHIFT (bits 32..63). */
+#define DICT_PRELOWER_OWNED_WATCHER_BIT (UINT64_C(1) << 29)
+#define DICT_PRELOWER_TRACKED_BIT       (UINT64_C(1) << 30)
+
 /* Internal bit in _ma_watcher_tag for deallocation-only hooks (e.g. _ctypes).
  * Uses bit 31, disjoint from DICT_WATCHER_MASK (bits 0..7),
  * DICT_WATCHED_MUTATION_BITS (bits 8..11), and DICT_UNIQUE_ID_SHIFT (bits 32..63). */
@@ -561,6 +569,7 @@ static inline PyDictUnicodeEntry* DK_UNICODE_ENTRIES(PyDictKeysObject *dk) {
 PyAPI_FUNC(void) _PyDict_SetDeallocHook(_PyDict_DeallocHook hook);
 PyAPI_FUNC(void) _PyDict_SetDeallocHookBit(PyObject *dict);
 PyAPI_FUNC(void) _PyDict_ClearDeallocHookBit(PyObject *dict);
+PyAPI_FUNC(void) _PyDict_InvalidatePrelowerTracked(PyDictObject *mp);
 
 /* The first three dict watcher IDs are reserved for CPython,
  * so we don't need to check that they haven't been used */
@@ -569,6 +578,39 @@ PyAPI_FUNC(void) _PyDict_ClearDeallocHookBit(PyObject *dict);
 #define MODULE_WATCHER_ID       2
 #define FIRST_AVAILABLE_WATCHER 3
 #define DICT_RESERVED_WATCHERS_MASK ((1 << FIRST_AVAILABLE_WATCHER) - 1)
+
+static inline void
+_PyDict_SetPrelowerTrackedBit(PyObject *dict)
+{
+    assert(PyDict_Check(dict));
+    PyDictObject *mp = (PyDictObject *)dict;
+    uint64_t tag = FT_ATOMIC_LOAD_UINT64_RELAXED(mp->_ma_watcher_tag);
+    if ((tag & DICT_PRELOWER_TRACKED_BIT) != 0) {
+        return;
+    }
+#ifdef Py_GIL_DISABLED
+    for (;;) {
+        if ((tag & DICT_PRELOWER_TRACKED_BIT) != 0) {
+            return;
+        }
+        uint64_t next = tag | DICT_PRELOWER_TRACKED_BIT;
+        if ((tag & (UINT64_C(1) << MODULE_WATCHER_ID)) == 0) {
+            next |= (UINT64_C(1) << MODULE_WATCHER_ID) |
+                    DICT_PRELOWER_OWNED_WATCHER_BIT;
+        }
+        if (_Py_atomic_compare_exchange_uint64(&mp->_ma_watcher_tag, &tag, next)) {
+            return;
+        }
+    }
+#else
+    uint64_t add = DICT_PRELOWER_TRACKED_BIT;
+    if ((tag & (UINT64_C(1) << MODULE_WATCHER_ID)) == 0) {
+        add |= (UINT64_C(1) << MODULE_WATCHER_ID) |
+               DICT_PRELOWER_OWNED_WATCHER_BIT;
+    }
+    mp->_ma_watcher_tag = tag | add;
+#endif
+}
 
 
 PyAPI_FUNC(void)
@@ -585,7 +627,19 @@ _PyDict_NotifyEvent(PyDict_WatchEvent event,
                     PyValueBorrow value)
 {
     assert(Py_REFCNT((PyObject*)mp) > 0);
-    int watcher_bits = FT_ATOMIC_LOAD_UINT64_ACQUIRE(mp->_ma_watcher_tag) & DICT_WATCHER_MASK;
+    uint64_t tag = FT_ATOMIC_LOAD_UINT64_ACQUIRE(mp->_ma_watcher_tag);
+    int watcher_bits = (int)(tag & DICT_WATCHER_MASK);
+    if (Py_UNLIKELY(tag & DICT_PRELOWER_TRACKED_BIT)) {
+        if ((tag & DICT_PRELOWER_OWNED_WATCHER_BIT) != 0) {
+            watcher_bits &= ~(1 << MODULE_WATCHER_ID);
+        }
+        if (watcher_bits) {
+            RARE_EVENT_STAT_INC(watched_dict_modification);
+            _PyDict_SendEvent(watcher_bits, event, mp, key, value);
+        }
+        _PyDict_InvalidatePrelowerTracked(mp);
+        return;
+    }
     if (watcher_bits) {
         RARE_EVENT_STAT_INC(watched_dict_modification);
         _PyDict_SendEvent(watcher_bits, event, mp, key, value);

@@ -544,6 +544,19 @@ emit_dict_str_const_eq_block(const MJDictProbeSpec *spec, PyObject *const_ko,
                              Py_hash_t const_hash, int width_log2);
 #endif
 
+static inline void
+be_commit_dict_get_hit(MJBlockEmit *be, const MJDictProbeSpec *spec,
+                       _PyJitRef me_val)
+{
+    if (spec->op_kind == MJ_DICT_OP_GET_BORROWED) {
+        mj_store_tpl(be, JIT_TPL_SLOT(spec->hit_pslot), me_val);
+    }
+    else if (spec->op_kind == MJ_DICT_OP_GET_OWNED) {
+        _PyJitRef owned = _PyMethodJit_BeDup(be, me_val);
+        mj_store_tpl(be, JIT_TPL_SLOT(spec->hit_pslot), owned);
+    }
+}
+
 /* Shared width-specialized (u8, u16, or u32) dict probe-0 tail for GET / CONTAINS:
  * loads 1/2/4-byte index via _PyJitIntrinsic_EmitDictLoadIndexWidth
  * (~12 insns, 1 shift, 0 OOB read), verifies key/value, and commits GET/CONTAINS. */
@@ -585,9 +598,7 @@ be_emit_dict_probe0_tail(MJBlockEmit *be, const MJDictProbeSpec *spec,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0), fb) < 0) {
         return -1;
     }
-    if (spec->op_kind == MJ_DICT_OP_GET) {
-        mj_store_tpl(be, JIT_TPL_SLOT(spec->hit_pslot), me_val);
-    }
+    be_commit_dict_get_hit(be, spec, me_val);
     _PyMethodCfg_SetJump(be->m, jit_block_id(be->bid), jit_block_id(spec->hit_bid));
     return be->m->failed ? -1 : 0;
 }
@@ -936,9 +947,7 @@ emit_dict_int_probe1_block(const MJDictProbeSpec *spec, Py_hash_t const_hash,
                      _PyMethodJit_BeConst(&p1, _PyJIT_REP_WORD, 0), fb) < 0) {
         return -1;
     }
-    if (spec->op_kind == MJ_DICT_OP_GET) {
-        mj_store_tpl(&p1, JIT_TPL_SLOT(spec->hit_pslot), me_val1);
-    }
+    be_commit_dict_get_hit(&p1, spec, me_val1);
     _PyMethodCfg_SetJump(p1.m, jit_block_id(p1.bid), jit_block_id(spec->hit_bid));
     return m->failed ? -1 : bid;
 }
@@ -1059,9 +1068,7 @@ emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
                      _PyMethodJit_BeConst(&p1, _PyJIT_REP_WORD, 0), fb) < 0) {
         return -1;
     }
-    if (spec->op_kind == MJ_DICT_OP_GET) {
-        mj_store_tpl(&p1, JIT_TPL_SLOT(spec->hit_pslot), me_val1);
-    }
+    be_commit_dict_get_hit(&p1, spec, me_val1);
     _PyMethodCfg_SetJump(p1.m, jit_block_id(p1.bid), jit_block_id(spec->hit_bid));
 
 #ifdef _Py_COMPACT_ASCII_OBJECT
@@ -1139,9 +1146,7 @@ emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
                          _PyMethodJit_BeConst(&eq, _PyJIT_REP_WORD, 0), fb) < 0) {
             return -1;
         }
-        if (spec->op_kind == MJ_DICT_OP_GET) {
-            mj_store_tpl(&eq, JIT_TPL_SLOT(spec->hit_pslot), ev);
-        }
+        be_commit_dict_get_hit(&eq, spec, ev);
         _PyMethodCfg_SetJump(eq.m, jit_block_id(eq.bid), jit_block_id(spec->hit_bid));
 
         /* 4..7-byte compact-ASCII equality via two overlapping 32-bit loads.
@@ -1180,9 +1185,7 @@ emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
                          _PyMethodJit_BeConst(&eq4, _PyJIT_REP_WORD, 0), fb) < 0) {
             return -1;
         }
-        if (spec->op_kind == MJ_DICT_OP_GET) {
-            mj_store_tpl(&eq4, JIT_TPL_SLOT(spec->hit_pslot), ev4);
-        }
+        be_commit_dict_get_hit(&eq4, spec, ev4);
         _PyMethodCfg_SetJump(eq4.m, jit_block_id(eq4.bid), jit_block_id(spec->hit_bid));
     }
 #endif
@@ -1261,9 +1264,7 @@ emit_dict_str_const_eq_block(const MJDictProbeSpec *spec, PyObject *const_ko,
                      _PyMethodJit_BeConst(&eq, _PyJIT_REP_WORD, 0), fb) < 0) {
         return -1;
     }
-    if (spec->op_kind == MJ_DICT_OP_GET) {
-        mj_store_tpl(&eq, JIT_TPL_SLOT(spec->hit_pslot), me_val0);
-    }
+    be_commit_dict_get_hit(&eq, spec, me_val0);
     _PyMethodCfg_SetJump(eq.m, jit_block_id(eq.bid), jit_block_id(spec->hit_bid));
     return m->failed ? -1 : bid;
 }
@@ -1346,14 +1347,14 @@ emit_dict_str_wide_blocks(const MJDictProbeSpec *spec,
                      _PyMethodJit_BeConst(&wbe, _PyJIT_REP_WORD, 0), fb) < 0) {
         return -1;
     }
-    if (spec->op_kind == MJ_DICT_OP_GET) {
-        mj_store_tpl(&wbe, JIT_TPL_SLOT(spec->hit_pslot), me_val);
-    }
-    else if (spec->op_kind == MJ_DICT_OP_STORE) {
+    if (spec->op_kind == MJ_DICT_OP_STORE) {
         _PyJitRef v = site_load_slot(spec->site, &wbe, spec->val_slot);
         _PyJitRef nv = _PyMethodJit_BeDup(&wbe, v);
         _PyMethodJit_BeStoreOwnedAtOff(&wbe, ep_base, val_disp, nv);
         _PyMethodJit_BeCloseEx(&wbe, me_val, spec->site->ic != NULL);
+    }
+    else {
+        be_commit_dict_get_hit(&wbe, spec, me_val);
     }
     _PyMethodCfg_SetJump(wbe.m, jit_block_id(wbe.bid), jit_block_id(spec->hit_bid));
     return m->failed ? -1 : bid;
@@ -1749,7 +1750,7 @@ _PyMethodLower_TryInlineDictFirstProbe(const MJInlineSite *site, uint16_t *next_
 
     MJDictProbeSpec spec = {
         .site = site,
-        .op_kind = MJ_DICT_OP_GET,
+        .op_kind = MJ_DICT_OP_GET_BORROWED,
         .dict_slot = dict_slot,
         .key_slot = key_slot,
         .val_slot = -1,
@@ -1852,9 +1853,10 @@ _PyMethodLower_TryInlineDictSubscriptTry(const MJInlineSite *site, MJBlockEmit *
         return -1;
     }
 
+    /* obj.Subscript expects an owned reference in ok_pslot (ok(%z: O)). */
     MJDictProbeSpec spec = {
         .site = site,
-        .op_kind = MJ_DICT_OP_GET,
+        .op_kind = MJ_DICT_OP_GET_OWNED,
         .dict_slot = dict_slot,
         .key_slot = key_slot,
         .val_slot = -1,

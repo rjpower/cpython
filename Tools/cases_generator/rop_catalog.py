@@ -358,6 +358,7 @@ class Select(enum.Enum):
     binary = "binary"                      # Intrinsic: type parameters, exception groups, isinstance
     attr = "attr"                          # Intrinsic: an attribute by a name the instruction cannot hold
     named = "named"                        # NamespaceRead: a name in the locals, globals and builtins
+    global_read_scope = "global_read_scope"  # NamespaceRead: wide-index global/builtin read
     locals_scope = "locals_scope"          # NamespaceRead: the locals themselves
     build_class_scope = "build_class_scope"  # NamespaceRead: the builtins' __build_class__
     name_scope = "name_scope"              # NamespaceWrite: the locals
@@ -395,7 +396,7 @@ SELECT_DIMENSIONS: dict[str, tuple[Select, ...]] = {
     "jit": (Select.jit_off, Select.jit_on),
     "intrinsic1": (Select.unary, Select.import_star, Select.stopiteration),
     "intrinsic2": (Select.binary, Select.attr),
-    "name_read": (Select.named, Select.locals_scope, Select.build_class_scope),
+    "name_read": (Select.named, Select.global_read_scope, Select.locals_scope, Select.build_class_scope),
     "namespace": (Select.name_scope, Select.global_scope),
     "import_kind": (Select.eager_import, Select.policy_import, Select.lazy_import),
     "module_use": (Select.module_kept, Select.module_spent),

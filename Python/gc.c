@@ -1250,7 +1250,16 @@ deduce_unreachable_vec(GCState *gcstate, gc_objvec *candidates,
             uintptr_t ptag = (uintptr_t)op | 1u;
             PyValue *items = lst->ob_item;
             for (Py_ssize_t j = 0; j < ln; j++) {
-                gc_visit_decref_val_tagged(ptag, &dring, items[j]);
+                PyValue lv = items[j];
+                if (Py_UNLIKELY(PyValue_IsNull(lv))) {
+                    /* Partially-constructed list (e.g. PyList_New(n) before C
+                     * code fills it via PyList_SET_ITEM): keep tracked so
+                     * subsequent raw item stores cannot hide a cycle. */
+                    op->ob_gc_bits |= _PyGC_BITS_HAS_GC_REF;
+                }
+                else {
+                    gc_visit_decref_val_tagged(ptag, &dring, lv);
+                }
             }
         }
         else if (tp->tp_traverse == subtype_trav) {

@@ -245,7 +245,7 @@ _PyRop_GetANext(PyValueBorrow aiter_b)
 
 PyValue
 _PyRop_LoadName(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                uint16_t index)
+                uint32_t index)
 {
     return _PyEval_LoadName(tstate, frame, _PyRop_NameAt(frame, index));
 }
@@ -279,7 +279,7 @@ _PyRop_LoadBuildClass(PyThreadState *tstate, _PyInterpreterFrame *frame)
 }
 
 PyValue
-_PyRop_LoadGlobalOrBuiltin(_PyInterpreterFrame *frame, uint16_t index)
+_PyRop_LoadGlobalOrBuiltin(_PyInterpreterFrame *frame, uint32_t index)
 {
     PyObject *name = _PyRop_NameAt(frame, index);
     return value_load_global(_PyFrame_GetGlobals(frame), _PyFrame_GetBuiltins(frame), name);
@@ -288,7 +288,7 @@ _PyRop_LoadGlobalOrBuiltin(_PyInterpreterFrame *frame, uint16_t index)
 /* A NULL value deletes: _PyEval_StoreName's convention */
 int
 _PyRop_StoreName(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 uint16_t index, PyValue v)
+                 uint32_t index, PyValue v)
 {
     PyObject *name = _PyRop_NameAt(frame, index);
     int error = _PyEval_StoreName(tstate, PyValue_Borrow(v), name,
@@ -299,14 +299,14 @@ _PyRop_StoreName(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 int
 _PyRop_DeleteName(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  uint16_t index)
+                  uint32_t index)
 {
     return _PyRop_StoreName(tstate, frame, index, PyValue_NULL);
 }
 
 int
 _PyRop_StoreGlobal(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                   uint16_t index, PyValue v)
+                   uint32_t index, PyValue v)
 {
     PyObject *name = _PyRop_NameAt(frame, index);
     int err = PyDict_SetValue(_PyFrame_GetGlobals(frame), PyValue_FromObjectBorrow(name),
@@ -317,7 +317,7 @@ _PyRop_StoreGlobal(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 int
 _PyRop_DeleteGlobal(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    uint16_t index)
+                    uint32_t index)
 {
     PyObject *name = _PyRop_NameAt(frame, index);
     int err = PyDict_PopValue(_PyFrame_GetGlobals(frame), PyValue_FromObjectBorrow(name),
@@ -332,7 +332,7 @@ _PyRop_DeleteGlobal(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 PyValue
 _PyRop_ImportFrom(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  PyValue module, uint16_t index)
+                  PyValue module, uint32_t index)
 {
     PyObject *name = _PyRop_NameAt(frame, index);
     // The module may be a number, if __import__ returned one

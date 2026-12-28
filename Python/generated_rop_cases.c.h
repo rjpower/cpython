@@ -61362,6 +61362,38 @@ IR_OUTLINED_FN(Cold_IterClose_Observed_Moved) {
             PROCESS_ERROR_AT(RAISE, 150, this_instr);
         }
 
+        TARGET(NamespaceRead_Global) {
+            // NamespaceRead.Global (shared)
+            int opcode = ROP_HANDLER_NamespaceRead_Global;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1;
+            INSTRUCTION_STATS(ROP_HANDLER_NamespaceRead_Global);
+            PyValue ret1;
+            PyValue old_dst;
+            PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            PyValue z;
+            IR_PUBLISH_IP();
+            ret1 = _PyRop_Extern(0, "frame.GlobalOrBuiltinValue", _PyRop_LoadGlobalOrBuiltin(frame, ((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
+                goto rop_NamespaceRead_Global_Failed;
+            }
+            z = ret1;
+            old_dst = IR_HOME_LOAD(home_dst, A, 0);
+            IR_HOME_WRITE(home_dst, A, 0, z);
+            _PyValue_CheckHome(*home_dst);
+            ROP_TAIL_CLOSE(old_dst, rop_NamespaceRead_Global_Tail0_0);
+            DISPATCH();
+            rop_NamespaceRead_Global_Tail0_0:
+            ROP_TAIL_PARK_FIRST(old_dst);
+            ROP_TAIL_DISPATCH();
+            rop_NamespaceRead_Global_Failed:
+            PROCESS_ERROR_AT(RAISE, 150, this_instr);
+        }
+
         TARGET(NamespaceRead_Locals) {
             // NamespaceRead.Locals (shared)
             int opcode = ROP_HANDLER_NamespaceRead_Locals;

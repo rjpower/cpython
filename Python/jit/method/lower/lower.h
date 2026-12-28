@@ -75,9 +75,10 @@ typedef struct {
 /* ---- Dict Probe-0 shared descriptor ---- */
 
 typedef enum {
-    MJ_DICT_OP_GET = 0,
-    MJ_DICT_OP_CONTAINS = 1,
-    MJ_DICT_OP_STORE = 2,
+    MJ_DICT_OP_GET_BORROWED = 0, /* Store borrowed me_val into hit_pslot (DictFirstProbe) */
+    MJ_DICT_OP_GET_OWNED = 1,    /* Dup me_val and store owned value into hit_pslot */
+    MJ_DICT_OP_CONTAINS = 2,
+    MJ_DICT_OP_STORE = 3,
 } MJDictOpKind;
 
 typedef enum {

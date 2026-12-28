@@ -6,17 +6,18 @@
 // source.
 
 // NamespaceRead: the value of a name in the code's namespace.  Name is the
-// locals, then the globals, then the builtins; Locals is the namespace
-// itself; BuildClass is the builtins' __build_class__.  Locals and
-// BuildClass read no name: their word's name field is 0.
-family py.NamespaceRead(dst: Dst, name: U16)
+// locals, then the globals, then the builtins; Global is the globals, then
+// the builtins (used when co_names index exceeds GlobalRead's 12-bit field);
+// Locals is the namespace itself; BuildClass is the builtins' __build_class__.
+// Locals and BuildClass read no name: their word's name field is 0.
+family py.NamespaceRead(dst: Dst, name: U24)
   exits(next, raise);
 
 point py.NamespaceRead.Failed(current, site, pending) keep() spent() defs();
 
 point py.NamespaceRead.Done(current, next_head, clear) keep() spent() defs(dst);
 
-extern frame.LoadName(%t: Thread, %fr: Frame, %n: U16)
+extern frame.LoadName(%t: Thread, %fr: Frame, %n: U24)
   cases(ok(%z: O), err(%e: Err))
   effects(raises, runs_python)
   c _PyRop_LoadName as value_or_null
@@ -25,6 +26,16 @@ extern frame.LoadName(%t: Thread, %fr: Frame, %n: U16)
             "builtins.",
     contract: "The result owned, or NULL with an exception set (NameError, SystemError for no"
               "locals). Callbacks: a mapping's __getitem__.");
+
+// name in the globals, then the builtins (ceval_normal.c value_load_global)
+extern frame.GlobalOrBuiltinValue(%fr: Frame, %n: U24)
+  cases(ok(%z: O), err(%e: Err))
+  effects(reads, allocates, raises, runs_python)
+  c _PyRop_LoadGlobalOrBuiltin as value_or_null
+  evidence(
+    review: "ceval_normal.c _PyRop_LoadGlobalOrBuiltin: value_load_global(GLOBALS, BUILTINS, name),"
+            "NameError when neither has it.",
+    contract: "The result owned, or NULL with an exception set. Callbacks: a lazy import reified.");
 
 // A new owner of the frame's locals; a frame without any raises
 extern frame.LoadLocals(%t: Thread, %fr: Frame)
@@ -52,6 +63,20 @@ arm py.NamespaceRead.Name shared select(named)
 {
 ^entry:
   frame.LoadName %thread, %frame, %name -> ok ^Done, cold err ^Failed
+^Done(%z: O):
+  frame.Publish {dst = %z} retire [old dst] at py.NamespaceRead.Done
+  cf.Exit next
+^Failed(%e: Err):
+  cf.Raise py.NamespaceRead.Failed, %e
+}
+
+arm py.NamespaceRead.Global shared select(global_read_scope)
+  effects(runs_python, raises, releases on (dst))
+  feedback()
+  exits(next, raise)
+{
+^entry:
+  frame.GlobalOrBuiltinValue %frame, %name -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.NamespaceRead.Done
   cf.Exit next
@@ -92,7 +117,7 @@ arm py.NamespaceRead.BuildClass shared select(build_class_scope)
 // end.  The family stays apart from NamespaceRead: its sources are
 // always present, and an absent one would need a vacant register that no
 // translated operation provides.
-family py.NamespaceReadFrom(dst: Dst, mapping: Src, name: U16)
+family py.NamespaceReadFrom(dst: Dst, mapping: Src, name: U24)
   exits(next, raise);
 
 point py.NamespaceReadFrom.Failed(current, site, pending) keep() spent(mapping) defs();
@@ -102,7 +127,7 @@ point py.NamespaceReadFrom.Done(current, next_head, clear) keep() spent(mapping)
 // name in a mapping, with a lazy import in the result reified
 // (ceval.c value_load_from_dict): found, missing, or raised.  Unit CE
 // (cells: LOAD_FROM_DICT_OR_DEREF, the CellMapRead arm) uses this row too.
-extern frame.LoadFromDict(%t: Thread, %fr: Frame, %d: B, %n: U16)
+extern frame.LoadFromDict(%t: Thread, %fr: Frame, %d: B, %n: U24)
   cases(found(%z: O), missing(), err(%e: Err))
   effects(reads, allocates, raises, runs_python)
   c _PyRop_LoadFromDict as status_optional
@@ -112,16 +137,6 @@ extern frame.LoadFromDict(%t: Thread, %fr: Frame, %d: B, %n: U16)
     contract: "The mapping is borrowed. Found: the result owned; missing: nothing; error: the"
               "exception set. Callbacks: arbitrary Python (the mapping's __getitem__, the import"
               "system).");
-
-// name in the globals, then the builtins (ceval_normal.c value_load_global)
-extern frame.GlobalOrBuiltinValue(%fr: Frame, %n: U16)
-  cases(ok(%z: O), err(%e: Err))
-  effects(reads, allocates, raises, runs_python)
-  c _PyRop_LoadGlobalOrBuiltin as value_or_null
-  evidence(
-    review: "ceval_normal.c _PyRop_LoadGlobalOrBuiltin: value_load_global(GLOBALS, BUILTINS, name),"
-            "NameError when neither has it.",
-    contract: "The result owned, or NULL with an exception set. Callbacks: a lazy import reified.");
 
 arm py.NamespaceReadFrom.Mapping shared
   effects(runs_python, raises, releases on (dst))
@@ -148,7 +163,7 @@ arm py.NamespaceReadFrom.Mapping shared
 // or, with no value, `del name` (the compiler writes a delete as a NULL
 // store).  Name is the locals (a mapping); Global is the globals dict.  A
 // missing name raises NameError.
-family py.NamespaceWrite(name: U16, value: Maybe<Src>)
+family py.NamespaceWrite(name: U24, value: Maybe<Src>)
   exits(next, raise);
 
 point py.NamespaceWrite.Failed(current, site, pending) keep() spent(value) defs();
@@ -160,7 +175,7 @@ point py.NamespaceWrite.DeleteFailed(current, site, pending) keep(value) spent()
 
 point py.NamespaceWrite.Deleted(current, next_head, clear) keep(value) spent() defs();
 
-extern frame.StoreName(%t: Thread, %fr: Frame, %n: U16, %v: O)
+extern frame.StoreName(%t: Thread, %fr: Frame, %n: U24, %v: O)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, releases, runs_python)
   c _PyRop_StoreName as int_zero_ok
@@ -170,7 +185,7 @@ extern frame.StoreName(%t: Thread, %fr: Frame, %n: U16, %v: O)
     contract: "Consumes the value on every path. 0, or -1 with the exception set (SystemError for"
               "no locals). Callbacks: a mapping's __setitem__, a finalizer.");
 
-extern frame.StoreGlobal(%t: Thread, %fr: Frame, %n: U16, %v: O)
+extern frame.StoreGlobal(%t: Thread, %fr: Frame, %n: U24, %v: O)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, releases, runs_python)
   c _PyRop_StoreGlobal as int_zero_ok
@@ -179,7 +194,7 @@ extern frame.StoreGlobal(%t: Thread, %fr: Frame, %n: U16, %v: O)
     contract: "Consumes the value on every path. 0, or -1 with the exception set. Callbacks: a"
               "dict key's __eq__, a finalizer.");
 
-extern frame.DeleteName(%t: Thread, %fr: Frame, %n: U16)
+extern frame.DeleteName(%t: Thread, %fr: Frame, %n: U24)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_DeleteName as int_zero_ok
@@ -189,7 +204,7 @@ extern frame.DeleteName(%t: Thread, %fr: Frame, %n: U16)
     contract: "0, or -1 with the exception set (NameError for a missing name, SystemError for no"
               "locals). Callbacks: a mapping's __delitem__.");
 
-extern frame.DeleteGlobal(%t: Thread, %fr: Frame, %n: U16)
+extern frame.DeleteGlobal(%t: Thread, %fr: Frame, %n: U24)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_DeleteGlobal as int_zero_ok
@@ -356,7 +371,7 @@ arm py.Import.Lazy shared select(lazy_import)
 // ImportFrom: `from m import name` (IMPORT_FROM).  From leaves the module
 // in its home for the next read; FromLast is the last read, which spends it
 // (no retirement follows).
-family py.ImportFrom(dst: Dst, module: Src, name: U16)
+family py.ImportFrom(dst: Dst, module: Src, name: U24)
   exits(next, raise);
 
 point py.ImportFrom.Failed(current, site, pending) keep(module) spent() defs();
@@ -367,7 +382,7 @@ point py.ImportFrom.LastFailed(current, site, pending) keep() spent(module) defs
 
 point py.ImportFrom.LastDone(current, next_head, clear) keep() spent(module) defs(dst);
 
-extern frame.ImportFrom(%t: Thread, %fr: Frame, %m: O, %n: U16)
+extern frame.ImportFrom(%t: Thread, %fr: Frame, %m: O, %n: U24)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, raises, releases, runs_python)
   c _PyRop_ImportFrom as value_or_null

@@ -1554,29 +1554,29 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadGlobal), PyVal
               "extern frame.LoadGlobal: _PyRop_LoadGlobal has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyGlobal_Classify), int (*)(_PyInterpreterFrame *, _PyInstr *, _PyFbGlobal *, PyObject *, _PyGlobalRecipe *)),
               "extern fb.ClassifyGlobal: _PyGlobal_Classify has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadName), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, uint16_t)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadName), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, uint32_t)),
               "extern frame.LoadName: _PyRop_LoadName has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadGlobalOrBuiltin), PyValue (*)(_PyInterpreterFrame *, uint32_t)),
+              "extern frame.GlobalOrBuiltinValue: _PyRop_LoadGlobalOrBuiltin has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadLocals), PyValue (*)(PyThreadState *, _PyInterpreterFrame *)),
               "extern frame.LoadLocals: _PyRop_LoadLocals has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadBuildClass), PyValue (*)(PyThreadState *, _PyInterpreterFrame *)),
               "extern frame.LoadBuildClass: _PyRop_LoadBuildClass has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadFromDict), _PyStatusValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, uint16_t)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadFromDict), _PyStatusValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, uint32_t)),
               "extern frame.LoadFromDict: _PyRop_LoadFromDict has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadGlobalOrBuiltin), PyValue (*)(_PyInterpreterFrame *, uint16_t)),
-              "extern frame.GlobalOrBuiltinValue: _PyRop_LoadGlobalOrBuiltin has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StoreName), int (*)(PyThreadState *, _PyInterpreterFrame *, uint16_t, PyValue)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StoreName), int (*)(PyThreadState *, _PyInterpreterFrame *, uint32_t, PyValue)),
               "extern frame.StoreName: _PyRop_StoreName has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StoreGlobal), int (*)(PyThreadState *, _PyInterpreterFrame *, uint16_t, PyValue)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StoreGlobal), int (*)(PyThreadState *, _PyInterpreterFrame *, uint32_t, PyValue)),
               "extern frame.StoreGlobal: _PyRop_StoreGlobal has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DeleteName), int (*)(PyThreadState *, _PyInterpreterFrame *, uint16_t)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DeleteName), int (*)(PyThreadState *, _PyInterpreterFrame *, uint32_t)),
               "extern frame.DeleteName: _PyRop_DeleteName has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DeleteGlobal), int (*)(PyThreadState *, _PyInterpreterFrame *, uint16_t)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DeleteGlobal), int (*)(PyThreadState *, _PyInterpreterFrame *, uint32_t)),
               "extern frame.DeleteGlobal: _PyRop_DeleteGlobal has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SetupAnnotations), int (*)(PyThreadState *, _PyInterpreterFrame *)),
               "extern frame.SetupAnnotations: _PyRop_SetupAnnotations has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ImportName), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyObject *, PyValue, PyValue, uint32_t)),
               "extern frame.ImportName: _PyRop_ImportName has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ImportFrom), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, uint16_t)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ImportFrom), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, uint32_t)),
               "extern frame.ImportFrom: _PyRop_ImportFrom has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MultiplyWide), PyValue (*)(int64_t, int64_t)),
               "extern arith.MultiplyWide: _PyRop_MultiplyWide has another prototype");

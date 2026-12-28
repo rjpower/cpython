@@ -3278,7 +3278,8 @@ pyc_ir_validate_words(const uint8_t *raw_words, const uint8_t *raw_fb,
                  fam == IR_FAMILY_SuperMethodExplicit ||
                  fam == IR_FAMILY_NamespaceReadFrom ||
                  fam == IR_FAMILY_NamespaceWrite ||
-                 h == ROP_HANDLER_NamespaceRead_Name)
+                 h == ROP_HANDLER_NamespaceRead_Name ||
+                 h == ROP_HANDLER_NamespaceRead_Global)
         {
             if (fmt->imm == _PyIR_LOC_FBARG) {
                 uint32_t fb_val = (fmt->fb != _PyIR_LOC_NONE)

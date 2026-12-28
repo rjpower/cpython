@@ -1294,7 +1294,7 @@ _PyGen_ConsumeBool(PyGenObject *gen, int stop_on_true)
 
 _PyStatusValue
 _PyRop_LoadFromDict(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    PyValueBorrow mapping, uint16_t index)
+                    PyValueBorrow mapping, uint32_t index)
 {
     assert(PyValue_IsObject(mapping));
     return _PyEval_value_load_from_dict(tstate, PyValue_AsKnownObjectBorrow(mapping),

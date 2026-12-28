@@ -2491,6 +2491,7 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, JitBlockId bid,
     int32_t s1 = _PyMethodCfg_SuccTarget(m, bid, 1).raw;
     int b_cold = _PyMethodCfg_IsCold(m, bid);
     MJPeaBlkState succ_st = *out_st;
+    const MJPeaBlkState *target_st[2] = { &succ_st, &succ_st };
     int32_t targets[2];
     int ntargets = 0;
     int allow_clone = 1;
@@ -2623,9 +2624,13 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, JitBlockId bid,
             }
             if (s1 >= 0 && (uint32_t)s1 < _PyMethodCfg_NumBlocks(m) &&
                 !_PyMethodCfg_IsCold(m, jit_block_id(s1))) {
-                /* Hot miss path: keep both arms in-region without cloning. */
+                /* Hot miss path: keep both arms in-region without cloning.
+                 * DictFirstProbe writes payload_slot[0] on hit (s0) only,
+                 * never on miss (s1). */
+                mj_pea_mark_tpl_written(ctx, &succ_st, psl);
                 targets[0] = s0;
                 targets[1] = s1;
+                target_st[1] = out_st;
                 ntargets = 2;
                 allow_clone = 0;
             }
@@ -2686,7 +2691,7 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, JitBlockId bid,
         if (!allow_clone && !rb->need_clone && need_clone) {
             return 0;
         }
-        if (!mj_pea_add_blk(ctx, (uint32_t)targets[si], 0, &succ_st, need_clone)) {
+        if (!mj_pea_add_blk(ctx, (uint32_t)targets[si], 0, target_st[si], need_clone)) {
             return 0;
         }
     }

@@ -848,22 +848,22 @@ _PyRop_NameAt(_PyInterpreterFrame *frame, uint32_t index)
     return _PyValue_AsKnownObjectBorrowPointer(name);
 }
 
-PyAPI_FUNC(PyValue) _PyRop_LoadName(PyThreadState *, _PyInterpreterFrame *, uint16_t);
+PyAPI_FUNC(PyValue) _PyRop_LoadName(PyThreadState *, _PyInterpreterFrame *, uint32_t);
 PyAPI_FUNC(PyValue) _PyRop_LoadBuildClass(PyThreadState *, _PyInterpreterFrame *);
 PyAPI_FUNC(_PyStatusValue) _PyRop_LoadFromDict(PyThreadState *, _PyInterpreterFrame *,
-                                               PyValueBorrow, uint16_t);
-PyAPI_FUNC(PyValue) _PyRop_LoadGlobalOrBuiltin(_PyInterpreterFrame *, uint16_t);
+                                               PyValueBorrow, uint32_t);
+PyAPI_FUNC(PyValue) _PyRop_LoadGlobalOrBuiltin(_PyInterpreterFrame *, uint32_t);
 PyAPI_FUNC(int) _PyRop_StoreName(PyThreadState *, _PyInterpreterFrame *,
-                                 uint16_t, PyValue);
-PyAPI_FUNC(int) _PyRop_DeleteName(PyThreadState *, _PyInterpreterFrame *, uint16_t);
+                                 uint32_t, PyValue);
+PyAPI_FUNC(int) _PyRop_DeleteName(PyThreadState *, _PyInterpreterFrame *, uint32_t);
 PyAPI_FUNC(int) _PyRop_StoreGlobal(PyThreadState *, _PyInterpreterFrame *,
-                                   uint16_t, PyValue);
-PyAPI_FUNC(int) _PyRop_DeleteGlobal(PyThreadState *, _PyInterpreterFrame *, uint16_t);
+                                   uint32_t, PyValue);
+PyAPI_FUNC(int) _PyRop_DeleteGlobal(PyThreadState *, _PyInterpreterFrame *, uint32_t);
 PyAPI_FUNC(int) _PyRop_SetupAnnotations(PyThreadState *, _PyInterpreterFrame *);
 PyAPI_FUNC(PyValue) _PyRop_ImportName(PyThreadState *, _PyInterpreterFrame *,
                                       PyObject *, PyValue, PyValue, uint32_t);
 PyAPI_FUNC(PyValue) _PyRop_ImportFrom(PyThreadState *, _PyInterpreterFrame *,
-                                      PyValue, uint16_t);
+                                      PyValue, uint32_t);
 
 /* Truth, BranchTruth and BranchNone (Python/register_ops/truth.rop).  Of
  * BranchMode's members (pycore_rop_metadata.h), the jump is taken when the

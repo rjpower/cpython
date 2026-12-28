@@ -488,10 +488,14 @@ rule_load_global(_PyRegTr *t, const _PyRegOp *src)
 {
     int dst;
     _PyRegOp *op;
+    int name = src->oparg >> 1;
+    int cfg_op = name > IR_FIELD_MAX
+        ? ROP_SELECT_NamespaceRead_global_read_scope
+        : ROP_OP_GlobalRead_Generic;
     RETURN_IF_ERROR(_PyRegTr_Fresh(t, &dst));
-    RETURN_IF_ERROR(_PyRegTr_Emit(t, src, ROP_OP_GlobalRead_Generic,
+    RETURN_IF_ERROR(_PyRegTr_Emit(t, src, cfg_op,
                                   NULL, 0, &dst, 1, &op));
-    op->oparg = src->oparg >> 1;
+    op->oparg = name;
     RETURN_IF_ERROR(_PyRegTr_Push(t, dst));
     if (!(src->oparg & 1)) {
         return SUCCESS;

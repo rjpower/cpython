@@ -4524,7 +4524,7 @@ static int rop_leaf_347(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_348(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_Extern(0, "frame.LoadName", _PyRop_LoadName((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (uint16_t)in[2]));
+    PyValue r = _PyRop_Extern(0, "frame.LoadName", _PyRop_LoadName((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (uint32_t)in[2]));
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;
@@ -4538,7 +4538,7 @@ static int rop_leaf_348(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_349(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "frame.LoadLocals", _PyRop_LoadLocals((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]));
+    PyValue r = _PyRop_Extern(0, "frame.GlobalOrBuiltinValue", _PyRop_LoadGlobalOrBuiltin((_PyInterpreterFrame *)(uintptr_t)in[0], (uint32_t)in[1]));
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;
@@ -4552,7 +4552,7 @@ static int rop_leaf_349(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_350(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_Extern(0, "frame.LoadBuildClass", _PyRop_LoadBuildClass((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]));
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "frame.LoadLocals", _PyRop_LoadLocals((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]));
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;
@@ -4566,7 +4566,21 @@ static int rop_leaf_350(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_351(const uint64_t *in, uint64_t *out)
 {
-    _PyStatusValue r = _PyRop_Extern(0, "frame.LoadFromDict", _PyRop_LoadFromDict((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]}, (uint16_t)in[3]));
+    PyValue r = _PyRop_Extern(0, "frame.LoadBuildClass", _PyRop_LoadBuildClass((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]));
+    if ((r).bits != 0) {
+        out[0] = (uint64_t)(r).bits;
+        return 0;
+    }
+    if ((r).bits == 0) {
+        out[0] = 0;
+        return 1;
+    }
+    return -1;
+}
+
+static int rop_leaf_352(const uint64_t *in, uint64_t *out)
+{
+    _PyStatusValue r = _PyRop_Extern(0, "frame.LoadFromDict", _PyRop_LoadFromDict((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]}, (uint32_t)in[3]));
     if (r.status > 0) {
         out[0] = (uint64_t)r.value.bits;
         return 0;
@@ -4581,23 +4595,9 @@ static int rop_leaf_351(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_352(const uint64_t *in, uint64_t *out)
-{
-    PyValue r = _PyRop_Extern(0, "frame.GlobalOrBuiltinValue", _PyRop_LoadGlobalOrBuiltin((_PyInterpreterFrame *)(uintptr_t)in[0], (uint16_t)in[1]));
-    if ((r).bits != 0) {
-        out[0] = (uint64_t)(r).bits;
-        return 0;
-    }
-    if ((r).bits == 0) {
-        out[0] = 0;
-        return 1;
-    }
-    return -1;
-}
-
 static int rop_leaf_353(const uint64_t *in, uint64_t *out)
 {
-    int r = _PyRop_Extern(0, "frame.StoreName", _PyRop_StoreName((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (uint16_t)in[2], (PyValue){.bits = in[3]}));
+    int r = _PyRop_Extern(0, "frame.StoreName", _PyRop_StoreName((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (uint32_t)in[2], (PyValue){.bits = in[3]}));
     if (r == 0) {
         return 0;
     }
@@ -4610,7 +4610,7 @@ static int rop_leaf_353(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_354(const uint64_t *in, uint64_t *out)
 {
-    int r = _PyRop_Extern(0, "frame.StoreGlobal", _PyRop_StoreGlobal((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (uint16_t)in[2], (PyValue){.bits = in[3]}));
+    int r = _PyRop_Extern(0, "frame.StoreGlobal", _PyRop_StoreGlobal((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (uint32_t)in[2], (PyValue){.bits = in[3]}));
     if (r == 0) {
         return 0;
     }
@@ -4623,7 +4623,7 @@ static int rop_leaf_354(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_355(const uint64_t *in, uint64_t *out)
 {
-    int r = _PyRop_Extern(0, "frame.DeleteName", _PyRop_DeleteName((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (uint16_t)in[2]));
+    int r = _PyRop_Extern(0, "frame.DeleteName", _PyRop_DeleteName((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (uint32_t)in[2]));
     if (r == 0) {
         return 0;
     }
@@ -4636,7 +4636,7 @@ static int rop_leaf_355(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_356(const uint64_t *in, uint64_t *out)
 {
-    int r = _PyRop_Extern(0, "frame.DeleteGlobal", _PyRop_DeleteGlobal((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (uint16_t)in[2]));
+    int r = _PyRop_Extern(0, "frame.DeleteGlobal", _PyRop_DeleteGlobal((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (uint32_t)in[2]));
     if (r == 0) {
         return 0;
     }
@@ -4676,7 +4676,7 @@ static int rop_leaf_358(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_359(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_Extern(0, "frame.ImportFrom", _PyRop_ImportFrom((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue){.bits = in[2]}, (uint16_t)in[3]));
+    PyValue r = _PyRop_Extern(0, "frame.ImportFrom", _PyRop_ImportFrom((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue){.bits = in[2]}, (uint32_t)in[3]));
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;
@@ -5946,10 +5946,10 @@ static const _RopLeaf rop_leaves[] = {
     {"frame.LoadGlobal", rop_leaf_346, 2},
     {"fb.ClassifyGlobal", rop_leaf_347, 4},
     {"frame.LoadName", rop_leaf_348, 3},
-    {"frame.LoadLocals", rop_leaf_349, 2},
-    {"frame.LoadBuildClass", rop_leaf_350, 2},
-    {"frame.LoadFromDict", rop_leaf_351, 4},
-    {"frame.GlobalOrBuiltinValue", rop_leaf_352, 2},
+    {"frame.GlobalOrBuiltinValue", rop_leaf_349, 2},
+    {"frame.LoadLocals", rop_leaf_350, 2},
+    {"frame.LoadBuildClass", rop_leaf_351, 2},
+    {"frame.LoadFromDict", rop_leaf_352, 4},
     {"frame.StoreName", rop_leaf_353, 4},
     {"frame.StoreGlobal", rop_leaf_354, 4},
     {"frame.DeleteName", rop_leaf_355, 3},

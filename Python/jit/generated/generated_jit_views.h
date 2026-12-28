@@ -10981,6 +10981,35 @@ _PyJitB_frame_LoadName(_PyJitRef t, _PyJitRef fr, _PyJitRef n, int64_t ncase)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_LoadName, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 3}, .args = {t, fr, n}};
 }
 
+typedef struct { _PyJitRef fr; _PyJitRef n; int64_t ncase; } _PyJitV_frame_GlobalOrBuiltinValue;
+static inline _PyJitV_frame_GlobalOrBuiltinValue
+_PyJitV_frame_GlobalOrBuiltinValue_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_frame_GlobalOrBuiltinValue, 2, 2);
+    return (_PyJitV_frame_GlobalOrBuiltinValue){x[0], x[1], ins->imm};
+}
+static inline _PyJitV_frame_GlobalOrBuiltinValue
+_PyJitV_frame_GlobalOrBuiltinValue_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_frame_GlobalOrBuiltinValue_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_frame_GlobalOrBuiltinValue
+_PyJitV_frame_GlobalOrBuiltinValue_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_frame_GlobalOrBuiltinValue_from(ins, _PyJitIR_Operands(ir, ins));
+}
+static inline _PyJitV_frame_GlobalOrBuiltinValue
+_PyJitV_frame_GlobalOrBuiltinValue_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_frame_GlobalOrBuiltinValue_sp(_PyJitIR_Span(ir), k);
+}
+static inline _PyJitNode
+_PyJitB_frame_GlobalOrBuiltinValue(_PyJitRef fr, _PyJitRef n, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_GlobalOrBuiltinValue, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 2}, .args = {fr, n}};
+}
+
 typedef struct { _PyJitRef t; _PyJitRef fr; int64_t ncase; } _PyJitV_frame_LoadLocals;
 static inline _PyJitV_frame_LoadLocals
 _PyJitV_frame_LoadLocals_from(const _PyJitIns *ins, const _PyJitRef *x)
@@ -11066,35 +11095,6 @@ static inline _PyJitNode
 _PyJitB_frame_LoadFromDict(_PyJitRef t, _PyJitRef fr, _PyJitRef d, _PyJitRef n, int64_t ncase)
 {
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_LoadFromDict, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, fr, d, n}};
-}
-
-typedef struct { _PyJitRef fr; _PyJitRef n; int64_t ncase; } _PyJitV_frame_GlobalOrBuiltinValue;
-static inline _PyJitV_frame_GlobalOrBuiltinValue
-_PyJitV_frame_GlobalOrBuiltinValue_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_frame_GlobalOrBuiltinValue, 2, 2);
-    return (_PyJitV_frame_GlobalOrBuiltinValue){x[0], x[1], ins->imm};
-}
-static inline _PyJitV_frame_GlobalOrBuiltinValue
-_PyJitV_frame_GlobalOrBuiltinValue_sp(JitInsSpan sp, uint32_t k)
-{
-    const _PyJitIns *ins = &sp.ins[k];
-    return _PyJitV_frame_GlobalOrBuiltinValue_from(ins, &sp.operands[ins->args]);
-}
-static inline _PyJitV_frame_GlobalOrBuiltinValue
-_PyJitV_frame_GlobalOrBuiltinValue_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_frame_GlobalOrBuiltinValue_from(ins, _PyJitIR_Operands(ir, ins));
-}
-static inline _PyJitV_frame_GlobalOrBuiltinValue
-_PyJitV_frame_GlobalOrBuiltinValue_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_frame_GlobalOrBuiltinValue_sp(_PyJitIR_Span(ir), k);
-}
-static inline _PyJitNode
-_PyJitB_frame_GlobalOrBuiltinValue(_PyJitRef fr, _PyJitRef n, int64_t ncase)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_GlobalOrBuiltinValue, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 2}, .args = {fr, n}};
 }
 
 typedef struct { _PyJitRef t; _PyJitRef fr; _PyJitRef n; _PyJitRef v; int64_t ncase; } _PyJitV_frame_StoreName;

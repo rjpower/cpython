@@ -551,26 +551,26 @@ PyAPI_FUNC(PyValue) _PyRop_IntrinsicAttr(PyThreadState *tstate, uint32_t id, PyV
 
 /* namespaces.rop */
 PyAPI_FUNC(PyValue) _PyRop_LoadName(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                                    uint16_t index);
+                                    uint32_t index);
 PyAPI_FUNC(PyValue) _PyRop_LoadLocals(PyThreadState *tstate, _PyInterpreterFrame *frame);
 PyAPI_FUNC(PyValue) _PyRop_LoadBuildClass(PyThreadState *tstate, _PyInterpreterFrame *frame);
 PyAPI_FUNC(_PyStatusValue) _PyRop_LoadFromDict(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                                               PyValueBorrow mapping, uint16_t index);
-PyAPI_FUNC(PyValue) _PyRop_LoadGlobalOrBuiltin(_PyInterpreterFrame *frame, uint16_t index);
+                                               PyValueBorrow mapping, uint32_t index);
+PyAPI_FUNC(PyValue) _PyRop_LoadGlobalOrBuiltin(_PyInterpreterFrame *frame, uint32_t index);
 PyAPI_FUNC(int) _PyRop_StoreName(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                                 uint16_t index, PyValue v);
+                                 uint32_t index, PyValue v);
 PyAPI_FUNC(int) _PyRop_DeleteName(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                                  uint16_t index);
+                                  uint32_t index);
 PyAPI_FUNC(int) _PyRop_StoreGlobal(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                                   uint16_t index, PyValue v);
+                                   uint32_t index, PyValue v);
 PyAPI_FUNC(int) _PyRop_DeleteGlobal(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                                    uint16_t index);
+                                    uint32_t index);
 PyAPI_FUNC(int) _PyRop_SetupAnnotations(PyThreadState *tstate, _PyInterpreterFrame *frame);
 PyValue _PyRop_ImportName(PyThreadState *tstate, _PyInterpreterFrame *frame,
                           PyObject *name, PyValue level, PyValue fromlist,
                           uint32_t kind);
 PyAPI_FUNC(PyValue) _PyRop_ImportFrom(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                                      PyValue module, uint16_t index);
+                                      PyValue module, uint32_t index);
 
 /* resume.rop */
 PYJIT_EXTERN(bool)

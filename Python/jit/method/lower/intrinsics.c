@@ -931,25 +931,11 @@ emit_intrinsic_dict_get(const MJIntrinsicCtx *ctx)
         return m->failed ? -1 : 1;
     }
 
-    JitTplSlot hit_tmp_slot = JIT_TPL_SLOT_NONE;
-    if (!special_try_alloc_tpl(m, ctx->next_slot, 1, &hit_tmp_slot)) {
-        return 0;
-    }
-    int16_t hit_tmp = (int16_t)hit_tmp_slot.idx;
     int32_t fallback_bid = emit_cvalue_fallback(ctx);
-    int32_t hit_dup_bid = _PyMethodCfg_AddBlock(m, -1, 0).v;
     int32_t empty_bid = _PyMethodCfg_AddBlock(m, -1, 0).v;
-    if (fallback_bid < 0 || hit_dup_bid < 0 || empty_bid < 0) {
+    if (fallback_bid < 0 || empty_bid < 0) {
         return -1;
     }
-
-    /* Hit block: dup borrowed dict value into ok_pslot. */
-    MJBlockEmit hbe;
-    _PyMethodJit_BeInit(&hbe, m, hit_dup_bid, site->py_word, be->frame_phase, NULL);
-    _PyJitRef hval = mj_load_tpl(&hbe, JIT_TPL_SLOT(hit_tmp), _PyJIT_REP_WORD);
-    _PyJitRef hdup = _PyMethodJit_BeDup(&hbe, hval);
-    mj_store_tpl(&hbe, JIT_TPL_SLOT(ok_pslot), hdup);
-    _PyMethodCfg_SetJump(hbe.m, jit_block_id(hbe.bid), jit_block_id(ok_bid));
 
     /* Empty block: return None (1-arg) or dup(default) (2-arg). */
     MJBlockEmit ebe;
@@ -978,12 +964,12 @@ emit_intrinsic_dict_get(const MJIntrinsicCtx *ctx)
     }
     MJDictProbeSpec spec = {
         .site = site,
-        .op_kind = MJ_DICT_OP_GET,
+        .op_kind = MJ_DICT_OP_GET_OWNED,
         .dict_slot = ctx->self_slot,
         .key_slot = key_slot,
         .val_slot = -1,
-        .hit_bid = hit_dup_bid,
-        .hit_pslot = hit_tmp,
+        .hit_bid = ok_bid,
+        .hit_pslot = ok_pslot,
         .empty_bid = empty_bid,
         .fallback_bid = fallback_bid,
         .phase = be->frame_phase,

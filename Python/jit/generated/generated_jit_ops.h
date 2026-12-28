@@ -122,6 +122,7 @@ typedef enum {
     _PyJIT_OP_own_ReleaseCallable,
     _PyJIT_OP_call_PushInit,
     _PyJIT_OP_call_NewGenerator,
+    _PyJIT_OP_call_ClassifyGenericTarget,
     _PyJIT_OP_call_PythonTarget,
     _PyJIT_OP_call_PushPython,
     _PyJIT_OP_call_Native,

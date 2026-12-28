@@ -285,6 +285,11 @@ PYJIT_EXTERN(int)
 PYJIT_EXTERN(bool)
 _PyRop_ValuesSlotReady(PyObject *o, _PyAttrRecipe r)
 {
+    if (Py_UNLIKELY((_PyObject_InlineValues(o)->alloc_bucket &
+                     DICTVALUES_PRELOWER_TRACKED_BIT) != 0))
+    {
+        return false;
+    }
     if (!PyValue_IsNull(*_PyObject_ValueSlot(o, r.offset))) {
         return true;
     }
@@ -430,9 +435,10 @@ _PyAttr_PushFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 PYJIT_EXTERN(bool)
 (_PyAttr_MayClaimFrame)(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                        PyValueBorrow owner, PyObject *name)
+                        const _PyFbAttr *fb, PyValueBorrow owner,
+                        PyObject *name)
 {
-    return _PyAttr_MayClaimFrame_inline(tstate, frame, owner, name);
+    return _PyAttr_MayClaimFrame_inline(tstate, frame, fb, owner, name);
 }
 
 /* Unified single-lookup attribute read or Python frame claim for GetAttr.Generic
@@ -446,7 +452,7 @@ PYJIT_EXTERN(_PyStatusValue)
 _PyAttr_GetAttrOrFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
                        PyValueBorrow owner, PyObject *name)
 {
-    if (!_PyAttr_MayClaimFrame_inline(tstate, frame, owner, name) ||
+    if (!_PyAttr_OwnerMayClaimFrame_inline(tstate, frame, owner, name) ||
         Py_UNLIKELY(_PyFinalizerQueue_Pending(tstate)))
     {
         goto fallback_getattr;

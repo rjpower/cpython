@@ -4386,6 +4386,9 @@ static void
 invalidate_and_clear_inline_values(PyDictValues *values)
 {
     assert(values->embedded);
+    if (Py_UNLIKELY(values->alloc_bucket & DICTVALUES_PRELOWER_TRACKED_BIT)) {
+        _PyDictValues_InvalidatePrelowerTracked(values);
+    }
     FT_ATOMIC_STORE_UINT8(values->valid, 0);
     _PyDictValues_SetShape(values, _Py_SHAPE_NONE);
     for (int i = 0; i < values->capacity; i++) {
@@ -11522,6 +11525,9 @@ make_dict_from_instance_attributes(PyObject *obj)
     PyDictValues *values = (Py_TYPE(obj)->tp_flags & Py_TPFLAGS_INLINE_VALUES) ?
         _PyObject_InlineValues(obj) : NULL;
     if (values != NULL && values->valid) {
+        if (Py_UNLIKELY(values->alloc_bucket & DICTVALUES_PRELOWER_TRACKED_BIT)) {
+            _PyDictValues_InvalidatePrelowerTracked(values);
+        }
         PyDictKeysObject *keys = CACHED_KEYS(Py_TYPE(obj));
         dictkeys_incref(keys);
         dict->ma_keys = keys;
@@ -11670,6 +11676,9 @@ store_instance_attr_lock_held(PyObject *obj, PyObject *name, PyValueBorrow value
                          Py_TYPE(obj)->tp_name, name);
             (void)_PyObject_SetAttributeErrorContext(obj, name);
             return -1;
+        }
+        if (Py_UNLIKELY(values->alloc_bucket & DICTVALUES_PRELOWER_TRACKED_BIT)) {
+            _PyDictValues_InvalidatePrelowerTracked(values);
         }
         if (PyValue_IsNull(old_value)) {
 #ifdef Py_SHAPES
@@ -11863,6 +11872,9 @@ PyObject_VisitManagedDict(PyObject *obj, visitproc visit, void *arg)
 static void
 clear_inline_values(PyDictValues *values)
 {
+    if (Py_UNLIKELY(values->alloc_bucket & DICTVALUES_PRELOWER_TRACKED_BIT)) {
+        _PyDictValues_InvalidatePrelowerTracked(values);
+    }
     if (!values->valid) {
         return;
     }
@@ -12298,6 +12310,26 @@ _PyDict_InvalidatePrelowerTracked(PyDictObject *mp)
         tstate->interp->prelower_cache.dict_epoch++;
     }
 #endif
+}
+
+void
+_PyDictValues_InvalidatePrelowerTracked(PyDictValues *values)
+{
+    assert(values != NULL);
+    uint8_t b = FT_ATOMIC_LOAD_UINT8(values->alloc_bucket);
+    if ((b & DICTVALUES_PRELOWER_TRACKED_BIT) == 0) {
+        return;
+    }
+    FT_ATOMIC_STORE_UINT8_RELEASE(values->alloc_bucket,
+                                  (uint8_t)(b & DICTVALUES_ALLOC_BUCKET_MASK));
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (tstate != NULL && tstate->interp != NULL) {
+#ifdef Py_GIL_DISABLED
+        _Py_atomic_add_uint64(&tstate->interp->prelower_cache.dict_epoch, 1);
+#else
+        tstate->interp->prelower_cache.dict_epoch++;
+#endif
+    }
 }
 
 int

@@ -1034,6 +1034,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushInit), _PyInte
               "extern call.PushInit: _PyRop_PushInit has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_NewGenerator), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *)),
               "extern call.NewGenerator: _PyRop_NewGenerator has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ClassifyGenericTarget), int (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.ClassifyGenericTarget: _PyRop_ClassifyGenericTarget has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PythonTarget), bool (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
               "extern call.PythonTarget: _PyRop_PythonTarget has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushPython), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *)),
@@ -1244,7 +1246,7 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_FrameClaimable), 
               "extern obj.AttrFrameClaimable: _PyAttr_FrameClaimable has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PushFrame), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, PyObject *)),
               "extern frame.PushAttrFrame: _PyAttr_PushFrame has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_MayClaimFrame), bool (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, PyObject *)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_MayClaimFrame), bool (*)(PyThreadState *, _PyInterpreterFrame *, const _PyFbAttr *, PyValueBorrow, PyObject *)),
               "extern obj.AttrMayClaimFrame: _PyAttr_MayClaimFrame has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_GetAttrOrFrame), _PyStatusValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, PyObject *)),
               "extern obj.GetAttrOrFrame: _PyAttr_GetAttrOrFrame has another prototype");

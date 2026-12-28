@@ -1259,10 +1259,10 @@ _PyCode_GetIR(PyCodeObject *co)
 #define PRELOWER_MAX_DEPTH 16
 #define PRELOWER_MAX_MRO 32
 #define PRELOWER_MAX_CONTAINERS_PER_FUNC 32
-#define PRELOWER_CACHE_SETS 32
-#define PRELOWER_CACHE_WAYS 2
+#define PRELOWER_CACHE_SETS 64
+#define PRELOWER_CACHE_WAYS 4
 #define PRELOWER_CACHE_SET_MASK (PRELOWER_CACHE_SETS - 1)
-#define PRELOWER_MAX_CHECKS 320
+#define PRELOWER_MAX_CHECKS 128
 
 enum {
     PRELOWER_KIND_ROOT = 0,          /* PyCodeObject* (+ root_globals) or PyTypeObject* */
@@ -1271,11 +1271,9 @@ enum {
 };
 
 typedef enum {
-    PRELOWER_CHK_FUNC_VER = 1,
-    PRELOWER_CHK_FUNC_STATE = 2,
-    PRELOWER_CHK_CELL = 3,
-    PRELOWER_CHK_INLINE_VALUES = 4,
-    PRELOWER_CHK_SLOTS = 5,
+    PRELOWER_CHK_CELL = 1,
+    PRELOWER_CHK_INLINE_VALUES = 2,
+    PRELOWER_CHK_SLOTS = 3,
 } PrelowerCheckKind;
 
 typedef struct {
@@ -1472,6 +1470,7 @@ prelower_type_has_object_members(PyTypeObject *tp)
     return 0;
 }
 
+#ifndef Py_SHAPES
 static int
 prelower_inline_values_sig(PyObject *obj, uint64_t *sig_out)
 {
@@ -1496,6 +1495,29 @@ prelower_inline_values_sig(PyObject *obj, uint64_t *sig_out)
     }
     *sig_out = h;
     return 1;
+}
+#endif
+
+static inline void
+prelower_track_inline_values(PyObject *obj, PyDictValues *values,
+                             PrelowerState *st)
+{
+#ifdef Py_SHAPES
+    (void)obj;
+    if (st == NULL || !st->cacheable) {
+        return;
+    }
+    _PyDictValues_SetPrelowerTrackedBit(values);
+#else
+    (void)values;
+    uint64_t iv_sig;
+    if (prelower_inline_values_sig(obj, &iv_sig)) {
+        prelower_add_check(st, obj, PRELOWER_CHK_INLINE_VALUES, iv_sig);
+    }
+    else {
+        st->cacheable = 0;
+    }
+#endif
 }
 
 static uint64_t
@@ -1543,16 +1565,6 @@ prelower_object_members_sig(PyObject *obj)
             }
         }
     }
-    return h;
-}
-
-static inline uint64_t
-prelower_func_state_sig(PyFunctionObject *fn)
-{
-    uint64_t h = (uint64_t)(uintptr_t)fn->func_code;
-    h = prelower_mix64(h, (uint64_t)(uintptr_t)fn->func_defaults);
-    h = prelower_mix64(h, (uint64_t)(uintptr_t)fn->func_kwdefaults);
-    h = prelower_mix64(h, (uint64_t)(uintptr_t)fn->func_closure);
     return h;
 }
 
@@ -1626,27 +1638,6 @@ prelower_validate_entry(const PrelowerCacheEntry *e, PyObject *root,
         PyObject *obj = e->check_objs[i];
         uint64_t sig = e->check_sigs[i];
         switch (e->check_kinds[i]) {
-            case PRELOWER_CHK_FUNC_VER: {
-                PyFunctionObject *fn = (PyFunctionObject *)obj;
-                if (FT_ATOMIC_LOAD_UINT32_RELAXED(fn->func_version) <
-                    FUNC_VERSION_FIRST_VALID)
-                {
-                    return 0;
-                }
-                break;
-            }
-            case PRELOWER_CHK_FUNC_STATE: {
-                PyFunctionObject *fn = (PyFunctionObject *)obj;
-                PyObject *code_obj = fn->func_code;
-                if (code_obj == NULL || !PyCode_Check(code_obj) ||
-                    FT_ATOMIC_LOAD_PTR_ACQUIRE(
-                        ((PyCodeObject *)code_obj)->_co_exec) == NULL ||
-                    prelower_func_state_sig(fn) != sig)
-                {
-                    return 0;
-                }
-                break;
-            }
             case PRELOWER_CHK_CELL: {
                 if ((uint64_t)prelower_val_obj_addr(PyCell_GET_VALUE(obj)) !=
                     sig)
@@ -1655,6 +1646,7 @@ prelower_validate_entry(const PrelowerCacheEntry *e, PyObject *root,
                 }
                 break;
             }
+#ifndef Py_SHAPES
             case PRELOWER_CHK_INLINE_VALUES: {
                 uint64_t cur_sig;
                 if (!prelower_inline_values_sig(obj, &cur_sig) ||
@@ -1664,6 +1656,7 @@ prelower_validate_entry(const PrelowerCacheEntry *e, PyObject *root,
                 }
                 break;
             }
+#endif
             case PRELOWER_CHK_SLOTS: {
                 if (prelower_object_members_sig(obj) != sig) {
                     return 0;
@@ -2134,14 +2127,7 @@ prelower_walk_instance_attrs(PyObject *obj, PyTypeObject *owner_type,
         else if ((tp->tp_flags & Py_TPFLAGS_INLINE_VALUES) != 0) {
             PyDictValues *values = _PyObject_InlineValues(obj);
             if (values != NULL && values->valid) {
-                uint64_t iv_sig;
-                if (prelower_inline_values_sig(obj, &iv_sig)) {
-                    prelower_add_check(st, obj, PRELOWER_CHK_INLINE_VALUES,
-                                       iv_sig);
-                }
-                else {
-                    st->cacheable = 0;
-                }
+                prelower_track_inline_values(obj, values, st);
                 uint8_t cap = values->capacity;
                 for (uint8_t i = 0;
                      i < cap && st->qtail < PRELOWER_MAX_VISITED; i++)
@@ -2346,15 +2332,7 @@ prelower_probe_container_attrs(PyObject *obj, PyObject *names,
                 else if ((tp->tp_flags & Py_TPFLAGS_INLINE_VALUES) != 0) {
                     PyDictValues *values = _PyObject_InlineValues(obj);
                     if (values != NULL && values->valid) {
-                        uint64_t iv_sig;
-                        if (prelower_inline_values_sig(obj, &iv_sig)) {
-                            prelower_add_check(st, obj,
-                                               PRELOWER_CHK_INLINE_VALUES,
-                                               iv_sig);
-                        }
-                        else {
-                            st->cacheable = 0;
-                        }
+                        prelower_track_inline_values(obj, values, st);
                         uint8_t cap = values->capacity;
                         for (uint8_t k = 0;
                              k < cap && st->qtail < PRELOWER_MAX_VISITED; k++)
@@ -2513,18 +2491,16 @@ prelower_process_item(PyObject *callable, PyTypeObject *owner_type,
     }
 
     if (PyFunction_Check(callable)) {
-        PyFunctionObject *fn = (PyFunctionObject *)callable;
         PyObject *code_obj = PyFunction_GET_CODE(callable);
         if (code_obj == NULL || !PyCode_Check(code_obj)) {
             return;
         }
-        uint32_t fver = FT_ATOMIC_LOAD_UINT32_RELAXED(fn->func_version);
-        if (fver >= FUNC_VERSION_FIRST_VALID) {
-            prelower_add_check(st, callable, PRELOWER_CHK_FUNC_VER, 0);
-        }
-        else {
-            prelower_add_check(st, callable, PRELOWER_CHK_FUNC_STATE,
-                               prelower_func_state_sig(fn));
+        /* Mark visited functions so mutating their code/defaults/kwdefaults/
+         * closure bumps prelower_cache.code_epoch in Objects/funcobject.c
+         * (zero per-function check entries needed on cache lookup). */
+        if (st != NULL && st->cacheable) {
+            ((PyFunctionObject *)callable)->func_call_meta |=
+                _Py_FUNC_META_PRELOWER_SEEN;
         }
         PyCodeObject *co = (PyCodeObject *)Py_NewRef(code_obj);
         prelower_code_rec(co, st, depth);
@@ -3073,6 +3049,13 @@ prelower_run_cached_function(PyInterpreterState *interp, PyObject *func_obj,
 
     /* Part 2: per-function closure, defaults, kwdefaults */
     PyObject *closure = PyFunction_GET_CLOSURE(func_obj);
+    PyObject *defaults = PyFunction_GET_DEFAULTS(func_obj);
+    PyObject *kwdefaults = PyFunction_GET_KW_DEFAULTS(func_obj);
+    if (closure == NULL && defaults == NULL && kwdefaults == NULL) {
+        Py_DECREF(co);
+        return;
+    }
+
     if (closure != NULL && PyTuple_CheckExact(closure)) {
         Py_INCREF(closure);
         Py_ssize_t n = PyTuple_GET_SIZE(closure);
@@ -3100,7 +3083,6 @@ prelower_run_cached_function(PyInterpreterState *interp, PyObject *func_obj,
         Py_DECREF(closure);
     }
 
-    PyObject *defaults = PyFunction_GET_DEFAULTS(func_obj);
     if (defaults != NULL && PyTuple_CheckExact(defaults)) {
         Py_INCREF(defaults);
         Py_ssize_t n = PyTuple_GET_SIZE(defaults);
@@ -3120,7 +3102,6 @@ prelower_run_cached_function(PyInterpreterState *interp, PyObject *func_obj,
         Py_DECREF(defaults);
     }
 
-    PyObject *kwdefaults = PyFunction_GET_KW_DEFAULTS(func_obj);
     if (kwdefaults != NULL && PyDict_CheckExact(kwdefaults)) {
         Py_INCREF(kwdefaults);
         Py_ssize_t pos = 0;
@@ -3402,20 +3383,21 @@ _PyCode_PrelowerCallableGraph(PyObject *callable, PyTypeObject *owner_type)
 
     /* Fast path 1: direct plain-function or heap-type root hit. */
     if (interp != NULL) {
-        if (PyFunction_Check(callable) &&
-            PyFunction_GET_CLOSURE(callable) == NULL &&
-            PyFunction_GET_DEFAULTS(callable) == NULL &&
-            PyFunction_GET_KW_DEFAULTS(callable) == NULL)
-        {
-            PyObject *co = PyFunction_GET_CODE(callable);
-            if (co != NULL && PyCode_Check(co) &&
-                prelower_cache_lookup(interp, co, owner_type,
-                                      PyFunction_GET_GLOBALS(callable),
-                                      PRELOWER_KIND_ROOT,
-                                      code_epoch, type_epoch,
-                                      dict_epoch) != NULL)
+        if (PyFunction_Check(callable)) {
+            if (PyFunction_GET_CLOSURE(callable) == NULL &&
+                PyFunction_GET_DEFAULTS(callable) == NULL &&
+                PyFunction_GET_KW_DEFAULTS(callable) == NULL)
             {
-                return;
+                PyObject *co = PyFunction_GET_CODE(callable);
+                if (co != NULL && PyCode_Check(co) &&
+                    prelower_cache_lookup(interp, co, owner_type,
+                                          PyFunction_GET_GLOBALS(callable),
+                                          PRELOWER_KIND_ROOT,
+                                          code_epoch, type_epoch,
+                                          dict_epoch) != NULL)
+                {
+                    return;
+                }
             }
         }
         else if (PyType_Check(callable) &&

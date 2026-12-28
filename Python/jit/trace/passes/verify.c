@@ -649,6 +649,12 @@ check_witness_identity(const pass_check *pc, uint32_t k, const _PyTraceDep *dep)
             {
                 return 0;
             }
+            if (w->op == _PyJIT_OP_call_ClassifyGenericTarget && !dep->want &&
+                w->nargs >= 3 && wargs[1] == args[1] &&
+                _PyTraceRoots_Word(&pc->roots, wargs[2]) == fn_root)
+            {
+                return 0;
+            }
             if (w->op == _PyJIT_OP_call_NotPythonCallable && dep->want &&
                 w->nargs >= 1 &&
                 _PyTraceRoots_Word(&pc->roots, wargs[0]) == fn_root)

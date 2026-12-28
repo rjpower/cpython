@@ -4795,7 +4795,11 @@ subtype_inline_leaf_dealloc(PyObject *self)
 #endif
 
     PyDictValues *values = _PyObject_InlineValues(self);
-    uint8_t alloc_bucket = values->alloc_bucket;
+    uint8_t raw_bucket = values->alloc_bucket;
+    if (Py_UNLIKELY(raw_bucket & DICTVALUES_PRELOWER_TRACKED_BIT)) {
+        _PyDictValues_InvalidatePrelowerTracked(values);
+    }
+    uint8_t alloc_bucket = raw_bucket & DICTVALUES_ALLOC_BUCKET_MASK;
     PyDictObject *dict = _PyObject_GetManagedDict(self);
     if (!Py_UNLIKELY(dict != NULL)) {
         if (!Py_UNLIKELY(!values->valid)) {

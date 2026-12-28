@@ -3422,7 +3422,10 @@ int
             {
                 PyDictValues *values = (PyDictValues *)((char *)obj + cache_hit.inst_basicsize);
                 uint8_t ix = cache_hit.inst_ix;
-                if (values->valid && ix < values->capacity) {
+                if (values->valid && ix < values->capacity &&
+                    (FT_ATOMIC_LOAD_UINT8(values->alloc_bucket) &
+                     DICTVALUES_PRELOWER_TRACKED_BIT) == 0)
+                {
                     PyValue old_value = values->values[ix];
                     if (!PyValue_IsNull(old_value)) {
                         values->values[ix] = PyValue_DUP(value);

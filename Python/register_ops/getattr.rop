@@ -381,19 +381,22 @@ extern frame.PushAttrFrame(%t: Thread, %f: Frame, %o: O, %n: Name)
               "function's count; no finalizer or weakref callback is reachable."
               "Writes: as push_property (_PyAttr_PushFrame).");
 
-// Cheap inline pre-filter for GetAttr.Generic: returns false immediately for
-// non-objects, PEP 523 hooks, recursion-budget exhaustion, call hooks, types
-// with _Py_TPATTR_NO_FRAME_TARGET (~95%), and _tp_prop_bloom misses (~4.5%),
-// routing straight to _PyValue_GetAttr without calling _PyAttr_GetAttrOrFrame.
-extern obj.AttrMayClaimFrame(%t: Thread, %f: Frame, %o: B, %n: Name)
+// Cheap inline pre-filter for GetAttr.Generic: returns false immediately unless
+// the site holds a live Property/GetattributeOverridden recipe whose
+// type_version and func_version match the current receiver and cached function,
+// and the owner passes PEP 523 / recursion / call-hook / _tp_attr_flags /
+// _tp_prop_bloom checks; otherwise routes straight to _PyValue_GetAttr.
+extern obj.AttrMayClaimFrame(%t: Thread, %f: Frame, %fb: Fb<Attr>, %o: B, %n: Name)
   -> Bool
   effects(reads)
+  feedback(read(entry.type_version), read(entry.kind), read(entry.keys_version), read(entry.class_value))
   c _PyAttr_MayClaimFrame as bool
   evidence(
-    review: "pycore_rop_externs_attr.h _PyAttr_MayClaimFrame: checks IsObject, PEP 523,"
-            "recursion budget, call hooks, _tp_attr_flags NO_FRAME_TARGET, and _tp_prop_bloom.",
-    contract: "Pure read of thread, frame, owner type flags/bloom, and name hash; no memory,"
-              "no failure, no Python.");
+    review: "pycore_rop_externs_attr.h _PyAttr_MayClaimFrame: checks fb recipe"
+            "type_version/read_kind/func_version/class_value match, then IsObject,"
+            "PEP 523, recursion budget, call hooks, _tp_attr_flags, and _tp_prop_bloom.",
+    contract: "Pure read of feedback entry, thread, frame, owner type flags/bloom,"
+              "cached function version, and name hash; no memory, no failure, no Python.");
 
 // Unified single-lookup attribute read or Python frame claim for GetAttr.Generic
 // when obj.AttrMayClaimFrame returned true: performs one MRO/cache lookup on
@@ -435,46 +438,12 @@ arm py.GetAttr.Generic split
   cf.Exit again(%t)
 ^Run:
   // Only claim a property or __getattribute__ frame in place when this site
-  // holds a live Property/GetattributeOverridden recipe (type_version != 0,
-  // kind == 0, func_version > 1, non-null cached PyFunctionObject) whose
-  // type_version and func_version BOTH match the current receiver and callee.
-  // Cold sites, shape/instance/slot/non-descriptor recipes, polymorphic
-  // misses, __code__ swaps (func_version mismatch), and de-specialized sites
-  // route straight to _PyValue_GetAttr so AttributeError.name/.obj context is
-  // preserved, matching upstream LOAD_ATTR.
-  %tv = fb.Load %fb, type_version : U32
-  %has_tv = arith.Ne %tv, 0 : Bool
-  cf.Branch %has_tv -> ^CheckKind, ^Lookup
-^CheckKind:
-  %rk = fb.Load %fb, kind : U32
-  %no_read_kind = arith.Eq %rk, 0 : Bool
-  cf.Branch %no_read_kind -> ^CheckHasFuncVersion, ^Lookup
-^CheckHasFuncVersion:
-  %fv = fb.Load %fb, keys_version : U32
-  %has_fv = arith.LtU 1, %fv : Bool
-  cf.Branch %has_fv -> ^CheckRecipe, ^Lookup
-^CheckRecipe:
-  fb.AdmittedRecipe %fb -> hit ^CheckOwner, absent ^Lookup
-^CheckOwner(%r: Recipe<Attr>):
-  %obj_v = frame.Use obj : B
-  %is_object = val.IsObject %obj_v : Bool
-  cf.Branch %is_object -> ^CheckVersion(%r, %obj_v), ^Lookup
-^CheckVersion(%rv: Recipe<Attr>, %ov: B):
-  %o = val.AsObject %ov : Obj
-  %instance_version = obj.InstanceVersion %o, %rv : Bool
-  cf.Branch %instance_version -> ^CheckFunc(%rv), ^Lookup
-^CheckFunc(%rf: Recipe<Attr>):
-  %cached = fb.Load %rf, class_value : B
-  %is_fn = obj.ExactFunction %cached : Bool
-  cf.Branch %is_fn -> ^CheckFuncVersion(%rf, %cached), ^Lookup
-^CheckFuncVersion(%rfv: Recipe<Attr>, %fn_b: B):
-  %func = obj.As %fn_b, Function : Obj<Function>
-  %want_fv = fb.Load %rfv, aux : U32
-  obj.FuncVersionMatches %func, %want_fv -> match ^CheckClaim, no ^Lookup
-^CheckClaim:
+  // holds a live Property/GetattributeOverridden recipe whose type_version and
+  // func_version BOTH match the current receiver and callee (checked inside
+  // obj.AttrMayClaimFrame to keep GetAttr.Generic compact and out of L1i).
   %obj_m = frame.Use obj : B
-  %may_claim = obj.AttrMayClaimFrame %thread, %frame, %obj_m, %name : Bool
-  cf.Branch %may_claim -> ^ClaimOrLookup, ^Lookup
+  %may_claim = obj.AttrMayClaimFrame %thread, %frame, %fb, %obj_m, %name : Bool
+  cf.Branch %may_claim -> cold ^ClaimOrLookup, ^Lookup
 ^ClaimOrLookup:
   %obj_c = frame.Use obj : B
   obj.GetAttrOrFrame %thread, %frame, %obj_c, %name ->

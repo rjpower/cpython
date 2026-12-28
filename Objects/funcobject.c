@@ -417,6 +417,23 @@ _PyFunction_SetVersion(PyFunctionObject *func, uint32_t version)
 #endif
 }
 
+static inline void
+func_invalidate_prelower_mutation(PyInterpreterState *interp,
+                                  PyFunctionObject *func)
+{
+    uint32_t meta = func->func_call_meta;
+    if (Py_UNLIKELY((meta & _Py_FUNC_META_PRELOWER_SEEN) != 0)) {
+        func->func_call_meta = meta & ~_Py_FUNC_META_PRELOWER_SEEN;
+        if (interp != NULL) {
+#ifdef Py_GIL_DISABLED
+            _Py_atomic_add_uint64(&interp->prelower_cache.code_epoch, 1);
+#else
+            interp->prelower_cache.code_epoch++;
+#endif
+        }
+    }
+}
+
 static void
 func_clear_version(PyInterpreterState *interp, PyFunctionObject *func)
 {
@@ -525,6 +542,7 @@ PyFunction_SetDefaults(PyObject *op, PyObject *defaults)
     PyInterpreterState *interp = _PyInterpreterState_GET();
     _PyEval_StopTheWorld(interp);
     func_clear_version(interp, func);
+    func_invalidate_prelower_mutation(interp, func);
     PyObject *old_defaults = func->func_defaults;
     func->func_defaults = defaults;
     _PyEval_StartTheWorld(interp);
@@ -579,6 +597,7 @@ PyFunction_SetKwDefaults(PyObject *op, PyObject *defaults)
     PyInterpreterState *interp = _PyInterpreterState_GET();
     _PyEval_StopTheWorld(interp);
     func_clear_version(interp, func);
+    func_invalidate_prelower_mutation(interp, func);
     PyObject *old_kwdefaults = func->func_kwdefaults;
     func->func_kwdefaults = defaults;
     _PyEval_StartTheWorld(interp);
@@ -618,6 +637,7 @@ PyFunction_SetClosure(PyObject *op, PyObject *closure)
     PyInterpreterState *interp = _PyInterpreterState_GET();
     _PyEval_StopTheWorld(interp);
     func_clear_version(interp, func);
+    func_invalidate_prelower_mutation(interp, func);
     PyObject *old_closure = func->func_closure;
     func->func_closure = closure;
     _PyEval_StartTheWorld(interp);
@@ -814,6 +834,7 @@ func_set_code(PyObject *self, PyObject *value, void *Py_UNUSED(ignored))
     PyInterpreterState *interp = _PyInterpreterState_GET();
     _PyEval_StopTheWorld(interp);
     func_clear_version(interp, op);
+    func_invalidate_prelower_mutation(interp, op);
     PyObject *old_code = op->func_code;
     op->func_code = Py_NewRef(value);
     op->func_call_meta = func_compute_call_meta((const PyCodeObject *)value);
@@ -960,6 +981,7 @@ func_set_defaults(PyObject *self, PyObject *value, void *Py_UNUSED(ignored))
     PyInterpreterState *interp = _PyInterpreterState_GET();
     _PyEval_StopTheWorld(interp);
     func_clear_version(interp, op);
+    func_invalidate_prelower_mutation(interp, op);
     PyObject *old_defaults = op->func_defaults;
     op->func_defaults = Py_XNewRef(value);
     _PyEval_StartTheWorld(interp);
@@ -1008,6 +1030,7 @@ func_set_kwdefaults(PyObject *self, PyObject *value, void *Py_UNUSED(ignored))
     PyInterpreterState *interp = _PyInterpreterState_GET();
     _PyEval_StopTheWorld(interp);
     func_clear_version(interp, op);
+    func_invalidate_prelower_mutation(interp, op);
     PyObject *old_kwdefaults = op->func_kwdefaults;
     op->func_kwdefaults = Py_XNewRef(value);
     _PyEval_StartTheWorld(interp);
@@ -1281,7 +1304,9 @@ static int
 func_clear(PyObject *self)
 {
     PyFunctionObject *op = _PyFunction_CAST(self);
-    func_clear_version(_PyInterpreterState_GET(), op);
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    func_clear_version(interp, op);
+    func_invalidate_prelower_mutation(interp, op);
     PyObject *globals = op->func_globals;
     op->func_globals = NULL;
     if (globals != NULL) {

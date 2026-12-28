@@ -2130,31 +2130,91 @@ _PyRop_IsWeakBoundMethod(_PyInterpreterFrame *frame, PyValueBorrow fn,
     return _PyRop_IsWeakBoundMethod_inline(frame, fn, head);
 }
 
+PYJIT_EXTERN(int)
+_PyRop_ClassifyGenericTarget(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                             PyValueBorrow fn, const _PyIRWord *head)
+{
+    if (!_PyRop_IsObject(fn)) {
+        return 0;
+    }
+    PyObject *obj = _PyValue_AsKnownObjectBorrowPointer(fn);
+    PyTypeObject *tp = Py_TYPE(obj);
+    if (tp == &PyFunction_Type) {
+        if (IS_PEP523_HOOKED(tstate) ||
+            ((PyFunctionObject *)obj)->vectorcall != _PyFunction_Vectorcall)
+        {
+            return 0;
+        }
+        return code_creates_generator(
+            (PyCodeObject *)((PyFunctionObject *)obj)->func_code) ? 0 : 1;
+    }
+    if (tp == &PyMethod_Type) {
+        if (rop_call_self_state(frame, head) == 0) {
+            if (Py_UNLIKELY(((PyMethodObject *)obj)->im_weakreflist != NULL) &&
+                (head[0] & IR_F_LOCAL_B) == 0)
+            {
+                return 2;
+            }
+            PyObject *im_func = ((PyMethodObject *)obj)->im_func;
+            if (im_func != NULL && Py_IS_TYPE(im_func, &PyFunction_Type) &&
+                !IS_PEP523_HOOKED(tstate) &&
+                ((PyFunctionObject *)im_func)->vectorcall == _PyFunction_Vectorcall &&
+                !code_creates_generator(
+                    (PyCodeObject *)((PyFunctionObject *)im_func)->func_code))
+            {
+                return 1;
+            }
+        }
+        return 0;
+    }
+    return 0;
+}
+
 PYJIT_EXTERN(bool)
 _PyRop_PythonTarget(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValueBorrow fn, const _PyIRWord *head)
 {
-    if (_PyRop_IsWeakBoundMethod_inline(frame, fn, head)) {
+    if (!_PyRop_IsObject(fn)) {
         return false;
     }
-    if (IR_IS_EX_WORD(head[0]) && _PyRop_IsObject(fn)) {
-        /* Match upstream CALL_FUNCTION_EX: keep a bound method with weakrefs
-         * alive across callee execution via the native CallEx path so its
-         * weakref callbacks run in the caller frame after the callee returns. */
-        PyObject *obj = _PyValue_AsKnownObjectBorrowPointer(fn);
-        if (Py_IS_TYPE(obj, &PyMethod_Type) &&
-            ((PyMethodObject *)obj)->im_weakreflist != NULL) {
+    PyObject *obj = _PyValue_AsKnownObjectBorrowPointer(fn);
+    PyTypeObject *tp = Py_TYPE(obj);
+    if (tp == &PyFunction_Type) {
+        if (IS_PEP523_HOOKED(tstate) ||
+            ((PyFunctionObject *)obj)->vectorcall != _PyFunction_Vectorcall)
+        {
             return false;
         }
+        return !code_creates_generator(
+            (PyCodeObject *)((PyFunctionObject *)obj)->func_code);
     }
-    PyValue receiver;
-    PyValueBorrow callable = call_expand_method(fn, rop_call_self_state(frame, head),
-                                                &receiver);
-    if (!call_is_python_function(tstate, callable)) {
-        return false;
+    if (tp == &PyMethod_Type) {
+        if (IR_IS_EX_WORD(head[0])) {
+            /* Match upstream CALL_FUNCTION_EX: keep a bound method with
+             * weakrefs alive across callee execution via the native CallEx
+             * path so its weakref callbacks run in the caller frame after the
+             * callee returns. */
+            if (Py_UNLIKELY(((PyMethodObject *)obj)->im_weakreflist != NULL)) {
+                return false;
+            }
+        }
+        else if (rop_call_self_state(frame, head) != 0 ||
+                 (Py_UNLIKELY(((PyMethodObject *)obj)->im_weakreflist != NULL) &&
+                  (head[0] & IR_F_LOCAL_B) == 0))
+        {
+            return false;
+        }
+        PyObject *im_func = ((PyMethodObject *)obj)->im_func;
+        if (im_func == NULL || !Py_IS_TYPE(im_func, &PyFunction_Type) ||
+            IS_PEP523_HOOKED(tstate) ||
+            ((PyFunctionObject *)im_func)->vectorcall != _PyFunction_Vectorcall)
+        {
+            return false;
+        }
+        return !code_creates_generator(
+            (PyCodeObject *)((PyFunctionObject *)im_func)->func_code);
     }
-    PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
-    return !code_creates_generator((PyCodeObject *)func->func_code);
+    return false;
 }
 
 PYJIT_EXTERN(int)

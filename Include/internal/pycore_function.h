@@ -36,6 +36,9 @@ PyAPI_FUNC(PyObject *) _PyFunction_Vectorcall(
 #define _Py_FUNC_META_EXACT_FAST    (1u << 16)
 #define _Py_FUNC_META_OPTIMIZED     (1u << 17)
 #define _Py_FUNC_META_SIMPLE_DEF    (1u << 18)
+/* Bit 30: set when prelower_process_item() walked this function; mutating its
+ * code/defaults/kwdefaults/closure bumps prelower_cache.code_epoch. */
+#define _Py_FUNC_META_PRELOWER_SEEN    (1u << 30)
 
 extern PyFunctionObject* _PyFunction_FromConstructor(PyFrameConstructor *constr);
 

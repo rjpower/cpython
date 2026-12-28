@@ -157,12 +157,10 @@ PYJIT_EXTERN(_PyInterpreterFrame *)
 _PyAttr_PushFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   PyValue owner, PyObject *name);
 
-PYJIT_EXTERN(bool)
-_PyAttr_MayClaimFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                      PyValueBorrow owner, PyObject *name);
 static inline Py_ALWAYS_INLINE bool
-_PyAttr_MayClaimFrame_inline(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                             PyValueBorrow owner, PyObject *name)
+_PyAttr_OwnerMayClaimFrame_inline(PyThreadState *tstate,
+                                  _PyInterpreterFrame *frame,
+                                  PyValueBorrow owner, PyObject *name)
 {
     if (!_PyRop_IsObject(owner) || IS_PEP523_HOOKED(tstate) ||
         !_PyRop_RecursionBudget(tstate, frame) ||
@@ -185,6 +183,47 @@ _PyAttr_MayClaimFrame_inline(PyThreadState *tstate, _PyInterpreterFrame *frame,
         }
     }
     return true;
+}
+
+PYJIT_EXTERN(bool)
+_PyAttr_MayClaimFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                      const _PyFbAttr *fb, PyValueBorrow owner, PyObject *name);
+static inline Py_ALWAYS_INLINE bool
+_PyAttr_MayClaimFrame_inline(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                             const _PyFbAttr *fb, PyValueBorrow owner,
+                             PyObject *name)
+{
+    /* Only claim a property or __getattribute__ frame in place when this site
+     * holds a live Property/GetattributeOverridden recipe (type_version != 0,
+     * read_kind == 0, func_version > 1, non-null cached exact PyFunctionObject)
+     * whose type_version and func_version BOTH match the current receiver and
+     * callee.  Cold sites, shape/instance/slot/non-descriptor recipes,
+     * polymorphic misses, __code__ swaps, and de-specialized sites route
+     * straight to _PyValue_GetAttr so AttributeError.name/.obj context is
+     * preserved, matching upstream LOAD_ATTR. */
+    uint32_t tv = fb->type_version;
+    uint32_t want_fv = fb->func_version;
+    if (tv == 0 || fb->read_kind != 0 || want_fv <= 1) {
+        return false;
+    }
+    if (!_PyRop_IsObject(owner)) {
+        return false;
+    }
+    PyTypeObject *type = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
+    if (FT_ATOMIC_LOAD_UINT32_RELAXED(type->tp_version_tag) != tv) {
+        return false;
+    }
+    PyValueBorrow cached = _PyValueGuarded_Load(fb->class_value);
+    if (!_PyRop_IsObject(cached)) {
+        return false;
+    }
+    PyObject *cached_o = PyValue_AsKnownObjectBorrow(cached);
+    if (!Py_IS_TYPE(cached_o, &PyFunction_Type) ||
+        ((PyFunctionObject *)cached_o)->func_version != want_fv)
+    {
+        return false;
+    }
+    return _PyAttr_OwnerMayClaimFrame_inline(tstate, frame, owner, name);
 }
 #define _PyAttr_MayClaimFrame(...) _PyAttr_MayClaimFrame_inline(__VA_ARGS__)
 

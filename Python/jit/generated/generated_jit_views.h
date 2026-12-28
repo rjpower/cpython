@@ -3230,6 +3230,35 @@ _PyJitB_call_NewGenerator(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, i
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_NewGenerator, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, fn, a}};
 }
 
+typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef fn; _PyJitRef a; int64_t ncase; } _PyJitV_call_ClassifyGenericTarget;
+static inline _PyJitV_call_ClassifyGenericTarget
+_PyJitV_call_ClassifyGenericTarget_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_call_ClassifyGenericTarget, 4, 4);
+    return (_PyJitV_call_ClassifyGenericTarget){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyJitV_call_ClassifyGenericTarget
+_PyJitV_call_ClassifyGenericTarget_sp(JitInsSpan sp, uint32_t k)
+{
+    const _PyJitIns *ins = &sp.ins[k];
+    return _PyJitV_call_ClassifyGenericTarget_from(ins, &sp.operands[ins->args]);
+}
+static inline _PyJitV_call_ClassifyGenericTarget
+_PyJitV_call_ClassifyGenericTarget_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_call_ClassifyGenericTarget_from(ins, _PyJitIR_Operands(ir, ins));
+}
+static inline _PyJitV_call_ClassifyGenericTarget
+_PyJitV_call_ClassifyGenericTarget_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_call_ClassifyGenericTarget_sp(_PyJitIR_Span(ir), k);
+}
+static inline _PyJitNode
+_PyJitB_call_ClassifyGenericTarget(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_ClassifyGenericTarget, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, fn, a}};
+}
+
 typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef fn; _PyJitRef a; } _PyJitV_call_PythonTarget;
 static inline _PyJitV_call_PythonTarget
 _PyJitV_call_PythonTarget_from(const _PyJitIns *ins, const _PyJitRef *x)
@@ -6583,12 +6612,12 @@ _PyJitB_frame_PushAttrFrame(_PyJitRef t, _PyJitRef f, _PyJitRef o, _PyJitRef n)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_PushAttrFrame, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 4}, .args = {t, f, o, n}};
 }
 
-typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef o; _PyJitRef n; } _PyJitV_obj_AttrMayClaimFrame;
+typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef fb; _PyJitRef o; _PyJitRef n; } _PyJitV_obj_AttrMayClaimFrame;
 static inline _PyJitV_obj_AttrMayClaimFrame
 _PyJitV_obj_AttrMayClaimFrame_from(const _PyJitIns *ins, const _PyJitRef *x)
 {
-    _PyJitView_Check(ins, _PyJIT_OP_obj_AttrMayClaimFrame, 4, 4);
-    return (_PyJitV_obj_AttrMayClaimFrame){x[0], x[1], x[2], x[3]};
+    _PyJitView_Check(ins, _PyJIT_OP_obj_AttrMayClaimFrame, 5, 5);
+    return (_PyJitV_obj_AttrMayClaimFrame){x[0], x[1], x[2], x[3], x[4]};
 }
 static inline _PyJitV_obj_AttrMayClaimFrame
 _PyJitV_obj_AttrMayClaimFrame_sp(JitInsSpan sp, uint32_t k)
@@ -6607,9 +6636,9 @@ _PyJitV_obj_AttrMayClaimFrame_of(const _PyJitIR *ir, uint32_t k)
     return _PyJitV_obj_AttrMayClaimFrame_sp(_PyJitIR_Span(ir), k);
 }
 static inline _PyJitNode
-_PyJitB_obj_AttrMayClaimFrame(_PyJitRef t, _PyJitRef f, _PyJitRef o, _PyJitRef n)
+_PyJitB_obj_AttrMayClaimFrame(_PyJitRef t, _PyJitRef f, _PyJitRef fb, _PyJitRef o, _PyJitRef n)
 {
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_AttrMayClaimFrame, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 4}, .args = {t, f, o, n}};
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_AttrMayClaimFrame, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 5}, .args = {t, f, fb, o, n}};
 }
 
 typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef o; _PyJitRef n; int64_t ncase; } _PyJitV_obj_GetAttrOrFrame;

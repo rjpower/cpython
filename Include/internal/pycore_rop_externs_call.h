@@ -412,6 +412,13 @@ PYJIT_EXTERN(bool)
 _PyRop_PythonTarget(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValueBorrow fn, const _PyIRWord *head);
 
+/* Single-pass target classification for Call.Generic / CallKw.Generic:
+ * returns 0 (native), 1 (direct Python frame push), or 2 (temporary bound
+ * method with weakrefs requiring snapshot+drain before dispatch). */
+PYJIT_EXTERN(int)
+_PyRop_ClassifyGenericTarget(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                             PyValueBorrow fn, const _PyIRWord *head);
+
 /* Probe a Call.PolyExact site's 4-entry poly table for an exact Python
  * function (case 0) or bound exact Python method (case 1), returning 2 on
  * miss.  Also verifies self presence, no weakrefs (for bound methods), and

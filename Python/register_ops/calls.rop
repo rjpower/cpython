@@ -447,6 +447,21 @@ extern call.NewGenerator(%t: Thread, %f: Frame, fn: Src, a: Args)
 
 // Any callable
 
+// Single-pass classification for Call.Generic / CallKw.Generic into native
+// (0), direct Python frame push (1), or temporary weakref-bearing bound method
+// requiring snapshot+drain before dispatch (2).
+extern call.ClassifyGenericTarget(%t: Thread, %f: Frame, %fn: B, a: Args)
+  cases(native(), python(), weak_method())
+  effects(reads)
+  ensures(native.call.NativeTarget(fn))
+  c _PyRop_ClassifyGenericTarget as case_index
+  evidence(
+    review: "rop_externs_frame.c: _PyRop_ClassifyGenericTarget, single-pass classification of"
+            "Call.Generic and CallKw.Generic into native (0), direct Python frame push (1),"
+            "or temporary bound method with weakrefs (2).",
+    contract: "Reads the call word, callable, type, Method.weakrefs/func, code flags, and self"
+              "slot; no memory, no Python, no failure.");
+
 // A Python function, or a bound method of one with no self operand, whose
 // frame the call pushes: PEP 523 is not hooked, the function is called
 // through _PyFunction_Vectorcall and its code does not create a generator
@@ -1575,13 +1590,11 @@ arm py.Call.Generic split inlines(call.ClassifyLogged: exact -> py.Call.Exact, b
 ^Retry(%t: Ticket<Call>):
   cf.Exit again(%t)
 ^Run:
-  %fn_python_target = frame.Use fn : B
-  %python_target = call.PythonTarget %thread, %frame, %fn_python_target, args : Bool
-  cf.Branch %python_target -> ^Python, ^NotPython
-^NotPython:
-  %fn_weak_method = frame.Use fn : B
-  %is_weak_method = call.IsWeakBoundMethod %frame, %fn_weak_method, args : Bool
-  cf.Branch %is_weak_method -> cold ^WeakMethod, ^Native
+  %fn_target = frame.Use fn : B
+  call.ClassifyGenericTarget %thread, %frame, %fn_target, args ->
+      native ^Native,
+      python ^Python,
+      cold weak_method ^WeakMethod
 // The new frame and the switch into a Python callee: one function, which
 // the interpreter's arm and every compiled copy tail-call
 ^Python outline:
@@ -3435,13 +3448,11 @@ arm py.CallKw.Generic split
 ^Retry(%t: Ticket<Call>):
   cf.Exit again(%t)
 ^Run:
-  %fn_python_target = frame.Use fn : B
-  %python_target = call.PythonTarget %thread, %frame, %fn_python_target, args : Bool
-  cf.Branch %python_target -> ^Python, ^NotPython
-^NotPython:
-  %fn_weak_method = frame.Use fn : B
-  %is_weak_method = call.IsWeakBoundMethod %frame, %fn_weak_method, args : Bool
-  cf.Branch %is_weak_method -> cold ^WeakMethod, ^Native
+  %fn_target = frame.Use fn : B
+  call.ClassifyGenericTarget %thread, %frame, %fn_target, args ->
+      native ^Native,
+      python ^Python,
+      cold weak_method ^WeakMethod
 // The new frame and the switch into a Python callee: one function, as
 // Call.Exact's
 ^Python outline:

@@ -511,10 +511,14 @@ struct _dictvalues {
     uint8_t order_has_holes;
 #endif
     // 1-based freelist size-class bucket (0 = not bucketed, 1 = 64B, 2 = 80B,
-    // 3 = 96B) for inline-values leaf instances.
+    // 3 = 96B) in bits 0..6; bit 7 (DICTVALUES_PRELOWER_TRACKED_BIT) is set
+    // when prelower_cache tracks mutations to these inline values.
     uint8_t alloc_bucket;
     PyValue values[1];
 };
+
+#define DICTVALUES_ALLOC_BUCKET_MASK    0x7Fu
+#define DICTVALUES_PRELOWER_TRACKED_BIT 0x80u
 
 #if SIZEOF_VOID_P == 8
 // The shape byte sits in the padding before values: shapes or not, the
@@ -570,6 +574,7 @@ PyAPI_FUNC(void) _PyDict_SetDeallocHook(_PyDict_DeallocHook hook);
 PyAPI_FUNC(void) _PyDict_SetDeallocHookBit(PyObject *dict);
 PyAPI_FUNC(void) _PyDict_ClearDeallocHookBit(PyObject *dict);
 PyAPI_FUNC(void) _PyDict_InvalidatePrelowerTracked(PyDictObject *mp);
+PyAPI_FUNC(void) _PyDictValues_InvalidatePrelowerTracked(PyDictValues *values);
 
 /* The first three dict watcher IDs are reserved for CPython,
  * so we don't need to check that they haven't been used */
@@ -611,6 +616,23 @@ _PyDict_SetPrelowerTrackedBit(PyObject *dict)
     mp->_ma_watcher_tag = tag | add;
 #endif
 }
+
+#ifdef Py_SHAPES
+static inline void
+_PyDictValues_SetPrelowerTrackedBit(PyDictValues *values)
+{
+    uint8_t b = FT_ATOMIC_LOAD_UINT8(values->alloc_bucket);
+    if ((b & DICTVALUES_PRELOWER_TRACKED_BIT) != 0) {
+        return;
+    }
+    /* Clear shape to _Py_SHAPE_NONE (preserving order_shape) so shape-guarded
+     * AttrWrite fast paths route through store_instance_attr_lock_held(), and
+     * _PyRop_ValuesSlotReady() rejects AttrWrite.Instance while bit 7 is set. */
+    FT_ATOMIC_STORE_UINT8(values->shape, _Py_SHAPE_NONE);
+    FT_ATOMIC_STORE_UINT8(values->alloc_bucket,
+                          (uint8_t)(b | DICTVALUES_PRELOWER_TRACKED_BIT));
+}
+#endif
 
 
 PyAPI_FUNC(void)

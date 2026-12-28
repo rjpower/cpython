@@ -1829,6 +1829,8 @@ typedef struct {
     PyObject *name;
     PyObject *args;
     PyObject *kwds;
+    PyObject *vectorcall_args;
+    PyObject *vectorcall_kwnames;
     vectorcallfunc vectorcall;
     _Py_vectorcallvaluefunc value_vectorcall;
 } methodcallerobject;
@@ -1836,65 +1838,6 @@ typedef struct {
 #define methodcallerobject_CAST(op) ((methodcallerobject *)(op))
 
 #define _METHODCALLER_MAX_ARGS 8
-
-static PyValue
-methodcaller_invoke(PyThreadState *tstate, methodcallerobject *mc,
-                    PyValueBorrow obj)
-{
-    Py_ssize_t npos = PyTuple_GET_SIZE(mc->args) + 1;
-    if (npos < 1 || (size_t)npos > PY_SSIZE_T_MAX / sizeof(PyValue) - 1) {
-        PyErr_NoMemory();
-        return PyValue_NULL;
-    }
-    PyValue *storage = PyMem_Malloc((size_t)(npos + 1) * sizeof(PyValue));
-    if (storage == NULL) {
-        PyErr_NoMemory();
-        return PyValue_NULL;
-    }
-    storage[0] = PyValue_NULL;
-    PyValue *callargs = storage + 1;
-    callargs[0] = PyValue_DUP(obj);
-    Py_ssize_t filled = 1;
-    for (Py_ssize_t i = 0; i < npos - 1; i++) {
-        callargs[filled] = PyTuple_GetValue(mc->args, i);
-        if (PyValue_IsNull(callargs[filled])) {
-            for (Py_ssize_t j = 0; j < filled; j++) {
-                PyValue_CLOSE(callargs[j]);
-            }
-            PyMem_Free(storage);
-            return PyValue_NULL;
-        }
-        filled++;
-    }
-
-    PyValue result;
-    if (mc->kwds != NULL && PyDict_GET_SIZE(mc->kwds) != 0) {
-        PyObject *call_kwnames;
-        PyValue *window = _PyValue_StackUnpackDictAllowNonStr(
-            tstate, callargs, npos, mc->kwds, &call_kwnames);
-        if (window == NULL) {
-            result = PyValue_NULL;
-        }
-        else {
-            PyObject *effective_kwnames =
-                PyTuple_GET_SIZE(call_kwnames) != 0 ? call_kwnames : NULL;
-            result = _PyValue_VectorcallMethod(
-                tstate, mc->name, window, npos | PY_VECTORCALL_ARGUMENTS_OFFSET,
-                effective_kwnames);
-            _PyValue_StackUnpackDict_Free(window, npos, call_kwnames);
-        }
-    }
-    else {
-        result = _PyValue_VectorcallMethod(
-            tstate, mc->name, callargs,
-            npos | PY_VECTORCALL_ARGUMENTS_OFFSET, NULL);
-    }
-    for (Py_ssize_t i = 0; i < npos; i++) {
-        PyValue_CLOSE(callargs[i]);
-    }
-    PyMem_Free(storage);
-    return result;
-}
 
 static PyValue
 methodcaller_value_vectorcall(PyThreadState *tstate, PyObject *op,
@@ -1906,7 +1849,87 @@ methodcaller_value_vectorcall(PyThreadState *tstate, PyObject *op,
         || !_PyArg_NoKwnames("methodcaller", kwnames)) {
         return PyValue_NULL;
     }
-    return methodcaller_invoke(tstate, mc, PyValue_Borrow(args[0]));
+    assert(mc->vectorcall_args != NULL);
+
+    Py_ssize_t nvec = PyTuple_GET_SIZE(mc->vectorcall_args);
+    assert(1 + nvec <= _METHODCALLER_MAX_ARGS);
+
+    PyValue tmp_args[_METHODCALLER_MAX_ARGS];
+    _PyValue_WindowPut(&tmp_args[0], PyValue_Borrow(args[0]));
+    for (Py_ssize_t i = 0; i < nvec; i++) {
+        _PyValue_WindowPut(&tmp_args[1 + i],
+                           PyTuple_GET_VALUE(mc->vectorcall_args, i));
+    }
+    return _PyValue_VectorcallMethod(
+        tstate, mc->name, tmp_args,
+        (1 + PyTuple_GET_SIZE(mc->args)) | PY_VECTORCALL_ARGUMENTS_OFFSET,
+        mc->vectorcall_kwnames);
+}
+
+static int
+_methodcaller_initialize_vectorcall(methodcallerobject *mc)
+{
+    PyObject *args = mc->args;
+    PyObject *kwds = mc->kwds;
+    Py_ssize_t nkw = kwds ? PyDict_GET_SIZE(kwds) : 0;
+
+    if (nkw > 0) {
+        Py_ssize_t npos = PyTuple_GET_SIZE(args);
+        PyObject *vec_args = PyTuple_New(npos + nkw);
+        if (vec_args == NULL) {
+            return -1;
+        }
+        PyObject *kwnames = PyTuple_New(nkw);
+        if (kwnames == NULL) {
+            Py_DECREF(vec_args);
+            return -1;
+        }
+        for (Py_ssize_t i = 0; i < npos; i++) {
+            PyValue v = PyTuple_GetValue(args, i);
+            if (PyValue_IsNull(v)) {
+                Py_DECREF(vec_args);
+                Py_DECREF(kwnames);
+                return -1;
+            }
+            PyTuple_SET_VALUE(vec_args, i, v);
+        }
+        Py_ssize_t pos = 0;
+        Py_ssize_t idx = 0;
+        PyValue keyv, val;
+        int next;
+        while ((next = PyDict_NextValue(kwds, &pos, &keyv, &val)) > 0) {
+            if (!PyValue_IsObject(keyv) ||
+                !PyUnicode_Check(PyValue_AsKnownObjectBorrow(keyv))) {
+                /* Non-string keyword key (via C API): fall back to tp_call
+                   so TypeError is raised on invocation matching upstream. */
+                PyValue_CLOSE(keyv);
+                PyValue_CLOSE(val);
+                Py_DECREF(vec_args);
+                Py_DECREF(kwnames);
+                return 0;
+            }
+            assert(idx < nkw);
+            PyTuple_SET_VALUE(kwnames, idx, keyv);
+            PyTuple_SET_VALUE(vec_args, npos + idx, val);
+            idx++;
+        }
+        if (next < 0) {
+            Py_DECREF(vec_args);
+            Py_DECREF(kwnames);
+            return -1;
+        }
+        assert(idx == nkw);
+        mc->vectorcall_args = vec_args;
+        mc->vectorcall_kwnames = kwnames;
+    }
+    else {
+        mc->vectorcall_args = Py_NewRef(args);
+        mc->vectorcall_kwnames = NULL;
+    }
+
+    mc->vectorcall = _PyValue_VectorcallThunk;
+    mc->value_vectorcall = methodcaller_value_vectorcall;
+    return 0;
 }
 
 static PyObject *
@@ -1964,6 +1987,8 @@ methodcaller_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
     }
     mc->vectorcall = NULL;
     mc->value_vectorcall = NULL;
+    mc->vectorcall_args = NULL;
+    mc->vectorcall_kwnames = NULL;
     mc->kwds = Py_XNewRef(kwds);
 
     Py_INCREF(name);
@@ -1980,8 +2005,10 @@ methodcaller_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
     Py_ssize_t vectorcall_size = PyTuple_GET_SIZE(args)
                                    + (kwds ? PyDict_Size(kwds) : 0);
     if (vectorcall_size < _METHODCALLER_MAX_ARGS) {
-        mc->vectorcall = _PyValue_VectorcallThunk;
-        mc->value_vectorcall = methodcaller_value_vectorcall;
+        if (_methodcaller_initialize_vectorcall(mc) < 0) {
+            Py_DECREF(mc);
+            return NULL;
+        }
     }
 
     PyObject_GC_Track(mc);
@@ -1995,6 +2022,8 @@ methodcaller_clear(PyObject *op)
     Py_CLEAR(mc->name);
     Py_CLEAR(mc->args);
     Py_CLEAR(mc->kwds);
+    Py_CLEAR(mc->vectorcall_args);
+    Py_CLEAR(mc->vectorcall_kwnames);
     return 0;
 }
 
@@ -2015,6 +2044,8 @@ methodcaller_traverse(PyObject *op, visitproc visit, void *arg)
     Py_VISIT(mc->name);
     Py_VISIT(mc->args);
     Py_VISIT(mc->kwds);
+    Py_VISIT(mc->vectorcall_args);
+    Py_VISIT(mc->vectorcall_kwnames);
     Py_VISIT(Py_TYPE(mc));
     return 0;
 }

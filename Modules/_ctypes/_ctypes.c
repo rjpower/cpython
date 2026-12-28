@@ -3149,7 +3149,7 @@ typedef struct _CDataInlineBoxCache {
 
 struct _KeepRefFrame {
     struct _KeepRefFrame *prev;
-    PyThreadState *tstate;     /* owning thread for strictly-nested rollback restore */
+    uint64_t tstate_id;        /* owning thread id (monotonic, never reused across free) */
 #ifdef HAVE_FORK
     pid_t pid;                 /* process id for pruning abandoned post-fork frames */
 #endif
@@ -3446,22 +3446,27 @@ keepref_loc_intersect(CDataObject *root1, uintptr_t addr1, size_t size1,
 
 #ifdef HAVE_FORK
 /* Unlink stack-allocated KeepRefFrames abandoned by other threads across
- * os.fork() without dereferencing their object/key pointers.  Caller holds
- * stack->lock. */
+ * os.fork() without dereferencing their object/key pointers.  Identify the
+ * owning thread by monotonic tstate->id (never by PyThreadState * address,
+ * which child threads recycle after _PyThreadState_DeleteList frees vanished
+ * parent thread states).  Caller holds stack->lock. */
 static inline void
 keepref_prune_forked_locked(KeepRefStack *stack, KeepRefFrame **pp,
-                            pid_t cur_pid, PyThreadState *cur_tstate)
+                            pid_t cur_pid, uint64_t cur_tstate_id)
 {
     while (*pp != NULL) {
         KeepRefFrame *f = *pp;
-        if (f->pid != cur_pid && f->tstate != cur_tstate) {
-            if (pp == &stack->active_frames) {
-                FT_ATOMIC_STORE_PTR_RELEASE(stack->active_frames, f->prev);
+        if (f->pid != cur_pid) {
+            if (f->tstate_id != cur_tstate_id) {
+                if (pp == &stack->active_frames) {
+                    FT_ATOMIC_STORE_PTR_RELEASE(stack->active_frames, f->prev);
+                }
+                else {
+                    *pp = f->prev;
+                }
+                continue;
             }
-            else {
-                *pp = f->prev;
-            }
-            continue;
+            f->pid = cur_pid;
         }
         pp = &f->prev;
     }
@@ -3473,8 +3478,8 @@ keepref_frame_push(KeepRefStack *stack, KeepRefFrame *frame,
                    PyObject *b_objects, const char *key, size_t key_len,
                    CDataObject *loc_root, uintptr_t loc_addr, size_t loc_size)
 {
-    PyThreadState *cur_tstate = _PyThreadState_GET();
-    frame->tstate = cur_tstate;
+    uint64_t cur_tstate_id = _PyThreadState_GET()->id;
+    frame->tstate_id = cur_tstate_id;
 #ifdef HAVE_FORK
     pid_t cur_pid = getpid();
     frame->pid = cur_pid;
@@ -3491,7 +3496,7 @@ keepref_frame_push(KeepRefStack *stack, KeepRefFrame *frame,
 #ifdef HAVE_FORK
     if (stack->active_frames != NULL) {
         keepref_prune_forked_locked(stack, &stack->active_frames,
-                                    cur_pid, cur_tstate);
+                                    cur_pid, cur_tstate_id);
     }
 #endif
     frame->prev = stack->active_frames;
@@ -3516,14 +3521,14 @@ keepref_frame_mark_enclosing(KeepRefStack *stack, KeepRefFrame *self_frame,
     }
 #ifdef HAVE_FORK
     pid_t cur_pid = getpid();
-    PyThreadState *cur_tstate = _PyThreadState_GET();
+    uint64_t cur_tstate_id = _PyThreadState_GET()->id;
 #endif
     PyMutex_Lock(&stack->lock);
     KeepRefFrame **start_pp = (self_frame != NULL)
         ? &self_frame->prev
         : &stack->active_frames;
 #ifdef HAVE_FORK
-    keepref_prune_forked_locked(stack, start_pp, cur_pid, cur_tstate);
+    keepref_prune_forked_locked(stack, start_pp, cur_pid, cur_tstate_id);
 #endif
     for (KeepRefFrame *f = *start_pp; f != NULL; f = f->prev) {
         size_t rs = 0, re = 0;
@@ -4673,10 +4678,17 @@ cdata_rollback_restore_enclosing(KeepRefStack *stack,
     if (FT_ATOMIC_LOAD_PTR_ACQUIRE(stack->active_frames) == NULL) {
         return;
     }
-    PyThreadState *cur_tstate = _PyThreadState_GET();
+    uint64_t cur_tstate_id = _PyThreadState_GET()->id;
+#ifdef HAVE_FORK
+    pid_t cur_pid = getpid();
+#endif
     PyMutex_Lock(&stack->lock);
+#ifdef HAVE_FORK
+    keepref_prune_forked_locked(stack, &stack->active_frames,
+                                cur_pid, cur_tstate_id);
+#endif
     for (KeepRefFrame *f = stack->active_frames; f != NULL; f = f->prev) {
-        if (f->tstate != cur_tstate ||
+        if (f->tstate_id != cur_tstate_id ||
             FT_ATOMIC_LOAD_INT(f->stored) != 0 ||
             f->loc_superseded)
         {

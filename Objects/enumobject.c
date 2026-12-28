@@ -390,7 +390,7 @@ reversed_new_impl(PyTypeObject *type, PyValueBorrow seq)
         return PyValue_NULL;
     }
 
-    n = _PyValue_Size(seq);
+    n = _PyValue_SequenceSize(seq);
     if (n == -1)
         return PyValue_NULL;
 

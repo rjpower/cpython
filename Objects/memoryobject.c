@@ -4072,7 +4072,7 @@ memoryiter_next_value(PyObject *self)
         ptr += view->strides[0] * it->it_index++;
         ptr = ADJUST_PTR(ptr, view->suboffsets, 0);
         if (ptr == NULL) {
-            return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
+            return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
         }
         PyValue item = unpack_single(seq, ptr, it->it_fmt);
         return (_PyStatusValue){

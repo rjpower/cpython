@@ -114,23 +114,37 @@ error:
 }
 
 static void
+stmt_finalize(PyObject *op)
+{
+    pysqlite_Statement *self = _pysqlite_Statement_CAST(op);
+    if (self->st == NULL) {
+        return;
+    }
+    PyObject *exc = PyErr_GetRaisedException();
+    sqlite3_stmt *st = self->st;
+    self->st = NULL;
+    int rc;
+    Py_BEGIN_ALLOW_THREADS
+    rc = sqlite3_finalize(st);
+    Py_END_ALLOW_THREADS
+    if (rc != SQLITE_OK) {
+        pysqlite_state *state = PyType_GetModuleState(Py_TYPE(op));
+        PyErr_SetString(state->InternalError, "cannot finalize statement");
+        PyErr_FormatUnraisable("Exception ignored in stmt_finalize()");
+    }
+    PyErr_SetRaisedException(exc);
+}
+
+static void
 stmt_dealloc(PyObject *op)
 {
+    if (PyObject_CallFinalizerFromDealloc(op) < 0) {
+        return;
+    }
     pysqlite_Statement *self = _pysqlite_Statement_CAST(op);
     PyTypeObject *tp = Py_TYPE(self);
     PyObject_GC_UnTrack(op);
-    if (self->st) {
-        int rc;
-        Py_BEGIN_ALLOW_THREADS
-        rc = sqlite3_finalize(self->st);
-        Py_END_ALLOW_THREADS
-        self->st = NULL;
-        if (rc != SQLITE_OK) {
-            pysqlite_state *state = PyType_GetModuleState(Py_TYPE(op));
-            PyErr_SetString(state->InternalError, "cannot finalize statement");
-            _PyErr_FormatUnraisableDeferred("Exception ignored in stmt_dealloc()");
-        }
-    }
+    assert(self->st == NULL);
     tp->tp_free(self);
     Py_DECREF(tp);
 }
@@ -194,6 +208,7 @@ lstrip_sql(const char *sql)
 }
 
 static PyType_Slot stmt_slots[] = {
+    {Py_tp_finalize, stmt_finalize},
     {Py_tp_dealloc, stmt_dealloc},
     {Py_tp_traverse, _PyObject_VisitType},
     {0, NULL},
@@ -216,5 +231,6 @@ pysqlite_statement_setup_types(PyObject *module)
     }
     pysqlite_state *state = pysqlite_get_state(module);
     state->StatementType = (PyTypeObject *)type;
+    state->StatementType->_tp_dealloc_flags |= _Py_TPDEALLOC_DEFERS_FINALIZER;
     return 0;
 }

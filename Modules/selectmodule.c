@@ -206,6 +206,7 @@ seq2set(PyValueBorrow seq, fd_set *set, pylist fd2obj[FD_SETSIZE + 1])
             goto finally;
         }
         fd2obj[index].obj = o;
+        o = NULL;
         fd2obj[index].fd = v;
         fd2obj[index].sentinel = 0;
         fd2obj[++index].sentinel = -1;

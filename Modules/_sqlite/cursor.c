@@ -32,6 +32,7 @@
 #include "util.h"
 
 #include "pycore_dict.h"          // PyDict_GetValue()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_PushCall()
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_long_value.h"    // _PyValue_AsDouble()
 #include "pycore_pyerrors.h"      // _PyErr_FormatFromCause()
@@ -183,26 +184,64 @@ cursor_traverse(PyObject *op, visitproc visit, void *arg)
     return 0;
 }
 
+static void
+cursor_deferred_stmt_reset(PyObject *stmt_op, PyObject *tp_op)
+{
+    pysqlite_Statement *stmt = (pysqlite_Statement *)stmt_op;
+    int rc = stmt_reset(stmt);
+    if (rc != SQLITE_OK) {
+        pysqlite_state *state = pysqlite_get_state_by_type((PyTypeObject *)tp_op);
+        PyErr_SetString(state->InternalError, "cannot reset statement");
+        PyErr_FormatUnraisable("Exception ignored in cursor_clear()");
+    }
+}
+
+static void
+cursor_finalize(PyObject *op)
+{
+    pysqlite_Cursor *self = _pysqlite_Cursor_CAST(op);
+    if (self->statement == NULL) {
+        return;
+    }
+    PyObject *exc = PyErr_GetRaisedException();
+    /* Reset the statement if the user has not closed the cursor.
+     * Detach self->statement first so a re-entrant callback in
+     * stmt_reset() (e.g. a window/aggregate finalize() method)
+     * cannot observe a stale statement pointer or double-reset it. */
+    pysqlite_Statement *stmt = self->statement;
+    self->statement = NULL;
+    int rc = stmt_reset(stmt);
+    Py_DECREF(stmt);
+    if (rc != SQLITE_OK) {
+        cursor_cannot_reset_stmt_error(self, 0);
+        PyErr_FormatUnraisable("Exception ignored in cursor_finalize()");
+    }
+    PyErr_SetRaisedException(exc);
+}
+
 static int
 cursor_clear(PyObject *op)
 {
     pysqlite_Cursor *self = _pysqlite_Cursor_CAST(op);
+    if (self->statement) {
+        /* Never call stmt_reset() synchronously inside cursor_clear():
+         * cursor_dealloc() calls this during release (e.g. if a cursor
+         * was resurrected after tp_finalize and reused), and
+         * sqlite3_reset() can invoke Python aggregate/window callbacks.
+         * Queue before clearing self->connection so the reset runs
+         * before any queued connection finalizer in FIFO order. */
+        pysqlite_Statement *stmt = self->statement;
+        self->statement = NULL;
+        _PyFinalizerQueue_PushCall(_PyThreadState_GET(),
+                                   cursor_deferred_stmt_reset,
+                                   (PyObject *)stmt,
+                                   Py_NewRef((PyObject *)Py_TYPE(self)));
+    }
     Py_CLEAR(self->connection);
     Py_CLEAR(self->description);
     Py_CLEAR(self->row_cast_map);
     Py_CLEAR(self->lastrowid);
     Py_CLEAR(self->row_factory);
-    if (self->statement) {
-        /* Reset the statement if the user has not closed the cursor */
-        int rc = stmt_reset(self->statement);
-        Py_CLEAR(self->statement);
-        if (rc != SQLITE_OK) {
-            cursor_cannot_reset_stmt_error(self, 0);
-            /* Queued: cursor_dealloc() calls this, and Python never runs
-             * inside a release (pycore_finalizer_queue.h) */
-            _PyErr_FormatUnraisableDeferred("Exception ignored in cursor_clear()");
-        }
-    }
 
     return 0;
 }
@@ -210,6 +249,9 @@ cursor_clear(PyObject *op)
 static void
 cursor_dealloc(PyObject *op)
 {
+    if (PyObject_CallFinalizerFromDealloc(op) < 0) {
+        return;
+    }
     pysqlite_Cursor *self = _pysqlite_Cursor_CAST(op);
     PyTypeObject *tp = Py_TYPE(self);
     PyObject_GC_UnTrack(self);
@@ -1483,6 +1525,7 @@ static const char cursor_doc[] =
 PyDoc_STR("SQLite database cursor class.");
 
 static PyType_Slot cursor_slots[] = {
+    {Py_tp_finalize, cursor_finalize},
     {Py_tp_dealloc, cursor_dealloc},
     {Py_tp_doc, (void *)cursor_doc},
     {Py_tp_iter, PyObject_SelfIter},
@@ -1513,5 +1556,6 @@ pysqlite_cursor_setup_types(PyObject *module)
     }
     pysqlite_state *state = pysqlite_get_state(module);
     state->CursorType = (PyTypeObject *)type;
+    state->CursorType->_tp_dealloc_flags |= _Py_TPDEALLOC_DEFERS_FINALIZER;
     return 0;
 }

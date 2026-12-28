@@ -11263,7 +11263,14 @@ _PyDict_NewKeysForClass(PyHeapTypeObject *cls)
             (PyDictObject *)cls->ht_type.tp_dict, PyValue_FromObjectBorrow(&_Py_ID(__static_attributes__)),
             hash, &attrs);
         if (found < 0) {
-            goto failed;
+            if (PyErr_ExceptionMatches(PyExc_KeyError)) {
+                PyErr_Clear();
+            }
+            else if (PyErr_Occurred()) {
+                PyErr_WriteUnraisable(cls->ht_type.tp_dict);
+            }
+            attrs = PyValue_NULL;
+            goto done;
         }
         if (found && PyValue_IsObject(attrs) &&
             PyTuple_Check(PyValue_AsKnownObjectBorrow(attrs))) {
@@ -11273,12 +11280,13 @@ _PyDict_NewKeysForClass(PyHeapTypeObject *cls)
                 if (!PyValue_IsNull(key) && value_is_exact_unicode(key)) {
                     PyObject *name = PyValue_AsKnownObjectBorrow(key);
                     Py_hash_t key_hash = _PyValue_Hash(PyValue_FromObjectBorrow(name));
-                    Py_ssize_t ix = key_hash == -1 ? DKIX_ERROR :
-                        insert_split_key(keys, name, key_hash);
-                    PyValue_XCLOSE(key);
-                    if (ix == DKIX_ERROR) {
-                        goto failed;
+                    if (key_hash == -1) {
+                        PyErr_Clear();
+                        PyValue_XCLOSE(key);
+                        continue;
                     }
+                    Py_ssize_t ix = insert_split_key(keys, name, key_hash);
+                    PyValue_XCLOSE(key);
                     if (ix == DKIX_EMPTY) {
                         break;
                     }
@@ -11289,15 +11297,6 @@ _PyDict_NewKeysForClass(PyHeapTypeObject *cls)
             }
         }
     }
-    goto done;
-failed:
-#ifdef Py_SHAPES
-    PyMem_Free(shared->dsk_shapes);
-    shared->dsk_shapes = NULL;
-#endif
-    shared->dsk_owning_type = NULL;
-    dictkeys_decref(keys, false);
-    keys = NULL;
 done:
     PyValue_XCLOSE(attrs);
     if (keys == NULL) {

@@ -1787,17 +1787,6 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         }
     }
 
-    /* Delegated yield-from suspensions (FRAME_SUSPENDED_YIELD_FROM*) retain a
-     * delegated receiver contract on resume/close; only ordinary yield
-     * suspensions (FRAME_SUSPENDED) can be redirected directly at yield_pc + 1. */
-    if (is_suspended) {
-        PyGenObject *gen = _PyGen_GetGeneratorFromFrame(self->f_frame);
-        if (FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) != FRAME_SUSPENDED) {
-            PyErr_SetString(PyExc_ValueError,
-                            "jump requires a suspended or protected owner recipe");
-            return -1;
-        }
-    }
     _PyFrameJumpAnalysis analysis = {0};
     _PyFrameJumpPlan plan = {0};
     int current = _PyFrame_InstrOffset(self->f_frame, self->f_frame->instr_ptr);
@@ -2074,20 +2063,38 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     unsigned char *detached = NULL;
     PyValue *temp_reloc_vals = NULL;
     PyGenObject *suspended_gen = NULL;
+    int8_t orig_suspended_state = FRAME_SUSPENDED;
     bool claimed_suspended = false;
     if (is_suspended) {
         suspended_gen = (PyGenObject *)Py_NewRef(
             _PyGen_GetGeneratorFromFrame(self->f_frame));
 #ifdef Py_GIL_DISABLED
-        int8_t expected_state = FRAME_SUSPENDED;
-        if (!_Py_atomic_compare_exchange_int8(
-                &suspended_gen->gi_frame_state, &expected_state, FRAME_EXECUTING))
-        {
-            PyErr_SetString(PyExc_ValueError, "can't jump during a call");
-            goto cleanup;
+        for (;;) {
+            int8_t expected_state = FT_ATOMIC_LOAD_INT8_RELAXED(
+                suspended_gen->gi_frame_state);
+            if (expected_state == FRAME_SUSPENDED_YIELD_FROM_LOCKED) {
+                _Py_yield();
+                continue;
+            }
+            if (expected_state != FRAME_SUSPENDED &&
+                expected_state != FRAME_SUSPENDED_YIELD_FROM)
+            {
+                PyErr_SetString(PyExc_ValueError, "can't jump during a call");
+                goto cleanup;
+            }
+            if (_Py_atomic_compare_exchange_int8(
+                    &suspended_gen->gi_frame_state, &expected_state,
+                    FRAME_EXECUTING))
+            {
+                orig_suspended_state = expected_state;
+                break;
+            }
         }
 #else
-        if (suspended_gen->gi_frame_state != FRAME_SUSPENDED) {
+        orig_suspended_state = suspended_gen->gi_frame_state;
+        if (orig_suspended_state != FRAME_SUSPENDED &&
+            orig_suspended_state != FRAME_SUSPENDED_YIELD_FROM)
+        {
             PyErr_SetString(PyExc_ValueError, "can't jump during a call");
             goto cleanup;
         }
@@ -2325,8 +2332,14 @@ unwind_aborted:
 
 cleanup:
     if (claimed_suspended) {
+        /* A committed redirect moves instr_ptr away from YieldFrom.Delegated
+         * (and unwinds any delegated sub-iterator slot), so the generator is
+         * now in ordinary FRAME_SUSPENDED state; a failed jump restores the
+         * prior suspended state (including FRAME_SUSPENDED_YIELD_FROM). */
+        int8_t restore_state = (result == 0) ? FRAME_SUSPENDED
+                                             : orig_suspended_state;
         FT_ATOMIC_STORE_INT8_RELEASE(suspended_gen->gi_frame_state,
-                                     FRAME_SUSPENDED);
+                                     restore_state);
     }
     PyMem_Free(detached);
     PyMem_Free(temp_reloc_vals);

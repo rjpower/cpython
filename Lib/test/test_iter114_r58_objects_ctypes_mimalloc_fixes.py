@@ -531,10 +531,18 @@ class TestSuspendedGeneratorFLinenoJump(unittest.TestCase):
         self.assertEqual(next(gen2), 1)
         self.assertEqual(next(gen2), 2)
 
-    def test_suspended_yield_from_refused_cleanly(self):
+    def test_suspended_yield_from_jump_succeeds_and_closes_subgen(self):
+        # Updated in Iter 122 (R66 Opus Bug 5): jumping out of a delegated
+        # yield-from suspension (FRAME_SUSPENDED_YIELD_FROM) succeeds, unwinds
+        # the sub-generator, and transitions the generator to FRAME_SUSPENDED.
+        sub_closed = []
+
         def sub():
-            yield 100
-            yield 200
+            try:
+                yield 100
+                yield 200
+            finally:
+                sub_closed.append(True)
 
         def g():
             yield from sub()
@@ -542,10 +550,10 @@ class TestSuspendedGeneratorFLinenoJump(unittest.TestCase):
 
         gen = g()
         self.assertEqual(next(gen), 100)
-        with self.assertRaises(ValueError):
-            self._jump_suspended(gen, g.__code__.co_firstlineno + 2)
-        # Generator remains intact and usable after refusal.
-        self.assertEqual(next(gen), 200)
+        self.assertIsNotNone(gen.gi_yieldfrom)
+        self._jump_suspended(gen, g.__code__.co_firstlineno + 2)
+        self.assertEqual(sub_closed, [True])
+        self.assertIsNone(gen.gi_yieldfrom)
         self.assertEqual(next(gen), 300)
 
     def test_suspended_generator_warning_as_error_leaves_gen_intact(self):

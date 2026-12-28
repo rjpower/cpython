@@ -215,6 +215,21 @@ managed_weakref_set_head_or_remove(struct _Py_managed_weakref_table *tbl,
     }
 }
 
+static inline struct _Py_managed_weakref_table *
+managed_weakref_table(void)
+{
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (!Py_UNLIKELY(!interp->ceval.own_gil)) {
+        return &interp->weakrefs;
+    }
+    /* Legacy / shared-GIL subinterpreters share the main interpreter's GIL
+     * and can share heap objects with the main interpreter and with each
+     * other, so they share the main interpreter's managed weakref table.
+     * Isolated per-interpreter-GIL subinterpreters have own_gil == 1 and
+     * use their own table with zero contention. */
+    return &_PyInterpreterState_Main()->weakrefs;
+}
+
 PyWeakReference *
 _PyWeakref_GetManagedHead(PyObject *obj)
 {
@@ -222,9 +237,8 @@ _PyWeakref_GetManagedHead(PyObject *obj)
     if (!Py_UNLIKELY(obj->ob_flags & _Py_OBJ_HAS_WEAKREFS)) {
         return NULL;
     }
-    PyInterpreterState *interp = _PyInterpreterState_GET();
     struct _Py_managed_weakref_entry *entry =
-        managed_weakref_lookup_entry(&interp->weakrefs, obj);
+        managed_weakref_lookup_entry(managed_weakref_table(), obj);
     return entry != NULL ? entry->head : NULL;
 }
 
@@ -237,9 +251,8 @@ _PyWeakref_GetManagedListPtr(PyObject *op)
     if (!Py_UNLIKELY(op->ob_flags & _Py_OBJ_HAS_WEAKREFS)) {
         return &null_weakref_head;
     }
-    PyInterpreterState *interp = _PyInterpreterState_GET();
     struct _Py_managed_weakref_entry *entry =
-        managed_weakref_lookup_entry(&interp->weakrefs, op);
+        managed_weakref_lookup_entry(managed_weakref_table(), op);
     return entry != NULL ? (PyObject **)&entry->head : &null_weakref_head;
 }
 
@@ -303,9 +316,8 @@ clear_weakref_lock_held(PyWeakReference *self, PyObject **callback)
 #ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
         if (Py_TYPE(target)->tp_flags & Py_TPFLAGS_MANAGED_WEAKREF) {
             if (self->wr_prev == NULL) {
-                PyInterpreterState *interp = _PyInterpreterState_GET();
                 managed_weakref_set_head_or_remove(
-                    &interp->weakrefs, target, self->wr_next);
+                    managed_weakref_table(), target, self->wr_next);
             }
         }
         else
@@ -687,9 +699,8 @@ get_or_create_weakref(PyTypeObject *type, PyObject *obj, PyObject *callback)
         if (newref == NULL) {
             return NULL;
         }
-        PyInterpreterState *interp = _PyInterpreterState_GET();
         struct _Py_managed_weakref_entry *entry =
-            managed_weakref_get_or_insert(&interp->weakrefs, obj);
+            managed_weakref_get_or_insert(managed_weakref_table(), obj);
         if (entry == NULL) {
             newref->wr_object = Py_None;
             Py_DECREF(newref);
@@ -1358,11 +1369,11 @@ PyWeakref_GetObject(PyObject *ref)
 static void
 clear_managed_weakrefs(PyObject *object)
 {
-    PyInterpreterState *interp = _PyInterpreterState_GET();
-    /* Pop from interp->weakrefs and clear _Py_OBJ_HAS_WEAKREFS BEFORE
+    /* Pop from managed_weakref_table() and clear _Py_OBJ_HAS_WEAKREFS BEFORE
        clearing, queuing, or invoking any weakref callback (re-entrancy safe). */
-    PyWeakReference *head = managed_weakref_pop(&interp->weakrefs, object);
+    PyWeakReference *head = managed_weakref_pop(managed_weakref_table(), object);
     object->ob_flags &= (uint16_t)~_Py_OBJ_HAS_WEAKREFS;
+    assert(head != NULL);
     if (head == NULL) {
         return;
     }
@@ -1516,9 +1527,9 @@ _PyWeakref_ClearWeakRefsNoCallbacks(PyObject *obj)
         if (!Py_UNLIKELY(obj->ob_flags & _Py_OBJ_HAS_WEAKREFS)) {
             return;
         }
-        PyInterpreterState *interp = _PyInterpreterState_GET();
-        PyWeakReference *head = managed_weakref_pop(&interp->weakrefs, obj);
+        PyWeakReference *head = managed_weakref_pop(managed_weakref_table(), obj);
         obj->ob_flags &= (uint16_t)~_Py_OBJ_HAS_WEAKREFS;
+        assert(head != NULL);
         for (PyWeakReference *cur = head; cur != NULL; ) {
             PyWeakReference *next = cur->wr_next;
             FT_ATOMIC_STORE_PTR(cur->wr_object, Py_None);

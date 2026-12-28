@@ -151,7 +151,7 @@ _PyFrameJump_StoppedState(PyFrameObject *self, int current, int what_event,
     _PyInterpreterFrame *frame = self->f_frame;
     if (frame->owner == FRAME_OWNED_BY_GENERATOR) {
         PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
-        if (FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_SUSPENDED &&
+        if (FRAME_STATE_SUSPENDED(FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state)) &&
             self->f_source_event < 0 && self->f_source_event_error < 0 &&
             current >= 0 && current < _PyCode_IRSize(_PyFrame_GetCode(frame)) &&
             frame->instr_ptr == _PyFrame_InstrAt(frame, current))
@@ -2125,8 +2125,8 @@ register_preserved_temps_plan(_PyInterpreterFrame *frame, int current,
      * it is still NULL and must never be preserved or relocated as a live
      * producer output. */
     if (frame->owner == FRAME_OWNED_BY_GENERATOR &&
-        FT_ATOMIC_LOAD_INT8_RELAXED(
-            _PyGen_GetGeneratorFromFrame(frame)->gi_frame_state) == FRAME_SUSPENDED)
+        FRAME_STATE_SUSPENDED(FT_ATOMIC_LOAD_INT8_RELAXED(
+            _PyGen_GetGeneratorFromFrame(frame)->gi_frame_state)))
     {
         int ret_rel = (int)frame->return_slot - nl;
         if (ret_rel >= 0 && ret_rel < nt) {

@@ -72,6 +72,13 @@ release_finalized(PyThreadState *tstate, PyObject *op)
 static void
 run_finalize(PyThreadState *tstate, PyObject *op, bool from_dealloc)
 {
+    if (from_dealloc && (_Py_IsImmortal(op) || Py_REFCNT(op) > 1)) {
+        /* Rescued while waiting in the queue (e.g. via a weakref or
+         * gc.get_objects() in an earlier finalizer): leave op unfinalized
+         * and drop only the queue's own reference. */
+        Py_DECREF(op);
+        return;
+    }
     PyTypeObject *tp = Py_TYPE(op);
     destructor finalize = tp->tp_finalize;
     if (finalize != NULL) {
@@ -121,6 +128,12 @@ run_entry(PyThreadState *tstate, _PyFinalizerEntry *e)
         return;
     case _PyFinalizer_CALL:
         if (e->b == DYING_CALL_MARKER) {
+            if (_Py_IsImmortal(e->a) || Py_REFCNT(e->a) > 1) {
+                /* Rescued while waiting in the queue: skip the deferred
+                 * deallocator call and drop only the queue's own reference. */
+                Py_DECREF(e->a);
+                return;
+            }
             e->fn(e->a, NULL);
             if (PyErr_Occurred()) {
                 PyErr_FormatUnraisable("Exception ignored in a deferred "

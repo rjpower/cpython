@@ -5041,6 +5041,7 @@ _PyLong_SpanTrueDivide(_PyLongSpan a, _PyLongSpan b)
         dx = dx * PyLong_BASE + x[--x_size];
     if (have_q) {
         _PyLong_OutAbandon(&q);
+        have_q = 0;
     }
     else {
         PyMem_Free(x);
@@ -7064,11 +7065,21 @@ long_floordivmod_span_path(PyValueBorrow v, PyValueBorrow w,
                            PyValue *pdiv, PyValue *pmod)
 {
     if (!PyValue_IsInline(v) && !PyValue_IsInline(w)) {
-        /* Two heap ints: the object helper, which holds the _pylong
-           switch. */
+        /* Two heap ints: remainder-only (%) uses pure-C l_mod() to match
+           upstream (never importing _pylong or calling subclass bit_length());
+           floor-div and divmod use l_divmod(), which holds the _pylong switch. */
+        PyLongObject *vl = (PyLongObject *)PyValue_AsKnownObjectBorrow(v);
+        PyLongObject *wl = (PyLongObject *)PyValue_AsKnownObjectBorrow(w);
+        if (pdiv == NULL && pmod != NULL) {
+            PyLongObject *mod;
+            if (l_mod(vl, wl, &mod) < 0) {
+                return -1;
+            }
+            *pmod = PyValue_FromObjectSteal((PyObject *)mod);
+            return 0;
+        }
         PyLongObject *div, *mod;
-        if (l_divmod((PyLongObject *)PyValue_AsKnownObjectBorrow(v),
-                     (PyLongObject *)PyValue_AsKnownObjectBorrow(w),
+        if (l_divmod(vl, wl,
                      pdiv != NULL ? &div : NULL,
                      pmod != NULL ? &mod : NULL) < 0) {
             return -1;

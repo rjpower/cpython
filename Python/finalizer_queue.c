@@ -30,6 +30,17 @@ report_left_exception(PyThreadState *tstate, const char *what, PyObject *obj)
     }
 }
 
+/* Marker stored in _PyFinalizerEntry.fn for _PyFinalizer_FINALIZE entries
+ * queued from _PyFinalizerQueue_PushDying() (whose PyRefTracer_DESTROY
+ * already fired on initial deallocation), distinguishing them from cyclic
+ * GC entries queued via _PyFinalizerQueue_PushFinalize() (which have not
+ * entered _Py_Dealloc yet). */
+static void
+dying_finalizer_marker(PyObject *Py_UNUSED(a), PyObject *Py_UNUSED(b))
+{
+    Py_UNREACHABLE();
+}
+
 /* Drop the reference of op's finalize entry, after its finalizer ran or in
  * place of running it.  The deallocator that may run goes on without
  * queueing again: a GC object is marked finalized before its finalizer
@@ -46,9 +57,13 @@ release_finalized(PyThreadState *tstate, PyObject *op)
 
 /* A finalizer runs at most once per GC object: the flag is set before the
  * call (upstream sets it after), so a deallocation that the finalizer
- * causes does not queue the object again. */
+ * causes does not queue the object again.  Only entries queued from
+ * _PyFinalizerQueue_PushDying() (from_dealloc == true) use
+ * release_finalized(): they already emitted PyRefTracer_DESTROY on initial
+ * deallocation, whereas cyclic-GC entries from _PyFinalizerQueue_PushFinalize()
+ * have not yet entered _Py_Dealloc() and already have _PyGC_FINALIZED set. */
 static void
-run_finalize(PyThreadState *tstate, PyObject *op)
+run_finalize(PyThreadState *tstate, PyObject *op, bool from_dealloc)
 {
     PyTypeObject *tp = Py_TYPE(op);
     destructor finalize = tp->tp_finalize;
@@ -62,7 +77,13 @@ run_finalize(PyThreadState *tstate, PyObject *op)
         }
         report_left_exception(tstate, "finalizing", op);
     }
-    release_finalized(tstate, op);
+    if (from_dealloc) {
+        release_finalized(tstate, op);
+    }
+    else {
+        assert(_PyType_IS_GC(Py_TYPE(op)));
+        Py_DECREF(op);
+    }
 }
 
 static void
@@ -86,7 +107,7 @@ run_entry(PyThreadState *tstate, _PyFinalizerEntry *e)
     _PyHonesty_CHECK(_PyHonesty_PYTHON, "the finalizer drain");
     switch (e->kind) {
     case _PyFinalizer_FINALIZE:
-        run_finalize(tstate, e->a);
+        run_finalize(tstate, e->a, e->fn == dying_finalizer_marker);
         return;
     case _PyFinalizer_CALLBACK:
         run_callback(e->a, e->b);
@@ -324,7 +345,8 @@ take_set_aside(PyThreadState *tstate, _PyFinalizerQueue *q,
 #if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
     PyObject *op = unspill_dying(q);
     if (op != NULL) {
-        *e = (_PyFinalizerEntry){.kind = _PyFinalizer_FINALIZE, .a = op};
+        *e = (_PyFinalizerEntry){.kind = _PyFinalizer_FINALIZE,
+                                 .fn = dying_finalizer_marker, .a = op};
         return 1;
     }
 #elif !defined(Py_GIL_DISABLED) && defined(_Py_NO_GC_HEAD)
@@ -343,11 +365,13 @@ take_set_aside(PyThreadState *tstate, _PyFinalizerQueue *q,
                     q->reserve[q->reserve_tail++] = (_PyFinalizerEntry){
                         .kind = _PyFinalizer_FINALIZE,
                         .state = _PyFinalizer_WAITING,
+                        .fn = dying_finalizer_marker,
                         .a = buf[i],
                     };
                 }
             }
-            *e = (_PyFinalizerEntry){.kind = _PyFinalizer_FINALIZE, .a = buf[0]};
+            *e = (_PyFinalizerEntry){.kind = _PyFinalizer_FINALIZE,
+                                     .fn = dying_finalizer_marker, .a = buf[0]};
             return 1;
         }
     }
@@ -416,6 +440,7 @@ _PyFinalizerQueue_PushDying(PyThreadState *tstate, PyObject *op)
     _PyObject_ResurrectStart(op);
     if (reserve(q) == 0) {
         store(tstate, q, (_PyFinalizerEntry){.kind = _PyFinalizer_FINALIZE,
+                                             .fn = dying_finalizer_marker,
                                              .a = op});
         return;
     }
@@ -426,12 +451,13 @@ _PyFinalizerQueue_PushDying(PyThreadState *tstate, PyObject *op)
     }
 #endif
     store_reserved_or_lose(tstate, q, (_PyFinalizerEntry){
-        .kind = _PyFinalizer_FINALIZE, .a = op});
+        .kind = _PyFinalizer_FINALIZE, .fn = dying_finalizer_marker, .a = op});
 }
 
 void
 _PyFinalizerQueue_PushFinalize(PyThreadState *tstate, PyObject *op)
 {
+    assert(_PyType_IS_GC(Py_TYPE(op)));
     push_at_safe_point(tstate, (_PyFinalizerEntry){
         .kind = _PyFinalizer_FINALIZE, .a = Py_NewRef(op)});
 }

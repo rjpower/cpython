@@ -4937,18 +4937,23 @@ py_dealloc(PyObject *op)
     assert(((op->ob_flags & _Py_OBJ_HAVE_GC) != 0) == (gc_flag != 0));
 #endif
     destructor dealloc = type->tp_dealloc;
-    PyThreadState *tstate = NULL;
-    if (gc_flag && !_PyObject_HasNoCountedRefs(op)) {
-        tstate = _PyThreadState_GET();
+    PyThreadState *tstate = _PyThreadState_GET();
+    /* release_finalized() drops the queue's temporary reference after a
+     * deferred finalizer for a dying object (_PyFinalizerQueue_PushDying).
+     * PyRefTracer_DESTROY already fired when the object first entered
+     * deallocation, so suppress both the duplicate DESTROY event and
+     * trashcan deferral (which would otherwise emit DESTROY later when
+     * drained after finalizers.releasing is cleared). */
+    int is_releasing = _PyFinalizerQueue_IsReleasing(tstate, op);
+    if (gc_flag && !_PyObject_HasNoCountedRefs(op) && !is_releasing &&
+        tstate != NULL)
+    {
         if (Py_UNLIKELY(_Py_RecursionLimit_GetMargin(tstate) < 2)) {
             py_dealloc_trashcan_deposit(tstate, op);
             return;
         }
     }
 #ifdef Py_DEBUG
-    if (tstate == NULL) {
-        tstate = _PyThreadState_GET();
-    }
     PyObject *old_exc = tstate != NULL ? tstate->current_exception : NULL;
     // Keep the old exception type alive to prevent undefined behavior
     // on (tstate->curexc_type != old_exc_type) below
@@ -4960,7 +4965,9 @@ py_dealloc(PyObject *op)
 #ifdef Py_TRACE_REFS
     _Py_ForgetReference(op);
 #endif
-    _PyReftracerTrack(op, PyRefTracer_DESTROY);
+    if (!is_releasing) {
+        _PyReftracerTrack(op, PyRefTracer_DESTROY);
+    }
     (*dealloc)(op);
 
 #ifdef Py_DEBUG

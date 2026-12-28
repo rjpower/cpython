@@ -109,7 +109,9 @@ set_ascii_invalidate(PySetObject *so)
 static Py_NO_INLINE _Py_COLD_FUNCTION uint16_t
 set_ascii_try_build(PySetObject *so)
 {
-    if (so->used <= 0 || so->used > 128) {
+    /* Cap table size so sparse formerly-large sets (used <= 128, huge mask)
+     * do not scan the entire backing table on every add/discard/lookup. */
+    if (so->used <= 0 || so->used > 128 || so->mask >= 1024) {
         set_ascii_set_state(so, SET_ASCII_NONE);
         return SET_ASCII_NONE;
     }

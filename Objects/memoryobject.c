@@ -4137,7 +4137,27 @@ PyTypeObject _PyMemoryIter_Type = {
     },
 };
 
-_Py_VALUE_NOTIMPL_RICHCMP(memory_richcompare_value, memory_richcompare)
+static PyValue
+memory_richcompare_value(PyValueBorrow left, PyValueBorrow right, int op)
+{
+    if (PyValue_IsInline(left)) {
+        return PyValue_NotImplemented;
+    }
+    PyObject *v = PyValue_AsKnownObjectBorrow(left);
+    if (PyValue_IsInline(right)) {
+        /* Match memory_richcompare(): a released/inaccessible memoryview
+         * compares unequal to any other value for == and != rather than
+         * returning NotImplemented, even for inline int51/float64 values. */
+        if ((op == Py_EQ || op == Py_NE) &&
+            PyMemoryView_Check(v) && BASE_INACCESSIBLE(v))
+        {
+            return PyValue_FromBool(op == Py_NE);
+        }
+        return PyValue_NotImplemented;
+    }
+    return _PyValue_FromObjectResult(
+        memory_richcompare(v, PyValue_AsKnownObjectBorrow(right), op));
+}
 
 PyTypeObject PyMemoryView_Type = {
     PyVarObject_HEAD_INIT(&PyType_Type, 0)

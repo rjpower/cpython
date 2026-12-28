@@ -282,7 +282,7 @@ class ArmSignatureTests(unittest.TestCase):
         (container,) = arms["AddElement.Append"].signature
         self.assertEqual((container.operand, container.elements), ("container", None))
         self.assertEqual(container.test.kind, rop_catalog.TestKind.exact)
-        (exc,) = arms["ExceptEnter.Install"].signature
+        (exc,) = arms["Intrinsic.StopIteration"].signature
         self.assertEqual(exc.test.kind, rop_catalog.TestKind.exception)
         (ids,) = arms["IntrinsicPair.Attr"].signature
         self.assertEqual(ids.test.members, ("INTRINSIC_GETATTR", "INTRINSIC_SETATTR"))
@@ -329,8 +329,8 @@ class ArmSignatureTests(unittest.TestCase):
         self.assertTrue(any("NOT_AN_ID is not a member of IntrinsicId" in m for m in found),
                         found)
         # A Maybe<Src> may be vacant, so its entry assert would read nothing
-        found = self.diagnostics("exceptions.rop", "arm py.Reraise.Origin(exc: Exception)",
-                                 "arm py.Reraise.Origin(lasti: Src<int>, exc: Exception)")
+        found = self.diagnostics("exceptions.rop", "arm py.Reraise.Origin split select(present)",
+                                 "arm py.Reraise.Origin(lasti: Src<int>) split select(present)")
         self.assertTrue(any("types a source home, not Maybe<Src>" in m for m in found), found)
 
     def test_types_are_asserted_at_the_entry_and_change_nothing_else(self):

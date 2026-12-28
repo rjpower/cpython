@@ -3618,13 +3618,15 @@ _PyDict_InsertSplitValue(PyDictObject *mp, PyValue key, PyValue value,
 // Replace a value at an existing entry. Steals the new value reference.
 static inline Py_ALWAYS_INLINE void
 replace_value_impl(PyDictObject *mp, PyValueBorrow key, Py_ssize_t ix,
-                   PyValueBorrow old_value, PyValue value, int *stored_out)
+                   PyValueBorrow old_value, PyValue value, int *stored_out,
+                   PyValue *displaced_out)
 {
     assert(can_modify_dict(mp));
     assert(PyValue_IsLanguageValue(value));
     _PyValue_CheckHome(value);
     dict_maintain_tracking_value(mp, PyValue_Borrow(value));
-    /* The entry's owner moves out of the table and is closed below. It is
+    /* The entry's owner moves out of the table and is closed below, or
+       transferred to *displaced_out when requested by the caller. It is
        still old_value, the value that the caller looked up. */
     PyValue owner;
     if (_PyDict_HasSplitTable(mp)) {
@@ -3644,15 +3646,20 @@ replace_value_impl(PyDictObject *mp, PyValueBorrow key, Py_ssize_t ix,
     if (stored_out != NULL) {
         FT_ATOMIC_STORE_INT(*stored_out, 1);
     }
-    /* The replacement owner is published before this callback boundary. */
-    PyValue_XCLOSE(owner);
+    if (displaced_out != NULL) {
+        *displaced_out = owner;
+    }
+    else {
+        /* The replacement owner is published before this callback boundary. */
+        PyValue_XCLOSE(owner);
+    }
 }
 
 static void
 replace_value(PyDictObject *mp, PyValueBorrow key, Py_ssize_t ix,
               PyValueBorrow old_value, PyValue value)
 {
-    replace_value_impl(mp, key, ix, old_value, value, NULL);
+    replace_value_impl(mp, key, ix, old_value, value, NULL, NULL);
 }
 
 /* Fill the empty slot IX of a split table, which has its key already.
@@ -3899,9 +3906,11 @@ Consumes key and value references.
 */
 static Py_NO_INLINE int
 insertdict_general(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value,
-                   int *stored_out)
+                   int *stored_out, PyValue *displaced_out)
 {
-    if (stored_out == NULL && insertdict_split_key(mp, key, hash, value)) {
+    if (stored_out == NULL && displaced_out == NULL &&
+        insertdict_split_key(mp, key, hash, value))
+    {
         return 0;
     }
     int notified = 0, classified = 0;
@@ -4059,7 +4068,7 @@ insertdict_general(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value,
         }
         if (!PyValue_IsNull(old_value)) {
             replace_value_impl(mp, PyValue_Borrow(key), ix, old_value, value,
-                               stored_out);
+                               stored_out, displaced_out);
             value = PyValue_NULL;
         }
         else if (_PyDict_HasSplitTable(mp)) {
@@ -4240,7 +4249,7 @@ insertdict(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value)
     if (fast != 0) {
         return fast < 0 ? -1 : 0;
     }
-    return insertdict_general(mp, key, hash, value, NULL);
+    return insertdict_general(mp, key, hash, value, NULL, NULL);
 }
 
 // Same as insertdict but specialized for ma_keys == Py_EMPTY_KEYS: the entry
@@ -5377,11 +5386,15 @@ int
 
 int
 (_PyDict_SetValueReportStore)(PyObject *op, PyValueBorrow key,
-                              PyValueBorrow value, int *stored_out)
+                              PyValueBorrow value, int *stored_out,
+                              PyValue *displaced_out)
 {
     assert(PyValue_IsLanguageValue(key) && PyValue_IsLanguageValue(value));
     if (stored_out != NULL) {
         FT_ATOMIC_STORE_INT(*stored_out, 0);
+    }
+    if (displaced_out != NULL) {
+        *displaced_out = PyValue_NULL;
     }
     if (!PyDict_Check(op)) {
         if (PyFrozenDict_Check(op)) {
@@ -5416,7 +5429,8 @@ int
             goto done;
         }
     }
-    status = insertdict_general(mp, owned_key, hash, owned_val, stored_out);
+    status = insertdict_general(mp, owned_key, hash, owned_val,
+                                stored_out, displaced_out);
 done:;
     Py_END_CRITICAL_SECTION();
     return status;

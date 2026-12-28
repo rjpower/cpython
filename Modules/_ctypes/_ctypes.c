@@ -3824,80 +3824,6 @@ unique_key(CDataObject *target, Py_ssize_t index)
     return PyUnicode_FromStringAndSize(string, cp-string);
 }
 
-/* Strictly non-re-entrant lookup of an exact ASCII str key in an exact dict,
- * used solely to retain a displaced b_objects entry (e.g. a backing mmap)
- * until after the C memory write completes (R49-O07). Never invokes __eq__. */
-static int
-ctypes_dict_get_exact_ascii_key(PyObject *dict, PyObject *key,
-                                const char *kstr, size_t klen,
-                                PyValue *out)
-{
-    assert(PyDict_CheckExact(dict));
-    assert(PyUnicode_CheckExact(key));
-    assert(PyUnicode_IS_ASCII(key));
-    *out = PyValue_NULL;
-    PyDictObject *mp = (PyDictObject *)dict;
-    Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(key);
-    if (hash == -1) {
-        hash = PyUnicode_Type.tp_hash(key);
-        if (hash == -1) {
-            PyErr_Clear();
-            return 0;
-        }
-    }
-#ifndef Py_GIL_DISABLED
-    if (DK_IS_UNICODE(mp->ma_keys)) {
-        return _PyDict_GetUnicodeValue(mp, key, out);
-    }
-#endif
-    int found = 0;
-    Py_BEGIN_CRITICAL_SECTION(dict);
-    PyDictKeysObject *dk = mp->ma_keys;
-    if (DK_IS_UNICODE(dk)) {
-        Py_ssize_t pos = 0;
-        PyValueBorrow ek, ev;
-        while (_PyDict_NextBorrowed(dict, &pos, &ek, &ev)) {
-            if (PyValue_IsObject(ek)) {
-                PyObject *kobj = PyValue_AsKnownObjectBorrow(ek);
-                if (PyUnicode_CheckExact(kobj) &&
-                    PyUnicode_IS_ASCII(kobj) &&
-                    PyUnicode_GET_LENGTH(kobj) == (Py_ssize_t)klen &&
-                    memcmp(PyUnicode_1BYTE_DATA(kobj), kstr, klen) == 0)
-                {
-                    *out = PyValue_DUP(ev);
-                    found = 1;
-                    break;
-                }
-            }
-        }
-    }
-    else {
-        assert(mp->ma_values == NULL);
-        PyDictKeyEntry *entries = DK_ENTRIES(dk);
-        Py_ssize_t n = dk->dk_nentries;
-        for (Py_ssize_t i = 0; i < n; i++) {
-            PyDictKeyEntry *ep = &entries[i];
-            if (PyValue_IsNull(ep->me_key) || PyValue_IsNull(ep->me_value) ||
-                ep->me_hash != hash || !PyValue_IsObject(ep->me_key))
-            {
-                continue;
-            }
-            PyObject *kobj = PyValue_AsKnownObjectBorrow(ep->me_key);
-            if (PyUnicode_CheckExact(kobj) &&
-                PyUnicode_IS_ASCII(kobj) &&
-                PyUnicode_GET_LENGTH(kobj) == (Py_ssize_t)klen &&
-                memcmp(PyUnicode_1BYTE_DATA(kobj), kstr, klen) == 0)
-            {
-                *out = PyValue_DUP(ep->me_value);
-                found = 1;
-                break;
-            }
-        }
-    }
-    Py_END_CRITICAL_SECTION();
-    return found;
-}
-
 typedef struct {
     PyObject *old_obj;
     PyValue old_entry;
@@ -3992,11 +3918,7 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
     ctypes_state *st = get_module_state_by_def(Py_TYPE(ob));
     PyValueBorrow keep_v = PyValue_FromObjectBorrow(keep);
     PyValueBorrow key_v = PyValue_FromObjectBorrow(key);
-    PyValue old_entry = PyValue_NULL;
-    if (deferred != NULL) {
-        (void)ctypes_dict_get_exact_ascii_key(
-            ob->b_objects, key, kstr, (size_t)klen, &old_entry);
-    }
+    PyValue displaced = PyValue_NULL;
     KeepRefFrame frame;
     keepref_frame_push(&st->pin_registry, &frame, ob->b_objects,
                        kstr, (size_t)klen);
@@ -4010,19 +3932,19 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
                            &pin_gen, &prev_gen) < 0)
         {
             keepref_frame_pop(&st->pin_registry, &frame, NULL, NULL);
-            PyValue_XCLOSE(old_entry);
             Py_DECREF(key);
             Py_DECREF(keep);
             return -1;
         }
-        result = _PyDict_SetValueReportStore(ob->b_objects, key_v, keep_v,
-                                             &frame.stored);
+        result = _PyDict_SetValueReportStore(
+            ob->b_objects, key_v, keep_v, &frame.stored,
+            deferred != NULL ? &displaced : NULL);
         if (result < 0) {
             ctypes_pin_rollback(&st->pin_registry, ob->b_objects,
                                 kstr, (size_t)klen, pin_gen, prev_gen,
                                 old_pinned);
             keepref_frame_pop(&st->pin_registry, &frame, NULL, NULL);
-            PyValue_XCLOSE(old_entry);
+            PyValue_XCLOSE(displaced);
         }
         else {
             keepref_frame_mark_enclosing(&st->pin_registry, &frame,
@@ -4043,17 +3965,21 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
                                    &re_gen, &re_prev) < 0)
                 {
                     if (deferred != NULL) {
+                        deferred->old_entry = displaced;
+                        deferred->old_pinned = old_pinned;
                         deferred->clear_ptr_on_err = 1;
                     }
-                    Py_XDECREF(old_pinned);
-                    PyValue_XCLOSE(old_entry);
+                    else {
+                        Py_XDECREF(old_pinned);
+                        PyValue_XCLOSE(displaced);
+                    }
                     Py_DECREF(key);
                     Py_DECREF(keep);
                     return -1;
                 }
             }
             if (deferred != NULL) {
-                deferred->old_entry = old_entry;
+                deferred->old_entry = displaced;
                 deferred->old_pinned = old_pinned;
                 deferred->extra_old_pinned = extra_old_pinned;
                 deferred->superseded = post_superseded;
@@ -4061,15 +3987,16 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
             else {
                 Py_XDECREF(extra_old_pinned);
                 Py_XDECREF(old_pinned);
-                PyValue_XCLOSE(old_entry);
+                PyValue_XCLOSE(displaced);
             }
         }
         Py_DECREF(key);
         Py_DECREF(keep);
         return result;
     }
-    result = _PyDict_SetValueReportStore(ob->b_objects, key_v, keep_v,
-                                         &frame.stored);
+    result = _PyDict_SetValueReportStore(
+        ob->b_objects, key_v, keep_v, &frame.stored,
+        deferred != NULL ? &displaced : NULL);
     PyObject *old_pinned = NULL;
     int post_superseded = 0;
     if (result == 0) {
@@ -4085,13 +4012,13 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
         keepref_frame_pop(&st->pin_registry, &frame, NULL, NULL);
     }
     if (result == 0 && deferred != NULL) {
-        deferred->old_entry = old_entry;
+        deferred->old_entry = displaced;
         deferred->old_pinned = old_pinned;
         deferred->superseded = post_superseded;
     }
     else {
         Py_XDECREF(old_pinned);
-        PyValue_XCLOSE(old_entry);
+        PyValue_XCLOSE(displaced);
     }
     Py_DECREF(key);
     Py_DECREF(keep);
@@ -4581,6 +4508,7 @@ ctypes_setfunc_and_keepref(CDataObject *mem, SETFUNC setfunc,
             if (deferred.clear_ptr_on_err) {
                 memset(ptr, 0, sizeof(void *));
             }
+            KeepRefDeferred_Release(&deferred);
             return -1;
         }
         if (!deferred.superseded) {
@@ -4668,6 +4596,7 @@ _PyCData_set(ctypes_state *st,
         }
         KeepRefDeferred deferred;
         if (KeepRef_defer(dst, index, keep, &deferred) < 0) {
+            KeepRefDeferred_Release(&deferred);
             return -1;
         }
         if (!deferred.superseded) {
@@ -4727,6 +4656,7 @@ _PyCData_set(ctypes_state *st,
         }
         KeepRefDeferred deferred;
         if (KeepRef_defer(dst, index, keep_tuple, &deferred) < 0) {
+            KeepRefDeferred_Release(&deferred);
             return -1;
         }
         if (!deferred.superseded) {
@@ -7100,6 +7030,7 @@ Pointer_set_contents_lock_held(PyObject *op, PyObject *value, void *closure)
     Py_INCREF(value);
     KeepRefDeferred deferred;
     if (-1 == KeepRef_defer(self, 1, value, &deferred)) {
+        KeepRefDeferred_Release(&deferred);
         Py_DECREF(keep);
         return -1;
     }

@@ -1790,10 +1790,9 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     /* Delegated yield-from suspensions (FRAME_SUSPENDED_YIELD_FROM*) retain a
      * delegated receiver contract on resume/close; only ordinary yield
      * suspensions (FRAME_SUSPENDED) can be redirected directly at yield_pc + 1. */
-    PyGenObject *suspended_gen = NULL;
     if (is_suspended) {
-        suspended_gen = _PyGen_GetGeneratorFromFrame(self->f_frame);
-        if (FT_ATOMIC_LOAD_INT8_RELAXED(suspended_gen->gi_frame_state) != FRAME_SUSPENDED) {
+        PyGenObject *gen = _PyGen_GetGeneratorFromFrame(self->f_frame);
+        if (FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) != FRAME_SUSPENDED) {
             PyErr_SetString(PyExc_ValueError,
                             "jump requires a suspended or protected owner recipe");
             return -1;
@@ -2071,22 +2070,26 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     _PyInstr *before_return = frame->return_pc;
     int before_event = self->f_source_event;
     uint64_t before_generation = self->f_lineno_generation;
+    int result = -1;
+    unsigned char *detached = NULL;
+    PyValue *temp_reloc_vals = NULL;
+    PyGenObject *suspended_gen = NULL;
     bool claimed_suspended = false;
-    if (suspended_gen != NULL) {
+    if (is_suspended) {
+        suspended_gen = (PyGenObject *)Py_NewRef(
+            _PyGen_GetGeneratorFromFrame(self->f_frame));
 #ifdef Py_GIL_DISABLED
         int8_t expected_state = FRAME_SUSPENDED;
         if (!_Py_atomic_compare_exchange_int8(
                 &suspended_gen->gi_frame_state, &expected_state, FRAME_EXECUTING))
         {
-            _PyFrameJump_PlanClear(&plan);
             PyErr_SetString(PyExc_ValueError, "can't jump during a call");
-            return -1;
+            goto cleanup;
         }
 #else
         if (suspended_gen->gi_frame_state != FRAME_SUSPENDED) {
-            _PyFrameJump_PlanClear(&plan);
             PyErr_SetString(PyExc_ValueError, "can't jump during a call");
-            return -1;
+            goto cleanup;
         }
         suspended_gen->gi_frame_state = FRAME_EXECUTING;
 #endif
@@ -2096,51 +2099,30 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         const char *e = "assigning None to %d unbound local%s";
         const char *s = (unbound == 1) ? "" : "s";
         if (PyErr_WarnFormat(PyExc_RuntimeWarning, 0, e, unbound, s)) {
-            if (claimed_suspended) {
-                FT_ATOMIC_STORE_INT8_RELEASE(suspended_gen->gi_frame_state,
-                                             FRAME_SUSPENDED);
-            }
-            _PyFrameJump_PlanClear(&plan);
-            return -1;
+            goto cleanup;
         }
         if (self->f_frame != frame) {
-            if (claimed_suspended) {
-                FT_ATOMIC_STORE_INT8_RELEASE(suspended_gen->gi_frame_state,
-                                             FRAME_SUSPENDED);
-            }
-            _PyFrameJump_PlanClear(&plan);
-            return 0;
+            result = 0;
+            goto cleanup;
         }
         if (frame->instr_ptr != before_pc ||
             frame->return_pc != before_return ||
             self->f_source_event != before_event ||
             self->f_lineno_generation != before_generation)
         {
-            if (claimed_suspended) {
-                FT_ATOMIC_STORE_INT8_RELEASE(suspended_gen->gi_frame_state,
-                                             FRAME_SUSPENDED);
-            }
-            _PyFrameJump_PlanClear(&plan);
             PyErr_SetString(PyExc_ValueError,
                             "PyJIT DIV-JUMP-001: frame redirected during warning");
-            return -1;
+            goto cleanup;
         }
     }
     int nslots = code->co_framesize - FRAME_SPECIALS_SIZE;
     int fixed = _PyCode_IRFixed(code);
     int nt = nslots - fixed;
-    unsigned char *detached = PyMem_Calloc((size_t)Py_MAX(nt, 1), 1);
-    PyValue *temp_reloc_vals = PyMem_Calloc((size_t)Py_MAX(plan.nrestores, 1), sizeof(PyValue));
+    detached = PyMem_Calloc((size_t)Py_MAX(nt, 1), 1);
+    temp_reloc_vals = PyMem_Calloc((size_t)Py_MAX(plan.nrestores, 1), sizeof(PyValue));
     if (detached == NULL || temp_reloc_vals == NULL) {
-        if (claimed_suspended) {
-            FT_ATOMIC_STORE_INT8_RELEASE(suspended_gen->gi_frame_state,
-                                         FRAME_SUSPENDED);
-        }
-        PyMem_Free(detached);
-        PyMem_Free(temp_reloc_vals);
-        _PyFrameJump_PlanClear(&plan);
         PyErr_NoMemory();
-        return -1;
+        goto cleanup;
     }
     for (int i = 0; i < code->co_nlocalsplus; i++) {
         if (PyValue_IsNull(frame->slots[i]) &&
@@ -2273,9 +2255,6 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             temp_reloc_vals[i] = PyValue_NULL;
         }
     }
-    PyMem_Free(detached);
-    PyMem_Free(temp_reloc_vals);
-    _PyFrameJump_PlanClear(&plan);
     /* Publish the new continuation. */
     self->f_lineno_generation++;
     if (did_unwind) {
@@ -2331,26 +2310,29 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
          * new line. */
         self->f_frame->return_slot =
             (uint16_t)_PyFrame_DiscardSlotForCodeObject(code);
-        FT_ATOMIC_STORE_INT8_RELEASE(suspended_gen->gi_frame_state,
-                                     FRAME_SUSPENDED);
     }
     _PyEval_InvalidateSourceErrors(PyThreadState_GET(), self->f_frame);
-    return 0;
+    result = 0;
+    goto cleanup;
 
 unwind_aborted:
-    if (claimed_suspended) {
-        FT_ATOMIC_STORE_INT8_RELEASE(suspended_gen->gi_frame_state,
-                                     FRAME_SUSPENDED);
-    }
     if (did_unwind) {
         self->f_lineno_unwind_generation++;
         self->f_lineno_min_unwound_slot = -1;
     }
     active_frame_jump_unwind = unwind.prev;
+    result = 0;
+
+cleanup:
+    if (claimed_suspended) {
+        FT_ATOMIC_STORE_INT8_RELEASE(suspended_gen->gi_frame_state,
+                                     FRAME_SUSPENDED);
+    }
     PyMem_Free(detached);
     PyMem_Free(temp_reloc_vals);
     _PyFrameJump_PlanClear(&plan);
-    return 0;
+    Py_XDECREF(suspended_gen);
+    return result;
 }
 
 /*[clinic input]

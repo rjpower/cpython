@@ -1044,7 +1044,7 @@ WRAP_VBINARY(proxy_irshift, _PyValue_InPlaceRshift, BOX_SITE_NUMBER)
 WRAP_VBINARY(proxy_iand, _PyValue_InPlaceAnd, BOX_SITE_NUMBER)
 WRAP_VBINARY(proxy_ixor, _PyValue_InPlaceXor, BOX_SITE_NUMBER)
 WRAP_VBINARY(proxy_ior, _PyValue_InPlaceOr, BOX_SITE_NUMBER)
-WRAP_VUNARY(proxy_index, _PyValue_Index, BOX_SITE_NUMBER)
+WRAP_VUNARY(proxy_index, _PyValue_IndexExact, BOX_SITE_NUMBER)
 WRAP_VBINARY(proxy_matmul, _PyValue_MatrixMultiply, BOX_SITE_NUMBER)
 WRAP_VBINARY(proxy_imatmul, _PyValue_InPlaceMatrixMultiply, BOX_SITE_NUMBER)
 

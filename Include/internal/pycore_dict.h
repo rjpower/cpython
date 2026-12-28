@@ -133,14 +133,17 @@ PyAPI_FUNC(int) PyDict_ContainsValue(PyObject *, PyValueBorrow);
 /* Like PyDict_SetValue(), but also stores 1 into *stored_out at the exact
  * moment the new value is published in the dict table (after all pre-store
  * dict watchers and key __eq__ callbacks, and before releasing any displaced
- * old value). Initializes *stored_out = 0 on entry when stored_out != NULL. */
+ * old value). Initializes *stored_out = 0 on entry when stored_out != NULL.
+ * When displaced_out != NULL, initializes *displaced_out = PyValue_NULL on
+ * entry and transfers ownership of any displaced old value into *displaced_out
+ * instead of closing it inside the store. */
 PyAPI_FUNC(int) _PyDict_SetValueReportStore(PyObject *, PyValueBorrow,
-                                            PyValueBorrow, int *);
+                                            PyValueBorrow, int *, PyValue *);
 #define PyDict_GetValue(D, K, R) (PyDict_GetValue)(D, PyValue_Borrow(K), R)
 #define PyDict_SetValue(D, K, V) \
     (PyDict_SetValue)(D, PyValue_Borrow(K), PyValue_Borrow(V))
-#define _PyDict_SetValueReportStore(D, K, V, S) \
-    (_PyDict_SetValueReportStore)(D, PyValue_Borrow(K), PyValue_Borrow(V), S)
+#define _PyDict_SetValueReportStore(D, K, V, S, R) \
+    (_PyDict_SetValueReportStore)(D, PyValue_Borrow(K), PyValue_Borrow(V), S, R)
 #define PyDict_DelValue(D, K) (PyDict_DelValue)(D, PyValue_Borrow(K))
 #define PyDict_ContainsValue(D, K) (PyDict_ContainsValue)(D, PyValue_Borrow(K))
 /* The same operations for a caller that has proven the container: a dict or

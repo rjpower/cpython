@@ -5052,29 +5052,38 @@ branch_handler_vectorcall(
     // The spec (PEP 669) allows spurious events after a DISABLE,
     // so a best effort is good enough.
     assert(PyVectorcall_NARGS(nargsf) >= 3);
-    PyCodeObject *code = (PyCodeObject *)PyValue_AsKnownObjectBorrow(PyValue_Borrow(args[0]));
+    PyObject *code_obj = PyValue_IsObject(PyValue_Borrow(args[0]))
+        ? PyValue_AsKnownObjectBorrow(PyValue_Borrow(args[0]))
+        : NULL;
+    if (code_obj == NULL || !PyCode_Check(code_obj)) {
+        PyObject *handler = Py_NewRef(self->handler);
+        PyValue res = _PyValue_VectorcallTstate(
+            tstate, _borrowed_word(handler), args, nargsf, kwnames);
+        _PyObject_DecRefDraining(handler);
+        return res;
+    }
+    PyCodeObject *code = (PyCodeObject *)code_obj;
     /* The interpreter passes an inline int, but PyMonitoring_FireBranch*Event
      * callers can pass any int object. */
-    int src_offset;
+    int bc_offset;
     if (PyValue_IsInlineInt(PyValue_Borrow(args[1]))) {
-        src_offset = (int)PyValue_InlineInt64(PyValue_Borrow(args[1]));
+        bc_offset = (int)PyValue_InlineInt64(PyValue_Borrow(args[1]));
     }
     else {
-        src_offset = _PyValue_AsInt(PyValue_Borrow(args[1]));
-        if (src_offset == -1 && PyErr_Occurred()) {
+        bc_offset = _PyValue_AsInt(PyValue_Borrow(args[1]));
+        if (bc_offset == -1 && PyErr_Occurred()) {
             return PyValue_NULL;
         }
     }
     PyValue disable = _borrowed_word(&_PyInstrumentation_DISABLE);
-    if (code->_co_exec == NULL || src_offset < 0 ||
-        src_offset >= (int)(Py_SIZE(code) * sizeof(_Py_CODEUNIT))) {
+    if (code->_co_exec == NULL || bc_offset < 0 ||
+        bc_offset >= (int)(Py_SIZE(code) * sizeof(_Py_CODEUNIT))) {
         return disable;
     }
-    src_offset = branch_word(code, src_offset);
+    int src_offset = branch_word(code, bc_offset);
     if (src_offset >= (int)code->_co_exec->nwords) {
         return disable;
     }
-    int base = base_handler(code, src_offset);
     if (!(word_has_events(code, src_offset) && code->_co_monitoring != NULL &&
           location_observed(code->_co_monitoring, src_offset))) {
         /* Already disabled */
@@ -5088,27 +5097,25 @@ branch_handler_vectorcall(
     _PyObject_DecRefDraining(handler);
     if (PyValue_IsObject(res) &&
         PyValue_AsKnownObjectBorrow(res) == &_PyInstrumentation_DISABLE) {
-        int offset;
-        int other_event;
-        if (is_branch(base)) {
-            // Both branches are events of the jump's own location
-            offset = src_offset;
-            other_event = right ? PY_MONITORING_EVENT_BRANCH_LEFT
-                                : PY_MONITORING_EVENT_BRANCH_RIGHT;
-        }
-        else {
-            // The BRANCH_LEFT of an `async for`: its other branch is the
-            // END_ASYNC_FOR, which we cannot find from here
-            return res;
-        }
         PyInterpreterState *interp = _PyInterpreterState_GET();
         _PyEval_StopTheWorld(interp);
-        if (word_has_events(code, offset) && code->_co_monitoring != NULL &&
+        if (code->_co_exec != NULL && code->_co_monitoring != NULL &&
             code->_co_monitoring->tools != NULL)
         {
-            bool had = location_has_tools(code, offset);
-            remove_tools(code, offset, other_event, 1 << tool_id);
-            observation_disabled(code, offset, had);
+            int offset = branch_word(code, bc_offset);
+            if (offset < (int)code->_co_exec->nwords &&
+                is_branch(base_handler(code, offset)) &&
+                word_has_events(code, offset))
+            {
+                // Both branches are events of the jump's own location;
+                // `async for` BRANCH_LEFT is on SEND, where is_branch() is
+                // false because its other branch is on END_ASYNC_FOR.
+                int other_event = right ? PY_MONITORING_EVENT_BRANCH_LEFT
+                                        : PY_MONITORING_EVENT_BRANCH_RIGHT;
+                bool had = location_has_tools(code, offset);
+                remove_tools(code, offset, other_event, 1 << tool_id);
+                observation_disabled(code, offset, had);
+            }
         }
         _PyEval_StartTheWorld(interp);
     }

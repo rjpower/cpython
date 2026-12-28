@@ -839,17 +839,26 @@ _PyJitIR_CompactGuardSnaps(_PyJitIR *ir, uint32_t keep_nins,
     _PyJitSnap *old_snaps = NULL;
     if (old_ng > 0) {
         old_snaps = _PyJitZone_Alloc(ir->zone, (size_t)old_ng * sizeof(_PyJitSnap));
-        if (old_snaps != NULL) {
-            memcpy(old_snaps, ir->snaps, (size_t)old_ng * sizeof(_PyJitSnap));
+        if (old_snaps == NULL) {
+            ir->error = 1;
+            for (uint32_t k = 0; k < keep_nins; k++) {
+                ir->ins[k].snap = _PyJIT_NO_SNAP;
+            }
+            ir->nsnaps = 0;
+            ir->nins = keep_nins;
+            ir->epoch++;
+            if (out_new_ng != NULL) {
+                *out_new_ng = 0;
+            }
+            return;
         }
+        memcpy(old_snaps, ir->snaps, (size_t)old_ng * sizeof(_PyJitSnap));
     }
     uint16_t new_ng = 0;
     for (uint32_t k = 0; k < keep_nins; k++) {
         uint16_t s = ir->ins[k].snap;
         if (s != _PyJIT_NO_SNAP && s < old_ng) {
-            if (old_snaps != NULL) {
-                ir->snaps[new_ng] = old_snaps[s];
-            }
+            ir->snaps[new_ng] = old_snaps[s];
             if (out_remap != NULL) {
                 out_remap[new_ng] = s;
             }

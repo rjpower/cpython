@@ -237,26 +237,53 @@ _PyRegPass_CopyProp(_PyRegCfg *cfg)
  *
  * A STORE_FAST z of the value an op produces, where the op's format lets
  * dst name a local: the op writes z, and its handler releases z's old
- * value as STORE_FAST would.  The ops in between, if any, must not read or
- * write z, must not read the value, and must not raise, jump or run other
- * code, so that nothing can see z change early: if the producer itself
- * raises, as in z = f(z), z keeps its old value. */
+ * value as STORE_FAST would.  Releasing z's old value may run arbitrary
+ * Python in __del__, which can mutate any local via frame.f_locals as well
+ * as globals, attributes, or object __class__.  Therefore, any intervening
+ * ops between the producer and STORE_FAST z must be completely pure and
+ * independent of frame locals/cells/mutable state (code-pinned constants,
+ * PUSH_NULL, NOPs, or temporary-only moves) and must not read value, change
+ * line, jump, or write any local.  If the producer itself raises, as in
+ * z = f(z), z keeps its old value. */
 
-/* Whether op reads or writes local z */
+/* Whether an intervening op between a producer and STORE_FAST z is pure
+ * enough to execute after z's old value is released and drained. */
 static int
-touches_local(const _PyRegCfg *cfg, const _PyRegOp *op, int z)
+store_elim_can_cross(const _PyRegCfg *cfg, const _PyRegOp *op, int value)
 {
-    if (_PyRegOp_WritesLocal(cfg, op, z) || written_local(op) == z) {
-        return 1;
-    }
-    // A handler that reads the slot its oparg names
-    int role = _PyStack_OpargRole(_PyRegCfg_FormatOf(op->opcode));
-    if ((role == _PyIR_ROLE_LOCAL_IN || role == _PyIR_ROLE_CELL)
-        && op->oparg == z)
+    if (op->target >= 0 || op->dst >= 0 || written_local(op) >= 0
+        || op->nstage > 0 || reads_count(cfg, op, value) > 0)
     {
-        return 1;
+        return 0;
     }
-    return reads_count(cfg, op, z) > 0;
+    switch (op->opcode) {
+        case PUSH_NULL:
+        case NOP:
+        case NOT_TAKEN:
+        case ROP_OP_Const_Small:
+        case ROP_OP_Const_Common:
+        case ROP_OP_Const_Pool:
+            return 1;
+        case ROP_OP_Move_Copy:
+        case ROP_OP_Move_Transfer:
+        case ROP_OP_Rotate_Cycle: {
+            const int *in = _PyReg_IN(cfg, op);
+            for (int k = 0; k < op->nread + op->nimplicit; k++) {
+                if (in[k] < cfg->nlocalsplus) {
+                    return 0;
+                }
+            }
+            const int *out = _PyReg_OUT(cfg, op);
+            for (int j = 0; j < op->nout; j++) {
+                if (out[j] < cfg->nlocalsplus) {
+                    return 0;
+                }
+            }
+            return 1;
+        }
+        default:
+            return 0;
+    }
 }
 
 /* The op that may write the value of store into its local, or NULL */
@@ -265,7 +292,6 @@ store_producer(_PyRegCfg *cfg, int region_start, int s)
 {
     _PyRegOp *store = &cfg->ops[s];
     int value = _PyReg_IN(cfg, store)[0];
-    int z = store->oparg;
     if (value < cfg->nlocalsplus) {
         return NULL;
     }
@@ -288,13 +314,8 @@ store_producer(_PyRegCfg *cfg, int region_start, int s)
                 }
             }
         }
-        // An op that writes a local releases its old value, which may run
-        // other code, as STORE_FAST does
-        if (cfg->op_cold[i].loc.lineno != cfg->op_cold[s].loc.lineno || op->target >= 0
-            || op->dst >= 0 || written_local(op) >= 0
-            || (_PyRegCfg_FormatOf(op->opcode)->effects
-                & (_PyIR_RAISES | _PyIR_ESCAPES))
-            || reads_count(cfg, op, value) > 0 || touches_local(cfg, op, z))
+        if (cfg->op_cold[i].loc.lineno != cfg->op_cold[s].loc.lineno
+            || !store_elim_can_cross(cfg, op, value))
         {
             return NULL;
         }

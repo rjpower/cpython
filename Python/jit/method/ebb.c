@@ -932,6 +932,9 @@ _PyJitRef
 _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t field, int64_t imm,
                          const _PyJitRef *args, int nargs)
 {
+    if (be->m->failed) {
+        return _PyJIT_NO_REF;
+    }
     _PyJitRef cfold = be_try_fold_const_op(be, op, rep, field, imm, args, nargs);
     if (cfold != _PyJIT_NO_REF) {
         return cfold;
@@ -967,8 +970,8 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
     if (nargs == 2 && (_PyJitFold_IsCompareOp(op) || op == _PyJIT_OP_obj_AddressAt)) {
         JitInsSpan sp = _PyJitIR_Span(ir);
         int is_cmp = _PyJitFold_IsCompareOp(op);
-        int c0 = sp.ins[args[0]].op == _PyJIT_OP_core_Const;
-        int c1 = sp.ins[args[1]].op == _PyJIT_OP_core_Const;
+        int c0 = args[0] < sp.n && sp.ins[args[0]].op == _PyJIT_OP_core_Const;
+        int c1 = args[1] < sp.n && sp.ins[args[1]].op == _PyJIT_OP_core_Const;
         for (uint16_t i = 0; i < ebb->nexprs; i++) {
             const MJEbbExpr *e = &ebb->exprs[i];
             if (e->op != op) {
@@ -1032,7 +1035,7 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
                 nargs == 1 && ebb_field_is_cacheable(field, imm))
             {
                 JitInsSpan sp = _PyJitIR_Span(ir);
-                int oc = sp.ins[args[0]].op == _PyJIT_OP_core_Const;
+                int oc = args[0] < sp.n && sp.ins[args[0]].op == _PyJIT_OP_core_Const;
                 int64_t ocv = oc ? sp.ins[args[0]].imm : 0;
                 for (uint16_t i = 0; i < ebb->nfields; i++) {
                     const MJEbbField *f = &ebb->fields[i];
@@ -1271,6 +1274,9 @@ _PyMethodJit_BeEmitOp(MJBlockEmit *be, uint16_t op, uint8_t rep,
                       uint16_t field, int64_t imm,
                       const _PyJitRef *args, int nargs)
 {
+    if (be->m->failed) {
+        return _PyJIT_NO_REF;
+    }
     if (rep != _PyJIT_REP_NONE &&
         (_PyJit_Ops[op].lowering != _PyJIT_LOWER_CALL || _PyJit_Ops[op].pure)) {
         _PyJitRef folded = _PyMethodJit_BeTryFoldOp(

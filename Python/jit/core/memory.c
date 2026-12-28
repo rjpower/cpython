@@ -15,6 +15,7 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"
+#include "pycore_pymem.h"         // _PyMem_DefaultRaw*()
 #include "platform.h"
 
 #ifdef _PY_JIT_SUPPORTED
@@ -232,7 +233,7 @@ init_locked(void)
         return -1;
     }
     size_t npages = res_size / page_size;
-    uint8_t *used = PyMem_RawCalloc(npages, 1);
+    uint8_t *used = _PyMem_DefaultRawCalloc(npages, 1);
     if (used == NULL) {
         _PyJitOs_UnmapRange(base, res_size);
         return -1;
@@ -248,9 +249,9 @@ init_locked(void)
     {
         pages_per_chunk = THP_CHUNK_SIZE / page_size;
         nchunks = res_size / THP_CHUNK_SIZE;
-        chunks = PyMem_RawCalloc(nchunks, sizeof(JitChunk));
+        chunks = _PyMem_DefaultRawCalloc(nchunks, sizeof(JitChunk));
         if (chunks == NULL) {
-            PyMem_RawFree(used);
+            _PyMem_DefaultRawFree(used);
             _PyJitOs_UnmapRange(base, res_size);
             return -1;
         }
@@ -363,7 +364,7 @@ chunk_reback_as_thp(size_t c, JitChunk *chunk)
     size_t p_end = p_start + ppc;
     uint8_t *base = chunk_base_ptr(c);
     size_t nlive = chunk->live_pages;
-    uint8_t *backup = PyMem_RawMalloc(nlive * page_size);
+    uint8_t *backup = _PyMem_DefaultRawMalloc(nlive * page_size);
     if (backup == NULL) {
         return 0;
     }
@@ -377,7 +378,7 @@ chunk_reback_as_thp(size_t c, JitChunk *chunk)
     }
     assert(copied == nlive);
     if (_PyJitOs_Protect(base, THP_CHUNK_SIZE, JIT_PROT_RW) < 0) {
-        PyMem_RawFree(backup);
+        _PyMem_DefaultRawFree(backup);
         chunk_restore_4k_protections(c);
         return -1;
     }
@@ -398,7 +399,7 @@ chunk_reback_as_thp(size_t c, JitChunk *chunk)
     assert(restored == copied);
     _PyJitOs_FlushIcache(base, THP_CHUNK_SIZE);
     _PyJitOs_CodeWriteEnd();
-    PyMem_RawFree(backup);
+    _PyMem_DefaultRawFree(backup);
     if (_PyJitOs_Protect(base, THP_CHUNK_SIZE, JIT_PROT_RX) < 0) {
         PyMutex_Unlock(&memory.lock);
         Py_FatalError(discarded
@@ -751,7 +752,7 @@ slab_table_ensure_capacity(void)
         return 0;
     }
     size_t new_cap = memory.slab_table_cap == 0 ? 64 : memory.slab_table_cap * 2;
-    JitSlab **new_table = PyMem_RawCalloc(new_cap, sizeof(JitSlab *));
+    JitSlab **new_table = _PyMem_DefaultRawCalloc(new_cap, sizeof(JitSlab *));
     if (new_table == NULL) {
         return -1;
     }
@@ -766,7 +767,7 @@ slab_table_ensure_capacity(void)
             new_table[idx] = s;
         }
     }
-    PyMem_RawFree(memory.slab_table);
+    _PyMem_DefaultRawFree(memory.slab_table);
     memory.slab_table = new_table;
     memory.slab_table_cap = new_cap;
     return 0;
@@ -845,9 +846,9 @@ static void
 slab_destroy(JitSlab *slab)
 {
     if (slab->free_list != slab->inline_free) {
-        PyMem_RawFree(slab->free_list);
+        _PyMem_DefaultRawFree(slab->free_list);
     }
-    PyMem_RawFree(slab);
+    _PyMem_DefaultRawFree(slab);
 }
 
 static JitSlab *
@@ -861,7 +862,7 @@ slab_create_locked(_PyJitMemPool pool)
         return NULL;
     }
     size_t alloc_size = sizeof(JitSlab) + slab_bitmap_words() * sizeof(uint64_t);
-    JitSlab *slab = PyMem_RawCalloc(1, alloc_size);
+    JitSlab *slab = _PyMem_DefaultRawCalloc(1, alloc_size);
     if (slab == NULL) {
         return NULL;
     }
@@ -872,13 +873,13 @@ slab_create_locked(_PyJitMemPool pool)
     }
     if (chunk != NULL && chunk->is_thp) {
         if (chunk_ensure_rw(chunk_index(first)) < 0) {
-            PyMem_RawFree(slab);
+            _PyMem_DefaultRawFree(slab);
             return NULL;
         }
     }
     else {
         if (_PyJitOs_Protect(page_start, memory.page_size, JIT_PROT_RW) < 0) {
-            PyMem_RawFree(slab);
+            _PyMem_DefaultRawFree(slab);
             return NULL;
         }
     }
@@ -1034,15 +1035,15 @@ slab_free_space(JitSlab *slab, uint32_t offset, uint32_t aligned)
             uint16_t new_cap = (uint16_t)(slab->capfree * 2);
             JitSlabFree *new_buf;
             if (slab->free_list == slab->inline_free) {
-                new_buf = PyMem_RawMalloc((size_t)new_cap * sizeof(JitSlabFree));
+                new_buf = _PyMem_DefaultRawMalloc((size_t)new_cap * sizeof(JitSlabFree));
                 if (new_buf != NULL) {
                     memcpy(new_buf, slab->inline_free,
                            (size_t)slab->nfree * sizeof(JitSlabFree));
                 }
             }
             else {
-                new_buf = PyMem_RawRealloc(slab->free_list,
-                                           (size_t)new_cap * sizeof(JitSlabFree));
+                new_buf = _PyMem_DefaultRawRealloc(slab->free_list,
+                                                   (size_t)new_cap * sizeof(JitSlabFree));
             }
             if (new_buf != NULL) {
                 slab->free_list = new_buf;

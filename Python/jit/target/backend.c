@@ -1630,6 +1630,10 @@ build_reentry_plan(_PyJitCodegen *c, uint32_t anchor, reentry_plan *plan)
         plan->phi_facts[i] = facts;
     }
     plan->nphis = nphis;
+    int nlocalsplus = -1;
+    if (ir->ncodes > 0 && ir->codes[0] != NULL) {
+        nlocalsplus = ((PyCodeObject *)ir->codes[0])->co_nlocalsplus;
+    }
     for (uint32_t h = 0; h < hdr_snap->nhomes; h++) {
         const _PyJitHome *hm = &ir->homes[hdr_snap->homes + h];
         if (hm->frame != 0 || hm->restore == _PyJIT_RESTORE_KEEP) {
@@ -1638,10 +1642,13 @@ build_reentry_plan(_PyJitCodegen *c, uint32_t anchor, reentry_plan *plan)
         if (hm->value > loop && hm->value < body_start) {
             continue;
         }
-        /* A dead temp cleared to NULL (Const #0) is already NULL at the
-         * header; any other non-phi dirty home must not be written by a side
-         * trace that re-enters at the loop header. */
-        if (ir->ins[hm->value].op == _PyJIT_OP_core_Const &&
+        /* A dead temp cleared to NULL (Const #0 with RESTORE_STORE) is
+         * already NULL at the header; any other non-phi dirty home must not
+         * be written by a side trace that re-enters at the loop header. */
+        if (hm->restore == _PyJIT_RESTORE_STORE &&
+            nlocalsplus >= 0 && (int)hm->slot >= nlocalsplus &&
+            ir->ins[hm->value].op == _PyJIT_OP_core_Const &&
+            ir->ins[hm->value].rep == _PyJIT_REP_WORD &&
             _PyJitV_core_Const_of(ir, hm->value).value == 0) {
             continue;
         }

@@ -2226,7 +2226,9 @@ _ctypes_resize_impl(PyObject *module, CDataObject *obj, Py_ssize_t size)
     }
     if ((size_t)size <= sizeof(obj->b_value)) {
         /* internal default buffer is large enough */
+        _ctypes_inline_box_cache_lock();
         obj->b_size = size;
+        _ctypes_inline_box_cache_unlock();
         goto done;
     }
     if (!_CDataObject_HasExternalBuffer(obj)) {
@@ -2235,20 +2237,26 @@ _ctypes_resize_impl(PyObject *module, CDataObject *obj, Py_ssize_t size)
         void *ptr = PyMem_Calloc(1, size);
         if (ptr == NULL)
             return _PyValue_FromObjectResult(PyErr_NoMemory());
+        _ctypes_inline_box_cache_lock();
         memmove(ptr, obj->b_ptr, obj->b_size);
         obj->b_ptr = ptr;
         obj->b_size = size;
         obj->b_gen = cdata_next_gen(st);
+        _ctypes_inline_box_cache_unlock();
     } else {
+        _ctypes_inline_box_cache_lock();
         void *old_ptr = obj->b_ptr;
         void *ptr = PyMem_Realloc(old_ptr, size);
-        if (ptr == NULL)
+        if (ptr == NULL) {
+            _ctypes_inline_box_cache_unlock();
             return _PyValue_FromObjectResult(PyErr_NoMemory());
+        }
         obj->b_ptr = ptr;
         obj->b_size = size;
         if (ptr != old_ptr) {
             obj->b_gen = cdata_next_gen(st);
         }
+        _ctypes_inline_box_cache_unlock();
     }
   done:
     return PyValue_None;

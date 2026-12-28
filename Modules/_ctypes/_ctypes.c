@@ -880,6 +880,9 @@ cdata_find_buffer_owner(ctypes_state *st, PyObject *b_objects,
                         uint64_t expected_owner_gen,
                         const void *expected_mv_mbuf,
                         const void *expected_mv_obj);
+static int ctypes_inline_box_cache_has_entries(CDataInlineBoxCache *cache);
+static int ctypes_inline_box_cache_track_mv(CDataInlineBoxCache *cache,
+                                            PyObject *mv);
 
 /*[clinic input]
 _ctypes.CDataType.from_buffer as CDataType_from_buffer
@@ -960,9 +963,27 @@ CDataType_from_buffer_impl(PyObject *type, PyTypeObject *cls,
         return PyValue_NULL;
     }
 
+    int track_mv = ((info->flags & (TYPEFLAG_ISPOINTER | TYPEFLAG_HASPOINTER)) != 0 &&
+                    ctypes_inline_box_cache_has_entries(st->inline_box_cache));
+    if (track_mv) {
+        Py_INCREF(mv);
+    }
+
     if (-1 == KeepRef((CDataObject *)result, -1, mv)) {
+        if (track_mv) {
+            Py_DECREF(mv);
+        }
         Py_DECREF(result);
         return PyValue_NULL;
+    }
+
+    if (track_mv) {
+        int tr = ctypes_inline_box_cache_track_mv(st->inline_box_cache, mv);
+        Py_DECREF(mv);
+        if (tr < 0) {
+            Py_DECREF(result);
+            return PyValue_NULL;
+        }
     }
 
     return _PyValue_FromObjectResult(result);
@@ -2728,7 +2749,16 @@ PyCSimpleType_from_param_object(PyObject *type, PyTypeObject *cls, PyObject *val
     assert(strcmp(fd->code, fmt) == 0);
     parg->tag = fd->code;
     parg->pffi_type = fd->pffi_type;
-    parg->obj = fd->setfunc(&parg->value, value, info->size);
+    if (fd->setfunc == _ctypes_get_fielddesc("O")->setfunc) {
+        /* Transient FFI call parameter: PyCArgObject.obj retains a direct C
+         * PyObject* strong ref to value (never unboxed to PyValue), so do not
+         * intern transient inline values into CDataInlineBoxCache. */
+        *(PyObject **)&parg->value = value;
+        parg->obj = Py_NewRef(value);
+    }
+    else {
+        parg->obj = fd->setfunc(&parg->value, value, info->size);
+    }
     if (parg->obj)
         return (PyObject *)parg;
     PyObject *exc = PyErr_GetRaisedException();
@@ -3105,47 +3135,77 @@ _Static_assert(offsetof(CDataObject, b_objects) ==
 _Static_assert(offsetof(CDataObject, b_gen) ==
                offsetof(PyCFuncPtrObject, b_gen),
                "CDataObject and PyCFuncPtrObject b_gen offset mismatch");
+_Static_assert(offsetof(CDataObject, b_owned_prev) ==
+               offsetof(PyCFuncPtrObject, b_owned_prev),
+               "CDataObject and PyCFuncPtrObject b_owned_prev offset mismatch");
+_Static_assert(offsetof(CDataObject, b_owned_next) ==
+               offsetof(PyCFuncPtrObject, b_owned_next),
+               "CDataObject and PyCFuncPtrObject b_owned_next offset mismatch");
+_Static_assert(offsetof(CDataObject, b_cache) ==
+               offsetof(PyCFuncPtrObject, b_cache),
+               "CDataObject and PyCFuncPtrObject b_cache offset mismatch");
 _Static_assert(offsetof(CDataObject, b_value) ==
                offsetof(PyCFuncPtrObject, b_value),
                "CDataObject and PyCFuncPtrObject b_value offset mismatch");
 
 /* Per-interpreter intern cache for C-exported mortal inline PyObject* boxes
- * (int51 or non-NaN float64).
+ * (int51 or non-NaN float64), with interpreter-lifetime teardown and
+ * amortized O(1) mark-and-sweep eviction.
  *
  * When O_set() writes a raw PyObject* for an inline PyValue into C memory,
- * Python containers (including b_objects) unbox exact ints/floats to inline
- * PyValue representations without retaining a strong ref to the temporary
- * heap box.  Tying box lifetime to a single (b_objects, key) dict slot
- * cannot survive buffer copies (from_buffer_copy, memmove, struct copy),
- * shared-dict cast() key collisions, or multiple _ctypes module instances.
+ * Python containers (including b_objects dicts) unbox exact ints/floats to
+ * inline PyValue representations without retaining a strong ref to the
+ * temporary heap box.  Interning by exact PyValue bit pattern (val.bits —
+ * which distinguishes +0.0 vs -0.0 and every int51 value; NaNs are already
+ * heap PyFloatObjects) preserves raw C pointers across from_buffer_copy,
+ * memmove, cast() shared-dict key collisions, and _ctypes module reloads.
  *
- * Instead, O_set() interns each inline PyValue bit pattern (val.bits — which
- * distinguishes +0.0 vs -0.0 and every int51 value; NaNs are already heap
- * PyFloatObjects and never inline) into a per-interpreter cache refcounted
- * by live _ctypes module instances in that interpreter:
- *   - repeated exports of the same inline bit pattern reuse the exact same
- *     canonical PyLongObject / PyFloatObject (zero memory/refleak growth);
- *   - raw C pointers stay valid across copies, casts, and re-entrant KeepRef;
- *   - O_set() interns BEFORE writing to C memory and BEFORE KeepRef, so OOM
- *     leaves both C memory and b_objects untouched;
- *   - no dict dealloc-hook bits or per-dict pin registries are needed;
- *   - gc_verify() marks all cached boxes via PyModule_Type's extra trace
- *     traverse hook, and all cached boxes are released when the last _ctypes
- *     module instance in the interpreter finalizes.
+ * Lifetime & bounded memory guarantees:
+ *   - Transient FFI calls (from_param) and callback returns (restype=py_object)
+ *     bypass interning completely because PyCArgObject.obj / the C caller
+ *     directly owns the heap PyObject*.
+ *   - Cache lifetime is bound to the interpreter via PyUnstable_AtExit() rather
+ *     than _ctypes module_free(), so unloading _ctypes while backing buffers
+ *     (e.g. from_buffer bytearrays + saved _objects) remain alive never frees
+ *     exported boxes prematurely.
+ *   - Every owned CDataObject (b_needsfree != 0) is linked intrusively into
+ *     cache->owned_cdatas, and external writable memoryviews written via O_set
+ *     / pointer-containing from_buffer() are tracked via weakrefs in
+ *     cache->tracked_mvs.
+ *   - When cache->used reaches cache->sweep_threshold, an amortized mark-and-
+ *     sweep marks entries with Py_REFCNT(box) > 1 or referenced by raw words
+ *     in owned_cdatas / live tracked_mvs, evicts unreachable boxes (shrinking
+ *     the hash table if over-allocated), and updates sweep_threshold =
+ *     max(1024, kept * 2).  Never touches b_needsfree == 0 from_address memory.
+ *   - gc_verify() marks all cached boxes and tracked weakrefs via a
+ *     PyDict_Type extra trace-traverse hook keyed on interp->sysdict, so there
+ *     are zero verifier holes both before and after sys.modules.pop("_ctypes").
  */
+
+#define CDATA_INLINE_BOX_MIN_SWEEP_THRESHOLD 1024
 
 typedef struct {
     uintptr_t bits; /* 0 = empty; otherwise inline PyValue bits (>= Py_DOUBLE_OFFSET) */
     PyObject *box;  /* strong ref to canonical mortal PyLongObject / PyFloatObject */
+    uint8_t mark;   /* transient mark bit used during mark-and-sweep */
 } CDataInlineBoxSlot;
 
 struct _CDataInlineBoxCache {
     struct _CDataInlineBoxCache *next;
     PyInterpreterState *interp;
-    size_t refcount; /* number of live _ctypes module instances in interp */
+    size_t module_refs;        /* number of live _ctypes module instances in interp */
+    int atexit_registered;     /* 1 once PyUnstable_AtExit(interp, ...) succeeded */
+    int has_unaligned_store;   /* 1 if O_set ever wrote to a non-word-aligned ptr */
+    int sweeping;              /* re-entrancy guard during sweep */
     CDataInlineBoxSlot *slots;
     size_t capacity;
     size_t used;
+    size_t sweep_threshold;
+    CDataObject *owned_cdatas; /* intrusive doubly-linked list of b_needsfree != 0 */
+    PyObject **tracked_mvs;    /* weakrefs to PyMemoryViewObjects from from_buffer */
+    size_t tracked_mvs_len;
+    size_t tracked_mvs_cap;
+    uint64_t tracked_mvs_gen;
 };
 
 struct _KeepRefFrame {
@@ -3164,6 +3224,18 @@ struct _KeepRefFrame {
 static PyMutex ctypes_inline_box_caches_lock = {0};
 static CDataInlineBoxCache *ctypes_inline_box_caches = NULL;
 
+void
+_ctypes_inline_box_cache_lock(void)
+{
+    PyMutex_Lock(&ctypes_inline_box_caches_lock);
+}
+
+void
+_ctypes_inline_box_cache_unlock(void)
+{
+    PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+}
+
 static inline size_t
 ctypes_inline_box_hash_bits(uintptr_t bits)
 {
@@ -3176,6 +3248,200 @@ ctypes_inline_box_hash_bits(uintptr_t bits)
     return (size_t)x;
 }
 
+static void
+ctypes_inline_box_cache_link_cdata(CDataInlineBoxCache *cache, CDataObject *obj)
+{
+    if (cache == NULL || obj == NULL) {
+        return;
+    }
+    PyMutex_Lock(&ctypes_inline_box_caches_lock);
+    assert(obj->b_cache == NULL &&
+           obj->b_owned_prev == NULL &&
+           obj->b_owned_next == NULL);
+    CDataObject *head = cache->owned_cdatas;
+    obj->b_owned_prev = NULL;
+    obj->b_owned_next = head;
+    if (head != NULL) {
+        head->b_owned_prev = obj;
+    }
+    cache->owned_cdatas = obj;
+    FT_ATOMIC_STORE_PTR_RELEASE(obj->b_cache, cache);
+    PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+}
+
+static void
+ctypes_inline_box_cache_unlink_cdata(CDataObject *obj)
+{
+    if (FT_ATOMIC_LOAD_PTR_ACQUIRE(obj->b_cache) == NULL) {
+        return;
+    }
+    PyMutex_Lock(&ctypes_inline_box_caches_lock);
+    CDataInlineBoxCache *cache = obj->b_cache;
+    if (cache != NULL) {
+        if (obj->b_owned_prev != NULL) {
+            obj->b_owned_prev->b_owned_next = obj->b_owned_next;
+        }
+        else {
+            assert(cache->owned_cdatas == obj);
+            cache->owned_cdatas = obj->b_owned_next;
+        }
+        if (obj->b_owned_next != NULL) {
+            obj->b_owned_next->b_owned_prev = obj->b_owned_prev;
+        }
+        obj->b_owned_prev = NULL;
+        obj->b_owned_next = NULL;
+        FT_ATOMIC_STORE_PTR_RELEASE(obj->b_cache, NULL);
+    }
+    PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+}
+
+static void
+ctypes_inline_box_cache_mark_unaligned(CDataInlineBoxCache *cache)
+{
+    if (cache == NULL) {
+        return;
+    }
+    PyMutex_Lock(&ctypes_inline_box_caches_lock);
+    cache->has_unaligned_store = 1;
+    PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+}
+
+static int
+ctypes_inline_box_cache_has_entries(CDataInlineBoxCache *cache)
+{
+    if (cache == NULL) {
+        return 0;
+    }
+    PyMutex_Lock(&ctypes_inline_box_caches_lock);
+    int has = (cache->used > 0);
+    PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+    return has;
+}
+
+static int
+ctypes_inline_box_cache_track_mv(CDataInlineBoxCache *cache, PyObject *mv)
+{
+    if (cache == NULL || mv == NULL || !PyMemoryView_Check(mv)) {
+        return 0;
+    }
+    PyObject *wr = PyWeakref_NewRef(mv, NULL);
+    if (wr == NULL) {
+        return -1;
+    }
+    PyMutex_Lock(&ctypes_inline_box_caches_lock);
+    /* Callback-less PyWeakref_NewRef() returns the singleton weakref for mv,
+     * so pointer equality deduplicates repeated writes into the same view.
+     * Scan backwards so hot repeated writes hit at len - 1 in O(1). */
+    for (size_t i = cache->tracked_mvs_len; i > 0; i--) {
+        if (cache->tracked_mvs[i - 1] == wr) {
+            PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+            Py_DECREF(wr);
+            return 0;
+        }
+    }
+    if (cache->tracked_mvs_len == cache->tracked_mvs_cap) {
+        size_t new_cap = (cache->tracked_mvs_cap == 0)
+            ? 8
+            : cache->tracked_mvs_cap * 2;
+        if (new_cap > SIZE_MAX / sizeof(PyObject *)) {
+            PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+            Py_DECREF(wr);
+            PyErr_NoMemory();
+            return -1;
+        }
+        PyObject **new_arr = PyMem_RawRealloc(
+            cache->tracked_mvs, new_cap * sizeof(PyObject *));
+        if (new_arr == NULL) {
+            PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+            Py_DECREF(wr);
+            PyErr_NoMemory();
+            return -1;
+        }
+        cache->tracked_mvs = new_arr;
+        cache->tracked_mvs_cap = new_cap;
+    }
+    cache->tracked_mvs[cache->tracked_mvs_len++] = wr; /* steals ref */
+    cache->tracked_mvs_gen++;
+    PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+    return 0;
+}
+
+static void
+ctypes_inline_box_cache_destroy_unlocked(CDataInlineBoxCache *cache,
+                                         CDataInlineBoxSlot *slots,
+                                         size_t capacity,
+                                         PyObject **tracked_mvs,
+                                         size_t tracked_mvs_len)
+{
+    if (slots != NULL) {
+        for (size_t i = 0; i < capacity; i++) {
+            if (slots[i].bits != 0) {
+                Py_XDECREF(slots[i].box);
+            }
+        }
+        PyMem_RawFree(slots);
+    }
+    if (tracked_mvs != NULL) {
+        for (size_t i = 0; i < tracked_mvs_len; i++) {
+            Py_XDECREF(tracked_mvs[i]);
+        }
+        PyMem_RawFree(tracked_mvs);
+    }
+    PyMem_RawFree(cache);
+}
+
+static void
+ctypes_inline_box_cache_atexit(void *data)
+{
+    CDataInlineBoxCache *cache = (CDataInlineBoxCache *)data;
+    if (cache == NULL) {
+        return;
+    }
+    CDataInlineBoxSlot *slots = NULL;
+    size_t capacity = 0;
+    PyObject **tracked_mvs = NULL;
+    size_t tracked_mvs_len = 0;
+
+    PyMutex_Lock(&ctypes_inline_box_caches_lock);
+    CDataInlineBoxCache **pp = &ctypes_inline_box_caches;
+    while (*pp != NULL) {
+        if (*pp == cache) {
+            *pp = cache->next;
+            break;
+        }
+        pp = &(*pp)->next;
+    }
+    cache->next = NULL;
+
+    /* Detach any remaining CDataObjects (e.g. still in GC cycles collected
+     * right after _PyAtExit_Fini) so their PyCData_clear() is a safe no-op. */
+    CDataObject *cd = cache->owned_cdatas;
+    while (cd != NULL) {
+        CDataObject *next_cd = cd->b_owned_next;
+        cd->b_owned_prev = NULL;
+        cd->b_owned_next = NULL;
+        FT_ATOMIC_STORE_PTR_RELEASE(cd->b_cache, NULL);
+        cd = next_cd;
+    }
+    cache->owned_cdatas = NULL;
+
+    slots = cache->slots;
+    capacity = cache->capacity;
+    cache->slots = NULL;
+    cache->capacity = 0;
+    cache->used = 0;
+
+    tracked_mvs = cache->tracked_mvs;
+    tracked_mvs_len = cache->tracked_mvs_len;
+    cache->tracked_mvs = NULL;
+    cache->tracked_mvs_len = 0;
+    cache->tracked_mvs_cap = 0;
+    PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+
+    ctypes_inline_box_cache_destroy_unlocked(
+        cache, slots, capacity, tracked_mvs, tracked_mvs_len);
+}
+
 static CDataInlineBoxCache *
 ctypes_inline_box_cache_acquire(void)
 {
@@ -3186,23 +3452,68 @@ ctypes_inline_box_cache_acquire(void)
          c = c->next)
     {
         if (c->interp == interp) {
-            c->refcount++;
+            c->module_refs++;
             PyMutex_Unlock(&ctypes_inline_box_caches_lock);
             return c;
         }
     }
-    CDataInlineBoxCache *cache = PyMem_RawCalloc(1, sizeof(CDataInlineBoxCache));
-    if (cache == NULL) {
-        PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+    PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+
+    CDataInlineBoxCache *new_cache = PyMem_RawCalloc(
+        1, sizeof(CDataInlineBoxCache));
+    if (new_cache == NULL) {
         PyErr_NoMemory();
         return NULL;
     }
-    cache->interp = interp;
-    cache->refcount = 1;
-    cache->next = ctypes_inline_box_caches;
-    ctypes_inline_box_caches = cache;
+    new_cache->interp = interp;
+    new_cache->module_refs = 1;
+    new_cache->sweep_threshold = CDATA_INLINE_BOX_MIN_SWEEP_THRESHOLD;
+
+    PyMutex_Lock(&ctypes_inline_box_caches_lock);
+    for (CDataInlineBoxCache *c = ctypes_inline_box_caches;
+         c != NULL;
+         c = c->next)
+    {
+        if (c->interp == interp) {
+            c->module_refs++;
+            PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+            PyMem_RawFree(new_cache);
+            return c;
+        }
+    }
+    new_cache->next = ctypes_inline_box_caches;
+    ctypes_inline_box_caches = new_cache;
     PyMutex_Unlock(&ctypes_inline_box_caches_lock);
-    return cache;
+
+    if (PyUnstable_AtExit(interp, ctypes_inline_box_cache_atexit, new_cache) < 0) {
+        /* Roll back if no other module/cdata attached to new_cache. */
+        int free_now = 0;
+        PyMutex_Lock(&ctypes_inline_box_caches_lock);
+        assert(new_cache->module_refs > 0);
+        new_cache->module_refs--;
+        if (new_cache->module_refs == 0 && new_cache->owned_cdatas == NULL) {
+            CDataInlineBoxCache **pp = &ctypes_inline_box_caches;
+            while (*pp != NULL) {
+                if (*pp == new_cache) {
+                    *pp = new_cache->next;
+                    break;
+                }
+                pp = &(*pp)->next;
+            }
+            new_cache->next = NULL;
+            free_now = 1;
+        }
+        PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+        if (free_now) {
+            PyMem_RawFree(new_cache);
+        }
+        return NULL;
+    }
+
+    PyMutex_Lock(&ctypes_inline_box_caches_lock);
+    new_cache->atexit_registered = 1;
+    PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+    return new_cache;
 }
 
 static void
@@ -3212,10 +3523,23 @@ ctypes_inline_box_cache_release(CDataInlineBoxCache *cache)
         return;
     }
     int free_now = 0;
+    CDataInlineBoxSlot *slots = NULL;
+    size_t capacity = 0;
+    PyObject **tracked_mvs = NULL;
+    size_t tracked_mvs_len = 0;
+
     PyMutex_Lock(&ctypes_inline_box_caches_lock);
-    assert(cache->refcount > 0);
-    cache->refcount--;
-    if (cache->refcount == 0) {
+    if (cache->module_refs > 0) {
+        cache->module_refs--;
+    }
+    /* Normal lifetime is governed by PyUnstable_AtExit() so unloading _ctypes
+     * via sys.modules.pop("_ctypes") never frees boxes still referenced by
+     * live buffers / _objects.  Only free here on the rare OOM-before-atexit
+     * fallback path. */
+    if (!cache->atexit_registered &&
+        cache->module_refs == 0 &&
+        cache->owned_cdatas == NULL)
+    {
         CDataInlineBoxCache **pp = &ctypes_inline_box_caches;
         while (*pp != NULL) {
             if (*pp == cache) {
@@ -3225,21 +3549,406 @@ ctypes_inline_box_cache_release(CDataInlineBoxCache *cache)
             pp = &(*pp)->next;
         }
         cache->next = NULL;
+        slots = cache->slots;
+        capacity = cache->capacity;
+        cache->slots = NULL;
+        cache->capacity = 0;
+        cache->used = 0;
+        tracked_mvs = cache->tracked_mvs;
+        tracked_mvs_len = cache->tracked_mvs_len;
+        cache->tracked_mvs = NULL;
+        cache->tracked_mvs_len = 0;
+        cache->tracked_mvs_cap = 0;
         free_now = 1;
     }
     PyMutex_Unlock(&ctypes_inline_box_caches_lock);
 
     if (free_now) {
-        if (cache->slots != NULL) {
-            for (size_t i = 0; i < cache->capacity; i++) {
-                if (cache->slots[i].bits != 0) {
-                    Py_XDECREF(cache->slots[i].box);
+        ctypes_inline_box_cache_destroy_unlocked(
+            cache, slots, capacity, tracked_mvs, tracked_mvs_len);
+    }
+}
+
+static inline void
+ctypes_inline_box_mark_word(uintptr_t w,
+                            uintptr_t min_addr, uintptr_t max_addr,
+                            CDataInlineBoxSlot **addr_tab, size_t addr_mask,
+                            size_t *unmarked_remaining)
+{
+    if (w < min_addr || w > max_addr) {
+        return;
+    }
+    if ((w & (sizeof(void *) - 1)) != 0) {
+        return;
+    }
+    size_t idx = ctypes_inline_box_hash_bits(w) & addr_mask;
+    for (;;) {
+        CDataInlineBoxSlot *s = addr_tab[idx];
+        if (s == NULL) {
+            return;
+        }
+        if ((uintptr_t)s->box == w) {
+            if (!s->mark) {
+                s->mark = 1;
+                (*unmarked_remaining)--;
+            }
+            return;
+        }
+        idx = (idx + 1) & addr_mask;
+    }
+}
+
+static void
+ctypes_inline_box_scan_buffer(const char *buf, Py_ssize_t len,
+                              int scan_unaligned,
+                              uintptr_t min_addr, uintptr_t max_addr,
+                              CDataInlineBoxSlot **addr_tab, size_t addr_mask,
+                              size_t *unmarked_remaining)
+{
+    if (buf == NULL || len < (Py_ssize_t)sizeof(void *) ||
+        *unmarked_remaining == 0)
+    {
+        return;
+    }
+    size_t ulen = (size_t)len;
+    size_t step = scan_unaligned ? 1 : sizeof(void *);
+    if (!scan_unaligned && (((uintptr_t)buf) & (sizeof(void *) - 1)) != 0) {
+        step = 1;
+    }
+    size_t last = ulen - sizeof(void *);
+    for (size_t off = 0; off <= last; off += step) {
+        uintptr_t w;
+        memcpy(&w, buf + off, sizeof(w));
+        if (w >= min_addr && w <= max_addr) {
+            ctypes_inline_box_mark_word(w, min_addr, max_addr,
+                                        addr_tab, addr_mask,
+                                        unmarked_remaining);
+            if (*unmarked_remaining == 0) {
+                return;
+            }
+        }
+    }
+}
+
+/* Mark-and-sweep unreachable entries from cache.
+ * Called with ctypes_inline_box_caches_lock HELD; returns with lock RELEASED
+ * so evicted PyObject* boxes and pruned weakrefs are Py_DECREF'd outside lock. */
+static void
+ctypes_inline_box_cache_sweep_and_unlock(CDataInlineBoxCache *cache)
+{
+    cache->sweeping = 1;
+
+    /* Step 0: If there are tracked from_buffer memoryview weakrefs, snapshot
+     * them under lock, then resolve to live pinned PyMemoryViewObjects outside
+     * the lock (never call PyWeakref_GetRef / Py_DECREF while holding lock). */
+    PyObject **wr_snap = NULL;
+    uint8_t *wr_dead = NULL;
+    PyObject **live_mvs = NULL;
+    size_t n_wr_snap = 0;
+    size_t n_live_mvs = 0;
+    uint64_t snap_gen = cache->tracked_mvs_gen;
+    int skip_evict = 0;
+
+    if (cache->tracked_mvs_len > 0) {
+        n_wr_snap = cache->tracked_mvs_len;
+        wr_snap = PyMem_RawMalloc(n_wr_snap * sizeof(PyObject *));
+        wr_dead = PyMem_RawCalloc(n_wr_snap, sizeof(uint8_t));
+        live_mvs = PyMem_RawMalloc(n_wr_snap * sizeof(PyObject *));
+        if (wr_snap == NULL || wr_dead == NULL || live_mvs == NULL) {
+            /* OOM during sweep setup: abort sweep gracefully. */
+            cache->sweeping = 0;
+            PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+            PyMem_RawFree(wr_snap);
+            PyMem_RawFree(wr_dead);
+            PyMem_RawFree(live_mvs);
+            return;
+        }
+        for (size_t i = 0; i < n_wr_snap; i++) {
+            wr_snap[i] = Py_NewRef(cache->tracked_mvs[i]);
+        }
+        PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+
+        for (size_t i = 0; i < n_wr_snap; i++) {
+            PyObject *mv_obj = NULL;
+            int r = PyWeakref_GetRef(wr_snap[i], &mv_obj);
+            if (r > 0 && mv_obj != NULL) {
+                if (PyMemoryView_Check(mv_obj)) {
+                    PyMemoryViewObject *mv = (PyMemoryViewObject *)mv_obj;
+                    if ((mv->flags & _Py_MEMORYVIEW_RELEASED) == 0 &&
+                        mv->mbuf != NULL &&
+                        (mv->mbuf->flags & _Py_MANAGED_BUFFER_RELEASED) == 0 &&
+                        mv->view.buf != NULL &&
+                        mv->view.len >= (Py_ssize_t)sizeof(void *))
+                    {
+                        live_mvs[n_live_mvs++] = mv_obj;
+                        continue;
+                    }
+                }
+                Py_DECREF(mv_obj);
+                wr_dead[i] = 1;
+            }
+            else if (r == 0) {
+                wr_dead[i] = 1;
+            }
+            else {
+                PyErr_Clear();
+                skip_evict = 1;
+            }
+        }
+
+        PyMutex_Lock(&ctypes_inline_box_caches_lock);
+        if (cache->tracked_mvs_gen != snap_gen) {
+            /* A new external buffer was registered concurrently; retry next time. */
+            skip_evict = 1;
+        }
+    }
+
+    PyObject **evicted = NULL;
+    size_t n_evicted = 0;
+    PyObject **dead_wrs = NULL;
+    size_t n_dead_wrs = 0;
+
+    if (!skip_evict && cache->used > 0 && cache->slots != NULL) {
+        size_t unmarked_count = 0;
+        uintptr_t min_addr = UINTPTR_MAX;
+        uintptr_t max_addr = 0;
+
+        /* Step 1 & 2: Clear mark bits, mark entries with Py_REFCNT > 1, and
+         * compute tight [min_addr, max_addr] across unmarked boxes only. */
+        for (size_t i = 0; i < cache->capacity; i++) {
+            CDataInlineBoxSlot *s = &cache->slots[i];
+            if (s->bits == 0) {
+                continue;
+            }
+            if (Py_REFCNT(s->box) > 1) {
+                s->mark = 1;
+            }
+            else {
+                s->mark = 0;
+                uintptr_t a = (uintptr_t)s->box;
+                if (a < min_addr) {
+                    min_addr = a;
+                }
+                if (a > max_addr) {
+                    max_addr = a;
+                }
+                unmarked_count++;
+            }
+        }
+
+        /* Step 3: Build O(1) open-addressed pointer hash table for unmarked
+         * boxes and scan all owned_cdatas + live tracked_mvs buffers. */
+        int scan_ok = 1;
+        if (unmarked_count > 0) {
+            size_t addr_cap = 16;
+            while (addr_cap <= unmarked_count * 2) {
+                if (addr_cap > SIZE_MAX / 2) {
+                    scan_ok = 0;
+                    break;
+                }
+                addr_cap *= 2;
+            }
+            CDataInlineBoxSlot **addr_tab = NULL;
+            if (scan_ok) {
+                addr_tab = PyMem_RawCalloc(addr_cap, sizeof(CDataInlineBoxSlot *));
+                if (addr_tab == NULL) {
+                    scan_ok = 0;
                 }
             }
-            PyMem_RawFree(cache->slots);
+            if (scan_ok) {
+                size_t addr_mask = addr_cap - 1;
+                for (size_t i = 0; i < cache->capacity; i++) {
+                    CDataInlineBoxSlot *s = &cache->slots[i];
+                    if (s->bits != 0 && !s->mark) {
+                        size_t idx = ctypes_inline_box_hash_bits(
+                            (uintptr_t)s->box) & addr_mask;
+                        while (addr_tab[idx] != NULL) {
+                            idx = (idx + 1) & addr_mask;
+                        }
+                        addr_tab[idx] = s;
+                    }
+                }
+
+                size_t remaining = unmarked_count;
+                int scan_unaligned = cache->has_unaligned_store;
+
+                for (CDataObject *cd = cache->owned_cdatas;
+                     cd != NULL && remaining > 0;
+                     cd = cd->b_owned_next)
+                {
+                    if (cd->b_ptr != NULL &&
+                        cd->b_size >= (Py_ssize_t)sizeof(void *))
+                    {
+                        ctypes_inline_box_scan_buffer(
+                            cd->b_ptr, cd->b_size, scan_unaligned,
+                            min_addr, max_addr, addr_tab, addr_mask,
+                            &remaining);
+                    }
+                }
+
+                for (size_t i = 0; i < n_live_mvs && remaining > 0; i++) {
+                    PyMemoryViewObject *mv = (PyMemoryViewObject *)live_mvs[i];
+                    if ((mv->flags & _Py_MEMORYVIEW_RELEASED) == 0 &&
+                        mv->mbuf != NULL &&
+                        (mv->mbuf->flags & _Py_MANAGED_BUFFER_RELEASED) == 0 &&
+                        mv->view.buf != NULL &&
+                        mv->view.len >= (Py_ssize_t)sizeof(void *))
+                    {
+                        ctypes_inline_box_scan_buffer(
+                            (const char *)mv->view.buf, mv->view.len,
+                            scan_unaligned, min_addr, max_addr,
+                            addr_tab, addr_mask, &remaining);
+                    }
+                }
+
+                PyMem_RawFree(addr_tab);
+            }
         }
-        PyMem_RawFree(cache);
+
+        /* Step 4: Evict unmarked entries and right-size the hash table. */
+        if (scan_ok) {
+            size_t kept = 0;
+            size_t to_evict = 0;
+            for (size_t i = 0; i < cache->capacity; i++) {
+                if (cache->slots[i].bits != 0) {
+                    if (cache->slots[i].mark) {
+                        kept++;
+                    }
+                    else {
+                        to_evict++;
+                    }
+                }
+            }
+
+            if (to_evict > 0) {
+                size_t new_cap = 16;
+                while ((kept + 1) * 4 >= new_cap * 3) {
+                    new_cap *= 2;
+                }
+                CDataInlineBoxSlot *new_slots = PyMem_RawCalloc(
+                    new_cap, sizeof(CDataInlineBoxSlot));
+                evicted = PyMem_RawMalloc(to_evict * sizeof(PyObject *));
+                if (new_slots != NULL && evicted != NULL) {
+                    size_t new_mask = new_cap - 1;
+                    for (size_t i = 0; i < cache->capacity; i++) {
+                        CDataInlineBoxSlot *s = &cache->slots[i];
+                        if (s->bits == 0) {
+                            continue;
+                        }
+                        if (s->mark) {
+                            size_t idx = ctypes_inline_box_hash_bits(
+                                s->bits) & new_mask;
+                            while (new_slots[idx].bits != 0) {
+                                idx = (idx + 1) & new_mask;
+                            }
+                            new_slots[idx].bits = s->bits;
+                            new_slots[idx].box = s->box;
+                            new_slots[idx].mark = 0;
+                        }
+                        else {
+                            evicted[n_evicted++] = s->box;
+                        }
+                    }
+                    PyMem_RawFree(cache->slots);
+                    cache->slots = new_slots;
+                    cache->capacity = new_cap;
+                    cache->used = kept;
+                }
+                else {
+                    PyMem_RawFree(new_slots);
+                    PyMem_RawFree(evicted);
+                    evicted = NULL;
+                    n_evicted = 0;
+                }
+            }
+
+            /* Step 5: Update sweep_threshold = max(1024, cache->used * 2). */
+            size_t doubled = (cache->used <= SIZE_MAX / 2)
+                ? cache->used * 2
+                : SIZE_MAX;
+            cache->sweep_threshold =
+                (doubled > CDATA_INLINE_BOX_MIN_SWEEP_THRESHOLD)
+                ? doubled
+                : CDATA_INLINE_BOX_MIN_SWEEP_THRESHOLD;
+        }
     }
+
+    /* Prune dead/released memoryview weakrefs from cache->tracked_mvs. */
+    if (!skip_evict && n_wr_snap > 0 && cache->tracked_mvs_len > 0) {
+        size_t dead_count = 0;
+        for (size_t i = 0; i < n_wr_snap; i++) {
+            if (wr_dead[i]) {
+                dead_count++;
+            }
+        }
+        if (dead_count > 0) {
+            dead_wrs = PyMem_RawMalloc(dead_count * sizeof(PyObject *));
+            if (dead_wrs != NULL) {
+                size_t write_idx = 0;
+                for (size_t i = 0; i < cache->tracked_mvs_len; i++) {
+                    PyObject *cur = cache->tracked_mvs[i];
+                    int is_dead = 0;
+                    for (size_t j = 0; j < n_wr_snap; j++) {
+                        if (wr_dead[j] && wr_snap[j] == cur) {
+                            is_dead = 1;
+                            break;
+                        }
+                    }
+                    if (is_dead && n_dead_wrs < dead_count) {
+                        dead_wrs[n_dead_wrs++] = cur;
+                    }
+                    else {
+                        cache->tracked_mvs[write_idx++] = cur;
+                    }
+                }
+                cache->tracked_mvs_len = write_idx;
+                if (write_idx == 0) {
+                    PyMem_RawFree(cache->tracked_mvs);
+                    cache->tracked_mvs = NULL;
+                    cache->tracked_mvs_cap = 0;
+                }
+            }
+        }
+    }
+
+    cache->sweeping = 0;
+    PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+
+    /* Release all Python references outside the lock. */
+    for (size_t i = 0; i < n_evicted; i++) {
+        Py_DECREF(evicted[i]);
+    }
+    PyMem_RawFree(evicted);
+
+    for (size_t i = 0; i < n_live_mvs; i++) {
+        Py_DECREF(live_mvs[i]);
+    }
+    PyMem_RawFree(live_mvs);
+
+    for (size_t i = 0; i < n_wr_snap; i++) {
+        Py_DECREF(wr_snap[i]);
+    }
+    PyMem_RawFree(wr_snap);
+    PyMem_RawFree(wr_dead);
+
+    for (size_t i = 0; i < n_dead_wrs; i++) {
+        Py_DECREF(dead_wrs[i]);
+    }
+    PyMem_RawFree(dead_wrs);
+}
+
+static CDataInlineBoxCache *
+ctypes_inline_box_cache_find_locked(PyInterpreterState *interp)
+{
+    for (CDataInlineBoxCache *c = ctypes_inline_box_caches;
+         c != NULL;
+         c = c->next)
+    {
+        if (c->interp == interp) {
+            return c;
+        }
+    }
+    return NULL;
 }
 
 PyObject *
@@ -3248,24 +3957,15 @@ _ctypes_intern_inline_box(PyValueBorrow val, PyObject *candidate)
     uintptr_t bits = val.bits;
     assert(bits != 0 && PyValue_IsInline(val));
     PyInterpreterState *interp = _PyInterpreterState_GET();
+    size_t h = ctypes_inline_box_hash_bits(bits);
 
     PyMutex_Lock(&ctypes_inline_box_caches_lock);
-    CDataInlineBoxCache *cache = NULL;
-    for (CDataInlineBoxCache *c = ctypes_inline_box_caches;
-         c != NULL;
-         c = c->next)
-    {
-        if (c->interp == interp) {
-            cache = c;
-            break;
-        }
-    }
+    CDataInlineBoxCache *cache = ctypes_inline_box_cache_find_locked(interp);
     if (cache == NULL) {
         PyMutex_Unlock(&ctypes_inline_box_caches_lock);
         return Py_NewRef(candidate);
     }
 
-    size_t h = ctypes_inline_box_hash_bits(bits);
     if (cache->capacity > 0) {
         size_t mask = cache->capacity - 1;
         size_t idx = h & mask;
@@ -3280,6 +3980,34 @@ _ctypes_intern_inline_box(PyValueBorrow val, PyObject *candidate)
                 return res;
             }
             idx = (idx + 1) & mask;
+        }
+    }
+
+    if (cache->used >= cache->sweep_threshold && !cache->sweeping) {
+        ctypes_inline_box_cache_sweep_and_unlock(cache);
+
+        /* Re-acquire and re-check after unlocking for Py_DECREF. */
+        PyMutex_Lock(&ctypes_inline_box_caches_lock);
+        cache = ctypes_inline_box_cache_find_locked(interp);
+        if (cache == NULL) {
+            PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+            return Py_NewRef(candidate);
+        }
+        if (cache->capacity > 0) {
+            size_t mask = cache->capacity - 1;
+            size_t idx = h & mask;
+            for (;;) {
+                CDataInlineBoxSlot *s = &cache->slots[idx];
+                if (s->bits == 0) {
+                    break;
+                }
+                if (s->bits == bits) {
+                    PyObject *res = Py_NewRef(s->box);
+                    PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+                    return res;
+                }
+                idx = (idx + 1) & mask;
+            }
         }
     }
 
@@ -3300,7 +4028,9 @@ _ctypes_intern_inline_box(PyValueBorrow val, PyObject *candidate)
                 while (new_slots[idx].bits != 0) {
                     idx = (idx + 1) & new_mask;
                 }
-                new_slots[idx] = cache->slots[i];
+                new_slots[idx].bits = obits;
+                new_slots[idx].box = cache->slots[i].box;
+                new_slots[idx].mark = 0;
             }
         }
         PyMem_RawFree(cache->slots);
@@ -3315,6 +4045,7 @@ _ctypes_intern_inline_box(PyValueBorrow val, PyObject *candidate)
     }
     cache->slots[idx].bits = bits;
     cache->slots[idx].box = Py_NewRef(candidate);
+    cache->slots[idx].mark = 0;
     cache->used++;
     PyObject *res = Py_NewRef(candidate);
     PyMutex_Unlock(&ctypes_inline_box_caches_lock);
@@ -3322,24 +4053,33 @@ _ctypes_intern_inline_box(PyValueBorrow val, PyObject *candidate)
 }
 
 static int
-ctypes_module_trace_traverse(PyObject *op, visitproc visit, void *arg)
+ctypes_dict_trace_traverse(PyObject *op, visitproc visit, void *arg)
 {
-    if (!PyModule_CheckExact(op) || PyModule_GetDef(op) != &_ctypesmodule) {
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (op != interp->sysdict) {
         return 0;
     }
-    ctypes_state *st = (ctypes_state *)_PyModule_GetState(op);
-    if (st == NULL || st->inline_box_cache == NULL) {
-        return 0;
-    }
-    CDataInlineBoxCache *cache = st->inline_box_cache;
     int err = 0;
     PyMutex_Lock(&ctypes_inline_box_caches_lock);
-    if (cache->slots != NULL) {
-        for (size_t i = 0; i < cache->capacity; i++) {
-            if (cache->slots[i].bits != 0 && cache->slots[i].box != NULL) {
-                err = visit(cache->slots[i].box, arg);
-                if (err != 0) {
-                    break;
+    CDataInlineBoxCache *cache = ctypes_inline_box_cache_find_locked(interp);
+    if (cache != NULL) {
+        if (cache->slots != NULL) {
+            for (size_t i = 0; i < cache->capacity; i++) {
+                if (cache->slots[i].bits != 0 && cache->slots[i].box != NULL) {
+                    err = visit(cache->slots[i].box, arg);
+                    if (err != 0) {
+                        break;
+                    }
+                }
+            }
+        }
+        if (err == 0 && cache->tracked_mvs != NULL) {
+            for (size_t i = 0; i < cache->tracked_mvs_len; i++) {
+                if (cache->tracked_mvs[i] != NULL) {
+                    err = visit(cache->tracked_mvs[i], arg);
+                    if (err != 0) {
+                        break;
+                    }
                 }
             }
         }
@@ -3843,6 +4583,7 @@ static int
 PyCData_clear(PyObject *op)
 {
     CDataObject *self = _CDataObject_CAST(op);
+    ctypes_inline_box_cache_unlink_cdata(self);
     Py_CLEAR(self->b_objects);
     if ((self->b_needsfree)
         && _CDataObject_HasExternalBuffer(self))
@@ -4108,6 +4849,7 @@ PyCData_MallocBuffer(ctypes_state *st, CDataObject *obj, StgInfo *info)
     }
     obj->b_size = info->size;
     obj->b_gen = cdata_next_gen(st);
+    ctypes_inline_box_cache_link_cdata(st->inline_box_cache, obj);
     return 0;
 }
 
@@ -4736,13 +5478,41 @@ ctypes_setfunc_and_keepref(ctypes_state *st, CDataObject *mem, SETFUNC setfunc,
          setfunc == _ctypes_get_fielddesc("z")->setfunc ||
          setfunc == _ctypes_get_fielddesc("Z")->setfunc))
     {
+        CDataOwnedAnchor dst_anchor = cdata_owned_anchor_capture(
+            mem, ptr, (Py_ssize_t)sizeof(void *));
+        if (setfunc == _ctypes_get_fielddesc("O")->setfunc) {
+            PyValueBorrow val_b = PyValue_FromObjectBorrow(value);
+            if (PyValue_IsInline(val_b) && !_Py_IsImmortal(value)) {
+                if ((((uintptr_t)ptr) & (sizeof(void *) - 1)) != 0) {
+                    ctypes_inline_box_cache_mark_unaligned(st->inline_box_cache);
+                }
+                if (dst_anchor.root == NULL) {
+                    CDataObject *root = cdata_get_root(mem);
+                    if (root->b_objects != NULL && root->b_objects != Py_None) {
+                        PyObject *owner = cdata_find_buffer_owner(
+                            st, root->b_objects, ptr,
+                            (Py_ssize_t)sizeof(void *),
+                            0, 0, 0, NULL, NULL);
+                        if (owner != NULL) {
+                            int tr = 0;
+                            if (PyMemoryView_Check(owner)) {
+                                tr = ctypes_inline_box_cache_track_mv(
+                                    st->inline_box_cache, owner);
+                            }
+                            Py_DECREF(owner);
+                            if (tr < 0) {
+                                return -1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         void *staged = NULL;
         result = setfunc(&staged, value, size);
         if (result == NULL) {
             return -1;
         }
-        CDataOwnedAnchor dst_anchor = cdata_owned_anchor_capture(
-            mem, ptr, (Py_ssize_t)sizeof(void *));
         void *old_val = NULL;
         memcpy(&old_val, ptr, sizeof(void *));
         memcpy(ptr, &staged, sizeof(void *));
@@ -8082,8 +8852,8 @@ _ctypes_add_types(PyObject *mod)
 
     CREATE_TYPE(st->DictRemover_Type, &dictremover_spec, NULL, NULL);
     CREATE_TYPE(st->StructParam_Type, &structparam_spec, NULL, NULL);
-    _PyGC_RegisterTraceTraverse(PyModule_Type.tp_traverse,
-                                ctypes_module_trace_traverse);
+    _PyGC_RegisterTraceTraverse(PyDict_Type.tp_traverse,
+                                ctypes_dict_trace_traverse);
 
 #ifdef MS_WIN32
     CREATE_TYPE(st->PyComError_Type, &comerror_spec, NULL, PyExc_Exception);

@@ -202,6 +202,9 @@ struct tagCDataObject {
                                b_object list */
     PyObject *b_objects;        /* dictionary of references we need to keep, or Py_None */
     uint64_t b_gen;             /* monotonic generation of owned buffer */
+    CDataObject *b_owned_prev;  /* intrusive link in CDataInlineBoxCache.owned_cdatas */
+    CDataObject *b_owned_next;
+    CDataInlineBoxCache *b_cache;
     union value b_value;
 };
 
@@ -234,6 +237,9 @@ typedef struct {
                                    b_object list */
     PyObject *b_objects;        /* list of references we need to keep */
     uint64_t b_gen;             /* monotonic generation of owned buffer */
+    CDataObject *b_owned_prev;  /* intrusive link in CDataInlineBoxCache.owned_cdatas */
+    CDataObject *b_owned_next;
+    CDataInlineBoxCache *b_cache;
     union value b_value;
     /* end of tagCDataObject, additional fields follow */
 
@@ -296,6 +302,8 @@ extern void _ctypes_keepref_mark_raw_write(ctypes_state *st,
                                            const void *addr, size_t size);
 extern PyObject *_ctypes_intern_inline_box(PyValueBorrow val,
                                            PyObject *candidate);
+extern void _ctypes_inline_box_cache_lock(void);
+extern void _ctypes_inline_box_cache_unlock(void);
 
 #define PyCArrayTypeObject_Check(st, v)   PyObject_TypeCheck((v), (st)->PyCArrayType_Type)
 #define ArrayObject_Check(st, v)          PyObject_TypeCheck((v), (st)->PyCArray_Type)

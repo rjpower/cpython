@@ -60,8 +60,27 @@ typedef void (*_PyFinalizerCall)(PyObject *a, PyObject *b);
  * deallocator that runs then goes on without queueing again. */
 extern void _PyFinalizerQueue_PushDying(PyThreadState *tstate, PyObject *op);
 
-/* True when tstate is in C interpreter shutdown teardown with no active
- * Python/JIT frame or eval activation, not in GC collection, not already
+/* Saved sync-teardown bookmark for nested C shutdown teardown scopes. */
+typedef struct {
+    struct _PyInterpreterFrame *prev_frame;
+    struct _PyEvalActivation *prev_activation;
+    int prev_active;
+} _PyFinalizerSyncTeardownScope;
+
+/* Bookmark tstate's current Python frame and eval activation as the baseline
+ * for C shutdown teardown so can_run_sync_during_shutdown() allows synchronous
+ * finalizers at C teardown depth even when Py_Exit() / Py_FinalizeEx() was
+ * invoked beneath an active Python frame. */
+extern _PyFinalizerSyncTeardownScope
+_PyFinalizerQueue_EnterSyncTeardown(PyThreadState *tstate);
+
+extern void
+_PyFinalizerQueue_LeaveSyncTeardown(PyThreadState *tstate,
+                                    _PyFinalizerSyncTeardownScope scope);
+
+/* True when tstate is in C interpreter shutdown teardown at the bookmarked
+ * teardown frame/activation (or with no active Python/JIT frame or eval
+ * activation outside a teardown scope), not in GC collection, not already
  * draining, and with safe C stack headroom, so finalizers/callbacks can run
  * synchronously in upstream CPython order. */
 extern bool _PyFinalizerQueue_CanRunSyncDuringShutdown(PyThreadState *tstate);
@@ -72,6 +91,15 @@ extern bool _PyFinalizerQueue_CanRunSyncDuringShutdown(PyThreadState *tstate);
  * drains any nested entries queued by it, and returns -1 if op was
  * resurrected or 0 if the caller should proceed to deallocate op. */
 extern int _PyFinalizerQueue_RunDyingSync(PyThreadState *tstate, PyObject *op);
+
+/* Queue a weakref callback without triggering an immediate synchronous
+ * shutdown drain.  Used by weakref clearing loops that must clear and detach
+ * all peer weakrefs on an object before draining callbacks.  Steals both
+ * references; caller must ensure tstate != NULL and drain afterward when
+ * _PyFinalizerQueue_CanRunSyncDuringShutdown(tstate) is true. */
+extern void _PyFinalizerQueue_PushCallbackNoDrain(PyThreadState *tstate,
+                                                  PyObject *ref,
+                                                  PyObject *callback);
 
 /* Queue a weakref callback: callback(ref).  Steals both references. */
 extern void _PyFinalizerQueue_PushCallback(PyThreadState *tstate,

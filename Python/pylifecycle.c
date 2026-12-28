@@ -1977,6 +1977,8 @@ finalize_modules(PyThreadState *tstate)
         return;
     }
     int verbose = _PyInterpreterState_GetConfig(interp)->verbose;
+    _PyFinalizerSyncTeardownScope sync_scope =
+        _PyFinalizerQueue_EnterSyncTeardown(tstate);
 
     // Delete some special builtins._ and sys attributes first.  These are
     // common places where user values hide and people complain when their
@@ -2058,6 +2060,8 @@ finalize_modules(PyThreadState *tstate)
 
     // Collect garbage once more
     _PyGC_CollectNoFail(tstate);
+
+    _PyFinalizerQueue_LeaveSyncTeardown(tstate, sync_scope);
 }
 
 
@@ -2354,9 +2358,11 @@ make_pre_finalization_calls(PyThreadState *tstate, int subinterpreters)
 
         // Wrap up existing "threading"-module-created, non-daemon threads.
         wait_for_thread_shutdown(tstate);
+        _PyFinalizerQueue_Drain(tstate);
 
         // Make any remaining pending calls.
         _Py_FinishPendingCalls(tstate);
+        _PyFinalizerQueue_Drain(tstate);
 
         /* The interpreter is still entirely intact at this point, and the
         * exit funcs may be relying on that.  In particular, if some thread
@@ -2369,6 +2375,7 @@ make_pre_finalization_calls(PyThreadState *tstate, int subinterpreters)
         */
 
         _PyAtExit_Call(tstate->interp);
+        _PyFinalizerQueue_Drain(tstate);
 
         if (subinterpreters) {
             /* Clean up any lingering subinterpreters.
@@ -2378,6 +2385,7 @@ make_pre_finalization_calls(PyThreadState *tstate, int subinterpreters)
              * 2. The world must not be stopped, as finalizers can run.
              */
             finalize_subinterpreters();
+            _PyFinalizerQueue_Drain(tstate);
         }
 
         // This is used as a throttle to prevent constant spinning while
@@ -2410,6 +2418,8 @@ make_pre_finalization_calls(PyThreadState *tstate, int subinterpreters)
             }
         }
 
+        _PyFinalizerQueue_DrainPending(tstate);
+
         /* Stop the world to prevent other threads from creating threads or
          * atexit callbacks. On the default build, this is simply locked by
          * the GIL. For pending calls, we acquire the dedicated mutex, because
@@ -2426,6 +2436,7 @@ make_pre_finalization_calls(PyThreadState *tstate, int subinterpreters)
         int should_continue = (interp_has_threads(interp)
                               || interp_has_atexit_callbacks(interp)
                               || interp_has_pending_calls(interp)
+                              || _PyFinalizerQueue_Pending(tstate)
                               || has_subinterpreters);
 
         if (!should_continue) {
@@ -2504,6 +2515,9 @@ _Py_Finalize(_PyRuntimeState *runtime)
     }
     _PyEval_StartTheWorldAll(runtime);
     PyMutex_Unlock(&tstate->interp->ceval.pending.mutex);
+
+    _PyFinalizerSyncTeardownScope sync_scope =
+        _PyFinalizerQueue_EnterSyncTeardown(tstate);
 
     /* Clear frames of other threads to call objects destructors. Destructors
        will be called in the current Python thread. Since
@@ -2641,6 +2655,7 @@ _Py_Finalize(_PyRuntimeState *runtime)
     // XXX Ensure finalizer errors are handled properly.
 
     finalize_interp_clear(tstate);
+    _PyFinalizerQueue_LeaveSyncTeardown(tstate, sync_scope);
 
 #ifdef Py_TRACE_REFS
     /* Display addresses (& refcnts) of all objects still alive.
@@ -2891,6 +2906,10 @@ Py_EndInterpreter(PyThreadState *tstate)
 
     _PyEval_StartTheWorldAll(interp->runtime);
     PyMutex_Unlock(&interp->ceval.pending.mutex);
+
+    _PyFinalizerSyncTeardownScope sync_scope =
+        _PyFinalizerQueue_EnterSyncTeardown(tstate);
+
     _PyThreadState_DeleteList(list, /*is_after_fork=*/0);
 
     // XXX Call something like _PyImport_Disable() here?
@@ -2904,6 +2923,7 @@ Py_EndInterpreter(PyThreadState *tstate)
     _PyImport_FiniCore(tstate->interp);
 
     finalize_interp_clear(tstate);
+    _PyFinalizerQueue_LeaveSyncTeardown(tstate, sync_scope);
     finalize_interp_delete(tstate->interp);
 }
 

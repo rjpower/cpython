@@ -848,6 +848,10 @@ interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
     assert(tstate != NULL);
     interp->clearing_immortals = 1;
     _PyRuntimeState *runtime = interp->runtime;
+    _PyFinalizerSyncTeardownScope sync_scope = {NULL, NULL, 0};
+    if (tstate->interp == interp) {
+        sync_scope = _PyFinalizerQueue_EnterSyncTeardown(tstate);
+    }
 
     /* XXX Conditions we need to enforce:
 
@@ -1011,6 +1015,7 @@ interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
         /* We are now safe to fix tstate->_status.cleared. */
         // XXX Do this (much) earlier?
         tstate->_status.cleared = 1;
+        _PyFinalizerQueue_LeaveSyncTeardown(tstate, sync_scope);
     }
 
     for (int i=0; i < DICT_MAX_WATCHERS; i++) {

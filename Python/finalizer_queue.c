@@ -562,9 +562,16 @@ can_run_sync_during_shutdown(PyThreadState *tstate, _PyFinalizerQueue *q)
         return false;
     }
     _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
-    if ((tstate->current_frame != NULL &&
-         tstate->current_frame != tstate->base_frame) ||
-        impl->eval_activation != NULL)
+    if (q->sync_teardown_active) {
+        if (tstate->current_frame != q->sync_teardown_frame ||
+            impl->eval_activation != q->sync_teardown_activation)
+        {
+            return false;
+        }
+    }
+    else if ((tstate->current_frame != NULL &&
+              tstate->current_frame != tstate->base_frame) ||
+             impl->eval_activation != NULL)
     {
         return false;
     }
@@ -572,6 +579,37 @@ can_run_sync_during_shutdown(PyThreadState *tstate, _PyFinalizerQueue *q)
         return false;
     }
     return true;
+}
+
+_PyFinalizerSyncTeardownScope
+_PyFinalizerQueue_EnterSyncTeardown(PyThreadState *tstate)
+{
+    _PyFinalizerSyncTeardownScope saved = {NULL, NULL, 0};
+    if (tstate == NULL) {
+        return saved;
+    }
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    _PyFinalizerQueue *q = &impl->finalizers;
+    saved.prev_frame = q->sync_teardown_frame;
+    saved.prev_activation = q->sync_teardown_activation;
+    saved.prev_active = q->sync_teardown_active;
+    q->sync_teardown_frame = tstate->current_frame;
+    q->sync_teardown_activation = impl->eval_activation;
+    q->sync_teardown_active = 1;
+    return saved;
+}
+
+void
+_PyFinalizerQueue_LeaveSyncTeardown(PyThreadState *tstate,
+                                    _PyFinalizerSyncTeardownScope scope)
+{
+    if (tstate == NULL) {
+        return;
+    }
+    _PyFinalizerQueue *q = queue_of(tstate);
+    q->sync_teardown_frame = scope.prev_frame;
+    q->sync_teardown_activation = scope.prev_activation;
+    q->sync_teardown_active = scope.prev_active;
 }
 
 bool
@@ -697,25 +735,34 @@ _PyFinalizerQueue_PushFinalize(PyThreadState *tstate, PyObject *op)
 }
 
 void
+_PyFinalizerQueue_PushCallbackNoDrain(PyThreadState *tstate, PyObject *ref,
+                                      PyObject *callback)
+{
+    assert(tstate != NULL);
+    _PyFinalizerEntry e = {.kind = _PyFinalizer_CALLBACK, .a = ref,
+                           .b = callback};
+    _PyFinalizerQueue *q = queue_of(tstate);
+    _PyHonesty_NARROW(_PyHonesty_PYTHON, "the finalizer queue's push");
+    if (reserve(q) == 0) {
+        store(tstate, q, e);
+    }
+    else {
+        spill_callback(tstate, q, ref, callback);
+    }
+}
+
+void
 _PyFinalizerQueue_PushCallback(PyThreadState *tstate, PyObject *ref,
                                PyObject *callback)
 {
-    _PyFinalizerEntry e = {.kind = _PyFinalizer_CALLBACK, .a = ref,
-                           .b = callback};
     if (tstate == NULL) {
+        _PyFinalizerEntry e = {.kind = _PyFinalizer_CALLBACK, .a = ref,
+                               .b = callback};
         run_inline(tstate, &e);
         return;
     }
+    _PyFinalizerQueue_PushCallbackNoDrain(tstate, ref, callback);
     _PyFinalizerQueue *q = queue_of(tstate);
-    {
-        _PyHonesty_NARROW(_PyHonesty_PYTHON, "the finalizer queue's push");
-        if (reserve(q) == 0) {
-            store(tstate, q, e);
-        }
-        else {
-            spill_callback(tstate, q, ref, callback);
-        }
-    }
     if (Py_UNLIKELY(can_run_sync_during_shutdown(tstate, q))) {
         _PyFinalizerQueue_Drain(tstate);
     }
@@ -1036,6 +1083,9 @@ free_queue_storage(_PyFinalizerQueue *q)
 #endif
     q->callbacks_head = q->callbacks_tail = NULL;
     q->draining = 0;
+    q->sync_teardown_frame = NULL;
+    q->sync_teardown_activation = NULL;
+    q->sync_teardown_active = 0;
 }
 
 void

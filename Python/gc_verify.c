@@ -593,18 +593,31 @@ read_mappings(trace_t *t)
     if (f == NULL) {
         return -1;
     }
-    char line[512];
+    char line[1024];
     while (fgets(line, sizeof(line), f) != NULL) {
+        if (strchr(line, '\n') == NULL) {
+            int ch;
+            while ((ch = fgetc(f)) != '\n' && ch != EOF) {
+            }
+        }
         unsigned long start, end;
         char perms[8];
-        if (sscanf(line, "%lx-%lx %7s", &start, &end, perms) != 3) {
+        int path_offset = 0;
+        if (sscanf(line, "%lx-%lx %7s %*s %*s %*s %n",
+                   &start, &end, perms, &path_offset) != 3)
+        {
             continue;
         }
         if (perms[0] != 'r') {
             continue;
         }
-        // Skip [vvar] and device mappings, which can fault on reading.
-        if (strstr(line, "[vvar") != NULL || strstr(line, "/dev/") != NULL) {
+        const char *path = (path_offset > 0) ? line + path_offset : "";
+        // Skip [vvar*] and device mappings (excluding /dev/shm/), which can
+        // fault on reading.
+        if (strncmp(path, "[vvar", 5) == 0 ||
+            (strncmp(path, "/dev/", 5) == 0 &&
+             strncmp(path, "/dev/shm/", 9) != 0))
+        {
             continue;
         }
         if (rangelist_add(&t->readable, start, end, 0, 0) < 0) {
@@ -1536,7 +1549,7 @@ find_block_owners(trace_t *t, trace_hole *list, Py_ssize_t n)
     qsort(blocks, nblocks, sizeof(owned_block), owned_block_cmp);
     for (size_t i = 0; i <= t->objects.mask; i++) {
         uintptr_t op = t->objects.keys[i];
-        if (op == 0) {
+        if (op == 0 || !is_object(t, (PyObject *)op, 1)) {
             continue;
         }
         const range_t *r = rangelist_find(&t->pages, op);

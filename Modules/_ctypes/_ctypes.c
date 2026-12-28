@@ -3150,6 +3150,9 @@ typedef struct _CDataInlineBoxCache {
 struct _KeepRefFrame {
     struct _KeepRefFrame *prev;
     PyThreadState *tstate;     /* owning thread for strictly-nested rollback restore */
+#ifdef HAVE_FORK
+    pid_t pid;                 /* process id for pruning abandoned post-fork frames */
+#endif
     PyObject *b_objects;       /* borrowed exact dict */
     const char *key;
     size_t key_len;
@@ -3441,12 +3444,41 @@ keepref_loc_intersect(CDataObject *root1, uintptr_t addr1, size_t size1,
     return 1;
 }
 
+#ifdef HAVE_FORK
+/* Unlink stack-allocated KeepRefFrames abandoned by other threads across
+ * os.fork() without dereferencing their object/key pointers.  Caller holds
+ * stack->lock. */
+static inline void
+keepref_prune_forked_locked(KeepRefStack *stack, KeepRefFrame **pp,
+                            pid_t cur_pid, PyThreadState *cur_tstate)
+{
+    while (*pp != NULL) {
+        KeepRefFrame *f = *pp;
+        if (f->pid != cur_pid && f->tstate != cur_tstate) {
+            if (pp == &stack->active_frames) {
+                FT_ATOMIC_STORE_PTR_RELEASE(stack->active_frames, f->prev);
+            }
+            else {
+                *pp = f->prev;
+            }
+            continue;
+        }
+        pp = &f->prev;
+    }
+}
+#endif
+
 static inline void
 keepref_frame_push(KeepRefStack *stack, KeepRefFrame *frame,
                    PyObject *b_objects, const char *key, size_t key_len,
                    CDataObject *loc_root, uintptr_t loc_addr, size_t loc_size)
 {
-    frame->tstate = _PyThreadState_GET();
+    PyThreadState *cur_tstate = _PyThreadState_GET();
+    frame->tstate = cur_tstate;
+#ifdef HAVE_FORK
+    pid_t cur_pid = getpid();
+    frame->pid = cur_pid;
+#endif
     frame->b_objects = b_objects;
     frame->key = key;
     frame->key_len = key_len;
@@ -3456,6 +3488,12 @@ keepref_frame_push(KeepRefStack *stack, KeepRefFrame *frame,
     frame->stored = 0;
     frame->loc_superseded = 0;
     PyMutex_Lock(&stack->lock);
+#ifdef HAVE_FORK
+    if (stack->active_frames != NULL) {
+        keepref_prune_forked_locked(stack, &stack->active_frames,
+                                    cur_pid, cur_tstate);
+    }
+#endif
     frame->prev = stack->active_frames;
     FT_ATOMIC_STORE_PTR_RELEASE(stack->active_frames, frame);
     PyMutex_Unlock(&stack->lock);
@@ -3476,11 +3514,18 @@ keepref_frame_mark_enclosing(KeepRefStack *stack, KeepRefFrame *self_frame,
     {
         return;
     }
+#ifdef HAVE_FORK
+    pid_t cur_pid = getpid();
+    PyThreadState *cur_tstate = _PyThreadState_GET();
+#endif
     PyMutex_Lock(&stack->lock);
-    KeepRefFrame *start = (self_frame != NULL)
-        ? self_frame->prev
-        : stack->active_frames;
-    for (KeepRefFrame *f = start; f != NULL; f = f->prev) {
+    KeepRefFrame **start_pp = (self_frame != NULL)
+        ? &self_frame->prev
+        : &stack->active_frames;
+#ifdef HAVE_FORK
+    keepref_prune_forked_locked(stack, start_pp, cur_pid, cur_tstate);
+#endif
+    for (KeepRefFrame *f = *start_pp; f != NULL; f = f->prev) {
         size_t rs = 0, re = 0;
         int overlaps = keepref_loc_intersect(
             loc_root, loc_addr, loc_size,

@@ -1378,45 +1378,39 @@ clear_managed_weakrefs(PyObject *object)
         return;
     }
 
-    /* Pass 1 (no Python execution, no decrefs, no allocation):
-     * mark every weakref dead, unlink wr_prev/wr_next, and build an intrusive
-     * FIFO list of live weakrefs that have callbacks (holding an owned ref on
-     * each). Dying weakrefs (refcount 0 / parked in trashcan) keep their
+    /* Pass 1 (no Python execution, no decrefs, no sync drain):
+     * mark every weakref dead, unlink wr_prev/wr_next, detach wr_callback,
+     * and enqueue every live weakref's callback before running any of them.
+     * Dying weakrefs (refcount 0 / parked in trashcan) keep their
      * wr_callback for their own tp_dealloc -> clear_weakref() to release. */
-    PyWeakReference *cb_head = NULL;
-    PyWeakReference *cb_tail = NULL;
+    PyThreadState *tstate = _PyThreadState_GET();
+    bool pushed_callback = false;
     for (PyWeakReference *cur = head; cur != NULL; ) {
         PyWeakReference *next = cur->wr_next;
         FT_ATOMIC_STORE_PTR(cur->wr_object, Py_None);
         cur->wr_prev = NULL;
         cur->wr_next = NULL;
         if (cur->wr_callback != NULL && _Py_TryIncref((PyObject *)cur)) {
-            if (cb_tail == NULL) {
-                cb_head = cur;
+            PyObject *cb = cur->wr_callback;
+            cur->wr_callback = NULL;
+            if (tstate != NULL) {
+                _PyFinalizerQueue_PushCallbackNoDrain(
+                    tstate, (PyObject *)cur, cb);
+                pushed_callback = true;
             }
             else {
-                cb_tail->wr_next = cur;
+                _PyFinalizerQueue_PushCallback(NULL, (PyObject *)cur, cb);
             }
-            cb_tail = cur;
         }
         cur = next;
     }
 
-    /* Pass 2: every weakref is already marked dead and unlinked from the
-     * target list; push each queued callback (non-allocating spill on OOM). */
-    PyThreadState *tstate = _PyThreadState_GET();
-    for (PyWeakReference *cur = cb_head; cur != NULL; ) {
-        PyWeakReference *next = cur->wr_next;
-        cur->wr_next = NULL;
-        PyObject *cb = cur->wr_callback;
-        cur->wr_callback = NULL;
-        if (cb != NULL) {
-            _PyFinalizerQueue_PushCallback(tstate, (PyObject *)cur, cb);
-        }
-        else {
-            Py_DECREF((PyObject *)cur);
-        }
-        cur = next;
+    /* Pass 2: during synchronous C shutdown teardown, drain queued callbacks
+     * once every peer weakref on 'object' has been cleared and detached. */
+    if (pushed_callback &&
+        Py_UNLIKELY(_PyFinalizerQueue_CanRunSyncDuringShutdown(tstate)))
+    {
+        _PyFinalizerQueue_Drain(tstate);
     }
 }
 #endif
@@ -1466,30 +1460,50 @@ PyObject_ClearWeakRefs(PyObject *object)
     }
 
     /* Deal with non-canonical (subtypes or refs with callbacks) references.
-       Every reference is cleared now; each callback is queued with its
-       reference (pycore_finalizer_queue.h), and runs at the next drain. */
+       Pass 1: unlink and clear every remaining weakref, detach each live
+       weakref's callback, and enqueue it without draining (zero decrefs and
+       no Python execution mid-loop).  Dying weakrefs (refcount 0) keep their
+       wr_callback for their own weakref_dealloc() -> clear_weakref(). */
     PyThreadState *tstate = _PyThreadState_GET();
+    bool pushed_callback = false;
     for (int done = 0; !done;) {
         PyObject *callback = NULL;
         PyObject *ref = NULL;
         LOCK_WEAKREFS(object);
         PyWeakReference *cur = *list;
         if (cur != NULL) {
-            clear_weakref_lock_held(cur, &callback);
-            if (_Py_TryIncref((PyObject *) cur)) {
+            if (cur->wr_callback != NULL && _Py_TryIncref((PyObject *)cur)) {
                 ref = (PyObject *)cur;
+                clear_weakref_lock_held(cur, &callback);
+            }
+            else {
+                clear_weakref_lock_held(cur, NULL);
             }
         }
         done = (*list == NULL);
         UNLOCK_WEAKREFS(object);
 
         if (ref != NULL && callback != NULL) {
-            _PyFinalizerQueue_PushCallback(tstate, ref, callback);
+            if (tstate != NULL) {
+                _PyFinalizerQueue_PushCallbackNoDrain(tstate, ref, callback);
+                pushed_callback = true;
+            }
+            else {
+                _PyFinalizerQueue_PushCallback(NULL, ref, callback);
+            }
         }
         else {
             Py_XDECREF(ref);
             Py_XDECREF(callback);
         }
+    }
+
+    /* Pass 2: during synchronous C shutdown teardown, drain queued callbacks
+     * once every peer weakref on 'object' has been cleared and detached. */
+    if (pushed_callback &&
+        Py_UNLIKELY(_PyFinalizerQueue_CanRunSyncDuringShutdown(tstate)))
+    {
+        _PyFinalizerQueue_Drain(tstate);
     }
 }
 

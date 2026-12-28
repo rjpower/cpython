@@ -444,26 +444,27 @@ get_localsplus_names(PyCodeObject *co, _PyLocals_Kind kind, int num)
     return names;
 }
 
-int
-_PyCode_Validate(struct _PyCodeConstructor *con)
+static int
+validate_code_fields(int argcount, int posonlyargcount, int kwonlyargcount,
+                     int stacksize, int flags,
+                     PyObject *code, PyObject *consts, PyObject *names,
+                     PyObject *filename, PyObject *name, PyObject *qualname,
+                     PyObject *linetable, PyObject *exceptiontable,
+                     int nlocals)
 {
     /* Check argument types */
-    if (con->argcount < con->posonlyargcount || con->posonlyargcount < 0 ||
-        con->kwonlyargcount < 0 ||
-        con->stacksize < 0 || con->flags < 0 ||
-        con->code == NULL || !PyBytes_Check(con->code) ||
-        con->consts == NULL || !PyTuple_Check(con->consts) ||
-        con->names == NULL || !PyTuple_Check(con->names) ||
-        con->localsplusnames == NULL || !PyTuple_Check(con->localsplusnames) ||
-        con->localspluskinds == NULL || !PyBytes_Check(con->localspluskinds) ||
-        PyTuple_GET_SIZE(con->localsplusnames)
-            != PyBytes_GET_SIZE(con->localspluskinds) ||
-        con->name == NULL || !PyUnicode_Check(con->name) ||
-        con->qualname == NULL || !PyUnicode_Check(con->qualname) ||
-        con->filename == NULL || !PyUnicode_Check(con->filename) ||
-        con->linetable == NULL || !PyBytes_Check(con->linetable) ||
-        con->exceptiontable == NULL || !PyBytes_Check(con->exceptiontable)
-        ) {
+    if (argcount < posonlyargcount || posonlyargcount < 0 ||
+        kwonlyargcount < 0 ||
+        stacksize < 0 || flags < 0 ||
+        code == NULL || !PyBytes_Check(code) ||
+        consts == NULL || !PyTuple_Check(consts) ||
+        names == NULL || !PyTuple_Check(names) ||
+        name == NULL || !PyUnicode_Check(name) ||
+        qualname == NULL || !PyUnicode_Check(qualname) ||
+        filename == NULL || !PyUnicode_Check(filename) ||
+        linetable == NULL || !PyBytes_Check(linetable) ||
+        exceptiontable == NULL || !PyBytes_Check(exceptiontable))
+    {
         PyErr_BadInternalCall();
         return -1;
     }
@@ -471,14 +472,14 @@ _PyCode_Validate(struct _PyCodeConstructor *con)
     /* Make sure that code is indexable with an int, this is
        a long running assumption in ceval.c and many parts of
        the interpreter. */
-    if (PyBytes_GET_SIZE(con->code) > INT_MAX) {
+    if (PyBytes_GET_SIZE(code) > INT_MAX) {
         PyErr_SetString(PyExc_OverflowError,
                         "code: co_code larger than INT_MAX");
         return -1;
     }
-    if (PyBytes_GET_SIZE(con->code) % sizeof(_Py_CODEUNIT) != 0 ||
-        !_Py_IS_ALIGNED(PyBytes_AS_STRING(con->code), sizeof(_Py_CODEUNIT))
-        ) {
+    if (PyBytes_GET_SIZE(code) % sizeof(_Py_CODEUNIT) != 0 ||
+        !_Py_IS_ALIGNED(PyBytes_AS_STRING(code), sizeof(_Py_CODEUNIT)))
+    {
         PyErr_SetString(PyExc_ValueError, "code: co_code is malformed");
         return -1;
     }
@@ -486,14 +487,11 @@ _PyCode_Validate(struct _PyCodeConstructor *con)
     /* Ensure that the co_varnames has enough names to cover the arg counts.
      * Note that totalargs = nlocals - nplainlocals.  We check nplainlocals
      * here to avoid the possibility of overflow (however remote). */
-    int nlocals;
-    get_localsplus_counts(con->localsplusnames, con->localspluskinds,
-                          &nlocals, NULL, NULL);
     int nplainlocals = nlocals -
-                       con->argcount -
-                       con->kwonlyargcount -
-                       ((con->flags & CO_VARARGS) != 0) -
-                       ((con->flags & CO_VARKEYWORDS) != 0);
+                       argcount -
+                       kwonlyargcount -
+                       ((flags & CO_VARARGS) != 0) -
+                       ((flags & CO_VARKEYWORDS) != 0);
     if (nplainlocals < 0) {
         PyErr_SetString(PyExc_ValueError, "code: co_varnames is too small");
         return -1;
@@ -502,6 +500,29 @@ _PyCode_Validate(struct _PyCodeConstructor *con)
     /* The register IR has fixed-width fields: the frame of the code
      * lowered from this stack bytecode is checked when it first runs. */
     return 0;
+}
+
+int
+_PyCode_Validate(struct _PyCodeConstructor *con)
+{
+    if (con->localsplusnames == NULL || !PyTuple_Check(con->localsplusnames) ||
+        con->localspluskinds == NULL || !PyBytes_Check(con->localspluskinds) ||
+        PyTuple_GET_SIZE(con->localsplusnames)
+            != PyBytes_GET_SIZE(con->localspluskinds))
+    {
+        PyErr_BadInternalCall();
+        return -1;
+    }
+    int nlocals;
+    get_localsplus_counts(con->localsplusnames, con->localspluskinds,
+                          &nlocals, NULL, NULL);
+    return validate_code_fields(
+        con->argcount, con->posonlyargcount, con->kwonlyargcount,
+        con->stacksize, con->flags,
+        con->code, con->consts, con->names,
+        con->filename, con->name, con->qualname,
+        con->linetable, con->exceptiontable,
+        nlocals);
 }
 
 /* The register IR (co->_co_ir) and the frame size, which depends on it, are
@@ -1518,6 +1539,19 @@ PyUnstable_Code_NewWithPosOnlyArgs(
         return NULL;
     }
 
+    if (validate_code_fields(argcount, posonlyargcount, kwonlyargcount,
+                             stacksize, flags, code, consts, names,
+                             filename, name, qualname, linetable,
+                             exceptiontable,
+                             (int)PyTuple_GET_SIZE(varnames)) < 0)
+    {
+        return NULL;
+    }
+    if (nlocals != PyTuple_GET_SIZE(varnames)) {
+        PyErr_SetString(PyExc_ValueError,
+                        "code: co_nlocals != len(co_varnames)");
+        return NULL;
+    }
     if (validate_code_name_tuple(varnames) < 0 ||
         validate_code_name_tuple(cellvars) < 0 ||
         validate_code_name_tuple(freevars) < 0)

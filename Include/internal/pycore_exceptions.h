@@ -14,6 +14,7 @@ extern "C" {
 extern PyStatus _PyExc_InitState(PyInterpreterState *);
 extern PyStatus _PyExc_InitGlobalObjects(PyInterpreterState *);
 extern int _PyExc_InitTypes(PyInterpreterState *);
+extern void _PyExc_AfterForkChild(PyInterpreterState *);
 extern void _PyExc_Fini(PyInterpreterState *);
 
 
@@ -61,6 +62,7 @@ extern void _PyErr_SetAttributeErrorInstance(
 extern PyObject *_PyErr_NewBaseExceptionWithArgs(
     PyTypeObject *type, PyObject *args_tuple);
 extern PyObject *_PyErr_NewKeyErrorBits(uint64_t key_bits);
+extern int _PyException_MaterializeLazy(PyObject *exc);
 
 #ifndef Py_GIL_DISABLED
 extern PyObject *_PyTraceBack_FromFrameAndLasti(

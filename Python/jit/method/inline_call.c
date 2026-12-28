@@ -1805,6 +1805,7 @@ inl_emit_nested_owned_return(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
         int32_t bad_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
         if (bad_bid < 0) return -1;
         int16_t rv_err_slot = inl_alloc_tpl(ic);
+        if (rv_err_slot < 0) return -1;
         _PyMethodJit_BeStoreTpl(be, jit_tpl_slot((uint16_t)rv_err_slot), rv);
         if (_PyMethodJit_BeEmitGuard(be, is_none, bad_bid) < 0) return -1;
 

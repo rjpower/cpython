@@ -776,10 +776,11 @@ mj_verify_apply_guard_leaf(const _PyJitIR *ir, uint32_t j,
     }
 }
 
-static MJVerifyLeafBits
+static int
 mj_verify_sim_block_leaf_bits(const MJMethod *m, const MJVerifyLeafCache *lc,
                               const MJBlock *b, uint32_t stop_k,
-                              MJVerifyLeafBits in_cur, MJVerifyLeafDF *df)
+                              MJVerifyLeafBits in_cur, MJVerifyLeafDF *df,
+                              MJVerifyLeafBits *out_cur)
 {
     const _PyJitIR *ir = b->ir;
     MJVerifyLeafBits cur = in_cur;
@@ -788,12 +789,7 @@ mj_verify_sim_block_leaf_bits(const MJMethod *m, const MJVerifyLeafCache *lc,
     uint8_t *ref_leaf = (limit <= 512)
         ? leaf_stack : PyMem_RawMalloc((size_t)limit);
     if (limit > 0 && ref_leaf == NULL) {
-        cur.slot[0] = cur.slot[1] = 0;
-        cur.tpl[0] = cur.tpl[1] = 0;
-        if (df != NULL) {
-            mj_verify_propagate_term_leaf_bits(m, lc, b, cur, df);
-        }
-        return cur;
+        return -1;
     }
     uint16_t slot_gen[128];
     uint16_t tpl_gen[128];
@@ -959,7 +955,10 @@ mj_verify_sim_block_leaf_bits(const MJMethod *m, const MJVerifyLeafCache *lc,
     if (df != NULL) {
         mj_verify_propagate_term_leaf_bits(m, lc, b, cur, df);
     }
-    return cur;
+    if (out_cur != NULL) {
+        *out_cur = cur;
+    }
+    return 0;
 }
 
 /* Lazily build the CFG path-intersection leaf-evidence cache once per method
@@ -1027,7 +1026,16 @@ mj_verify_leaf_cache_ensure(const MJMethod *m, MJVerifyLeafCache *lc)
 
         const MJBlock *mb = &m->cfg->blocks[bi];
         uint32_t nins = (mb->ir != NULL) ? mb->ir->nins : 0;
-        (void)mj_verify_sim_block_leaf_bits(m, lc, mb, nins, lc->in_bits[bi], &df);
+        if (mj_verify_sim_block_leaf_bits(
+                m, lc, mb, nins, lc->in_bits[bi], &df, NULL) < 0)
+        {
+            mj_verify_leaf_cache_free(lc);
+            PyMem_RawFree(is_ext);
+            PyMem_RawFree(in_q);
+            PyMem_RawFree(wq);
+            lc->built = -1;
+            return -1;
+        }
     }
 
     PyMem_RawFree(is_ext);
@@ -1053,8 +1061,13 @@ mj_verify_slot_leaf_at(const MJMethod *m, MJVerifyLeafCache *lc,
     if (!lc->seen[target_b->id]) {
         return 0;
     }
-    MJVerifyLeafBits cur = mj_verify_sim_block_leaf_bits(
-        m, lc, target_b, target_k, lc->in_bits[target_b->id], NULL);
+    MJVerifyLeafBits cur;
+    if (mj_verify_sim_block_leaf_bits(
+            m, lc, target_b, target_k, lc->in_bits[target_b->id], NULL, &cur) < 0)
+    {
+        /* Allocation failure is resource exhaustion, not invalid IR. */
+        return 1;
+    }
     return is_tpl ? mj_leaf_bit_get(cur.tpl, target_slot)
                   : mj_leaf_bit_get(cur.slot, target_slot);
 }

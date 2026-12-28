@@ -296,6 +296,56 @@ _PyException_AttachLazyTB(PyThreadState *tstate,
 }
 #endif
 
+int
+_PyException_MaterializeLazy(PyObject *exc)
+{
+    PyBaseExceptionObject *bexc = PyBaseExceptionObject_CAST(exc);
+#ifndef Py_GIL_DISABLED
+    if (Py_UNLIKELY(bexc->lazy_tb_slot != 0)) {
+        if (_PyException_MaterializeLazyTB(bexc) < 0) {
+            return -1;
+        }
+    }
+#endif
+    int rc = 0;
+    Py_BEGIN_CRITICAL_SECTION(bexc);
+    rc = ensure_exception_args_locked(bexc);
+    Py_END_CRITICAL_SECTION();
+    return rc;
+}
+
+void
+_PyExc_AfterForkChild(PyInterpreterState *interp)
+{
+#ifndef Py_GIL_DISABLED
+    struct _Py_exc_state *state = &interp->exc_state;
+    uint16_t mask = state->lazy_tb_mask;
+    if (mask == 0) {
+        return;
+    }
+    PyThreadState *tstate = _PyThreadState_GET();
+    assert(tstate != NULL && tstate->interp == interp);
+    while (mask != 0) {
+        int slot = __builtin_ctz((unsigned int)mask);
+        mask &= (uint16_t)(mask - 1);
+        if ((state->lazy_tb_mask & (1u << slot)) == 0) {
+            continue;
+        }
+        PyBaseExceptionObject *bexc = state->lazy_tb[slot].exc;
+        assert(bexc != NULL);
+        PyObject *saved = tstate->current_exception;
+        tstate->current_exception = NULL;
+        if (_PyException_MaterializeLazyTB(bexc) < 0) {
+            PyErr_Clear();
+            _PyException_DetachLazyTB(bexc);
+        }
+        tstate->current_exception = saved;
+    }
+#else
+    (void)interp;
+#endif
+}
+
 PyObject *
 _PyErr_NewBaseExceptionWithArgs(PyTypeObject *type, PyObject *args_tuple)
 {
@@ -340,11 +390,16 @@ _PyErr_SetAttributeErrorInstance(PyThreadState *tstate, PyTypeObject *tp,
     uintptr_t lazy_tp;
     if (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) {
         PyHeapTypeObject *ht = (PyHeapTypeObject *)tp;
-        if (ht->_ht_tpname == NULL || tp->tp_name != ht->_ht_tpname) {
+        PyObject *ht_name = ht->ht_name;
+        const char *ht_utf8 = NULL;
+        if (ht_name != NULL && PyUnicode_Check(ht_name)) {
+            ht_utf8 = PyUnicode_IS_ASCII(ht_name)
+                ? (const char *)PyUnicode_DATA(ht_name)
+                : _PyCompactUnicodeObject_CAST(ht_name)->utf8;
+        }
+        if (ht_utf8 != NULL && tp->tp_name == ht_utf8) {
             /* Standard Python class or renamed heap type: tp->tp_name is
              * ht->ht_name's UTF-8 buffer; snapshot ht_name with 0 allocs. */
-            PyObject *ht_name = ht->ht_name;
-            assert(ht_name != NULL && PyUnicode_Check(ht_name));
             Py_INCREF(ht_name);
             lazy_tp = (uintptr_t)ht_name | _PY_ATTR_ERR_LAZY_HEAPNAME;
         }
@@ -354,8 +409,9 @@ _PyErr_SetAttributeErrorInstance(PyThreadState *tstate, PyTypeObject *tp,
             lazy_tp = (uintptr_t)tp | _PY_ATTR_ERR_LAZY_INSTANCE;
         }
         else {
-            /* Mutable C heap type with _ht_tpname (e.g. "mod.Cls"): snapshot
-             * tp_name as a str so subsequent __name__ mutation preserves it. */
+            /* Mutable C heap type whose tp_name differs from ht_name (e.g.
+             * _ht_tpname or pybind11/C-extension "mod.Cls"): snapshot tp_name
+             * as a str so subsequent __name__ mutation preserves it. */
             PyObject *snap = PyUnicode_FromString(tp->tp_name);
             if (snap == NULL) {
                 return;
@@ -5514,7 +5570,27 @@ _PyExc_Fini(PyInterpreterState *interp)
 {
     struct _Py_exc_state *state = &interp->exc_state;
 #ifndef Py_GIL_DISABLED
-    assert(state->lazy_tb_mask == 0);
+    /* Abandoned daemon threads parked inside an except block (or threads
+     * whose frames never unwound during abnormal teardown) can still occupy
+     * lazy_tb slots.  Detach them cleanly at interpreter shutdown. */
+    uint16_t mask = state->lazy_tb_mask;
+    while (mask != 0) {
+        int slot = __builtin_ctz((unsigned int)mask);
+        mask &= (uint16_t)(mask - 1);
+        _PyInterpreterFrame *frame = state->lazy_tb[slot].frame;
+        PyBaseExceptionObject *bexc = state->lazy_tb[slot].exc;
+        state->lazy_tb[slot].frame = NULL;
+        state->lazy_tb[slot].exc = NULL;
+        if (bexc != NULL) {
+            bexc->lazy_tb_slot = 0;
+        }
+        if (frame != NULL) {
+            frame->flags &= (uint8_t)~_PyFRAME_F_HAS_LAZY_TB;
+            frame_clear_cold_flag_if_plain(frame);
+        }
+    }
+    state->lazy_tb_mask = 0;
+    state->lazy_tb_evict_cursor = 0;
 #endif
     free_preallocated_memerrors(state);
     Py_CLEAR(state->errnomap);

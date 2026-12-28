@@ -6,6 +6,7 @@
 
 #define Py_VALUE_CORE 1
 #include "Python.h"
+#include "pycore_exceptions.h"    // _PyException_MaterializeLazy()
 #include "pycore_gc.h"
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_object.h"      // _PyObject_IS_GC()
@@ -326,6 +327,21 @@ gc_get_referents_impl(PyObject *module, PyObject *objs)
         return PyValue_NULL;
     }
     PyInterpreterState *interp = _PyInterpreterState_GET();
+    /* Materialize lazy exception tracebacks and AttributeError args before
+     * stopping the world so tp_traverse remains allocation-free while
+     * gc.get_referents() observes the exact upstream referent graph. */
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(objs); i++) {
+        PyValueBorrow v = PyTuple_GET_VALUE(objs, i);
+        if (!PyValue_IsObject(v)) {
+            continue;
+        }
+        PyObject *obj = PyValue_AsKnownObjectBorrow(v);
+        if (PyExceptionInstance_Check(obj) &&
+            _PyException_MaterializeLazy(obj) < 0)
+        {
+            return PyValue_NULL;
+        }
+    }
     PyObject *result = PyList_New(0);
 
     if (result == NULL) {

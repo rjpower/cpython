@@ -2083,8 +2083,14 @@ _pyjit_populate_dict_empty_cfg_block(const _PyJitCfgSink *s,
         hash = _pyjit_sink_load_field(
             s, ko, JIT_FIELD(Unicode_hash), _PyJIT_REP_I64, -1);
     }
-    else {
+    else if (cfg->key_mode == 1) {
         hash = _pyjit_sink_unary(s, _PyJIT_OP_val_IntIndex, _PyJIT_REP_I64, k);
+    }
+    else {
+        _PyJitRef pko = _pyjit_sink_unary(
+            s, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, k);
+        hash = _pyjit_sink_shr_v(
+            s, _PyJIT_REP_PTR, pko, s->emit_const(s->ctx, _PyJIT_REP_I64, 4));
     }
     _PyJitRef size = _PyJIT_NO_REF;
     uint8_t hrep = (cfg->key_mode == 2 && cfg->const_hash == -1)

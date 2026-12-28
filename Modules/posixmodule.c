@@ -22,6 +22,7 @@
 #include "pycore_call.h"          // _PyObject_CallNoArgs()
 #include "pycore_ceval.h"         // _PyEval_ReInitThreads()
 #include "pycore_dict.h"          // PyDict_SetValueString()
+#include "pycore_exceptions.h"    // _PyExc_AfterForkChild()
 #include "pycore_fileutils.h"     // _Py_closerange()
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_pystats.h"       // _Py_StatsDumpClear()
@@ -836,6 +837,7 @@ PyOS_AfterFork_Child(void)
     // may call destructors.
     PyThreadState *list = _PyThreadState_RemoveExcept(tstate);
     _PyEval_StartTheWorldAll(&_PyRuntime);
+    _PyExc_AfterForkChild(tstate->interp);
     _PyThreadState_DeleteList(list, /*is_after_fork=*/1);
 
     _PyImport_ReInitLock(tstate->interp);

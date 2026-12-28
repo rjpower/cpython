@@ -63,7 +63,9 @@ PyBaseExceptionObject_CAST(PyObject *exc)
 }
 
 static void BaseException_dealloc(PyObject *op);
-static inline void attr_error_clear_lazy_tp(PyAttributeErrorObject *self);
+static inline void attr_error_decref_lazy_tp(uintptr_t tagged);
+static inline void exception_replace_args_steal(PyBaseExceptionObject *self,
+                                                PyObject *new_args);
 static int attr_error_ensure_args_locked(PyAttributeErrorObject *self);
 
 /* Second lazy_tp tag bit: stores a strong reference to a snapshotted
@@ -445,10 +447,7 @@ BaseException_init(PyObject *op, PyObject *args, PyObject *kwds)
     if (!_PyArg_NoKeywords(Py_TYPE(self)->tp_name, kwds))
         return -1;
 
-    if (Py_IS_TYPE(self, (PyTypeObject *)PyExc_AttributeError)) {
-        attr_error_clear_lazy_tp((PyAttributeErrorObject *)self);
-    }
-    Py_XSETREF(self->args, Py_NewRef(args));
+    exception_replace_args_steal(self, Py_NewRef(args));
     return 0;
 }
 
@@ -817,10 +816,7 @@ BaseException_args_set_impl(PyBaseExceptionObject *self, PyObject *value)
     seq = _PyValue_SequenceTuple(PyValue_FromObjectBorrow(value));
     if (!seq)
         return -1;
-    if (Py_IS_TYPE(self, (PyTypeObject *)PyExc_AttributeError)) {
-        attr_error_clear_lazy_tp((PyAttributeErrorObject *)self);
-    }
-    Py_XSETREF(self->args, seq);
+    exception_replace_args_steal(self, seq);
     return 0;
 }
 
@@ -1066,11 +1062,7 @@ PyException_SetArgs(PyObject *self, PyObject *args)
 {
     PyBaseExceptionObject *bexc = PyBaseExceptionObject_CAST(self);
     Py_BEGIN_CRITICAL_SECTION(self);
-    if (Py_IS_TYPE(bexc, (PyTypeObject *)PyExc_AttributeError)) {
-        attr_error_clear_lazy_tp((PyAttributeErrorObject *)bexc);
-    }
-    Py_INCREF(args);
-    Py_XSETREF(bexc->args, args);
+    exception_replace_args_steal(bexc, Py_NewRef(args));
     Py_END_CRITICAL_SECTION();
 }
 
@@ -3316,11 +3308,9 @@ AttributeError_init(PyObject *op, PyObject *args, PyObject *kwds)
 }
 
 static inline void
-attr_error_clear_lazy_tp(PyAttributeErrorObject *self)
+attr_error_decref_lazy_tp(uintptr_t tagged)
 {
-    uintptr_t tagged = self->lazy_tp;
     if (tagged != 0) {
-        self->lazy_tp = 0;
         if ((tagged & _PY_ATTR_ERR_LAZY_MASK) == _PY_ATTR_ERR_LAZY_HEAPNAME) {
             PyObject *tp_name_obj = (PyObject *)(tagged & ~_PY_ATTR_ERR_LAZY_MASK);
             Py_DECREF(tp_name_obj);
@@ -3334,6 +3324,25 @@ attr_error_clear_lazy_tp(PyAttributeErrorObject *self)
     }
 }
 
+/* Atomically replace self->args with new_args (stealing a reference to
+ * new_args) and clear any AttributeError lazy_tp BEFORE invoking Py_DECREF
+ * on either the old args or old lazy_tp object, so synchronous
+ * PyRefTracer_DESTROY callbacks never observe a mismatched (lazy_tp, args). */
+static inline void
+exception_replace_args_steal(PyBaseExceptionObject *self, PyObject *new_args)
+{
+    uintptr_t old_lazy_tp = 0;
+    if (Py_IS_TYPE(self, (PyTypeObject *)PyExc_AttributeError)) {
+        PyAttributeErrorObject *ae = (PyAttributeErrorObject *)self;
+        old_lazy_tp = ae->lazy_tp;
+        ae->lazy_tp = 0;
+    }
+    PyObject *old_args = self->args;
+    self->args = new_args;
+    Py_XDECREF(old_args);
+    attr_error_decref_lazy_tp(old_lazy_tp);
+}
+
 static int
 attr_error_ensure_args_locked(PyAttributeErrorObject *self)
 {
@@ -3341,34 +3350,56 @@ attr_error_ensure_args_locked(PyAttributeErrorObject *self)
     if (tagged == 0) {
         return 0;
     }
+    PyObject *name = Py_NewRef(self->args);
+    assert(PyUnicode_Check(name));
+    PyObject *lazy_owner = NULL;
     const char *tp_name;
     if ((tagged & _PY_ATTR_ERR_LAZY_MASK) == _PY_ATTR_ERR_LAZY_HEAPNAME) {
         PyObject *tp_name_obj = (PyObject *)(tagged & ~_PY_ATTR_ERR_LAZY_MASK);
+        lazy_owner = Py_NewRef(tp_name_obj);
         tp_name = PyUnicode_AsUTF8(tp_name_obj);
         if (tp_name == NULL) {
+            Py_DECREF(lazy_owner);
+            Py_DECREF(name);
             return -1;
         }
     }
     else {
         PyTypeObject *tp = (PyTypeObject *)(tagged & ~_PY_ATTR_ERR_LAZY_MASK);
+        if (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) {
+            lazy_owner = Py_NewRef((PyObject *)tp);
+        }
         tp_name = tp->tp_name;
     }
-    PyObject *name = self->args;
-    assert(name != NULL && PyUnicode_Check(name));
     PyObject *msg = PyUnicode_FromFormat(
         "'%.100s' object has no attribute '%U'",
         tp_name, name);
     if (msg == NULL) {
+        Py_XDECREF(lazy_owner);
+        Py_DECREF(name);
         return -1;
     }
     PyObject *args = PyTuple_New(1);
     if (args == NULL) {
         Py_DECREF(msg);
+        Py_XDECREF(lazy_owner);
+        Py_DECREF(name);
         return -1;
     }
     PyTuple_SET_VALUE(args, 0, PyValue_FromObjectSteal(msg));
-    Py_XSETREF(self->args, args);
-    attr_error_clear_lazy_tp(self);
+    if (self->lazy_tp == tagged) {
+        PyObject *old_args = self->args;
+        self->lazy_tp = 0;
+        self->args = args;
+        Py_XDECREF(old_args);
+        attr_error_decref_lazy_tp(tagged);
+    }
+    else {
+        /* Re-entrantly materialized or replaced (e.g. via PyRefTracer_CREATE). */
+        Py_DECREF(args);
+    }
+    Py_XDECREF(lazy_owner);
+    Py_DECREF(name);
     return 0;
 }
 
@@ -3376,7 +3407,15 @@ static int
 AttributeError_clear(PyObject *op)
 {
     PyAttributeErrorObject *self = PyAttributeErrorObject_CAST(op);
-    attr_error_clear_lazy_tp(self);
+    uintptr_t tagged = self->lazy_tp;
+    PyObject *old_args = NULL;
+    if (tagged != 0) {
+        self->lazy_tp = 0;
+        old_args = self->args;
+        self->args = NULL;
+    }
+    Py_XDECREF(old_args);
+    attr_error_decref_lazy_tp(tagged);
     Py_CLEAR(self->obj);
     Py_CLEAR(self->name);
     return BaseException_clear(op);

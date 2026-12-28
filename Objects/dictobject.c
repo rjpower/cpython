@@ -7117,15 +7117,37 @@ error:
 
 /* Side-effect-free presize hint for _PyDict_FromKeys: only inspect exact
  * built-in containers whose size is a direct C field read, matching upstream
- * dict.fromkeys() which never invokes user __len__ or __length_hint__. */
+ * dict.fromkeys() which never invokes user __len__ or __length_hint__.
+ * Cap byte/ASCII/Latin-1 inputs at their maximum distinct key count and skip
+ * presizing when a quick sample of a list/tuple detects repeated keys. */
 static Py_ssize_t
 fromkeys_exact_size_hint(PyObject *iterable)
 {
     if (PyList_CheckExact(iterable)) {
-        return PyList_GET_SIZE(iterable);
+        Py_ssize_t n = PyList_GET_SIZE(iterable);
+#ifndef Py_GIL_DISABLED
+        if (n > USABLE_FRACTION(PyDict_MINSIZE)) {
+            PyValueBorrow first = PyList_GET_VALUE(iterable, 0);
+            if (PyValue_Is(first, PyList_GET_VALUE(iterable, 1)) &&
+                PyValue_Is(first, PyList_GET_VALUE(iterable, n - 1)))
+            {
+                return 0;
+            }
+        }
+#endif
+        return n;
     }
     if (PyTuple_CheckExact(iterable)) {
-        return PyTuple_GET_SIZE(iterable);
+        Py_ssize_t n = PyTuple_GET_SIZE(iterable);
+        if (n > USABLE_FRACTION(PyDict_MINSIZE)) {
+            PyValueBorrow first = PyTuple_GET_VALUE(iterable, 0);
+            if (PyValue_Is(first, PyTuple_GET_VALUE(iterable, 1)) &&
+                PyValue_Is(first, PyTuple_GET_VALUE(iterable, n - 1)))
+            {
+                return 0;
+            }
+        }
+        return n;
     }
     if (PyAnySet_CheckExact(iterable)) {
         return PySet_GET_SIZE(iterable);
@@ -7134,15 +7156,43 @@ fromkeys_exact_size_hint(PyObject *iterable)
         return PyDict_GET_SIZE(iterable);
     }
     if (PyUnicode_CheckExact(iterable)) {
-        return PyUnicode_GET_LENGTH(iterable);
+        Py_ssize_t n = PyUnicode_GET_LENGTH(iterable);
+        if (PyUnicode_IS_ASCII(iterable)) {
+            return Py_MIN(n, 128);
+        }
+        if (PyUnicode_KIND(iterable) == PyUnicode_1BYTE_KIND) {
+            return Py_MIN(n, 256);
+        }
+        return n;
     }
     if (PyBytes_CheckExact(iterable)) {
-        return PyBytes_GET_SIZE(iterable);
+        return Py_MIN(PyBytes_GET_SIZE(iterable), 256);
     }
     if (PyByteArray_CheckExact(iterable)) {
-        return PyByteArray_GET_SIZE(iterable);
+        return Py_MIN(PyByteArray_GET_SIZE(iterable), 256);
     }
     return 0;
+}
+
+static void
+fromkeys_shrink_if_sparse_lock_held(PyDictObject *mp)
+{
+    if (mp->ma_values != NULL ||
+        mp->ma_keys == Py_EMPTY_KEYS ||
+        mp->ma_keys->dk_refcnt != 1)
+    {
+        return;
+    }
+    uint8_t needed = mp->ma_used == 0
+        ? PyDict_LOG_MINSIZE
+        : estimate_log2_keysize(mp->ma_used);
+    if (DK_LOG_SIZE(mp->ma_keys) > needed) {
+        if (dictresize(mp, needed, DK_IS_UNICODE(mp->ma_keys)) < 0) {
+            /* Shrinking is purely an optimization; preserve the valid dict
+             * on memory exhaustion. */
+            PyErr_Clear();
+        }
+    }
 }
 
 /* Internal version of dict.from_keys().  It is subclass-friendly. */
@@ -7313,6 +7363,7 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
             goto Fail;
         }
         if (first.status == PYGEN_NEXT) {
+            bool did_presize = false;
             if (hint > USABLE_FRACTION(PyDict_MINSIZE) &&
                 mp->ma_keys == Py_EMPTY_KEYS && mp->ma_used == 0 && mp->ma_values == NULL)
             {
@@ -7331,6 +7382,7 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
                 if (mp->ma_keys == Py_EMPTY_KEYS && mp->ma_used == 0 && mp->ma_values == NULL) {
                     set_keys(mp, new_keys);
                     new_keys = NULL;
+                    did_presize = true;
                 }
                 Py_END_CRITICAL_SECTION();
                 if (new_keys != NULL) {
@@ -7351,6 +7403,9 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
                 }
                 status = setitem_take2_lock_held(mp, step.value, PyValue_DUP(val));
                 _PyFinalizerQueue_DrainPending(tstate);
+            }
+            if (status == 0 && did_presize) {
+                fromkeys_shrink_if_sparse_lock_held(mp);
             }
             Py_END_CRITICAL_SECTION();
 
@@ -7374,6 +7429,7 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
             goto Fail;
         }
         if (first.status == PYGEN_NEXT) {
+            bool did_presize = false;
             if (can_presize && hint > USABLE_FRACTION(PyDict_MINSIZE) &&
                 mp->ma_keys == Py_EMPTY_KEYS && mp->ma_used == 0 && mp->ma_values == NULL)
             {
@@ -7389,6 +7445,7 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
                     goto Fail;
                 }
                 set_keys(mp, new_keys);
+                did_presize = true;
             }
             PyThreadState *tstate = _PyThreadState_GET();
             int status = _PyDict_SetValue_Take2(mp, first.value, PyValue_DUP(val));
@@ -7409,6 +7466,9 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
                 if (status < 0) {
                     goto Fail;
                 }
+            }
+            if (did_presize) {
+                fromkeys_shrink_if_sparse_lock_held(mp);
             }
         }
     }

@@ -282,18 +282,7 @@ intern_constants(PyObject *tuple, int *modified)
                 return -1;
             }
             if (tmp_modified) {
-                v = PyFrozenSet_New(NULL);
-                if (v != NULL) {
-                    for (Py_ssize_t j = 0; j < PyTuple_GET_SIZE(tmp); j++) {
-                        PyValue item = _PyTuple_GetValue(tmp, j);
-                        int status = PySet_AddValue(v, item);
-                        PyValue_CLOSE(item);
-                        if (status < 0) {
-                            Py_CLEAR(v);
-                            break;
-                        }
-                    }
-                }
+                v = PyFrozenSet_New(tmp);
                 if (v == NULL) {
                     Py_DECREF(tmp);
                     PyValue_CLOSE(held);
@@ -3781,29 +3770,32 @@ static PyValue
         Py_DECREF(tuple);
     }
     else if (PyFrozenSet_CheckExact(op)) {
-        PyObject *set = PyFrozenSet_New(NULL);
-        if (set == NULL) {
+        Py_ssize_t len = PySet_GET_SIZE(op);
+        PyObject *tuple = PyTuple_New(len);
+        if (tuple == NULL) {
             goto done;
         }
-        Py_ssize_t pos = 0;
+        Py_ssize_t pos = 0, i = 0;
         PyValue item;
         int status;
         while ((status = _PySet_NextValue((PySetObject *)op, &pos, &item, NULL)) > 0) {
             PyValue item_key = constant_value_key(item);
             PyValue_CLOSE(item);
             if (PyValue_IsNull(item_key)) {
-                Py_DECREF(set);
+                Py_DECREF(tuple);
                 goto done;
             }
-            int added = PySet_AddValue(set, item_key);
-            PyValue_CLOSE(item_key);
-            if (added < 0) {
-                Py_DECREF(set);
-                goto done;
-            }
+            assert(i < len);
+            PyTuple_SET_VALUE(tuple, i, item_key);
+            i++;
         }
         if (status < 0) {
-            Py_DECREF(set);
+            Py_DECREF(tuple);
+            goto done;
+        }
+        PyObject *set = PyFrozenSet_New(tuple);
+        Py_DECREF(tuple);
+        if (set == NULL) {
             goto done;
         }
         key = constant_key_tuple(PyValue_FromObjectBorrow(set), value,

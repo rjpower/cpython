@@ -255,10 +255,13 @@ mbuf_dealloc(PyObject *_self)
     _PyManagedBufferObject *self = (_PyManagedBufferObject *)_self;
     assert(self->exports == 0);
     if (mbuf_release_runs_python(self)) {
-        /* The entry's release deallocates self again, released */
-        _PyObject_ResurrectStart(_self);
-        mbuf_queue_release(_self);
-        return;
+        PyThreadState *tstate = _PyThreadState_GET();
+        if (tstate != NULL) {
+            /* The entry's release deallocates self again, released */
+            _PyFinalizerQueue_PushDyingCall(tstate, mbuf_release_queued,
+                                            _self);
+            return;
+        }
     }
     mbuf_release(self);
     if (self->flags&_Py_MANAGED_BUFFER_FREE_FORMAT)

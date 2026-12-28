@@ -4749,8 +4749,7 @@ queue_legacy_del(PyObject *self)
     if (tstate == NULL) {
         return -1;
     }
-    _PyObject_ResurrectStart(self);
-    _PyFinalizerQueue_PushCall(tstate, call_legacy_del, self, NULL);
+    _PyFinalizerQueue_PushDyingCall(tstate, call_legacy_del, self);
     return 1;
 }
 

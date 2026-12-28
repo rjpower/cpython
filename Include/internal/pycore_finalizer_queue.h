@@ -70,6 +70,15 @@ PyAPI_FUNC(void) _PyFinalizerQueue_PushCall(PyThreadState *tstate,
                                             _PyFinalizerCall fn,
                                             PyObject *a, PyObject *b);
 
+/* Queue fn(op, NULL) for op, a dying object whose refcount is zero and whose
+ * PyRefTracer_DESTROY already fired on initial deallocation: op is resurrected
+ * and held by the entry; after fn runs, the drain releases op via
+ * release_finalized() so the follow-up deallocation suppresses duplicate
+ * PyRefTracer_DESTROY and trashcan deferral. */
+extern void _PyFinalizerQueue_PushDyingCall(PyThreadState *tstate,
+                                            _PyFinalizerCall fn,
+                                            PyObject *op);
+
 /* The cyclic collector's pushes, at a safe point: an entry that the array
  * has no room for runs in place.  A finalize entry for op, which is alive
  * and unreachable: the entry takes a new reference.  A weakref callback,

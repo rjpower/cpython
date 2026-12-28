@@ -41,6 +41,13 @@ dying_finalizer_marker(PyObject *Py_UNUSED(a), PyObject *Py_UNUSED(b))
     Py_UNREACHABLE();
 }
 
+/* Sentinel stored in _PyFinalizerEntry.b for _PyFinalizer_CALL entries
+ * queued from _PyFinalizerQueue_PushDyingCall() (whose PyRefTracer_DESTROY
+ * already fired on initial deallocation), so run_entry() passes NULL as the
+ * second argument and drops e->a via release_finalized(). */
+_Alignas(PyObject) static unsigned char dying_call_sentinel;
+#define DYING_CALL_MARKER ((PyObject *)&dying_call_sentinel)
+
 /* Drop the reference of op's finalize entry, after its finalizer ran or in
  * place of running it.  The deallocator that may run goes on without
  * queueing again: a GC object is marked finalized before its finalizer
@@ -113,6 +120,15 @@ run_entry(PyThreadState *tstate, _PyFinalizerEntry *e)
         run_callback(e->a, e->b);
         return;
     case _PyFinalizer_CALL:
+        if (e->b == DYING_CALL_MARKER) {
+            e->fn(e->a, NULL);
+            if (PyErr_Occurred()) {
+                PyErr_FormatUnraisable("Exception ignored in a deferred "
+                                       "deallocator call");
+            }
+            release_finalized(tstate, e->a);
+            return;
+        }
         e->fn(e->a, e->b);
         if (PyErr_Occurred()) {
             PyErr_FormatUnraisable("Exception ignored in a deferred "
@@ -131,7 +147,9 @@ run_entry(PyThreadState *tstate, _PyFinalizerEntry *e)
 static void
 run_inline(PyThreadState *tstate, _PyFinalizerEntry *e)
 {
-    assert(tstate != NULL || e->kind != _PyFinalizer_FINALIZE);
+    assert(tstate != NULL ||
+           (e->kind != _PyFinalizer_FINALIZE &&
+            !(e->kind == _PyFinalizer_CALL && e->b == DYING_CALL_MARKER)));
     PyObject *exc = PyErr_GetRaisedException();
     run_entry(tstate, e);
     PyErr_SetRaisedException(exc);
@@ -494,8 +512,21 @@ void
 _PyFinalizerQueue_PushCall(PyThreadState *tstate, _PyFinalizerCall fn,
                            PyObject *a, PyObject *b)
 {
+    assert(b != DYING_CALL_MARKER);
     push(tstate, (_PyFinalizerEntry){.kind = _PyFinalizer_CALL, .fn = fn,
                                      .a = a, .b = b});
+}
+
+void
+_PyFinalizerQueue_PushDyingCall(PyThreadState *tstate, _PyFinalizerCall fn,
+                                PyObject *op)
+{
+    assert(tstate != NULL);
+    assert(op != NULL);
+    assert(Py_REFCNT(op) == 0);
+    _PyObject_ResurrectStart(op);
+    push(tstate, (_PyFinalizerEntry){.kind = _PyFinalizer_CALL, .fn = fn,
+                                     .a = op, .b = DYING_CALL_MARKER});
 }
 
 /* The call of a queued unraisable report: exc is the exception, msg the
@@ -618,17 +649,31 @@ _PyFinalizerQueue_Init(PyThreadState *tstate)
     q->reserve = PyMem_RawMalloc(RESERVE_SIZE * sizeof(_PyFinalizerEntry));
 }
 
+static int
+visit_entry(const _PyFinalizerEntry *e, visitproc visit, void *arg)
+{
+    Py_VISIT(e->a);
+    if (e->b != DYING_CALL_MARKER) {
+        Py_VISIT(e->b);
+    }
+    return 0;
+}
+
 int
 _PyFinalizerQueue_Visit(PyThreadState *tstate, visitproc visit, void *arg)
 {
     _PyFinalizerQueue *q = queue_of(tstate);
     for (Py_ssize_t i = 0; i < q->length; i++) {
-        Py_VISIT(q->items[i].a);
-        Py_VISIT(q->items[i].b);
+        int err = visit_entry(&q->items[i], visit, arg);
+        if (err) {
+            return err;
+        }
     }
     for (Py_ssize_t i = q->reserve_head; i < q->reserve_tail; i++) {
-        Py_VISIT(q->reserve[i].a);
-        Py_VISIT(q->reserve[i].b);
+        int err = visit_entry(&q->reserve[i], visit, arg);
+        if (err) {
+            return err;
+        }
     }
 #if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
     for (PyObject *op = q->dying_head; op != NULL; op = dying_next(op)) {
@@ -648,8 +693,10 @@ _PyFinalizerQueue_Visit(PyThreadState *tstate, visitproc visit, void *arg)
         Py_VISIT((PyObject *)wr);
     }
     for (_PyFinalizerRunning *r = q->running; r != NULL; r = r->outer) {
-        Py_VISIT(r->entry.a);
-        Py_VISIT(r->entry.b);
+        int err = visit_entry(&r->entry, visit, arg);
+        if (err) {
+            return err;
+        }
     }
     return 0;
 }

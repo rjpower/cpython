@@ -399,10 +399,11 @@ class TestIter25CDequeCommitPinningF2(unittest.TestCase):
                     q = asyncio.Queue(maxsize=maxsize)
                     for _ in range(25):
                         assert await put_get_loop(q, 200) == sum(range(200))
+                    coro = put_get_loop(q, 2000)
                     tracemalloc.start()
                     c0, _ = tracemalloc.get_traced_memory()
                     tracemalloc.reset_peak()
-                    res = await put_get_loop(q, 2000)
+                    res = await coro
                     c1, peak = tracemalloc.get_traced_memory()
                     tracemalloc.stop()
                     assert res == sum(range(2000)), res

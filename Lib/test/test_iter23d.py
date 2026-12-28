@@ -516,8 +516,12 @@ class SyncCoroInliningTests(unittest.TestCase):
     def test_sync_coro_avoids_coro_allocation(self):
         # With sync-coro inlining active, a tight loop awaiting a sync coroutine
         # does not allocate PyCoroObject instances (tracemalloc stays flat).
+        # Pre-create the outer driver coroutine before tracemalloc.start() and
+        # await it inside async main() so PyJIT's tracemalloc-faithful bypass
+        # of generator/StopIteration freelists does not count the single outer
+        # coroutine allocation.
         code = (
-            "import sys, tracemalloc\n"
+            "import asyncio, tracemalloc\n"
             "async def leaf(x):\n"
             "    return x + 1\n"
             "async def driver(n):\n"
@@ -525,21 +529,18 @@ class SyncCoroInliningTests(unittest.TestCase):
             "    for i in range(n):\n"
             "        s += await leaf(i)\n"
             "    return s\n"
-            "def run(n):\n"
-            "    c = driver(n)\n"
-            "    try:\n"
-            "        c.send(None)\n"
-            "    except StopIteration as e:\n"
-            "        return e.value\n"
-            "for _ in range(3):\n"
-            "    assert run(400) == sum(range(1, 401))\n"
-            "tracemalloc.start()\n"
-            "tracemalloc.reset_peak()\n"
-            "cur1, _ = tracemalloc.get_traced_memory()\n"
-            "assert run(500) == sum(range(1, 501))\n"
-            "cur2, peak2 = tracemalloc.get_traced_memory()\n"
-            "tracemalloc.stop()\n"
-            "assert cur2 - cur1 == 0 and peak2 - cur1 == 0, (cur2 - cur1, peak2 - cur1)\n"
+            "async def main():\n"
+            "    for _ in range(3):\n"
+            "        assert await driver(400) == sum(range(1, 401))\n"
+            "    c = driver(500)\n"
+            "    tracemalloc.start()\n"
+            "    tracemalloc.reset_peak()\n"
+            "    cur1, _ = tracemalloc.get_traced_memory()\n"
+            "    assert await c == sum(range(1, 501))\n"
+            "    cur2, peak2 = tracemalloc.get_traced_memory()\n"
+            "    tracemalloc.stop()\n"
+            "    assert cur2 - cur1 == 0 and peak2 - cur1 == 0, (cur2 - cur1, peak2 - cur1)\n"
+            "asyncio.run(main())\n"
         )
         proc = subprocess.run(
             [sys.executable, "-X", "jit=always", "-c", code],

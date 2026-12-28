@@ -129,7 +129,11 @@ class TestCtypesReentrantPinSafety(unittest.TestCase):
 
         junk = [bytearray(40) for _ in range(5000)]
         gc.collect()
-        self.assertEqual(arr[0], 10000000011)
+        # With write-before-KeepRef ordering (Iter 118), failed KeepRef after
+        # arbitrary Python callbacks safely zeroes the slot to NULL so a
+        # potentially-freed previous value can never be UAF'd.
+        with self.assertRaisesRegex(ValueError, "PyObject is NULL"):
+            _ = arr[0]
         del junk
 
     def test_reentrant_watcher_staged_inline_outer_noninline_inner(self):
@@ -157,8 +161,11 @@ class TestCtypesReentrantPinSafety(unittest.TestCase):
             arr[0] = int("9999999") + 1
             junk = [int("8888888") + i for i in range(500)]
             gc.collect()
-            self.assertEqual(arr._objects["0"], 10000000)
-            self.assertEqual(arr[0], 10000000)
+            # With write-before-KeepRef ordering (Iter 118), inner's C write
+            # runs chronologically after outer's write and outer aborts
+            # b_objects["0"], so inner wins both b_objects["0"] and arr[0].
+            self.assertEqual(arr._objects["0"], "inner_str")
+            self.assertEqual(arr[0], "inner_str")
             del junk
         finally:
             sys.unraisablehook = old
@@ -188,8 +195,8 @@ class TestCtypesReentrantPinSafety(unittest.TestCase):
             arr[0] = "outer_str"
             junk = [bytearray(40) for _ in range(5000)]
             gc.collect()
-            self.assertEqual(arr._objects["0"], "outer_str")
-            self.assertEqual(arr[0], "outer_str")
+            self.assertEqual(arr._objects["0"], 7777778)
+            self.assertEqual(arr[0], 7777778)
             del junk
         finally:
             sys.unraisablehook = old
@@ -216,8 +223,8 @@ class TestCtypesReentrantPinSafety(unittest.TestCase):
             arr[0] = int("2222222") + 1
             junk = [bytearray(40) for _ in range(5000)]
             gc.collect()
-            self.assertEqual(arr._objects["0"], 2222223)
-            self.assertEqual(arr[0], 2222223)
+            self.assertEqual(arr._objects["0"], 3333334)
+            self.assertEqual(arr[0], 3333334)
             del junk
         finally:
             sys.unraisablehook = old
@@ -242,8 +249,10 @@ class TestCtypesReentrantPinSafety(unittest.TestCase):
             _testcapi.watch_dict(wid, d)
             stage[0] = 1
             arr[0] = int("4444444") + 1
-            self.assertEqual(arr._objects["0"], 4444445)
-            self.assertEqual(arr[0], 4444445)
+            # Inner wrote immortal None and superseded outer, so outer aborts
+            # b_objects["0"] (leaving "init") and arr[0] holds None safely.
+            self.assertEqual(arr._objects["0"], "init")
+            self.assertIsNone(arr[0])
         finally:
             sys.unraisablehook = old
             _testcapi.unwatch_dict(wid, d)

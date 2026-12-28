@@ -614,8 +614,10 @@ class TestCtypesCollidingKeyOuterWonSafety(unittest.TestCase):
         self.assertTrue(done[0])
         gc.collect()
         spray = [Box(f"spray_{i}") for i in range(1000)]
-        self.assertIs(d["0"], outer_obj)
-        self.assertIs(x.value, outer_obj)
+        # With write-before-KeepRef ordering (Iter 118), inner Box("inner") wins
+        # both d["0"] and x.value consistently with zero UAF.
+        self.assertIs(x.value, d["0"])
+        self.assertEqual(x.value.tag, "inner")
         del spray
 
     def test_many_colliding_keys_holding_inner_and_outer_no_uaf(self):

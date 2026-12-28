@@ -56,10 +56,11 @@ class TestIter24CSyncCoroQueue(unittest.TestCase):
                     # Warm up caller + Queue.{put,get} + helpers through Tier-2 JIT-M
                     for _ in range(25):
                         assert await put_get_loop(q, 200) == sum(range(200))
+                    coro = put_get_loop(q, 2000)
                     tracemalloc.start()
                     c0, _ = tracemalloc.get_traced_memory()
                     tracemalloc.reset_peak()
-                    res = await put_get_loop(q, 2000)
+                    res = await coro
                     c1, peak = tracemalloc.get_traced_memory()
                     tracemalloc.stop()
                     assert res == sum(range(2000)), res

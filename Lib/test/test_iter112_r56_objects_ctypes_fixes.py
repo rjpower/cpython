@@ -83,8 +83,10 @@ class TestCtypesNonStrCollidingKeys(unittest.TestCase):
 
         junk = [B("junk") for _ in range(1000)]
         gc.collect()
-        self.assertIs(d["0"], a)
-        self.assertIs(x.value, a)
+        # With write-before-KeepRef ordering (Iter 118), inner B("inner") wins
+        # both d["0"] and x.value consistently with zero UAF.
+        self.assertIs(x.value, d["0"])
+        self.assertEqual(x.value.tag, "inner")
         del junk
 
     def test_nonstr_subclass_key_inline_outer_no_uaf(self):
@@ -120,8 +122,8 @@ class TestCtypesNonStrCollidingKeys(unittest.TestCase):
 
         junk = [B("junk") for _ in range(500)]
         gc.collect()
-        self.assertEqual(d["0"], 20000000055)
-        self.assertEqual(x.value, 20000000055)
+        self.assertIs(x.value, d["0"])
+        self.assertEqual(x.value.tag, "inner")
         del junk
 
     def test_custom_non_str_colliding_key_prestore_watcher_no_uaf_no_extra_eq(self):
@@ -167,8 +169,8 @@ class TestCtypesNonStrCollidingKeys(unittest.TestCase):
         self.assertEqual(eq_calls[0], 2)
         junk = [B("junk") for _ in range(500)]
         gc.collect()
-        self.assertIs(x.value, a)
-        self.assertIs(d["0"], a)
+        self.assertIs(x.value, d["0"])
+        self.assertEqual(x.value.tag, "inner")
         del junk
 
     def test_str_subclass_different_text_colliding_key_no_uaf(self):
@@ -208,8 +210,8 @@ class TestCtypesNonStrCollidingKeys(unittest.TestCase):
 
         junk = [B("junk") for _ in range(500)]
         gc.collect()
-        self.assertIs(x.value, a)
-        self.assertIs(d["0"], a)
+        self.assertIs(x.value, d["0"])
+        self.assertEqual(x.value.tag, "inner")
         del junk
 
     def test_nonstr_subclass_key_poststore_dealloc_inner_wins(self):
@@ -287,8 +289,8 @@ class TestCtypesNonStrCollidingKeys(unittest.TestCase):
 
         junk = [B("junk") for _ in range(500)]
         gc.collect()
-        self.assertIs(x.value, a)
-        self.assertIs(d["0"], a)
+        self.assertIs(x.value, d["0"])
+        self.assertEqual(x.value.tag, "inner")
         del junk
 
 

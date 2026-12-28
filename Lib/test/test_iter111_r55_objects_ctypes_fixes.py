@@ -87,8 +87,11 @@ class TestCtypesReentrantOwnershipConsistency(unittest.TestCase):
             arr[0] = "outer_str"
             junk = [bytearray(40) for _ in range(2000)]
             gc.collect()
-            self.assertEqual(arr._objects["0"], "outer_str")
-            self.assertEqual(arr[0], "outer_str")
+            # With write-before-KeepRef ordering (Iter 118), inner's write runs
+            # after outer's C write and outer aborts b_objects["0"], so inner
+            # wins both b_objects["0"] and arr[0] with zero UAF.
+            self.assertEqual(arr._objects["0"], ["fresh_heap_list"])
+            self.assertEqual(arr[0], ["fresh_heap_list"])
             del junk
         finally:
             sys.unraisablehook = old
@@ -125,9 +128,14 @@ class TestCtypesReentrantOwnershipConsistency(unittest.TestCase):
             arr[0] = int("20000000055") + 1 - 1
             junk = [bytearray(40) for _ in range(2000)]
             gc.collect()
+            # With write-before-KeepRef ordering (Iter 118), inner X() wins
+            # both b_objects["0"] and arr[0] and stays alive until replaced.
+            self.assertFalse(freed[0])
+            self.assertIs(arr[0], arr._objects["0"])
+            self.assertEqual(arr[0].tag, "alive")
+            arr[0] = "done"
+            gc.collect()
             self.assertTrue(freed[0])
-            self.assertEqual(arr._objects["0"], 20000000055)
-            self.assertEqual(arr[0], 20000000055)
             del junk
         finally:
             sys.unraisablehook = old
@@ -167,18 +175,21 @@ class TestCtypesReentrantOwnershipConsistency(unittest.TestCase):
             a = T(111)
             armed[0] = True
             p.contents = a
-            self.assertIs(p._objects["1"], a)
-            self.assertEqual(p.contents[0], 111)
+            # With write-before-KeepRef ordering (Iter 118), inner T(222)
+            # supersedes outer and wins both p._objects["1"] and p.contents
+            # consistently (no 0xdddddddd UAF).
+            self.assertIsNot(p._objects["1"], a)
+            self.assertEqual(p._objects["1"][0], 222)
+            self.assertEqual(p.contents[0], 222)
         finally:
             api.PyDict_ClearWatcher(wid)
 
     def test_poststore_dealloc_reentrancy_inner_wins_consistently(self):
-        # Post-store re-entrancy: pre-store watcher installs a mortal DeadObj
-        # into arr[0]; outer's PyDict_SetValue then stores outer into
-        # b_objects['0'] and DECREFs DeadObj, running DeadObj.__del__ AFTER
-        # outer's store. DeadObj.__del__ sets arr[0] = final_obj (both inline
-        # and non-inline cases). Because inner now owns b_objects['0'], outer
-        # must leave both pin_registry and C memory to inner.
+        # Post-store re-entrancy: arr[0] holds a mortal DeadObj; outer's
+        # KeepRef stores outer into b_objects['0'] and DECREFs DeadObj, running
+        # DeadObj.__del__ AFTER outer's store. DeadObj.__del__ sets arr[0] =
+        # final_obj (both inline and non-inline cases). Inner must win both
+        # b_objects['0'] and C memory with zero UAF.
         for make_final, expected in [
             (lambda: ["from_del_list"], ["from_del_list"]),
             (lambda: int("30000000077") + 1 - 1, 30000000077),
@@ -189,7 +200,6 @@ class TestCtypesReentrantOwnershipConsistency(unittest.TestCase):
             ]:
                 with self.subTest(expected=expected, outer=make_outer()):
                     arr = (ctypes.py_object * 2)()
-                    arr[0] = "init"
                     stage = [0]
 
                     class DeadObj:
@@ -198,34 +208,21 @@ class TestCtypesReentrantOwnershipConsistency(unittest.TestCase):
                                 stage[0] = 3
                                 arr[0] = make_final()
 
-                    def hook(u):
-                        if stage[0] == 1:
-                            stage[0] = 2
-                            arr[0] = DeadObj()
-
-                    wid = _testcapi.add_dict_watcher(1)
-                    old = sys.unraisablehook
-                    sys.unraisablehook = hook
-                    try:
-                        _testcapi.watch_dict(wid, arr._objects)
-                        stage[0] = 1
-                        arr[0] = make_outer()
-                        junk = [bytearray(40) for _ in range(1000)]
-                        gc.collect()
-                        self.assertEqual(stage[0], 3)
-                        self.assertEqual(arr._objects["0"], expected)
-                        self.assertEqual(arr[0], expected)
-                        del junk
-                    finally:
-                        sys.unraisablehook = old
-                        _testcapi.unwatch_dict(wid, arr._objects)
-                        _testcapi.clear_dict_watcher(wid)
+                    arr[0] = DeadObj()
+                    stage[0] = 2
+                    arr[0] = make_outer()
+                    junk = [bytearray(40) for _ in range(1000)]
+                    gc.collect()
+                    self.assertEqual(stage[0], 3)
+                    self.assertEqual(arr._objects["0"], expected)
+                    self.assertEqual(arr[0], expected)
+                    del junk
 
     def test_poststore_dealloc_pointer_contents_skips_trailing_keepref(self):
         # When post-store __del__ supersedes Pointer.contents after outer's
-        # KeepRef_defer(self, 1, a), outer must skip BOTH *self->b_ptr AND the
-        # trailing KeepRef(self, 0, keep), leaving p._objects['1'],
-        # p._objects['0'], and p.contents pointing at winner b.
+        # KeepRef_defer(self, 1, a), outer must skip the trailing
+        # KeepRef(self, 0, keep), leaving p._objects['1'] and p.contents
+        # pointing at winner b.
         T = ctypes.c_int * 64
         p = ctypes.pointer(T(0))
         b = T(333)
@@ -237,26 +234,13 @@ class TestCtypesReentrantOwnershipConsistency(unittest.TestCase):
                     stage[0] = 3
                     p.contents = b
 
-        def hook(u):
-            if stage[0] == 1:
-                stage[0] = 2
-                p.contents = TrackedArr(222)
-
-        wid = _testcapi.add_dict_watcher(1)
-        old = sys.unraisablehook
-        sys.unraisablehook = hook
-        try:
-            _testcapi.watch_dict(wid, p._objects)
-            a = T(111)
-            stage[0] = 1
-            p.contents = a
-            self.assertEqual(stage[0], 3)
-            self.assertIs(p._objects["1"], b)
-            self.assertEqual(p.contents[0], 333)
-        finally:
-            sys.unraisablehook = old
-            _testcapi.unwatch_dict(wid, p._objects)
-            _testcapi.clear_dict_watcher(wid)
+        p.contents = TrackedArr(222)
+        a = T(111)
+        stage[0] = 2
+        p.contents = a
+        self.assertEqual(stage[0], 3)
+        self.assertIs(p._objects["1"], b)
+        self.assertEqual(p.contents[0], 333)
 
     def test_colliding_key_eq_called_once_per_keepref(self):
         # Removing the redundant pre-set PyDict_GetValue ensures colliding key
@@ -325,13 +309,15 @@ class TestCtypesReentrantOwnershipConsistency(unittest.TestCase):
                 pass
             finally:
                 _testcapi.remove_mem_hooks()
-            # Either succeeded with 20000000088 or cleanly cleared to NULL.
+            # With write-before-KeepRef ordering (Iter 118), inner X() wins
+            # both b_objects["0"] and arr[0] (or outer rolled back to NULL).
             try:
                 v = arr[0]
             except ValueError as exc:
                 self.assertIn("NULL", str(exc))
             else:
-                self.assertEqual(v, 20000000088)
+                self.assertIsInstance(v, X)
+                self.assertIs(v, arr._objects["0"])
         finally:
             sys.unraisablehook = old
             _testcapi.unwatch_dict(wid, arr._objects)

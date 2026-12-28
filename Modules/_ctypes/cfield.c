@@ -1072,6 +1072,15 @@ static PyObject *
 O_set(void *ptr, PyObject *value, Py_ssize_t size)
 {
     assert(NUM_BITS(size) || (size == sizeof(PyObject *)));
+    PyValueBorrow v = PyValue_FromObjectBorrow(value);
+    if (PyValue_IsInline(v) && !_Py_IsImmortal(value)) {
+        PyObject *boxed = _ctypes_intern_inline_box(v, value);
+        if (boxed == NULL) {
+            return NULL;
+        }
+        *(PyObject **)ptr = boxed;
+        return boxed;
+    }
     /* Hm, does the memory block need it's own refcount or not? */
     *(PyObject **)ptr = value;
     return Py_NewRef(value);

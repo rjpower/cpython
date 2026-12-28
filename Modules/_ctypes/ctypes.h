@@ -72,20 +72,13 @@
 #include <Unknwn.h> // for IUnknown interface
 #endif
 
-typedef struct _CDataPinRegSlot CDataPinRegSlot;
 typedef struct _KeepRefFrame KeepRefFrame;
+typedef struct _CDataInlineBoxCache CDataInlineBoxCache;
 
-typedef struct _CDataPinRegistry {
-    struct _CDataPinRegistry *next;
-    PyInterpreterState *interp;
+typedef struct _KeepRefStack {
     PyMutex lock;
-    CDataPinRegSlot *slots;
-    size_t capacity;
-    size_t used;
-    size_t filled;
-    uint64_t next_gen;
     KeepRefFrame *active_frames;
-} CDataPinRegistry;
+} KeepRefStack;
 
 typedef struct {
     PyTypeObject *DictRemover_Type;
@@ -117,7 +110,8 @@ typedef struct {
     PyObject *error_object_name;  // callproc.c
     PyObject *PyExc_ArgError;
     PyObject *swapped_suffix;
-    CDataPinRegistry pin_registry;
+    KeepRefStack keepref_stack;
+    CDataInlineBoxCache *inline_box_cache;
     uint64_t cdata_gen;
 } ctypes_state;
 
@@ -300,6 +294,8 @@ cdata_next_gen(ctypes_state *st)
 
 extern void _ctypes_keepref_mark_raw_write(ctypes_state *st,
                                            const void *addr, size_t size);
+extern PyObject *_ctypes_intern_inline_box(PyValueBorrow val,
+                                           PyObject *candidate);
 
 #define PyCArrayTypeObject_Check(st, v)   PyObject_TypeCheck((v), (st)->PyCArrayType_Type)
 #define ArrayObject_Check(st, v)          PyObject_TypeCheck((v), (st)->PyCArray_Type)

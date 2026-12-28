@@ -3109,46 +3109,44 @@ _Static_assert(offsetof(CDataObject, b_value) ==
                offsetof(PyCFuncPtrObject, b_value),
                "CDataObject and PyCFuncPtrObject b_value offset mismatch");
 
-/* Per-exact-dict pin registry for mortal inline PyObject* boxes (int51 or
- * non-NaN float).
+/* Per-interpreter intern cache for C-exported mortal inline PyObject* boxes
+ * (int51 or non-NaN float64).
  *
- * When KeepRef stores a mortal int/float into an exact-dict b_objects, the
- * dict unboxes it to an inline PyValue without retaining a strong reference
- * to the original PyObject* box whose raw address may be stored in a C
- * buffer (e.g. py_object arrays/structs/pointers).  Tying pin lifetime to
- * the exact b_objects dict itself (via PyDict_Watch on DEALLOCATED) rather
- * than to CDataObject guarantees:
- *   - b_objects remains an exact dict (never a subclass or wrapper);
- *   - gc.get_referents(cdata) and gc.get_referents(cdata._objects) never
- *     expose internal pin containers;
- *   - sharing b_objects across CDataObjects (via cast(), _PyCData_set(), or
- *     holding cdata._objects in Python) keeps all pins alive until that
- *     exact b_objects dict is deallocated, including pins added later;
- *   - sub-object casts with distinct b_objects dicts never collide;
- *   - DEALLOCATED cleanup is O(1), zero-allocation, and OOM-safe;
- *   - gc_verify() marks all live pinned boxes via a PyDict_Type extra
- *     trace-traverse hook with zero holes.
+ * When O_set() writes a raw PyObject* for an inline PyValue into C memory,
+ * Python containers (including b_objects) unbox exact ints/floats to inline
+ * PyValue representations without retaining a strong ref to the temporary
+ * heap box.  Tying box lifetime to a single (b_objects, key) dict slot
+ * cannot survive buffer copies (from_buffer_copy, memmove, struct copy),
+ * shared-dict cast() key collisions, or multiple _ctypes module instances.
+ *
+ * Instead, O_set() interns each inline PyValue bit pattern (val.bits — which
+ * distinguishes +0.0 vs -0.0 and every int51 value; NaNs are already heap
+ * PyFloatObjects and never inline) into a per-interpreter cache refcounted
+ * by live _ctypes module instances in that interpreter:
+ *   - repeated exports of the same inline bit pattern reuse the exact same
+ *     canonical PyLongObject / PyFloatObject (zero memory/refleak growth);
+ *   - raw C pointers stay valid across copies, casts, and re-entrant KeepRef;
+ *   - O_set() interns BEFORE writing to C memory and BEFORE KeepRef, so OOM
+ *     leaves both C memory and b_objects untouched;
+ *   - no dict dealloc-hook bits or per-dict pin registries are needed;
+ *   - gc_verify() marks all cached boxes via PyModule_Type's extra trace
+ *     traverse hook, and all cached boxes are released when the last _ctypes
+ *     module instance in the interpreter finalizes.
  */
 
-#define CDATA_PIN_KEY_TOMBSTONE  ((char *)(uintptr_t)1)
-#define CDATA_PIN_ADDR_TOMBSTONE ((uintptr_t)1)
-
 typedef struct {
-    char *key;          /* NULL = empty, CDATA_PIN_KEY_TOMBSTONE = deleted */
-    size_t key_len;
-    uint64_t hash;
-    uint64_t gen;       /* monotonic token matching pin_set <-> pin_rollback */
-    PyObject *box;      /* strong ref to mortal PyLongObject / PyFloatObject, or NULL while reserved */
-    size_t reservations; /* active enclosing KeepRefFrame inline-pin reservations */
-} CDataPinSlot;
+    uintptr_t bits; /* 0 = empty; otherwise inline PyValue bits (>= Py_DOUBLE_OFFSET) */
+    PyObject *box;  /* strong ref to canonical mortal PyLongObject / PyFloatObject */
+} CDataInlineBoxSlot;
 
-typedef struct _CDataDictPins {
-    struct _CDataDictPins *next_free; /* intrusive list for dealloc cleanup */
-    CDataPinSlot *slots;
+struct _CDataInlineBoxCache {
+    struct _CDataInlineBoxCache *next;
+    PyInterpreterState *interp;
+    size_t refcount; /* number of live _ctypes module instances in interp */
+    CDataInlineBoxSlot *slots;
     size_t capacity;
     size_t used;
-    size_t filled;
-} CDataDictPins;
+};
 
 struct _KeepRefFrame {
     struct _KeepRefFrame *prev;
@@ -3161,666 +3159,193 @@ struct _KeepRefFrame {
     size_t loc_size;           /* byte length of the C memory write */
     int stored;                /* 0: pending, 1: published, -1: aborted pre-store */
     int loc_superseded;        /* committed inner write overlapped [loc_addr, loc_addr + loc_size) */
-    int key_pre_touched;       /* pre-store committed inner write touched (b_objects, key) */
-    int key_post_superseded;   /* post-store committed inner write touched (b_objects, key) */
 };
 
-struct _CDataPinRegSlot {
-    uintptr_t dict_addr; /* 0 = empty, CDATA_PIN_ADDR_TOMBSTONE = deleted */
-    CDataDictPins *pins;
-};
-
-static PyMutex ctypes_pin_registries_lock = {0};
-static CDataPinRegistry *ctypes_pin_registries = NULL;
-
-static inline uint64_t
-cdata_pin_hash_str(const char *s, size_t len)
-{
-    uint64_t h = UINT64_C(14695981039346656037);
-    for (size_t i = 0; i < len; i++) {
-        h ^= (unsigned char)s[i];
-        h *= UINT64_C(1099511628211);
-    }
-    return h;
-}
+static PyMutex ctypes_inline_box_caches_lock = {0};
+static CDataInlineBoxCache *ctypes_inline_box_caches = NULL;
 
 static inline size_t
-cdata_pin_hash_addr(uintptr_t addr)
+ctypes_inline_box_hash_bits(uintptr_t bits)
 {
-    uint64_t x = (uint64_t)addr;
+    uint64_t x = (uint64_t)bits;
     x ^= x >> 33;
     x *= UINT64_C(0xff51afd7ed558ccd);
+    x ^= x >> 33;
+    x *= UINT64_C(0xc4ceb9fe1a85ec53);
     x ^= x >> 33;
     return (size_t)x;
 }
 
-static void
-cdata_dict_pins_free(CDataDictPins *pins)
+static CDataInlineBoxCache *
+ctypes_inline_box_cache_acquire(void)
 {
-    if (pins == NULL) {
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    PyMutex_Lock(&ctypes_inline_box_caches_lock);
+    for (CDataInlineBoxCache *c = ctypes_inline_box_caches;
+         c != NULL;
+         c = c->next)
+    {
+        if (c->interp == interp) {
+            c->refcount++;
+            PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+            return c;
+        }
+    }
+    CDataInlineBoxCache *cache = PyMem_RawCalloc(1, sizeof(CDataInlineBoxCache));
+    if (cache == NULL) {
+        PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+        PyErr_NoMemory();
+        return NULL;
+    }
+    cache->interp = interp;
+    cache->refcount = 1;
+    cache->next = ctypes_inline_box_caches;
+    ctypes_inline_box_caches = cache;
+    PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+    return cache;
+}
+
+static void
+ctypes_inline_box_cache_release(CDataInlineBoxCache *cache)
+{
+    if (cache == NULL) {
         return;
     }
-    if (pins->slots != NULL) {
-        for (size_t i = 0; i < pins->capacity; i++) {
-            char *k = pins->slots[i].key;
-            if (k != NULL && k != CDATA_PIN_KEY_TOMBSTONE) {
-                PyMem_RawFree(k);
-                Py_XDECREF(pins->slots[i].box);
+    int free_now = 0;
+    PyMutex_Lock(&ctypes_inline_box_caches_lock);
+    assert(cache->refcount > 0);
+    cache->refcount--;
+    if (cache->refcount == 0) {
+        CDataInlineBoxCache **pp = &ctypes_inline_box_caches;
+        while (*pp != NULL) {
+            if (*pp == cache) {
+                *pp = cache->next;
+                break;
             }
+            pp = &(*pp)->next;
         }
-        PyMem_RawFree(pins->slots);
+        cache->next = NULL;
+        free_now = 1;
     }
-    PyMem_RawFree(pins);
-}
+    PyMutex_Unlock(&ctypes_inline_box_caches_lock);
 
-static int
-cdata_dict_pins_rehash(CDataDictPins *pins, size_t new_cap)
-{
-    CDataPinSlot *new_slots = PyMem_RawCalloc(new_cap, sizeof(CDataPinSlot));
-    if (new_slots == NULL) {
-        PyErr_NoMemory();
-        return -1;
-    }
-    size_t mask = new_cap - 1;
-    for (size_t i = 0; i < pins->capacity; i++) {
-        char *k = pins->slots[i].key;
-        if (k != NULL && k != CDATA_PIN_KEY_TOMBSTONE) {
-            size_t idx = (size_t)pins->slots[i].hash & mask;
-            while (new_slots[idx].key != NULL) {
-                idx = (idx + 1) & mask;
+    if (free_now) {
+        if (cache->slots != NULL) {
+            for (size_t i = 0; i < cache->capacity; i++) {
+                if (cache->slots[i].bits != 0) {
+                    Py_XDECREF(cache->slots[i].box);
+                }
             }
-            new_slots[idx] = pins->slots[i];
+            PyMem_RawFree(cache->slots);
         }
-    }
-    PyMem_RawFree(pins->slots);
-    pins->slots = new_slots;
-    pins->capacity = new_cap;
-    pins->filled = pins->used;
-    return 0;
-}
-
-static CDataPinSlot *
-cdata_dict_pins_find(CDataDictPins *pins, const char *key, size_t key_len,
-                     uint64_t hash)
-{
-    if (pins->capacity == 0) {
-        return NULL;
-    }
-    size_t mask = pins->capacity - 1;
-    size_t idx = (size_t)hash & mask;
-    for (;;) {
-        CDataPinSlot *s = &pins->slots[idx];
-        if (s->key == NULL) {
-            return NULL;
-        }
-        if (s->key != CDATA_PIN_KEY_TOMBSTONE &&
-            s->hash == hash && s->key_len == key_len &&
-            memcmp(s->key, key, key_len) == 0)
-        {
-            return s;
-        }
-        idx = (idx + 1) & mask;
+        PyMem_RawFree(cache);
     }
 }
 
-/* Insert or replace key -> Py_NewRef(box) with generation token `new_gen`
- * and increment the slot's reservation count so the slot (and its key buffer
- * and owning CDataDictPins) cannot be freed until the matching unreserve.
- * On success sets *old_box_out to the previous owned box (or NULL), sets
- * *prev_gen_out to the previous slot generation (or 0), and returns 0.
- * On OOM leaves pins unchanged and returns -1. */
-static int
-cdata_dict_pins_set_reserve(CDataDictPins *pins, const char *key,
-                            size_t key_len, PyObject *box, uint64_t new_gen,
-                            PyObject **old_box_out, uint64_t *prev_gen_out)
+PyObject *
+_ctypes_intern_inline_box(PyValueBorrow val, PyObject *candidate)
 {
-    uint64_t hash = cdata_pin_hash_str(key, key_len);
-    CDataPinSlot *existing = cdata_dict_pins_find(pins, key, key_len, hash);
-    if (existing != NULL) {
-        *old_box_out = existing->box;
-        *prev_gen_out = existing->gen;
-        existing->box = Py_NewRef(box);
-        existing->gen = new_gen;
-        existing->reservations++;
-        return 0;
-    }
-    if (pins->capacity == 0 || (pins->filled + 1) * 4 >= pins->capacity * 3) {
-        size_t new_cap = (pins->capacity == 0) ? 4 : pins->capacity;
-        while ((pins->used + 1) * 4 >= new_cap * 3) {
-            new_cap *= 2;
-        }
-        if (cdata_dict_pins_rehash(pins, new_cap) < 0) {
-            return -1;
-        }
-    }
-    char *kcopy = PyMem_RawMalloc(key_len + 1);
-    if (kcopy == NULL) {
-        PyErr_NoMemory();
-        return -1;
-    }
-    memcpy(kcopy, key, key_len);
-    kcopy[key_len] = '\0';
+    uintptr_t bits = val.bits;
+    assert(bits != 0 && PyValue_IsInline(val));
+    PyInterpreterState *interp = _PyInterpreterState_GET();
 
-    size_t mask = pins->capacity - 1;
-    size_t idx = (size_t)hash & mask;
-    CDataPinSlot *target = NULL;
-    for (;;) {
-        CDataPinSlot *s = &pins->slots[idx];
-        if (s->key == NULL) {
-            if (target == NULL) {
-                target = s;
-                pins->filled++;
-            }
+    PyMutex_Lock(&ctypes_inline_box_caches_lock);
+    CDataInlineBoxCache *cache = NULL;
+    for (CDataInlineBoxCache *c = ctypes_inline_box_caches;
+         c != NULL;
+         c = c->next)
+    {
+        if (c->interp == interp) {
+            cache = c;
             break;
         }
-        if (s->key == CDATA_PIN_KEY_TOMBSTONE && target == NULL) {
-            target = s;
-        }
-        idx = (idx + 1) & mask;
     }
-    target->key = kcopy;
-    target->key_len = key_len;
-    target->hash = hash;
-    target->gen = new_gen;
-    target->box = Py_NewRef(box);
-    target->reservations = 1;
-    pins->used++;
-    *old_box_out = NULL;
-    *prev_gen_out = 0;
-    return 0;
-}
+    if (cache == NULL) {
+        PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+        return Py_NewRef(candidate);
+    }
 
-static inline void
-cdata_dict_pins_tombstone_slot(CDataDictPins *pins, CDataPinSlot *s)
-{
-    assert(s->box == NULL && s->reservations == 0);
-    PyMem_RawFree(s->key);
-    s->key = CDATA_PIN_KEY_TOMBSTONE;
-    s->key_len = 0;
-    s->hash = 0;
-    s->gen = 0;
-    pins->used--;
-}
-
-/* Remove key's pinned box without allocating.  If an enclosing KeepRefFrame
- * holds a reservation on this slot, keep the slot (with box = NULL) so the
- * enclosing frame's post-store re-pin or unreserve is guaranteed zero-alloc.
- * Returns owned box or NULL. */
-static PyObject *
-cdata_dict_pins_pop(CDataDictPins *pins, const char *key, size_t key_len)
-{
-    uint64_t hash = cdata_pin_hash_str(key, key_len);
-    CDataPinSlot *s = cdata_dict_pins_find(pins, key, key_len, hash);
-    if (s == NULL) {
-        return NULL;
-    }
-    PyObject *box = s->box;
-    s->box = NULL;
-    s->gen = 0;
-    if (s->reservations == 0) {
-        cdata_dict_pins_tombstone_slot(pins, s);
-    }
-    return box;
-}
-
-static int
-cdata_pin_reg_rehash(CDataPinRegistry *reg, size_t new_cap)
-{
-    CDataPinRegSlot *new_slots = PyMem_RawCalloc(new_cap,
-                                                 sizeof(CDataPinRegSlot));
-    if (new_slots == NULL) {
-        PyErr_NoMemory();
-        return -1;
-    }
-    size_t mask = new_cap - 1;
-    for (size_t i = 0; i < reg->capacity; i++) {
-        uintptr_t addr = reg->slots[i].dict_addr;
-        if (addr != 0 && addr != CDATA_PIN_ADDR_TOMBSTONE) {
-            size_t idx = cdata_pin_hash_addr(addr) & mask;
-            while (new_slots[idx].dict_addr != 0) {
-                idx = (idx + 1) & mask;
+    size_t h = ctypes_inline_box_hash_bits(bits);
+    if (cache->capacity > 0) {
+        size_t mask = cache->capacity - 1;
+        size_t idx = h & mask;
+        for (;;) {
+            CDataInlineBoxSlot *s = &cache->slots[idx];
+            if (s->bits == 0) {
+                break;
             }
-            new_slots[idx] = reg->slots[i];
+            if (s->bits == bits) {
+                PyObject *res = Py_NewRef(s->box);
+                PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+                return res;
+            }
+            idx = (idx + 1) & mask;
         }
     }
-    PyMem_RawFree(reg->slots);
-    reg->slots = new_slots;
-    reg->capacity = new_cap;
-    reg->filled = reg->used;
-    return 0;
-}
 
-static CDataPinRegSlot *
-cdata_pin_reg_find_locked(CDataPinRegistry *reg, uintptr_t addr)
-{
-    if (reg->capacity == 0) {
-        return NULL;
-    }
-    size_t mask = reg->capacity - 1;
-    size_t idx = cdata_pin_hash_addr(addr) & mask;
-    for (;;) {
-        CDataPinRegSlot *s = &reg->slots[idx];
-        if (s->dict_addr == 0) {
+    if (cache->capacity == 0 || (cache->used + 1) * 4 >= cache->capacity * 3) {
+        size_t new_cap = (cache->capacity == 0) ? 16 : cache->capacity * 2;
+        CDataInlineBoxSlot *new_slots = PyMem_RawCalloc(
+            new_cap, sizeof(CDataInlineBoxSlot));
+        if (new_slots == NULL) {
+            PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+            PyErr_NoMemory();
             return NULL;
         }
-        if (s->dict_addr == addr) {
-            return s;
+        size_t new_mask = new_cap - 1;
+        for (size_t i = 0; i < cache->capacity; i++) {
+            uintptr_t obits = cache->slots[i].bits;
+            if (obits != 0) {
+                size_t idx = ctypes_inline_box_hash_bits(obits) & new_mask;
+                while (new_slots[idx].bits != 0) {
+                    idx = (idx + 1) & new_mask;
+                }
+                new_slots[idx] = cache->slots[i];
+            }
         }
+        PyMem_RawFree(cache->slots);
+        cache->slots = new_slots;
+        cache->capacity = new_cap;
+    }
+
+    size_t mask = cache->capacity - 1;
+    size_t idx = h & mask;
+    while (cache->slots[idx].bits != 0) {
         idx = (idx + 1) & mask;
     }
-}
-
-static CDataDictPins *
-cdata_pin_reg_pop_locked(CDataPinRegistry *reg, uintptr_t addr)
-{
-    CDataPinRegSlot *s = cdata_pin_reg_find_locked(reg, addr);
-    if (s == NULL) {
-        return NULL;
-    }
-    CDataDictPins *pins = s->pins;
-    s->dict_addr = CDATA_PIN_ADDR_TOMBSTONE;
-    s->pins = NULL;
-    reg->used--;
-    return pins;
-}
-
-/* Internal dict deallocation hook (uses DICT_DEALLOC_HOOK_BIT instead of
- * consuming a public PyDict_AddWatcher() slot).  Iterates all registries
- * belonging to the current interpreter so multiple _ctypes module states
- * cleanly release pins without leaking or leaving stale entries. */
-static void
-ctypes_b_objects_dealloc_hook(PyObject *dict)
-{
-    PyInterpreterState *interp = _PyInterpreterState_GET();
-    uintptr_t addr = (uintptr_t)dict;
-    CDataDictPins *to_free = NULL;
-
-    PyMutex_Lock(&ctypes_pin_registries_lock);
-    for (CDataPinRegistry *reg = ctypes_pin_registries;
-         reg != NULL;
-         reg = reg->next)
-    {
-        if (reg->interp != interp) {
-            continue;
-        }
-        PyMutex_Lock(&reg->lock);
-        CDataDictPins *pins = cdata_pin_reg_pop_locked(reg, addr);
-        PyMutex_Unlock(&reg->lock);
-        if (pins != NULL) {
-            pins->next_free = to_free;
-            to_free = pins;
-        }
-    }
-    PyMutex_Unlock(&ctypes_pin_registries_lock);
-
-    while (to_free != NULL) {
-        CDataDictPins *next = to_free->next_free;
-        to_free->next_free = NULL;
-        cdata_dict_pins_free(to_free);
-        to_free = next;
-    }
+    cache->slots[idx].bits = bits;
+    cache->slots[idx].box = Py_NewRef(candidate);
+    cache->used++;
+    PyObject *res = Py_NewRef(candidate);
+    PyMutex_Unlock(&ctypes_inline_box_caches_lock);
+    return res;
 }
 
 static int
-ctypes_dict_trace_traverse(PyObject *op, visitproc visit, void *arg)
+ctypes_module_trace_traverse(PyObject *op, visitproc visit, void *arg)
 {
-    if (!PyDict_CheckExact(op) ||
-        (((PyDictObject *)op)->_ma_watcher_tag & DICT_DEALLOC_HOOK_BIT) == 0)
-    {
+    if (!PyModule_CheckExact(op) || PyModule_GetDef(op) != &_ctypesmodule) {
         return 0;
     }
-    PyInterpreterState *interp = _PyInterpreterState_GET();
-    uintptr_t addr = (uintptr_t)op;
+    ctypes_state *st = (ctypes_state *)_PyModule_GetState(op);
+    if (st == NULL || st->inline_box_cache == NULL) {
+        return 0;
+    }
+    CDataInlineBoxCache *cache = st->inline_box_cache;
     int err = 0;
-
-    PyMutex_Lock(&ctypes_pin_registries_lock);
-    for (CDataPinRegistry *reg = ctypes_pin_registries;
-         reg != NULL && err == 0;
-         reg = reg->next)
-    {
-        if (reg->interp != interp) {
-            continue;
-        }
-        PyMutex_Lock(&reg->lock);
-        CDataPinRegSlot *s = cdata_pin_reg_find_locked(reg, addr);
-        if (s != NULL && s->pins != NULL) {
-            CDataDictPins *pins = s->pins;
-            for (size_t i = 0; i < pins->capacity; i++) {
-                char *k = pins->slots[i].key;
-                if (k != NULL && k != CDATA_PIN_KEY_TOMBSTONE) {
-                    PyObject *box = pins->slots[i].box;
-                    if (box != NULL) {
-                        err = visit(box, arg);
-                        if (err != 0) {
-                            break;
-                        }
-                    }
+    PyMutex_Lock(&ctypes_inline_box_caches_lock);
+    if (cache->slots != NULL) {
+        for (size_t i = 0; i < cache->capacity; i++) {
+            if (cache->slots[i].bits != 0 && cache->slots[i].box != NULL) {
+                err = visit(cache->slots[i].box, arg);
+                if (err != 0) {
+                    break;
                 }
             }
         }
-        PyMutex_Unlock(&reg->lock);
     }
-    PyMutex_Unlock(&ctypes_pin_registries_lock);
+    PyMutex_Unlock(&ctypes_inline_box_caches_lock);
     return err;
-}
-
-/* Pin mortal box under (dict, key) in reg and acquire a reservation on the
- * slot so that subsequent post-store commit/re-pin or rollback is guaranteed
- * zero-allocation (infallible).  On success sets *old_box_out to any
- * previously pinned owned box (or NULL), sets *gen_out to the monotonic token
- * assigned to this write, sets *prev_gen_out to the replaced slot's token
- * (or 0), and returns 0. */
-static int
-ctypes_pin_set_reserve(CDataPinRegistry *reg, PyObject *dict,
-                       const char *key, size_t key_len,
-                       PyObject *box, PyObject **old_box_out,
-                       uint64_t *gen_out, uint64_t *prev_gen_out)
-{
-    uintptr_t addr = (uintptr_t)dict;
-    PyMutex_Lock(&reg->lock);
-    uint64_t new_gen = ++reg->next_gen;
-    if (new_gen == 0) {
-        new_gen = ++reg->next_gen;
-    }
-    CDataPinRegSlot *reg_slot = cdata_pin_reg_find_locked(reg, addr);
-    if (reg_slot != NULL) {
-        int rc = cdata_dict_pins_set_reserve(reg_slot->pins, key, key_len, box,
-                                             new_gen, old_box_out, prev_gen_out);
-        PyMutex_Unlock(&reg->lock);
-        if (rc == 0) {
-            *gen_out = new_gen;
-        }
-        return rc;
-    }
-
-    if (reg->capacity == 0 || (reg->filled + 1) * 4 >= reg->capacity * 3) {
-        size_t new_cap = (reg->capacity == 0) ? 8 : reg->capacity;
-        while ((reg->used + 1) * 4 >= new_cap * 3) {
-            new_cap *= 2;
-        }
-        if (cdata_pin_reg_rehash(reg, new_cap) < 0) {
-            PyMutex_Unlock(&reg->lock);
-            return -1;
-        }
-    }
-
-    CDataDictPins *pins = PyMem_RawCalloc(1, sizeof(CDataDictPins));
-    if (pins == NULL) {
-        PyMutex_Unlock(&reg->lock);
-        PyErr_NoMemory();
-        return -1;
-    }
-    if (cdata_dict_pins_set_reserve(pins, key, key_len, box, new_gen,
-                                    old_box_out, prev_gen_out) < 0)
-    {
-        PyMutex_Unlock(&reg->lock);
-        cdata_dict_pins_free(pins);
-        return -1;
-    }
-
-    _PyDict_SetDeallocHookBit(dict);
-
-    size_t mask = reg->capacity - 1;
-    size_t idx = cdata_pin_hash_addr(addr) & mask;
-    CDataPinRegSlot *target = NULL;
-    for (;;) {
-        CDataPinRegSlot *s = &reg->slots[idx];
-        if (s->dict_addr == 0) {
-            if (target == NULL) {
-                target = s;
-                reg->filled++;
-            }
-            break;
-        }
-        if (s->dict_addr == CDATA_PIN_ADDR_TOMBSTONE && target == NULL) {
-            target = s;
-        }
-        idx = (idx + 1) & mask;
-    }
-    target->dict_addr = addr;
-    target->pins = pins;
-    reg->used++;
-    PyMutex_Unlock(&reg->lock);
-    *gen_out = new_gen;
-    return 0;
-}
-
-/* Remove any pin for (dict, key) without allocating.  If the dict's pin set
- * becomes empty (no pinned boxes and no active reservations), clear
- * DICT_DEALLOC_HOOK_BIT and remove its registry entry.
- * Returns the owned old box or NULL. */
-static PyObject *
-ctypes_pin_pop(CDataPinRegistry *reg, PyObject *dict,
-               const char *key, size_t key_len)
-{
-    uintptr_t addr = (uintptr_t)dict;
-    PyObject *old_box = NULL;
-    CDataDictPins *empty_pins = NULL;
-
-    PyMutex_Lock(&reg->lock);
-    CDataPinRegSlot *reg_slot = cdata_pin_reg_find_locked(reg, addr);
-    if (reg_slot != NULL) {
-        old_box = cdata_dict_pins_pop(reg_slot->pins, key, key_len);
-        if (reg_slot->pins->used == 0) {
-            _PyDict_ClearDeallocHookBit(dict);
-            empty_pins = cdata_pin_reg_pop_locked(reg, addr);
-        }
-    }
-    PyMutex_Unlock(&reg->lock);
-
-    if (empty_pins != NULL) {
-        cdata_dict_pins_free(empty_pins);
-    }
-    return old_box;
-}
-
-/* Zero-allocation post-store commit & unreserve for a slot previously reserved
- * by ctypes_pin_set_reserve().  If `repin` is nonzero, infallibly stores
- * Py_NewRef(box) into the reserved slot and returns any displaced box in
- * *repin_old_out.  Always releases this call's reservation and cleans up the
- * slot / CDataDictPins if no box or reservation remains. */
-static void
-ctypes_pin_commit_and_unreserve(CDataPinRegistry *reg, PyObject *dict,
-                                const char *key, size_t key_len,
-                                PyObject *box, int repin,
-                                PyObject **repin_old_out)
-{
-    uintptr_t addr = (uintptr_t)dict;
-    PyObject *displaced = NULL;
-    CDataDictPins *empty_pins = NULL;
-
-    PyMutex_Lock(&reg->lock);
-    CDataPinRegSlot *reg_slot = cdata_pin_reg_find_locked(reg, addr);
-    assert(reg_slot != NULL);
-    if (reg_slot != NULL) {
-        uint64_t hash = cdata_pin_hash_str(key, key_len);
-        CDataPinSlot *s = cdata_dict_pins_find(reg_slot->pins, key, key_len,
-                                               hash);
-        assert(s != NULL && s->reservations > 0);
-        if (s != NULL) {
-            if (s->reservations > 0) {
-                s->reservations--;
-            }
-            if (repin) {
-                uint64_t new_gen = ++reg->next_gen;
-                if (new_gen == 0) {
-                    new_gen = ++reg->next_gen;
-                }
-                displaced = s->box;
-                s->box = Py_NewRef(box);
-                s->gen = new_gen;
-            }
-            else if (s->box == NULL && s->reservations == 0) {
-                cdata_dict_pins_tombstone_slot(reg_slot->pins, s);
-                if (reg_slot->pins->used == 0) {
-                    _PyDict_ClearDeallocHookBit(dict);
-                    empty_pins = cdata_pin_reg_pop_locked(reg, addr);
-                }
-            }
-        }
-    }
-    PyMutex_Unlock(&reg->lock);
-
-    if (repin_old_out != NULL) {
-        *repin_old_out = displaced;
-    }
-    else {
-        Py_XDECREF(displaced);
-    }
-    if (empty_pins != NULL) {
-        cdata_dict_pins_free(empty_pins);
-    }
-}
-
-/* Zero-allocation rollback & unreserve after ctypes_pin_set_reserve succeeded
- * but _PyDict_SetValueReportStore failed or skipped storing: restores old_box
- * (consuming its ref if non-NULL) or clears box ONLY if the slot still holds
- * this call's exact `expected_gen` token.  Always releases this call's
- * reservation and cleans up the slot / CDataDictPins if empty. */
-static void
-ctypes_pin_rollback_and_unreserve(CDataPinRegistry *reg, PyObject *dict,
-                                  const char *key, size_t key_len,
-                                  uint64_t expected_gen, uint64_t restore_gen,
-                                  PyObject *old_box)
-{
-    uintptr_t addr = (uintptr_t)dict;
-    PyObject *failed_box = NULL;
-    CDataDictPins *empty_pins = NULL;
-
-    PyMutex_Lock(&reg->lock);
-    CDataPinRegSlot *reg_slot = cdata_pin_reg_find_locked(reg, addr);
-    assert(reg_slot != NULL);
-    if (reg_slot != NULL) {
-        uint64_t hash = cdata_pin_hash_str(key, key_len);
-        CDataPinSlot *s = cdata_dict_pins_find(reg_slot->pins, key, key_len,
-                                               hash);
-        assert(s != NULL && s->reservations > 0);
-        if (s != NULL) {
-            if (s->reservations > 0) {
-                s->reservations--;
-            }
-            if (s->gen == expected_gen) {
-                if (old_box != NULL) {
-                    failed_box = s->box;
-                    s->box = old_box;
-                    s->gen = restore_gen;
-                    old_box = NULL;
-                }
-                else {
-                    failed_box = s->box;
-                    s->box = NULL;
-                    s->gen = 0;
-                }
-            }
-            if (s->box == NULL && s->reservations == 0) {
-                cdata_dict_pins_tombstone_slot(reg_slot->pins, s);
-                if (reg_slot->pins->used == 0) {
-                    _PyDict_ClearDeallocHookBit(dict);
-                    empty_pins = cdata_pin_reg_pop_locked(reg, addr);
-                }
-            }
-        }
-    }
-    PyMutex_Unlock(&reg->lock);
-
-    Py_XDECREF(failed_box);
-    Py_XDECREF(old_box);
-    if (empty_pins != NULL) {
-        cdata_dict_pins_free(empty_pins);
-    }
-}
-
-static void
-ctypes_pin_registry_init(CDataPinRegistry *reg)
-{
-    memset(reg, 0, sizeof(*reg));
-    reg->interp = _PyInterpreterState_GET();
-    PyMutex_Lock(&ctypes_pin_registries_lock);
-    reg->next = ctypes_pin_registries;
-    ctypes_pin_registries = reg;
-    _PyDict_SetDeallocHook(ctypes_b_objects_dealloc_hook);
-    PyMutex_Unlock(&ctypes_pin_registries_lock);
-}
-
-static void
-ctypes_pin_registry_fini(CDataPinRegistry *reg)
-{
-    if (reg->interp == NULL) {
-        return;
-    }
-    PyInterpreterState *interp = reg->interp;
-    int other_in_interp = 0;
-
-    PyMutex_Lock(&ctypes_pin_registries_lock);
-    CDataPinRegistry **pp = &ctypes_pin_registries;
-    while (*pp != NULL) {
-        if (*pp == reg) {
-            *pp = reg->next;
-            break;
-        }
-        pp = &(*pp)->next;
-    }
-    reg->next = NULL;
-
-    for (CDataPinRegistry *other = ctypes_pin_registries;
-         other != NULL;
-         other = other->next)
-    {
-        if (other->interp == interp) {
-            other_in_interp = 1;
-            break;
-        }
-    }
-
-    if (reg->slots != NULL) {
-        for (size_t i = 0; i < reg->capacity; i++) {
-            uintptr_t addr = reg->slots[i].dict_addr;
-            if (addr != 0 && addr != CDATA_PIN_ADDR_TOMBSTONE) {
-                int still_tracked = 0;
-                if (other_in_interp) {
-                    for (CDataPinRegistry *other = ctypes_pin_registries;
-                         other != NULL;
-                         other = other->next)
-                    {
-                        if (other->interp != interp) {
-                            continue;
-                        }
-                        PyMutex_Lock(&other->lock);
-                        if (cdata_pin_reg_find_locked(other, addr) != NULL) {
-                            still_tracked = 1;
-                        }
-                        PyMutex_Unlock(&other->lock);
-                        if (still_tracked) {
-                            break;
-                        }
-                    }
-                }
-                if (!still_tracked) {
-                    _PyDict_ClearDeallocHookBit((PyObject *)addr);
-                }
-            }
-        }
-    }
-    if (!other_in_interp) {
-        _PyDict_SetDeallocHook(NULL);
-    }
-    PyMutex_Unlock(&ctypes_pin_registries_lock);
-
-    if (reg->slots != NULL) {
-        for (size_t i = 0; i < reg->capacity; i++) {
-            uintptr_t addr = reg->slots[i].dict_addr;
-            if (addr != 0 && addr != CDATA_PIN_ADDR_TOMBSTONE) {
-                cdata_dict_pins_free(reg->slots[i].pins);
-            }
-        }
-        PyMem_RawFree(reg->slots);
-        reg->slots = NULL;
-    }
-    reg->capacity = 0;
-    reg->used = 0;
-    reg->filled = 0;
-    reg->active_frames = NULL;
-    reg->interp = NULL;
 }
 
 /* Compute the byte-range intersection of range A (root1, addr1, size1) and
@@ -3899,7 +3424,7 @@ keepref_loc_intersect(CDataObject *root1, uintptr_t addr1, size_t size1,
 }
 
 static inline void
-keepref_frame_push(CDataPinRegistry *reg, KeepRefFrame *frame,
+keepref_frame_push(KeepRefStack *stack, KeepRefFrame *frame,
                    PyObject *b_objects, const char *key, size_t key_len,
                    CDataObject *loc_root, uintptr_t loc_addr, size_t loc_size)
 {
@@ -3912,20 +3437,18 @@ keepref_frame_push(CDataPinRegistry *reg, KeepRefFrame *frame,
     frame->loc_size = loc_size;
     frame->stored = 0;
     frame->loc_superseded = 0;
-    frame->key_pre_touched = 0;
-    frame->key_post_superseded = 0;
-    PyMutex_Lock(&reg->lock);
-    frame->prev = reg->active_frames;
-    FT_ATOMIC_STORE_PTR_RELEASE(reg->active_frames, frame);
-    PyMutex_Unlock(&reg->lock);
+    PyMutex_Lock(&stack->lock);
+    frame->prev = stack->active_frames;
+    FT_ATOMIC_STORE_PTR_RELEASE(stack->active_frames, frame);
+    PyMutex_Unlock(&stack->lock);
 }
 
 static inline void
-keepref_frame_mark_enclosing(CDataPinRegistry *reg, KeepRefFrame *self_frame,
+keepref_frame_mark_enclosing(KeepRefStack *stack, KeepRefFrame *self_frame,
                              PyObject *b_objects,
                              const char *key, size_t key_len,
                              CDataObject *loc_root, uintptr_t loc_addr,
-                             size_t loc_size, int is_none_keep)
+                             size_t loc_size)
 {
     if (b_objects == NULL && loc_root == NULL && loc_addr == 0) {
         return;
@@ -3935,40 +3458,29 @@ keepref_frame_mark_enclosing(CDataPinRegistry *reg, KeepRefFrame *self_frame,
     {
         return;
     }
-    PyMutex_Lock(&reg->lock);
+    PyMutex_Lock(&stack->lock);
     KeepRefFrame *start = (self_frame != NULL)
         ? self_frame->prev
-        : reg->active_frames;
+        : stack->active_frames;
     for (KeepRefFrame *f = start; f != NULL; f = f->prev) {
-        int same_key = (b_objects != NULL && key != NULL &&
-                        f->b_objects == b_objects &&
-                        f->key_len == key_len &&
-                        memcmp(f->key, key, key_len) == 0);
         size_t rs = 0, re = 0;
         int overlaps = keepref_loc_intersect(
             loc_root, loc_addr, loc_size,
             f->loc_root, f->loc_addr, f->loc_size, &rs, &re);
         if (overlaps) {
             f->loc_superseded = 1;
-        }
-        if (same_key) {
-            if (FT_ATOMIC_LOAD_INT(f->stored) > 0) {
-                if (!is_none_keep) {
-                    f->key_post_superseded = 1;
-                }
-            }
-            else {
-                int full_cover = (overlaps && rs == 0 && re == f->loc_size);
-                if (full_cover) {
-                    FT_ATOMIC_STORE_INT(f->stored, -1);
-                }
-                if (!is_none_keep) {
-                    f->key_pre_touched = 1;
-                }
+            if (b_objects != NULL && key != NULL &&
+                f->b_objects == b_objects &&
+                f->key_len == key_len &&
+                memcmp(f->key, key, key_len) == 0 &&
+                FT_ATOMIC_LOAD_INT(f->stored) <= 0 &&
+                rs == 0 && re == f->loc_size)
+            {
+                FT_ATOMIC_STORE_INT(f->stored, -1);
             }
         }
     }
-    PyMutex_Unlock(&reg->lock);
+    PyMutex_Unlock(&stack->lock);
 }
 
 void
@@ -3977,27 +3489,25 @@ _ctypes_keepref_mark_raw_write(ctypes_state *st, const void *addr, size_t size)
     if (addr == NULL || size == 0) {
         return;
     }
-    if (Py_UNLIKELY(FT_ATOMIC_LOAD_PTR_ACQUIRE(st->pin_registry.active_frames) != NULL)) {
+    if (Py_UNLIKELY(FT_ATOMIC_LOAD_PTR_ACQUIRE(st->keepref_stack.active_frames) != NULL)) {
         keepref_frame_mark_enclosing(
-            &st->pin_registry, NULL, NULL, NULL, 0,
-            NULL, (uintptr_t)addr, size, 1);
+            &st->keepref_stack, NULL, NULL, NULL, 0,
+            NULL, (uintptr_t)addr, size);
     }
 }
 
 static inline void
-keepref_frame_pop(CDataPinRegistry *reg, KeepRefFrame *frame,
-                  int *out_loc_superseded,
-                  int *out_key_pre_touched,
-                  int *out_key_post_superseded)
+keepref_frame_pop(KeepRefStack *stack, KeepRefFrame *frame,
+                  int *out_loc_superseded)
 {
-    PyMutex_Lock(&reg->lock);
-    KeepRefFrame **pp = &reg->active_frames;
+    PyMutex_Lock(&stack->lock);
+    KeepRefFrame **pp = &stack->active_frames;
     while (*pp != NULL && *pp != frame) {
         pp = &(*pp)->prev;
     }
     if (*pp == frame) {
-        if (pp == &reg->active_frames) {
-            FT_ATOMIC_STORE_PTR_RELEASE(reg->active_frames, frame->prev);
+        if (pp == &stack->active_frames) {
+            FT_ATOMIC_STORE_PTR_RELEASE(stack->active_frames, frame->prev);
         }
         else {
             *pp = frame->prev;
@@ -4005,17 +3515,9 @@ keepref_frame_pop(CDataPinRegistry *reg, KeepRefFrame *frame,
     }
     frame->prev = NULL;
     int loc_sup = frame->loc_superseded;
-    int key_pre = frame->key_pre_touched;
-    int key_post = frame->key_post_superseded;
-    PyMutex_Unlock(&reg->lock);
+    PyMutex_Unlock(&stack->lock);
     if (out_loc_superseded != NULL) {
         *out_loc_superseded = loc_sup;
-    }
-    if (out_key_pre_touched != NULL) {
-        *out_key_pre_touched = key_pre;
-    }
-    if (out_key_post_superseded != NULL) {
-        *out_key_post_superseded = key_post;
     }
 }
 
@@ -4081,7 +3583,6 @@ unique_key(CDataObject *target, Py_ssize_t index)
 typedef struct {
     PyObject *old_obj;
     PyValue old_entry;
-    PyObject *old_pinned;
     int superseded;
     int callback_may_have_run;
     uint64_t pre_gen;
@@ -4098,7 +3599,6 @@ KeepRefDeferred_Release(KeepRefDeferred *d)
     Py_CLEAR(d->old_obj);
     PyValue_XCLOSE(d->old_entry);
     d->old_entry = PyValue_NULL;
-    Py_CLEAR(d->old_pinned);
     d->superseded = 0;
     d->callback_may_have_run = 0;
     d->pre_gen = 0;
@@ -4123,7 +3623,7 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
     if (keep == Py_None) {
         ctypes_state *st = get_module_state_by_def(Py_TYPE(target));
         if ((loc_root != NULL || loc_addr != 0) && loc_size > 0 &&
-            Py_UNLIKELY(FT_ATOMIC_LOAD_PTR_ACQUIRE(st->pin_registry.active_frames) != NULL))
+            Py_UNLIKELY(FT_ATOMIC_LOAD_PTR_ACQUIRE(st->keepref_stack.active_frames) != NULL))
         {
             PyObject *b_objs = NULL;
             const char *kstr = NULL;
@@ -4151,8 +3651,8 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
                 PyErr_Clear();
             }
             keepref_frame_mark_enclosing(
-                &st->pin_registry, NULL, b_objs,
-                kstr, (size_t)klen, loc_root, loc_addr, loc_size, 1);
+                &st->keepref_stack, NULL, b_objs,
+                kstr, (size_t)klen, loc_root, loc_addr, loc_size);
             Py_XDECREF(key);
         }
         Py_DECREF(Py_None);
@@ -4168,11 +3668,11 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
         ob->b_objects = keep; /* refcount consumed */
         ctypes_state *st = get_module_state_by_def(Py_TYPE(ob));
         if ((loc_root != NULL || loc_addr != 0) && loc_size > 0 &&
-            Py_UNLIKELY(FT_ATOMIC_LOAD_PTR_ACQUIRE(st->pin_registry.active_frames) != NULL))
+            Py_UNLIKELY(FT_ATOMIC_LOAD_PTR_ACQUIRE(st->keepref_stack.active_frames) != NULL))
         {
             keepref_frame_mark_enclosing(
-                &st->pin_registry, NULL, NULL, NULL, 0,
-                loc_root, loc_addr, loc_size, 0);
+                &st->keepref_stack, NULL, NULL, NULL, 0,
+                loc_root, loc_addr, loc_size);
         }
         if (deferred != NULL) {
             deferred->old_obj = old_obj;
@@ -4195,8 +3695,8 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
         return -1;
     }
     ctypes_state *st = get_module_state_by_def(Py_TYPE(ob));
-    /* Hold a strong reference to b_objects across the dict store and pin
-     * reservation lifecycle so it cannot be deallocated while reserved. */
+    /* Hold a strong reference to b_objects across the dict store so it cannot
+     * be deallocated while the KeepRefFrame references it. */
     PyObject *b_objects = Py_NewRef(ob->b_objects);
     PyValueBorrow keep_v = PyValue_FromObjectBorrow(keep);
     PyValueBorrow key_v = PyValue_FromObjectBorrow(key);
@@ -4230,128 +3730,30 @@ KeepRef_lock_held(CDataObject *target, Py_ssize_t index, PyObject *keep,
         }
     }
     KeepRefFrame frame;
-    keepref_frame_push(&st->pin_registry, &frame, b_objects,
+    keepref_frame_push(&st->keepref_stack, &frame, b_objects,
                        kstr, (size_t)klen, loc_root, loc_addr, loc_size);
-    int need_inline_pin = (PyValue_IsInline(keep_v) && !_Py_IsImmortal(keep));
-    if (need_inline_pin) {
-        PyObject *old_pinned = NULL;
-        uint64_t pin_gen = 0, prev_gen = 0;
-        if (ctypes_pin_set_reserve(&st->pin_registry, b_objects,
-                                   kstr, (size_t)klen, keep, &old_pinned,
-                                   &pin_gen, &prev_gen) < 0)
-        {
-            keepref_frame_pop(&st->pin_registry, &frame, NULL, NULL, NULL);
-            Py_DECREF(b_objects);
-            Py_DECREF(key);
-            Py_DECREF(keep);
-            return -1;
-        }
-        result = _PyDict_SetValueReportStore(
-            b_objects, key_v, keep_v, &frame.stored,
-            deferred != NULL ? &displaced : NULL);
-        if (result < 0) {
-            ctypes_pin_rollback_and_unreserve(
-                &st->pin_registry, b_objects,
-                kstr, (size_t)klen, pin_gen, prev_gen, old_pinned);
-            int loc_superseded = 0;
-            keepref_frame_pop(&st->pin_registry, &frame,
-                              &loc_superseded, NULL, NULL);
-            if (deferred != NULL) {
-                deferred->superseded = loc_superseded;
-                deferred->callback_may_have_run = cb_possible;
-            }
-            PyValue_XCLOSE(displaced);
-        }
-        else {
-            int did_store = (FT_ATOMIC_LOAD_INT(frame.stored) > 0);
-            if (did_store) {
-                keepref_frame_mark_enclosing(&st->pin_registry, &frame,
-                                             b_objects, kstr, (size_t)klen,
-                                             loc_root, loc_addr, loc_size, 0);
-            }
-            int loc_superseded = 0;
-            int key_pre_touched = 0;
-            int key_post_superseded = 0;
-            keepref_frame_pop(&st->pin_registry, &frame,
-                              &loc_superseded,
-                              &key_pre_touched, &key_post_superseded);
-            if (!did_store) {
-                /* Pre-store re-entrancy superseded both C memory and
-                 * b_objects[key], so _PyDict_SetValueReportStore skipped
-                 * clobbering it. Roll back outer's pin and release reservation. */
-                ctypes_pin_rollback_and_unreserve(
-                    &st->pin_registry, b_objects,
-                    kstr, (size_t)klen, pin_gen, prev_gen, old_pinned);
-                if (deferred != NULL) {
-                    deferred->superseded = 1;
-                }
-                PyValue_XCLOSE(displaced);
-            }
-            else {
-                /* Infallible zero-allocation commit & unreserve: if a
-                 * pre-store inner write touched (b_objects, key) at a
-                 * different C location (e.g., p.contents = other during
-                 * p[1] = 1000000) and popped/replaced our pin, re-pin into
-                 * the reserved slot with zero allocations. */
-                PyObject *repin_old = NULL;
-                int need_repin = (key_pre_touched && !key_post_superseded);
-                ctypes_pin_commit_and_unreserve(
-                    &st->pin_registry, b_objects, kstr, (size_t)klen,
-                    keep, need_repin, &repin_old);
-                if (repin_old != NULL) {
-                    /* old_pinned is a mortal exact int/float (no __del__);
-                     * release it now and keep repin_old for deferred. */
-                    Py_XDECREF(old_pinned);
-                    old_pinned = repin_old;
-                }
-                if (deferred != NULL) {
-                    deferred->old_entry = displaced;
-                    deferred->old_pinned = old_pinned;
-                    deferred->superseded = loc_superseded;
-                }
-                else {
-                    Py_XDECREF(old_pinned);
-                    PyValue_XCLOSE(displaced);
-                }
-            }
-        }
-        Py_DECREF(b_objects);
-        Py_DECREF(key);
-        Py_DECREF(keep);
-        return result;
-    }
     result = _PyDict_SetValueReportStore(
         b_objects, key_v, keep_v, &frame.stored,
         deferred != NULL ? &displaced : NULL);
-    PyObject *old_pinned = NULL;
     int loc_superseded = 0;
-    int key_post_superseded = 0;
     if (result == 0) {
         int did_store = (FT_ATOMIC_LOAD_INT(frame.stored) > 0);
         if (did_store) {
-            keepref_frame_mark_enclosing(&st->pin_registry, &frame,
+            keepref_frame_mark_enclosing(&st->keepref_stack, &frame,
                                          b_objects, kstr, (size_t)klen,
-                                         loc_root, loc_addr, loc_size, 0);
+                                         loc_root, loc_addr, loc_size);
         }
-        keepref_frame_pop(&st->pin_registry, &frame,
-                          &loc_superseded, NULL, &key_post_superseded);
-        if (did_store && !key_post_superseded) {
-            old_pinned = ctypes_pin_pop(&st->pin_registry, b_objects,
-                                        kstr, (size_t)klen);
-        }
+        keepref_frame_pop(&st->keepref_stack, &frame, &loc_superseded);
         if (deferred != NULL) {
             deferred->old_entry = displaced;
-            deferred->old_pinned = old_pinned;
             deferred->superseded = (!did_store || loc_superseded);
         }
         else {
-            Py_XDECREF(old_pinned);
             PyValue_XCLOSE(displaced);
         }
     }
     else {
-        keepref_frame_pop(&st->pin_registry, &frame,
-                          &loc_superseded, NULL, NULL);
+        keepref_frame_pop(&st->keepref_stack, &frame, &loc_superseded);
         if (deferred != NULL) {
             deferred->superseded = loc_superseded;
             deferred->callback_may_have_run = cb_possible;
@@ -4389,7 +3791,6 @@ KeepRef_defer_loc(CDataObject *target, Py_ssize_t index, PyObject *keep,
 {
     deferred->old_obj = NULL;
     deferred->old_entry = PyValue_NULL;
-    deferred->old_pinned = NULL;
     deferred->superseded = 0;
     deferred->callback_may_have_run = 0;
     deferred->pre_gen = 0;
@@ -4899,15 +4300,15 @@ keepref_frame_mark_direct_write(ctypes_state *st, CDataObject *obj,
     if (write_size <= 0 || ptr == NULL) {
         return;
     }
-    if (Py_UNLIKELY(FT_ATOMIC_LOAD_PTR_ACQUIRE(st->pin_registry.active_frames) != NULL)) {
+    if (Py_UNLIKELY(FT_ATOMIC_LOAD_PTR_ACQUIRE(st->keepref_stack.active_frames) != NULL)) {
         CDataOwnedAnchor anchor = cdata_owned_anchor_capture(obj, ptr, write_size);
         CDataObject *loc_root = anchor.root;
         uintptr_t loc_addr = (loc_root != NULL)
             ? (uintptr_t)anchor.offset
             : (uintptr_t)ptr;
         keepref_frame_mark_enclosing(
-            &st->pin_registry, NULL, NULL, NULL, 0,
-            loc_root, loc_addr, (size_t)write_size, 1);
+            &st->keepref_stack, NULL, NULL, NULL, 0,
+            loc_root, loc_addr, (size_t)write_size);
     }
 }
 
@@ -5200,18 +4601,18 @@ cdata_prewrite_pin_release(CDataPreWritePin *pin)
  * pending store has not yet committed (so a failed inner write cannot zero a
  * succeeding outer write whose keep object is still live on the call stack). */
 static void
-cdata_rollback_restore_enclosing(CDataPinRegistry *reg,
+cdata_rollback_restore_enclosing(KeepRefStack *stack,
                                  CDataObject *loc_root, uintptr_t loc_addr,
                                  char *live_ptr, const void *old_bytes,
                                  Py_ssize_t size)
 {
     memset(live_ptr, 0, (size_t)size);
-    if (FT_ATOMIC_LOAD_PTR_ACQUIRE(reg->active_frames) == NULL) {
+    if (FT_ATOMIC_LOAD_PTR_ACQUIRE(stack->active_frames) == NULL) {
         return;
     }
     PyThreadState *cur_tstate = _PyThreadState_GET();
-    PyMutex_Lock(&reg->lock);
-    for (KeepRefFrame *f = reg->active_frames; f != NULL; f = f->prev) {
+    PyMutex_Lock(&stack->lock);
+    for (KeepRefFrame *f = stack->active_frames; f != NULL; f = f->prev) {
         if (f->tstate != cur_tstate ||
             FT_ATOMIC_LOAD_INT(f->stored) != 0 ||
             f->loc_superseded)
@@ -5228,17 +4629,20 @@ cdata_rollback_restore_enclosing(CDataPinRegistry *reg,
                    rel_end - rel_start);
         }
     }
-    PyMutex_Unlock(&reg->lock);
+    PyMutex_Unlock(&stack->lock);
 }
 
 /* Safe cold-path rollback when KeepRef_defer() fails AFTER we wrote into ptr.
- * Never writes if an overlapping inner KeepRef superseded us or if a callback
- * may have freed or shrunk an external target buffer. */
+ * Never writes if an overlapping inner KeepRef superseded us, if any byte in
+ * [live_ptr, live_ptr + size) was modified by an external writer (buffer
+ * protocol, memoryview, struct.pack_into, BytesIO.readinto, backing bytearray,
+ * or foreign C call) since our write, or if a callback may have freed or
+ * shrunk an external target buffer. */
 static void
 cdata_rollback_write(ctypes_state *st, const CDataOwnedAnchor *anchor,
                      CDataObject *target, char *ptr,
-                     const void *old_bytes, Py_ssize_t size,
-                     const KeepRefDeferred *deferred)
+                     const void *old_bytes, const void *written_bytes,
+                     Py_ssize_t size, const KeepRefDeferred *deferred)
 {
     if (size <= 0 || deferred->superseded) {
         return;
@@ -5251,9 +4655,11 @@ cdata_rollback_write(ctypes_state *st, const CDataOwnedAnchor *anchor,
     }
     if (anchor->root != NULL) {
         char *live_ptr = cdata_owned_anchor_resolve(anchor, size);
-        if (live_ptr != NULL) {
+        if (live_ptr != NULL &&
+            memcmp(live_ptr, written_bytes, (size_t)size) == 0)
+        {
             cdata_rollback_restore_enclosing(
-                &st->pin_registry, anchor->root, (uintptr_t)anchor->offset,
+                &st->keepref_stack, anchor->root, (uintptr_t)anchor->offset,
                 live_ptr, old_bytes, size);
         }
         return;
@@ -5271,9 +4677,11 @@ cdata_rollback_write(ctypes_state *st, const CDataOwnedAnchor *anchor,
             deferred->pre_mv_mbuf, deferred->pre_mv_obj);
     }
     if (owner != NULL) {
-        cdata_rollback_restore_enclosing(
-            &st->pin_registry, NULL, (uintptr_t)ptr,
-            ptr, old_bytes, size);
+        if (memcmp(ptr, written_bytes, (size_t)size) == 0) {
+            cdata_rollback_restore_enclosing(
+                &st->keepref_stack, NULL, (uintptr_t)ptr,
+                ptr, old_bytes, size);
+        }
         Py_DECREF(owner);
     }
 }
@@ -5344,7 +4752,7 @@ ctypes_setfunc_and_keepref(ctypes_state *st, CDataObject *mem, SETFUNC setfunc,
         if (KeepRef_defer(mem, index, result, &deferred,
                           &dst_anchor, ptr, (Py_ssize_t)sizeof(void *)) < 0)
         {
-            cdata_rollback_write(st, &dst_anchor, mem, ptr, &old_val,
+            cdata_rollback_write(st, &dst_anchor, mem, ptr, &old_val, &staged,
                                  (Py_ssize_t)sizeof(void *), &deferred);
             KeepRefDeferred_Release(&deferred);
             return -1;
@@ -5468,10 +4876,21 @@ _PyCData_set(ctypes_state *st,
     }
     if (err) {
         char old_stack[256];
+        char written_stack[256];
         char *old_buf = old_stack;
+        char *written_buf = written_stack;
         if (size > (Py_ssize_t)sizeof(old_stack)) {
             old_buf = PyMem_Malloc((size_t)size);
             if (old_buf == NULL) {
+                if (has_isinst_pin) {
+                    cdata_prewrite_pin_release(&isinst_pin);
+                }
+                PyErr_NoMemory();
+                return -1;
+            }
+            written_buf = PyMem_RawMalloc((size_t)size);
+            if (written_buf == NULL) {
+                PyMem_Free(old_buf);
                 if (has_isinst_pin) {
                     cdata_prewrite_pin_release(&isinst_pin);
                 }
@@ -5486,10 +4905,12 @@ _PyCData_set(ctypes_state *st,
         if (keep != NULL && size > 0) {
             memcpy(old_buf, ptr, (size_t)size);
             memmove(ptr, src->b_ptr, (size_t)size);
+            memcpy(written_buf, ptr, (size_t)size);
         }
         Py_END_CRITICAL_SECTION();
         if (keep == NULL) {
             if (old_buf != old_stack) {
+                PyMem_RawFree(written_buf);
                 PyMem_Free(old_buf);
             }
             if (has_isinst_pin) {
@@ -5501,10 +4922,11 @@ _PyCData_set(ctypes_state *st,
         if (KeepRef_defer(dst, index, keep, &deferred,
                           &dst_anchor, ptr, size) < 0)
         {
-            cdata_rollback_write(st, &dst_anchor, dst, ptr, old_buf, size,
-                                 &deferred);
+            cdata_rollback_write(st, &dst_anchor, dst, ptr,
+                                 old_buf, written_buf, size, &deferred);
             KeepRefDeferred_Release(&deferred);
             if (old_buf != old_stack) {
+                PyMem_RawFree(written_buf);
                 PyMem_Free(old_buf);
             }
             if (has_isinst_pin) {
@@ -5514,6 +4936,7 @@ _PyCData_set(ctypes_state *st,
         }
         KeepRefDeferred_Release(&deferred);
         if (old_buf != old_stack) {
+            PyMem_RawFree(written_buf);
             PyMem_Free(old_buf);
         }
         if (has_isinst_pin) {
@@ -5592,7 +5015,7 @@ _PyCData_set(ctypes_state *st,
         if (KeepRef_defer(dst, index, keep_tuple, &deferred,
                           &dst_anchor, ptr, (Py_ssize_t)sizeof(void *)) < 0)
         {
-            cdata_rollback_write(st, &dst_anchor, dst, ptr, &old_ptr,
+            cdata_rollback_write(st, &dst_anchor, dst, ptr, &old_ptr, &src_ptr,
                                  (Py_ssize_t)sizeof(void *), &deferred);
             KeepRefDeferred_Release(&deferred);
             if (has_isinst_pin) {
@@ -5608,7 +5031,9 @@ _PyCData_set(ctypes_state *st,
             if (cur_src_ptr != src_ptr) {
                 char *live_ptr = cdata_owned_anchor_resolve(
                     &dst_anchor, (Py_ssize_t)sizeof(void *));
-                if (live_ptr != NULL) {
+                if (live_ptr != NULL &&
+                    memcmp(live_ptr, &src_ptr, sizeof(void *)) == 0)
+                {
                     memcpy(live_ptr, &cur_src_ptr, sizeof(void *));
                 }
             }
@@ -8019,7 +7444,8 @@ Pointer_set_contents_lock_held(PyObject *op, PyObject *value, void *closure)
                             &self_anchor, target_ptr,
                             (Py_ssize_t)sizeof(void *)))
     {
-        cdata_rollback_write(st, &self_anchor, self, target_ptr, &old_ptr,
+        cdata_rollback_write(st, &self_anchor, self, target_ptr,
+                             &old_ptr, &dst_ptr,
                              (Py_ssize_t)sizeof(void *), &deferred);
         KeepRefDeferred_Release(&deferred);
         if (has_isinst_pin) {
@@ -8033,7 +7459,9 @@ Pointer_set_contents_lock_held(PyObject *op, PyObject *value, void *closure)
     if (!superseded && self_anchor.root != NULL && dst->b_ptr != dst_ptr) {
         char *live_ptr = cdata_owned_anchor_resolve(
             &self_anchor, (Py_ssize_t)sizeof(void *));
-        if (live_ptr != NULL) {
+        if (live_ptr != NULL &&
+            memcmp(live_ptr, &dst_ptr, sizeof(void *)) == 0)
+        {
             void *cur_dst_ptr = dst->b_ptr;
             memcpy(live_ptr, &cur_dst_ptr, sizeof(void *));
         }
@@ -8654,8 +8082,8 @@ _ctypes_add_types(PyObject *mod)
 
     CREATE_TYPE(st->DictRemover_Type, &dictremover_spec, NULL, NULL);
     CREATE_TYPE(st->StructParam_Type, &structparam_spec, NULL, NULL);
-    _PyGC_RegisterTraceTraverse(PyDict_Type.tp_traverse,
-                                ctypes_dict_trace_traverse);
+    _PyGC_RegisterTraceTraverse(PyModule_Type.tp_traverse,
+                                ctypes_module_trace_traverse);
 
 #ifdef MS_WIN32
     CREATE_TYPE(st->PyComError_Type, &comerror_spec, NULL, PyExc_Exception);
@@ -8818,7 +8246,11 @@ _ctypes_mod_exec(PyObject *mod)
     _ctypes_init_fielddesc();
 
     ctypes_state *st = get_module_state(mod);
-    ctypes_pin_registry_init(&st->pin_registry);
+    memset(&st->keepref_stack, 0, sizeof(st->keepref_stack));
+    st->inline_box_cache = ctypes_inline_box_cache_acquire();
+    if (st->inline_box_cache == NULL) {
+        return -1;
+    }
     st->_unpickle = PyObject_GetAttrString(mod, "_unpickle");
     if (st->_unpickle == NULL) {
         return -1;
@@ -8936,7 +8368,9 @@ static void
 module_free(void *module)
 {
     ctypes_state *st = get_module_state((PyObject *)module);
-    ctypes_pin_registry_fini(&st->pin_registry);
+    CDataInlineBoxCache *cache = st->inline_box_cache;
+    st->inline_box_cache = NULL;
+    ctypes_inline_box_cache_release(cache);
     (void)module_clear((PyObject *)module);
 }
 

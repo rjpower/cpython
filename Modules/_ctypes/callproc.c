@@ -1412,7 +1412,7 @@ PyObject *_ctypes_callproc(ctypes_state *st,
                                      Py_SAFE_DOWNCAST(argtype_count, Py_ssize_t, int)))
         goto cleanup;
 
-    if (Py_UNLIKELY(FT_ATOMIC_LOAD_PTR_ACQUIRE(st->pin_registry.active_frames) != NULL) &&
+    if (Py_UNLIKELY(FT_ATOMIC_LOAD_PTR_ACQUIRE(st->keepref_stack.active_frames) != NULL) &&
         argcount == 3 &&
         ((uintptr_t)pProc == (uintptr_t)memmove ||
          (uintptr_t)pProc == (uintptr_t)memset) &&

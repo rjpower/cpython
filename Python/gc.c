@@ -6,6 +6,7 @@
 #include "pycore_ceval.h"         // _Py_set_eval_breaker_bit()
 #include "pycore_classobject.h"   // PyMethodObject
 #include "pycore_dict.h"          // _PyInlineValuesSize()
+#include "pycore_exceptions.h"    // _PyException_MaterializeLazy()
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_Drain()
 #include "pycore_genobject.h"     // _PyGen_FinalizerIsNoop()
 #include "pycore_initconfig.h"    // _PyStatus_OK()
@@ -4428,7 +4429,98 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
     return stats.uncollectable + stats.collected;
 }
 
-#ifndef _Py_NO_GC_HEAD
+#ifdef _Py_NO_GC_HEAD
+static int
+materialize_lazy_attr_errors_in_vec(PyInterpreterState *interp,
+                                    gc_objvec *vec,
+                                    struct gc_collect_objs_args *a,
+                                    mi_py_gc_visit_t *visit)
+{
+    PyObject *lazy_list = NULL;
+    for (Py_ssize_t i = 0; i < vec->count; i++) {
+        PyObject *obj = vec->items[i];
+        if (Py_IS_TYPE(obj, (PyTypeObject *)PyExc_AttributeError) &&
+            ((PyAttributeErrorObject *)obj)->lazy_tp != 0)
+        {
+            if (lazy_list == NULL) {
+                lazy_list = PyList_New(0);
+                if (lazy_list == NULL) {
+                    return -1;
+                }
+            }
+            if (PyList_AppendValue(lazy_list, PyValue_FromObjectBorrow(obj)) < 0) {
+                Py_DECREF(lazy_list);
+                return -1;
+            }
+        }
+    }
+    if (lazy_list == NULL) {
+        return 0;
+    }
+    /* Release raw heap pointers before materializing (which allocates Python
+     * objects and may invoke PyRefTracer_CREATE or GC callbacks), materialize
+     * the strong-referenced lazy AttributeError instances, and rescan once. */
+    gc_objvec_fini(vec);
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(lazy_list); i++) {
+        PyValueBorrow v = PyList_GET_VALUE(lazy_list, i);
+        PyObject *obj = PyValue_AsKnownObjectBorrow(v);
+        if (_PyException_MaterializeLazy(obj) < 0) {
+            Py_DECREF(lazy_list);
+            gc_objvec_init(vec);
+            return -1;
+        }
+    }
+    Py_DECREF(lazy_list);
+    if (_PyException_MaterializeAllLazyTBs(interp) < 0) {
+        gc_objvec_init(vec);
+        return -1;
+    }
+    gc_objvec_init(vec);
+    a->offset = 0;
+    a->oom = false;
+    if (gc_visit_heaps(interp, visit, &a->offset) < 0 || a->oom) {
+        PyErr_NoMemory();
+        return -1;
+    }
+    return 0;
+}
+#else
+static int
+materialize_lazy_attr_errors_in_list(PyGC_Head *list)
+{
+    PyObject *lazy_list = NULL;
+    for (PyGC_Head *gc = GC_NEXT(list); gc != list; gc = GC_NEXT(gc)) {
+        PyObject *obj = FROM_GC(gc);
+        if (Py_IS_TYPE(obj, (PyTypeObject *)PyExc_AttributeError) &&
+            ((PyAttributeErrorObject *)obj)->lazy_tp != 0)
+        {
+            if (lazy_list == NULL) {
+                lazy_list = PyList_New(0);
+                if (lazy_list == NULL) {
+                    return -1;
+                }
+            }
+            if (PyList_AppendValue(lazy_list, PyValue_FromObjectBorrow(obj)) < 0) {
+                Py_DECREF(lazy_list);
+                return -1;
+            }
+        }
+    }
+    if (lazy_list == NULL) {
+        return 0;
+    }
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(lazy_list); i++) {
+        PyValueBorrow v = PyList_GET_VALUE(lazy_list, i);
+        PyObject *obj = PyValue_AsKnownObjectBorrow(v);
+        if (_PyException_MaterializeLazy(obj) < 0) {
+            Py_DECREF(lazy_list);
+            return -1;
+        }
+    }
+    Py_DECREF(lazy_list);
+    return 0;
+}
+
 static int
 gc_referrers_for(PyObject *objs, PyGC_Head *list, PyObject *resultlist)
 {
@@ -4454,6 +4546,9 @@ gc_referrers_for(PyObject *objs, PyGC_Head *list, PyObject *resultlist)
 PyObject *
 _PyGC_GetReferrers(PyInterpreterState *interp, PyObject *objs)
 {
+    if (_PyException_MaterializeAllLazyTBs(interp) < 0) {
+        return NULL;
+    }
     PyObject *result = PyList_New(0);
     if (!result) {
         return NULL;
@@ -4479,6 +4574,11 @@ _PyGC_GetReferrers(PyInterpreterState *interp, PyObject *objs)
         Py_DECREF(result);
         return PyErr_NoMemory();
     }
+    if (materialize_lazy_attr_errors_in_vec(interp, &vec, &a, &visit) < 0) {
+        gc_objvec_fini(&vec);
+        Py_DECREF(result);
+        return NULL;
+    }
     for (Py_ssize_t i = 0; i < vec.count; i++) {
         PyObject *obj = vec.items[i];
         if (obj == objs || obj == result) {
@@ -4498,6 +4598,16 @@ _PyGC_GetReferrers(PyInterpreterState *interp, PyObject *objs)
 #else
     GCState *gcstate = &interp->gc;
     for (int i = 0; i < NUM_GENERATIONS; i++) {
+        if (materialize_lazy_attr_errors_in_list(GEN_HEAD(gcstate, i)) < 0) {
+            Py_DECREF(result);
+            return NULL;
+        }
+    }
+    if (_PyException_MaterializeAllLazyTBs(interp) < 0) {
+        Py_DECREF(result);
+        return NULL;
+    }
+    for (int i = 0; i < NUM_GENERATIONS; i++) {
         if (!(gc_referrers_for(objs, GEN_HEAD(gcstate, i), result))) {
             Py_DECREF(result);
             return NULL;
@@ -4512,6 +4622,9 @@ _PyGC_GetObjects(PyInterpreterState *interp, int generation)
 {
     assert(generation >= -1 && generation < NUM_GENERATIONS);
 
+    if (_PyException_MaterializeAllLazyTBs(interp) < 0) {
+        return NULL;
+    }
     PyObject *result = PyList_New(0);
     if (result == NULL) {
         return NULL;
@@ -4537,6 +4650,10 @@ _PyGC_GetObjects(PyInterpreterState *interp, int generation)
         Py_DECREF(result);
         return PyErr_NoMemory();
     }
+    if (materialize_lazy_attr_errors_in_vec(interp, &vec, &a, &visit) < 0) {
+        gc_objvec_fini(&vec);
+        goto error;
+    }
     for (Py_ssize_t i = 0; i < vec.count; i++) {
         if (PyList_AppendValue(result, PyValue_FromObjectBorrow(vec.items[i])) < 0) {
             gc_objvec_fini(&vec);
@@ -4547,6 +4664,21 @@ _PyGC_GetObjects(PyInterpreterState *interp, int generation)
     return result;
 #else
     GCState *gcstate = &interp->gc;
+    if (generation == -1) {
+        for (int i = 0; i < NUM_GENERATIONS; i++) {
+            if (materialize_lazy_attr_errors_in_list(GEN_HEAD(gcstate, i)) < 0) {
+                goto error;
+            }
+        }
+    }
+    else {
+        if (materialize_lazy_attr_errors_in_list(GEN_HEAD(gcstate, generation)) < 0) {
+            goto error;
+        }
+    }
+    if (_PyException_MaterializeAllLazyTBs(interp) < 0) {
+        goto error;
+    }
     if (generation == -1) {
         /* If generation is -1, get all objects from all generations */
         for (int i = 0; i < NUM_GENERATIONS; i++) {

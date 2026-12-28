@@ -63,6 +63,7 @@ extern PyObject *_PyErr_NewBaseExceptionWithArgs(
     PyTypeObject *type, PyObject *args_tuple);
 extern PyObject *_PyErr_NewKeyErrorBits(uint64_t key_bits);
 extern int _PyException_MaterializeLazy(PyObject *exc);
+extern int _PyException_MaterializeAllLazyTBs(PyInterpreterState *interp);
 
 #ifndef Py_GIL_DISABLED
 extern PyObject *_PyTraceBack_FromFrameAndLasti(

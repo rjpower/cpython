@@ -65,12 +65,15 @@ typedef struct {
     struct _PyInterpreterFrame *prev_frame;
     struct _PyEvalActivation *prev_activation;
     int prev_active;
+    PyObject *prev_releasing;
+    int prev_draining;
 } _PyFinalizerSyncTeardownScope;
 
-/* Bookmark tstate's current Python frame and eval activation as the baseline
- * for C shutdown teardown so can_run_sync_during_shutdown() allows synchronous
- * finalizers at C teardown depth even when Py_Exit() / Py_FinalizeEx() was
- * invoked beneath an active Python frame. */
+/* Bookmark tstate's current Python frame, eval activation, draining depth,
+ * and releasing pointer as the baseline for C shutdown teardown so
+ * can_run_sync_during_shutdown() allows synchronous finalizers at C teardown
+ * depth even when Py_Exit() / Py_FinalizeEx() was invoked beneath an active
+ * Python frame or finalizer drain. */
 extern _PyFinalizerSyncTeardownScope
 _PyFinalizerQueue_EnterSyncTeardown(PyThreadState *tstate);
 
@@ -79,10 +82,10 @@ _PyFinalizerQueue_LeaveSyncTeardown(PyThreadState *tstate,
                                     _PyFinalizerSyncTeardownScope scope);
 
 /* True when tstate is in C interpreter shutdown teardown at the bookmarked
- * teardown frame/activation (or with no active Python/JIT frame or eval
- * activation outside a teardown scope), not in GC collection, not already
- * draining, and with safe C stack headroom, so finalizers/callbacks can run
- * synchronously in upstream CPython order. */
+ * teardown frame/activation/draining/releasing baseline (or with no active
+ * Python/JIT frame, eval activation, or drain outside a teardown scope), not
+ * in GC collection, and with safe C stack headroom, so finalizers/callbacks
+ * can run synchronously in upstream CPython order. */
 extern bool _PyFinalizerQueue_CanRunSyncDuringShutdown(PyThreadState *tstate);
 
 /* Synchronously run op's tp_finalize during C shutdown teardown (matching

@@ -558,22 +558,26 @@ can_run_sync_during_shutdown(PyThreadState *tstate, _PyFinalizerQueue *q)
     if (interp->gc.collecting) {
         return false;
     }
-    if (q->draining > 0 || q->releasing != NULL) {
-        return false;
-    }
     _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
     if (q->sync_teardown_active) {
-        if (tstate->current_frame != q->sync_teardown_frame ||
+        if (q->draining != q->sync_teardown_draining ||
+            q->releasing != q->sync_teardown_releasing ||
+            tstate->current_frame != q->sync_teardown_frame ||
             impl->eval_activation != q->sync_teardown_activation)
         {
             return false;
         }
     }
-    else if ((tstate->current_frame != NULL &&
-              tstate->current_frame != tstate->base_frame) ||
-             impl->eval_activation != NULL)
-    {
-        return false;
+    else {
+        if (q->draining > 0 || q->releasing != NULL) {
+            return false;
+        }
+        if ((tstate->current_frame != NULL &&
+             tstate->current_frame != tstate->base_frame) ||
+            impl->eval_activation != NULL)
+        {
+            return false;
+        }
     }
     if (_Py_RecursionLimit_GetMargin(tstate) < 2) {
         return false;
@@ -584,7 +588,7 @@ can_run_sync_during_shutdown(PyThreadState *tstate, _PyFinalizerQueue *q)
 _PyFinalizerSyncTeardownScope
 _PyFinalizerQueue_EnterSyncTeardown(PyThreadState *tstate)
 {
-    _PyFinalizerSyncTeardownScope saved = {NULL, NULL, 0};
+    _PyFinalizerSyncTeardownScope saved = {NULL, NULL, 0, NULL, 0};
     if (tstate == NULL) {
         return saved;
     }
@@ -593,8 +597,12 @@ _PyFinalizerQueue_EnterSyncTeardown(PyThreadState *tstate)
     saved.prev_frame = q->sync_teardown_frame;
     saved.prev_activation = q->sync_teardown_activation;
     saved.prev_active = q->sync_teardown_active;
+    saved.prev_releasing = q->sync_teardown_releasing;
+    saved.prev_draining = q->sync_teardown_draining;
     q->sync_teardown_frame = tstate->current_frame;
     q->sync_teardown_activation = impl->eval_activation;
+    q->sync_teardown_releasing = q->releasing;
+    q->sync_teardown_draining = q->draining;
     q->sync_teardown_active = 1;
     return saved;
 }
@@ -609,6 +617,8 @@ _PyFinalizerQueue_LeaveSyncTeardown(PyThreadState *tstate,
     _PyFinalizerQueue *q = queue_of(tstate);
     q->sync_teardown_frame = scope.prev_frame;
     q->sync_teardown_activation = scope.prev_activation;
+    q->sync_teardown_releasing = scope.prev_releasing;
+    q->sync_teardown_draining = scope.prev_draining;
     q->sync_teardown_active = scope.prev_active;
 }
 
@@ -1085,6 +1095,8 @@ free_queue_storage(_PyFinalizerQueue *q)
     q->draining = 0;
     q->sync_teardown_frame = NULL;
     q->sync_teardown_activation = NULL;
+    q->sync_teardown_releasing = NULL;
+    q->sync_teardown_draining = 0;
     q->sync_teardown_active = 0;
 }
 

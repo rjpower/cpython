@@ -192,14 +192,45 @@ _PyException_MaterializeLazyTB(PyBaseExceptionObject *bexc)
     assert(state->lazy_tb[slot].exc == bexc);
 
     /* Allocate the frame object and traceback before clearing the lazy slot
-     * so an OOM leaves the lazy traceback intact for subsequent reads. */
+     * so an OOM leaves the lazy traceback intact for subsequent reads.
+     * Both allocations can invoke PyRefTracer_CREATE or GC callbacks (which
+     * can execute arbitrary Python and release/reacquire the GIL), so keep
+     * strong references across each allocation and re-validate slot ownership
+     * before mutating state->lazy_tb[slot] or bexc->traceback. */
+    Py_INCREF(bexc);
     PyFrameObject *f = _PyFrame_GetFrameObject(frame);
     if (f == NULL) {
+        Py_DECREF(bexc);
         return -1;
     }
-    PyObject *newtb = _PyTraceBack_FromFrameAndLasti(bexc->traceback, f, lasti);
+    if (bexc->lazy_tb_slot != slot1 ||
+        state->lazy_tb[slot].exc != bexc ||
+        state->lazy_tb[slot].frame != frame ||
+        bexc->lazy_tb_lasti != lasti)
+    {
+        Py_DECREF(bexc);
+        return 0;
+    }
+    Py_INCREF(f);
+    PyObject *prev_tb = Py_XNewRef(bexc->traceback);
+    PyObject *newtb = _PyTraceBack_FromFrameAndLasti(prev_tb, f, lasti);
+    Py_XDECREF(prev_tb);
+    Py_DECREF(f);
     if (newtb == NULL) {
+        Py_DECREF(bexc);
         return -1;
+    }
+    if (bexc->lazy_tb_slot != slot1 ||
+        state->lazy_tb[slot].exc != bexc ||
+        state->lazy_tb[slot].frame != frame ||
+        bexc->lazy_tb_lasti != lasti)
+    {
+        /* Re-entrancy already materialized, detached, or replaced this lazy
+         * traceback slot.  Drop the redundant traceback without clobbering
+         * the slot or overwriting bexc->traceback. */
+        Py_DECREF(newtb);
+        Py_DECREF(bexc);
+        return 0;
     }
     state->lazy_tb[slot].frame = NULL;
     state->lazy_tb[slot].exc = NULL;
@@ -207,36 +238,47 @@ _PyException_MaterializeLazyTB(PyBaseExceptionObject *bexc)
     bexc->lazy_tb_slot = 0;
     frame->flags &= (uint8_t)~_PyFRAME_F_HAS_LAZY_TB;
     Py_XSETREF(bexc->traceback, newtb);
+    Py_DECREF(bexc);
     return 0;
 }
 
 void
 _PyFrame_MaterializeLazyTB(_PyInterpreterFrame *frame)
 {
-    if (!_PyFrame_HasLazyTB(frame)) {
-        return;
-    }
-    PyThreadState *tstate = _PyThreadState_GET();
-    struct _Py_exc_state *state = &tstate->interp->exc_state;
-    uint16_t mask = state->lazy_tb_mask;
-    while (mask != 0) {
-        int slot = __builtin_ctz((unsigned int)mask);
-        mask &= (uint16_t)(mask - 1);
-        if (state->lazy_tb[slot].frame == frame) {
-            PyBaseExceptionObject *bexc = state->lazy_tb[slot].exc;
-            assert(bexc != NULL);
-            PyObject *saved = tstate->current_exception;
-            tstate->current_exception = NULL;
-            if (_PyException_MaterializeLazyTB(bexc) < 0) {
-                PyErr_Clear();
-                _PyException_DetachLazyTB(bexc);
+    while (_PyFrame_HasLazyTB(frame)) {
+        PyThreadState *tstate = _PyThreadState_GET();
+        struct _Py_exc_state *state = &tstate->interp->exc_state;
+        uint16_t mask = state->lazy_tb_mask;
+        bool found = false;
+        while (mask != 0) {
+            int slot = __builtin_ctz((unsigned int)mask);
+            mask &= (uint16_t)(mask - 1);
+            if (state->lazy_tb[slot].frame == frame) {
+                PyBaseExceptionObject *bexc = state->lazy_tb[slot].exc;
+                assert(bexc != NULL);
+                PyObject *saved = tstate->current_exception;
+                tstate->current_exception = NULL;
+                if (_PyException_MaterializeLazyTB(bexc) < 0) {
+                    PyErr_Clear();
+                    _PyException_DetachLazyTB(bexc);
+                }
+                else if ((state->lazy_tb_mask & (1u << slot)) != 0 &&
+                         state->lazy_tb[slot].frame == frame &&
+                         state->lazy_tb[slot].exc == bexc)
+                {
+                    _PyException_DetachLazyTB(bexc);
+                }
+                tstate->current_exception = saved;
+                found = true;
+                break;
             }
-            tstate->current_exception = saved;
-            return;
+        }
+        if (!found) {
+            assert(0 && "_PyFRAME_F_HAS_LAZY_TB set but frame not in lazy_tb table");
+            frame->flags &= (uint8_t)~_PyFRAME_F_HAS_LAZY_TB;
+            break;
         }
     }
-    assert(0 && "_PyFRAME_F_HAS_LAZY_TB set but frame not in lazy_tb table");
-    frame->flags &= (uint8_t)~_PyFRAME_F_HAS_LAZY_TB;
 }
 
 int
@@ -258,7 +300,7 @@ _PyException_AttachLazyTB(PyThreadState *tstate,
             return -1;
         }
         tstate->current_exception = saved;
-        if (frame->frame_obj != NULL) {
+        if (bexc->lazy_tb_slot != 0 || frame->frame_obj != NULL) {
             return 1;
         }
     }
@@ -284,7 +326,23 @@ _PyException_AttachLazyTB(PyThreadState *tstate,
             return 1;
         }
         tstate->current_exception = saved;
-        assert((state->lazy_tb_mask & (1u << slot)) == 0);
+        /* Re-entrancy inside _PyException_MaterializeLazyTB(victim) may have
+         * materialized frame, attached a lazy TB to bexc or frame, or
+         * re-occupied slot.  Fall back to eager traceback creation if any
+         * precondition changed. */
+        if (bexc->lazy_tb_slot != 0 ||
+            frame->frame_obj != NULL ||
+            _PyFrame_HasLazyTB(frame))
+        {
+            return 1;
+        }
+        if ((state->lazy_tb_mask & (1u << slot)) != 0) {
+            free_bits = (uint16_t)(~state->lazy_tb_mask);
+            if (free_bits == 0) {
+                return 1;
+            }
+            slot = (uint8_t)__builtin_ctz((unsigned int)free_bits);
+        }
     }
     state->lazy_tb[slot].frame = frame;
     state->lazy_tb[slot].exc = bexc;
@@ -295,6 +353,34 @@ _PyException_AttachLazyTB(PyThreadState *tstate,
     return 0;
 }
 #endif
+
+int
+_PyException_MaterializeAllLazyTBs(PyInterpreterState *interp)
+{
+#ifndef Py_GIL_DISABLED
+    struct _Py_exc_state *state = &interp->exc_state;
+    uint16_t mask = state->lazy_tb_mask;
+    if (mask == 0) {
+        return 0;
+    }
+    while (mask != 0) {
+        int slot = __builtin_ctz((unsigned int)mask);
+        mask &= (uint16_t)(mask - 1);
+        if ((state->lazy_tb_mask & (1u << slot)) == 0) {
+            continue;
+        }
+        PyBaseExceptionObject *bexc = state->lazy_tb[slot].exc;
+        assert(bexc != NULL);
+        if (_PyException_MaterializeLazyTB(bexc) < 0) {
+            return -1;
+        }
+    }
+    return 0;
+#else
+    (void)interp;
+    return 0;
+#endif
+}
 
 int
 _PyException_MaterializeLazy(PyObject *exc)

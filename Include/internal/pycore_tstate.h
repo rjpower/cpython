@@ -132,13 +132,16 @@ typedef struct {
     Py_ssize_t limit;
     // Active _PyFinalizerQueue_Drain() nesting depth on this thread
     int draining;
-    // Bookmarked Python frame and eval activation at C shutdown teardown entry
-    // (when sync_teardown_active != 0).  Allows synchronous teardown finalizers
-    // even when Py_FinalizeEx() / Py_Exit() was invoked beneath an active
-    // Python frame, while still deferring Py_DECREF inside any Python frame
+    // Bookmarked Python frame, eval activation, draining depth, and releasing
+    // pointer at C shutdown teardown entry (when sync_teardown_active != 0).
+    // Allows synchronous teardown finalizers even when Py_FinalizeEx() /
+    // Py_Exit() was invoked beneath an active Python frame or finalizer drain,
+    // while still deferring Py_DECREF inside any Python frame or nested drain
     // pushed by a teardown finalizer.
     struct _PyInterpreterFrame *sync_teardown_frame;
     struct _PyEvalActivation *sync_teardown_activation;
+    PyObject *sync_teardown_releasing;
+    int sync_teardown_draining;
     int sync_teardown_active;
 } _PyFinalizerQueue;
 

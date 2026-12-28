@@ -271,6 +271,9 @@ gc_get_referrers_impl(PyObject *module, PyObject *objs)
     }
 
     PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (_PyException_MaterializeAllLazyTBs(interp) < 0) {
+        return PyValue_NULL;
+    }
     return _PyValue_FromObjectResult(_PyGC_GetReferrers(interp, objs));
 }
 
@@ -394,6 +397,9 @@ gc_get_objects_impl(PyObject *module, Py_ssize_t generation)
     }
 
     PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (_PyException_MaterializeAllLazyTBs(interp) < 0) {
+        return PyValue_NULL;
+    }
     return _PyValue_FromObjectResult(_PyGC_GetObjects(interp, (int)generation));
 }
 

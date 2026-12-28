@@ -327,7 +327,9 @@ _PyEval_gen_prologue_run(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *
 
 /* _PyEval_gen_prologue_run() for the code that has one: most generator functions have
  * no cell variables and are not generator expressions (whose first traceable
- * word follows the prelude); their entry RESUME follows the Start word. */
+ * word follows the prelude); their entry RESUME follows the Start word.
+ * _PyEval_gen_prologue_run() keeps gen GC-untracked across cell allocation and
+ * genexp iter()/aiter() and re-tracks it on success if it was tracked on entry. */
 static inline Py_ALWAYS_INLINE int
 gen_prologue(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *code)
 {

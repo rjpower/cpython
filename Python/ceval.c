@@ -833,7 +833,7 @@ int _Py_CheckRecursiveCallPy(
     PyThreadState *tstate, int depth)
 {
     if (tstate->recursion_headroom) {
-        if (depth > tstate->py_recursion_limit + 50) {
+        if ((int64_t)depth > (int64_t)tstate->py_recursion_limit + 50) {
             /* Overflowing while handling an overflow. Give up. */
             Py_FatalError("Cannot recover from Python stack overflow.");
         }
@@ -2038,7 +2038,10 @@ _PyEval_ExceptionGroupMatch(_PyInterpreterFrame *frame, PyObject* exc_value,
         *rest = Py_NewRef(Py_None);
         return 0;
     }
-    assert(PyExceptionInstance_Check(exc_value));
+    /* A custom ExceptionGroup.split() can return a non-exception remainder;
+     * do not assert PyExceptionInstance_Check(exc_value) here so non-exception
+     * remainders fall through cleanly to _PyExc_PrepReraiseStar() (matching
+     * upstream release behavior). */
 
     if (PyErr_GivenExceptionMatches(exc_value, match_type)) {
         /* Full match of exc itself */

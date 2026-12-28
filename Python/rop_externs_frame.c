@@ -204,10 +204,23 @@ PyValue
 _PyRop_GroupMatch(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   PyValue held_exc, PyValue held_type, PyValue *rest)
 {
-    // The exception being handled is an object
-    PyObject *exc_value = PyValue_AsKnownObjectBorrow(held_exc);
+    PyObject *exc_value = PyValue_ObjectOrNull(held_exc);
+    PyObject *boxed_exc = NULL;
+    if (exc_value == NULL) {
+        /* A custom ExceptionGroup.split() can return an inline scalar as rest;
+         * materialize it so _PyEval_ExceptionGroupMatch preserves it for
+         * _PyExc_PrepReraiseStar to validate and raise ValueError. */
+        boxed_exc = _PyValue_AsObjectAt(held_exc, BOX_SITE_INTERPRETER);
+        if (boxed_exc == NULL) {
+            PyValue_CLOSE(held_type);
+            PyValue_CLOSE(held_exc);
+            return PyValue_NULL;
+        }
+        exc_value = boxed_exc;
+    }
     PyObject *match_type = PyValue_AsKnownObjectBorrow(held_type);
     _PyObjectPair matched = value_exception_group_match(frame, exc_value, match_type);
+    Py_XDECREF(boxed_exc);
     PyValue_CLOSE(held_type);
     PyValue_CLOSE(held_exc);
     // A null match is an error, including a failed match

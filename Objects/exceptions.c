@@ -2246,15 +2246,18 @@ _PyExc_PrepReraiseStar(PyObject *orig, PyObject *excs)
             Py_DECREF(e);
             continue;
         }
+        bool is_reraise = false;
+        if (PyExceptionInstance_Check(e)) {
 #ifndef Py_GIL_DISABLED
-        if (PyBaseExceptionObject_CAST(e)->lazy_tb_slot != 0 &&
-            _PyException_MaterializeLazyTB(PyBaseExceptionObject_CAST(e)) < 0)
-        {
-            Py_DECREF(e);
-            goto done;
-        }
+            if (PyBaseExceptionObject_CAST(e)->lazy_tb_slot != 0 &&
+                _PyException_MaterializeLazyTB(PyBaseExceptionObject_CAST(e)) < 0)
+            {
+                Py_DECREF(e);
+                goto done;
+            }
 #endif
-        bool is_reraise = is_same_exception_metadata(e, orig);
+            is_reraise = is_same_exception_metadata(e, orig);
+        }
         PyObject *append_list = is_reraise ? reraised_list : raised_list;
         int err = PyList_AppendValue(append_list, PyValue_FromObjectBorrow(e));
         Py_DECREF(e);

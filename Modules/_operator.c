@@ -1184,6 +1184,15 @@ itemgetter_value_call(itemgetterobject *ig, PyValueBorrow obj)
     return PyValue_FromObjectSteal(result);
 }
 
+static PyObject *
+itemgetter_call(PyObject *op, PyObject *args, PyObject *kw)
+{
+    if (!_PyArg_NoKeywords("itemgetter", kw)) {
+        return NULL;
+    }
+    return PyVectorcall_Call(op, args, NULL);
+}
+
 static PyValue
 itemgetter_value_vectorcall(PyThreadState *tstate, PyObject *op,
                             const PyValue *args, size_t nargsf,
@@ -1268,7 +1277,7 @@ After g = itemgetter(2, 5, 3), the call g(r) returns (r[2], r[5], r[3])");
 static PyType_Slot itemgetter_type_slots[] = {
     {Py_tp_doc, (void *)itemgetter_doc},
     {Py_tp_dealloc, itemgetter_dealloc},
-    {Py_tp_call, PyVectorcall_Call},
+    {Py_tp_call, itemgetter_call},
     {Py_tp_traverse, itemgetter_traverse},
     {Py_tp_clear, itemgetter_clear},
     {Py_tp_methods, itemgetter_methods},
@@ -1540,6 +1549,15 @@ attrgetter_value_call(attrgetterobject *ag, PyValueBorrow obj)
     return PyValue_FromObjectSteal(result);
 }
 
+static PyObject *
+attrgetter_call(PyObject *op, PyObject *args, PyObject *kw)
+{
+    if (!_PyArg_NoKeywords("attrgetter", kw)) {
+        return NULL;
+    }
+    return PyVectorcall_Call(op, args, NULL);
+}
+
 static PyValue
 attrgetter_value_vectorcall(PyThreadState *tstate, PyObject *op,
                             const PyValue *args, size_t nargsf,
@@ -1782,7 +1800,7 @@ After h = attrgetter('name.first', 'name.last'), the call h(r) returns\n\
 static PyType_Slot attrgetter_type_slots[] = {
     {Py_tp_doc, (void *)attrgetter_doc},
     {Py_tp_dealloc, attrgetter_dealloc},
-    {Py_tp_call, PyVectorcall_Call},
+    {Py_tp_call, attrgetter_call},
     {Py_tp_traverse, attrgetter_traverse},
     {Py_tp_clear, attrgetter_clear},
     {Py_tp_methods, attrgetter_methods},

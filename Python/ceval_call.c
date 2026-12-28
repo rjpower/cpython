@@ -202,6 +202,16 @@ SPEND_ARGS_FUNCTION(4)
 Py_NO_INLINE int
 _PyEval_gen_prologue_run(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *code)
 {
+    /* Keep the generator untracked across cell allocation and genexp
+     * iter()/aiter() so gc.get_objects() cannot observe a half-initialized
+     * generator.  Callers like eval_new_generator() may already have untracked
+     * gen before argument binding; only re-track on success if we untracked it.
+     * On failure, leave gen untracked so _PyGen_DiscardCall() discards it
+     * without exposing it during frame teardown. */
+    int was_tracked = _PyObject_GC_IS_TRACKED(gen);
+    if (was_tracked) {
+        _PyObject_GC_UNTRACK(gen);
+    }
     _PyInterpreterFrame *frame = &gen->gi_iframe;
     int ncell = code->co_ncellvars;
     const char *kinds = PyBytes_AS_STRING(code->co_localspluskinds);
@@ -257,6 +267,9 @@ _PyEval_gen_prologue_run(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *
             return -1;
         }
     }
+    if (was_tracked) {
+        _PyObject_GC_TRACK(gen);
+    }
     return 0;
 }
 
@@ -277,13 +290,11 @@ _PyRop_NewIterGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (gen == NULL) {
         return PyValue_NULL;
     }
-    _PyObject_GC_UNTRACK(gen);
     gen->gi_iframe.slots[0] = PyValue_DUP(iterable);
     if (gen_prologue(tstate, gen, (PyCodeObject *)func->func_code) < 0) {
         _PyGen_DiscardCall(gen);
         return PyValue_NULL;
     }
-    _PyObject_GC_TRACK(gen);
     return PyValue_FromObjectSteal((PyObject *)gen);
 }
 
@@ -1103,8 +1114,9 @@ eval_new_generator(PyThreadState *tstate, PyValue func, PyObject *locals,
         _PyGen_DiscardCall(gen);
         return NULL;
     }
-    if (Py_UNLIKELY(_Py_CheckRecursiveCallPy(
-            tstate, _PyThreadState_FrameDepth(tstate) + 1) < 0))
+    int cur_depth = _PyThreadState_FrameDepth(tstate);
+    if (Py_UNLIKELY(cur_depth >= tstate->py_recursion_limit &&
+                    _Py_CheckRecursiveCallPy(tstate, cur_depth + 1) < 0))
     {
         _PyGen_DiscardCall(gen);
         return NULL;

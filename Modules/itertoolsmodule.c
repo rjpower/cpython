@@ -403,7 +403,10 @@ pairwise_next_value(PyObject *op)
         if (first.status != PYGEN_NEXT) {
             PyObject *old_it = po->it;
             po->it = NULL;
+            PyValue prev_old = po->old;
+            po->old = PyValue_NULL;
             _PyObject_XDecRefDraining(old_it);
+            _PyValue_XCloseDraining(prev_old);
             return first;
         }
         PyValue prev = po->old;
@@ -3692,23 +3695,27 @@ static PyType_Spec filterfalse_spec = {
 
 typedef struct {
     PyObject_HEAD
-    PyValue cnt;        /* required value home: the next value to return */
-    PyValue step;       /* required value home, fixed at construction */
+    Py_ssize_t fast_cnt; /* fast-mode counter; PY_SSIZE_T_MAX triggers slow_mode */
+    PyValue cnt;         /* PyValue_NULL in fast_mode; required value home in slow_mode */
+    PyValue step;        /* required value home, fixed at construction (retains int subclasses) */
 } countobject;
 
 #define countobject_CAST(op)    ((countobject *)(op))
 
 /* Counting logic and invariants:
 
-The counter is one value: an inline int while it fits, a heap int after,
-or whatever number the caller gave (float, Fraction, Decimal, an int
-subclass).  Advances with:  cnt += step, by _PyValue_Add(), so there is no
-overflow or underflow.  Step may be zero -- effectively a slow version of
-repeat(cnt).
+fast_mode:  when start is an integer <= PY_SSIZE_T_MAX and step is an integer
+    equal to 1 (or omitted).
+    assert(PyValue_IsNull(cnt));
+    Advances with:  fast_cnt += 1 (producing exact ints without calling
+    step.__radd__).  When fast_cnt reaches PY_SSIZE_T_MAX, switch to slow_mode.
 
-As upstream's fast mode did, an integer start that fits Py_ssize_t with an
-integer step equal to 1 (or no step) is normalized to an exact int, so the
-first value returned is not an int subclass such as True.
+slow_mode:  when fast_cnt == PY_SSIZE_T_MAX, step is not int(1), or start/step
+    is not an integer (float, Fraction, Decimal, etc.).
+    assert(fast_cnt == PY_SSIZE_T_MAX && !PyValue_IsNull(cnt));
+    Advances with:  cnt += step, by _PyValue_Add(), using the original step
+    (so int subclasses invoke overridden __radd__ once in slow_mode).
+    Step may be zero -- effectively a slow version of repeat(cnt).
 */
 
 /*[clinic input]
@@ -3764,35 +3771,38 @@ itertools_count_impl(PyTypeObject *type, PyValueBorrow long_cnt,
 
     PyValue cnt_value;
     if (fast_mode) {
-        cnt_value = PyValue_FromInt64(cnt);
-        if (PyValue_IsNull(cnt_value)) {
-            return PyValue_NULL;
-        }
-    }
-    else if (PyValue_IsNull(long_cnt)) {
-        /* If not specified, start defaults to 0 */
-        cnt_value = PyValue_FromInlineInt(0);
+        cnt_value = PyValue_NULL;
     }
     else {
-        cnt_value = PyValue_DUP(long_cnt);
+        cnt = PY_SSIZE_T_MAX;
+        if (PyValue_IsNull(long_cnt)) {
+            /* If not specified, start defaults to 0 */
+            cnt_value = PyValue_FromInlineInt(0);
+        }
+        else {
+            cnt_value = PyValue_DUP(long_cnt);
+        }
     }
 
-    /* In fast mode (step == 1) or when omitted, use exact 1 so int subclasses
-       don't invoke overridden __radd__. */
-    PyValue step_value = (fast_mode || PyValue_IsNull(long_step))
+    /* Retain the original step (including int subclasses equal to 1) so
+       slow_mode invokes overridden __radd__ when transitioning at PY_SSIZE_T_MAX. */
+    PyValue step_value = PyValue_IsNull(long_step)
         ? PyValue_FromInlineInt(1)
         : PyValue_DUP(long_step);
 
     /* create countobject structure */
     lz = (countobject *)type->tp_alloc(type, 0);
     if (lz == NULL) {
-        PyValue_CLOSE(cnt_value);
+        PyValue_XCLOSE(cnt_value);
         PyValue_CLOSE(step_value);
         return PyValue_NULL;
     }
+    lz->fast_cnt = cnt;
     lz->cnt = cnt_value;
     lz->step = step_value;
-    _PyValue_CheckHome(lz->cnt);
+    if (!PyValue_IsNull(lz->cnt)) {
+        _PyValue_CheckHome(lz->cnt);
+    }
     _PyValue_CheckHome(lz->step);
 
     return _PyValue_FromObjectResult((PyObject *)lz);
@@ -3804,7 +3814,7 @@ count_dealloc(PyObject *op)
     countobject *lz = countobject_CAST(op);
     PyTypeObject *tp = Py_TYPE(lz);
     PyObject_GC_UnTrack(lz);
-    PyValue_CLOSE(lz->cnt);
+    PyValue_XCLOSE(lz->cnt);
     PyValue_CLOSE(lz->step);
     tp->tp_free(lz);
     Py_DECREF(tp);
@@ -3821,8 +3831,18 @@ count_traverse(PyObject *op, visitproc visit, void *arg)
 }
 
 static _PyStatusValue
-count_next_lock_held(countobject *lz)
+count_nextlong(countobject *lz)
 {
+    if (PyValue_IsNull(lz->cnt)) {
+        /* Switch to slow_mode */
+        lz->cnt = PyValue_FromInt64(PY_SSIZE_T_MAX);
+        if (PyValue_IsNull(lz->cnt)) {
+            return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
+        }
+        _PyValue_CheckHome(lz->cnt);
+    }
+    assert(lz->fast_cnt == PY_SSIZE_T_MAX && !PyValue_IsNull(lz->cnt));
+
     /* The addition can run Python that re-enters this counter: return our
        own reference to the old value and replace the home afterwards. */
     PyValue result = PyValue_DUP(lz->cnt);
@@ -3842,11 +3862,34 @@ static _PyStatusValue
 count_next_value(PyObject *op)
 {
     countobject *lz = countobject_CAST(op);
-    _PyStatusValue r;
-    Py_BEGIN_CRITICAL_SECTION(lz);
-    r = count_next_lock_held(lz);
-    Py_END_CRITICAL_SECTION();
-    return r;
+#ifndef Py_GIL_DISABLED
+    if (lz->fast_cnt == PY_SSIZE_T_MAX) {
+        return count_nextlong(lz);
+    }
+    PyValue res = PyValue_FromInt64(lz->fast_cnt++);
+    if (PyValue_IsNull(res)) {
+        return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
+    }
+    return (_PyStatusValue){PYGEN_NEXT, res};
+#else
+    Py_ssize_t cnt = _Py_atomic_load_ssize_relaxed(&lz->fast_cnt);
+    for (;;) {
+        if (cnt == PY_SSIZE_T_MAX) {
+            _PyStatusValue r;
+            Py_BEGIN_CRITICAL_SECTION(lz);
+            r = count_nextlong(lz);
+            Py_END_CRITICAL_SECTION();
+            return r;
+        }
+        if (_Py_atomic_compare_exchange_ssize(&lz->fast_cnt, &cnt, cnt + 1)) {
+            PyValue res = PyValue_FromInt64(cnt);
+            if (PyValue_IsNull(res)) {
+                return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
+            }
+            return (_PyStatusValue){PYGEN_NEXT, res};
+        }
+    }
+#endif
 }
 
 _Py_VALUE_THUNK_ITERNEXT(count_next, count_next_value)
@@ -3872,10 +3915,24 @@ static PyObject *
 count_repr(PyObject *op)
 {
     countobject *lz = countobject_CAST(op);
-    PyValue cnt;
+    PyValue cnt = PyValue_NULL;
+    Py_ssize_t fast_cnt = 0;
+    int is_fast;
     Py_BEGIN_CRITICAL_SECTION(lz);
-    cnt = PyValue_DUP(lz->cnt);
+    if (PyValue_IsNull(lz->cnt)) {
+        is_fast = 1;
+        fast_cnt = FT_ATOMIC_LOAD_SSIZE_RELAXED(lz->fast_cnt);
+    }
+    else {
+        is_fast = 0;
+        cnt = PyValue_DUP(lz->cnt);
+    }
     Py_END_CRITICAL_SECTION();
+
+    if (is_fast) {
+        return PyUnicode_FromFormat("%s(%zd)",
+                                    _PyType_Name(Py_TYPE(lz)), fast_cnt);
+    }
 
     PyObject *cnt_repr = _PyValue_Repr(cnt);
     PyValue_CLOSE(cnt);

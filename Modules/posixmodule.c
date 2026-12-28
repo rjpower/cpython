@@ -12883,9 +12883,11 @@ os_write_impl(PyObject *module, int fd, Py_buffer *data)
     return _Py_write(fd, data->buf, data->len);
 }
 
-#if defined(HAVE_SENDFILE) || defined(HAVE_COPY_FILE_RANGE) \
+#if (defined(HAVE_SENDFILE) && !defined(__APPLE__) \
+     && !defined(__FreeBSD__) && !defined(__DragonFly__)) \
+    || defined(HAVE_COPY_FILE_RANGE) \
     || (defined(__linux__) && defined(__NR_copy_file_range)) \
-    || defined(HAVE_SPLICE)
+    || (defined(HAVE_SPLICE) && !defined(_AIX))
 /* _Py_Off_t_Converter() for a value: it takes an object, so an inline int
    is boxed for the call. */
 static int

@@ -6986,11 +6986,11 @@ _socket_inet_aton_impl(PyObject *module, const char *ip_addr)
         if (packed_addr == INADDR_NONE) {               /* invalid address */
             PyErr_SetString(PyExc_OSError,
                 "illegal IP address string passed to inet_aton");
-            return NULL;
+            return PyValue_NULL;
         }
     }
-    return PyBytes_FromStringAndSize((char *) &packed_addr,
-                                      sizeof(packed_addr));
+    return _PyValue_FromObjectResult(PyBytes_FromStringAndSize((char *) &packed_addr,
+                                      sizeof(packed_addr)));
 
 #ifdef USE_INET_ATON_WEAKLINK
    }

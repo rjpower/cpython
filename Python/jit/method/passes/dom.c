@@ -323,6 +323,8 @@ mj_dom_mark_must_ext(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                 }
             }
             else if (w == 0 || m->winfo[w].is_exc_handler || is_cold[eb] ||
+                     (m->winfo[w].handler == ROP_HANDLER_Jump_Warm &&
+                      _PyIR_StaticTarget(m->words, w) == (int)w) ||
                      mj_viter_role_eq(m->winfo[w].viter_role, MJ_VITER_ROLE_HEADER) ||
                      ((ext_resume || after_resume) && !jw_h))
             {
@@ -2305,10 +2307,13 @@ mj_dom_build_impl(MJMethod *m, MJDomTree *dt, int flags, int structural_loops)
                 uint32_t wl = (uint32_t)_PyIR_WordLength(m->words[u]);
                 u += wl ? wl : 1;
             }
-            if (has_gap && !structural_loops) {
+            if ((has_gap || tw == jw) && !structural_loops) {
                 /* _PyJit_WarmBackedge resumes at Jump.Warm itself when a loop
-                 * has an unlowered word; keep both Jump.Warm and header (plus
-                 * any LICM preheader installed as winfo[tw].entry_block) open. */
+                 * has an unlowered word; a self-loop Jump.Warm (tw == jw, e.g.
+                 * `while True: pass`) cannot have a guarded external adapter
+                 * because bailing to MJ_EXIT_INTERPRET(tw) would re-enter word
+                 * jw and livelock (V81).  Keep Jump.Warm and header (plus any
+                 * LICM preheader installed as winfo[tw].entry_block) open. */
                 dt->is_must_ext[bi] = 1;
                 dt->is_must_ext[b->succ[0]] = 1;
                 if (teb >= 0 && (uint32_t)teb < nb && dt->reach[teb] &&

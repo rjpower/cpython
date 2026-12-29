@@ -610,6 +610,41 @@ lower_code_with_mode(PyCodeObject *co, int fast_lower)
     return ir;
 }
 
+static _PyCodeIR *
+lower_code_for_pyc(PyCodeObject *co)
+{
+    _PyRegCfg *cfg;
+    _PyCodeIR *ir = NULL;
+    if (_PyCfg_LowerCode(co, 0, &cfg) == 0) {
+        cfg->pyc_intern_immortal = 1;
+        if (_PyIR_Assemble(co, cfg, &ir) < 0) {
+            ir = NULL;
+        }
+        _PyRegCfg_Free(cfg);
+    }
+    if (ir == NULL) {
+        PyErr_Clear();
+    }
+    return ir;
+}
+
+static int
+pyc_code_has_mortal_interned_const(const PyCodeObject *co)
+{
+    PyObject *consts = co->co_consts;
+    Py_ssize_t nc = PyTuple_GET_SIZE(consts);
+    for (Py_ssize_t i = 0; i < nc; i++) {
+        PyValueBorrow item = PyTuple_GET_VALUE(consts, i);
+        if (PyValue_IsObject(item) && PyValue_RefcountOnObject(item)) {
+            PyObject *obj = PyValue_AsKnownObjectBorrow(item);
+            if (PyUnicode_CheckExact(obj) && PyUnicode_CHECK_INTERNED(obj)) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 _PyCodeIR *
 _PyIR_LowerCodeNoConst(PyCodeObject *co)
 {
@@ -3906,9 +3941,15 @@ pyc_ir_encode_const(PyInterpreterState *interp, PyCodeObject *co,
     Py_ssize_t nc = PyTuple_GET_SIZE(consts);
     for (Py_ssize_t i = 0; i < nc; i++) {
         PyValueBorrow item = PyTuple_GET_VALUE(consts, i);
-        if (!PyValue_IsNull(item) && !PyValue_RefcountOnObject(item) &&
-            _PyValue_Identity(item) == vid)
-        {
+        if (PyValue_IsNull(item) || _PyValue_Identity(item) != vid) {
+            continue;
+        }
+        int ok = !PyValue_RefcountOnObject(item);
+        if (!ok && PyValue_IsObject(item)) {
+            PyObject *obj = PyValue_AsKnownObjectBorrow(item);
+            ok = PyUnicode_CheckExact(obj) && PyUnicode_CHECK_INTERNED(obj);
+        }
+        if (ok) {
             out->kind = PYC_CONST_CO_CONST;
             out->index = (uint32_t)i;
             out->raw = 0;
@@ -3986,15 +4027,13 @@ pyc_ir_write_tree(pyc_ir_writer *w, PyInterpreterState *interp,
     const _PyCodeIR *ir = NULL;
     _PyCodeIR *owned_ir = NULL;
     if (co->_co_ir != NULL &&
-        (co->_co_ir->flags & (_PyIR_CODE_FAST_LOWERED | _PyIR_CODE_STATIC)) == 0)
+        (co->_co_ir->flags & (_PyIR_CODE_FAST_LOWERED | _PyIR_CODE_STATIC)) == 0 &&
+        !pyc_code_has_mortal_interned_const(co))
     {
         ir = co->_co_ir;
     }
     else {
-        owned_ir = lower_code_with_mode(co, 0);
-        if (owned_ir == NULL) {
-            PyErr_Clear();
-        }
+        owned_ir = lower_code_for_pyc(co);
         ir = owned_ir;
     }
 

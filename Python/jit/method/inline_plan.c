@@ -2972,8 +2972,8 @@ inl_compute_template_bytes(const _PyJitTpl *t, uint32_t *hot_out,
                         cb += 16u;
                     }
                     else if (_PyJitOp_IsRc(op->op)) {
-                        hb += 16u;
-                        cb += 24u;
+                        hb += 10u;
+                        cb += 12u;
                     }
                     else if (_PyJitOp_IsFieldOp(op->op) ||
                              _PyJitOp_IsRawMem(op->op))
@@ -2986,8 +2986,8 @@ inl_compute_template_bytes(const _PyJitTpl *t, uint32_t *hot_out,
                     break;
                 }
                 case _PyJIT_TPL_CHECK:
-                    hb += 10u;
-                    cb += 28u;
+                    hb += 8u;
+                    cb += 12u;
                     break;
                 case _PyJIT_TPL_CASES: {
                     const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
@@ -2997,11 +2997,11 @@ inl_compute_template_bytes(const _PyJitTpl *t, uint32_t *hot_out,
                     }
                     else if (info->lowering == _PyJIT_LOWER_CALL) {
                         hb += 44u;
-                        cb += 32u;
+                        cb += 24u;
                     }
                     else {
                         hb += 16u;
-                        cb += 32u;
+                        cb += 20u;
                     }
                     break;
                 }
@@ -3012,18 +3012,20 @@ inl_compute_template_bytes(const _PyJitTpl *t, uint32_t *hot_out,
                 case _PyJIT_TPL_RETIRE:
                 case _PyJIT_TPL_RETIRE_SPAN:
                 case _PyJIT_TPL_CLOSE_ITEMS:
-                    hb += 18u;
-                    cb += 24u;
+                    hb += 12u;
+                    cb += 12u;
                     break;
                 case _PyJIT_TPL_HOME_WRITE:
                 case _PyJIT_TPL_HOME_TAKE:
                 case _PyJIT_TPL_HOME_CLEAR:
+                case _PyJIT_TPL_EVICT:
+                    hb += 5u;
+                    break;
                 case _PyJIT_TPL_USE:
                 case _PyJIT_TPL_VIEW:
                 case _PyJIT_TPL_TAKE:
-                case _PyJIT_TPL_EVICT:
                 case _PyJIT_TPL_FB_LOAD:
-                    hb += 6u;
+                    hb += 2u;
                     break;
                 case _PyJIT_TPL_ARGS_SPEND:
                 case _PyJIT_TPL_MOVE_HOMES:
@@ -3046,11 +3048,11 @@ inl_compute_template_bytes(const _PyJitTpl *t, uint32_t *hot_out,
     if (hb < 12u) {
         hb = 12u;
     }
-    else if (hb > 320u) {
-        hb = 320u;
+    else if (hb > 240u) {
+        hb = 240u;
     }
-    if (cb > 480u) {
-        cb = 480u;
+    if (cb > 240u) {
+        cb = 240u;
     }
     *hot_out = hb;
     *cold_out = cb;
@@ -3145,6 +3147,8 @@ inl_word_byte_cost(int h, int is_builtin, uint32_t *hot_out, uint32_t *cold_out)
         return;
     }
     if (arm == ROP_HANDLER_GetAttr_Shape ||
+        arm == ROP_HANDLER_GetAttr_ValueSlot ||
+        arm == ROP_HANDLER_GetAttr_PointerSlot ||
         ((_PyIR_HandlerFamily[h] == IR_FAMILY_Add ||
           _PyIR_HandlerFamily[h] == IR_FAMILY_Binary) &&
          arm != ROP_HANDLER_Add_PyMethod &&
@@ -3152,6 +3156,13 @@ inl_word_byte_cost(int h, int is_builtin, uint32_t *hot_out, uint32_t *cold_out)
     {
         *hot_out = 26u;
         *cold_out = 28u;
+        return;
+    }
+    if (arm == ROP_HANDLER_AttrWrite_Shape ||
+        arm == ROP_HANDLER_AttrWrite_Slot)
+    {
+        *hot_out = 36u;
+        *cold_out = 40u;
         return;
     }
     inl_template_byte_cost(template_of(h), hot_out, cold_out);
@@ -3285,10 +3296,20 @@ inl_check_byte_budget(MJInlinePlan *plan, int owned_mode, int depth,
         uint32_t caller_ncalls = 0u;
         uint32_t caller_hot = inl_est_caller_hot_bytes(root_caller, &caller_ncalls);
         if (caller_hot >= MJ_INLINE_L1I_HOT_CEILING) {
-            if (!(unlocks_pea && hot_b <= MJ_INLINE_L1I_FULL_PEA_MAX)) {
+            int compact_loop_leaf =
+                (plan->caller_in_loop && plan->nested_hot_bytes == 0u &&
+                 !has_generic_bloat &&
+                 hot_b <= MJ_INLINE_L1I_FULL_LEAF_MAX &&
+                 cold_b <= 768u);
+            if (unlocks_pea && hot_b <= MJ_INLINE_L1I_FULL_PEA_MAX) {
+                l1i_site_cap = MJ_INLINE_L1I_FULL_PEA_MAX;
+            }
+            else if (compact_loop_leaf) {
+                l1i_site_cap = MJ_INLINE_L1I_FULL_LEAF_MAX;
+            }
+            else {
                 return 0;
             }
-            l1i_site_cap = MJ_INLINE_L1I_FULL_PEA_MAX;
         }
         else {
             uint32_t headroom = MJ_INLINE_L1I_HOT_CEILING - caller_hot;
@@ -3315,11 +3336,15 @@ inl_check_byte_budget(MJInlinePlan *plan, int owned_mode, int depth,
     }
 
     /* Cap heavy-word-density callees (call/attr/generic-dense bodies whose
-     * average hot bytes per IR word exceeds MJ_INLINE_L1I_HEAVY_WORD_MIN_B)
-     * more tightly than compact arithmetic/leaf bodies even inside loops. */
+     * own average hot bytes per IR word exceeds MJ_INLINE_L1I_HEAVY_WORD_MIN_B)
+     * more tightly than compact arithmetic/leaf bodies even inside loops.
+     * Subtract nested_hot_bytes so nested inlined callees do not skew the
+     * per-word density ratio against plan->hot_words (which counts own words). */
     uint32_t loop_hot_cap = l1i_site_cap;
+    uint32_t own_hot_b = hot_b >= (uint32_t)plan->nested_hot_bytes
+        ? (hot_b - (uint32_t)plan->nested_hot_bytes) : 0u;
     if (plan->hot_words > 0 &&
-        hot_b >= (uint32_t)plan->hot_words * MJ_INLINE_L1I_HEAVY_WORD_MIN_B &&
+        own_hot_b >= (uint32_t)plan->hot_words * MJ_INLINE_L1I_HEAVY_WORD_MIN_B &&
         !unlocks_pea && !plan->is_sync_coro)
     {
         if (loop_hot_cap > MJ_INLINE_L1I_HEAVY_LOOP_MAX) {

@@ -33,7 +33,7 @@
 #define MJ_INLINE_PEA_MAX_HOT_BYTES      2560u
 #define MJ_INLINE_PEA_MAX_COLD_BYTES     4096u
 #define MJ_INLINE_LOOP_MAX_HOT_BYTES     4096u
-#define MJ_INLINE_LOOP_MAX_COLD_BYTES    6144u
+#define MJ_INLINE_LOOP_MAX_COLD_BYTES    8192u
 
 static_assert(MJ_INLINE_REF_RECIPE >= _PyJIT_MAX_INS,
               "MJ_INLINE_REF_RECIPE must not overlap IR instruction refs");

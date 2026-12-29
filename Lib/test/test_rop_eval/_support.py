@@ -66,21 +66,38 @@ def disable_faulthandler_watchdog():
     # without it: the children end on their own alarms and the runner's own
     # worker timeout still bounds the module.
     faulthandler.cancel_dump_traceback_later()
-    # Under PYTHON_JIT=always, warm up the reference evaluator, encoder, and
-    # pickle ONCE in the parent before os.fork() so forked children inherit
-    # already-compiled JIT units via CoW instead of recompiling rop_eval.py
-    # from scratch in every child process.
+    # Under PYTHON_JIT=always, warm up the reference evaluator, encoder, build
+    # runner helpers, and pickle in the parent before os.fork() so forked
+    # children inherit compiled, specialized JIT units via CoW instead of
+    # recompiling rop_eval.py / rop_differential.py from scratch in every child.
     if not _WARMED_FORK:
         _WARMED_FORK = True
+        marker_slots = [
+            rop_differential.STATE_LOCALS + i
+            for i in range(rop_differential.MARKERS)
+        ]
         for arm in ("Add.Int", "Const.Small", "Compare.Int_LT"):
             try:
-                cases = rop_differential.inputs(HARNESS, arm, 1)
+                cases = rop_differential.inputs(HARNESS, arm, 6)
             except rop_differential.Uncovered:
                 continue
-            if cases:
-                HARNESS.encode(cases[0])
-                res = HARNESS.run_eval(cases[0])
+            for case in cases:
+                words = HARNESS.encode(case)
+                try:
+                    res = HARNESS.run_eval(case)
+                except (rop_eval.Precondition, rop_eval.NotModelled):
+                    continue
                 pickle.loads(pickle.dumps(res))
+                if not res.unverified and res.exit in ("next", "branch"):
+                    bres = HARNESS._build_marker_run(
+                        case, capi.rop_run, words, marker_slots)
+                    pickle.loads(pickle.dumps(bres))
+                    for operand, home in case.all_homes():
+                        if res.homes.get(operand) != ("null",):
+                            hres = HARNESS._build_home_run(
+                                case, capi.rop_run, words, marker_slots,
+                                home.slot)
+                            pickle.loads(pickle.dumps(hres))
 
 
 def refcount(obj) -> int:

@@ -701,10 +701,12 @@ slot_value(PyValueBorrow value)
 
 /* Whether load is a load of a constant that can live in a slot, and if so
  * its value and bits.  The frame borrows the value: it is not counted, so
- * that nothing needs to keep it alive. */
+ * that nothing needs to keep it alive.  When lowering for a .pyc trailer,
+ * interned exact str constants are guaranteed to be immortalized on reload by
+ * marshal_loads_pyc (_PyUnicode_InternImmortal). */
 static int
-const_of_load(const _PyRegOp *load, PyObject *consts, PyValueBorrow *value,
-              uintptr_t *bits)
+const_of_load(const _PyRegCfg *cfg, const _PyRegOp *load, PyObject *consts,
+              PyValueBorrow *value, uintptr_t *bits)
 {
     if (load->opcode == ROP_OP_Const_Pool) {
         if (load->oparg >= PyTuple_GET_SIZE(consts)) {
@@ -712,7 +714,13 @@ const_of_load(const _PyRegOp *load, PyObject *consts, PyValueBorrow *value,
         }
         *value = PyTuple_GET_VALUE(consts, load->oparg);
         if (!slot_value(*value)) {
-            return 0;
+            if (!cfg->pyc_intern_immortal || !PyValue_IsObject(*value)) {
+                return 0;
+            }
+            PyObject *obj = PyValue_AsKnownObjectBorrow(*value);
+            if (!PyUnicode_CheckExact(obj) || !PyUnicode_CHECK_INTERNED(obj)) {
+                return 0;
+            }
         }
         *bits = _PyValue_Identity(*value);
         return 1;
@@ -795,7 +803,7 @@ find_const_folds(_PyRegCfg *cfg, PyObject *consts, const_fold *folds_buf,
                             f->load = (int)(load - cfg->ops);
                             f->reader = i;
                             f->reader_k = k;
-                            const_of_load(load, consts, &f->value, &f->bits);
+                            const_of_load(cfg, load, consts, &f->value, &f->bits);
                         }
                     }
                 }
@@ -807,7 +815,7 @@ find_const_folds(_PyRegCfg *cfg, PyObject *consts, const_fold *folds_buf,
                  || op->opcode == ROP_OP_Const_Small
                  || op->opcode == ROP_OP_Const_Common)
                 && is_fresh(cfg, _PyReg_OUT(cfg, op)[0])
-                && const_of_load(op, consts, &value, &bits))
+                && const_of_load(cfg, op, consts, &value, &bits))
             {
                 pend[npend].load = op;
                 pend[npend].reg = _PyReg_OUT(cfg, op)[0];

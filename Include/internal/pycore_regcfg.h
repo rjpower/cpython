@@ -217,6 +217,7 @@ typedef struct _PyRegCfg {
     int namespace_locals;   // not CO_OPTIMIZED: the frame may keep a locals namespace
     int fast_lower;         // 1: fast 1-pass lowering (skip opt passes & 2nd compact)
     int no_const_slots;     // 1: skip ConstSlots (nconst == 0 for static frozen IR)
+    int pyc_intern_immortal;// 1: treat interned exact str consts as immortal (.pyc write)
     int has_discard_slot;   // 1: discard slot already reserved at nlocalsplus - 1
     int has_save_local;     // 1: translation emitted at least one SaveLocal.Take
     int nvregs;             // registers allocated, fresh included

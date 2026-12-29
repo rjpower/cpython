@@ -373,6 +373,8 @@ mj_dom_collect_fc_edges(MJMethod *m, const MJDomTree *dt,
         int32_t eb = m->winfo[w].entry_block;
         if (eb >= 0 && (uint32_t)eb < nb &&
             (w == 0 || prev_is_resume || m->winfo[w].is_exc_handler ||
+             (m->winfo[w].handler == ROP_HANDLER_Jump_Warm &&
+              _PyIR_StaticTarget(m->words, w) == (int)w) ||
              m->winfo[w].tuple2_ret_w != UINT32_MAX ||
              m->winfo[w].is_tuple2_const_ret ||
              m->winfo[w].is_tuple2_unpack_ret)) {
@@ -515,6 +517,15 @@ mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
         entry_w = u_pw;
     }
     if (entry_w < 0) {
+        return 0;
+    }
+    /* A self-loop Jump.Warm word (e.g. `while True: pass`) cannot be wrapped
+     * in a guarded adapter because bailing to MJ_EXIT_INTERPRET(entry_w)
+     * re-enters the same Jump.Warm and livelocks (V81). */
+    if ((uint32_t)entry_w < m->nwords &&
+        m->winfo[entry_w].handler == ROP_HANDLER_Jump_Warm &&
+        _PyIR_StaticTarget(m->words, (uint32_t)entry_w) == entry_w)
+    {
         return 0;
     }
     int32_t cur_eb = m->winfo[entry_w].entry_block;

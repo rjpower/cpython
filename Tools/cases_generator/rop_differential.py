@@ -382,6 +382,56 @@ class Harness:
         `uncovered`."""
         return self.run_build(case, self.capi.trace_template_run)
 
+    def _build_run(self, case: Case, runner, words: list[int],
+                   marker_slots: list[int], sentinels: list[int]):
+        objs, state = self.materialize(case)
+        slots = [(s, w) for s, w in state.items()]
+        slots += [(m, self.int_word(i + 1)) for i, m in enumerate(marker_slots)]
+        names = {id(o): n for n, o in objs.items()}
+        r = runner(self.template, words + sentinels, slots,
+                   [(self.fb_field(case), case.fb or self.header)])
+        return objs, names, r
+
+    def _build_marker_run(self, case: Case, runner, words: list[int],
+                          marker_slots: list[int]) -> Result:
+        exit_names = ["next", "branch"]
+        objs, names, (kind, value) = self._build_run(
+            case, runner, words, marker_slots,
+            [self.return_word(m) for m in marker_slots])
+        result = Result("")
+        if kind == 2:
+            result.exit = f"uncovered: {value}"
+            return result
+        if kind == 1:
+            result.exit = "raise"
+            result.exc = (type(value).__name__, str(value))
+        else:
+            # A word that is not a marker: the arm left the frame by an exit that the
+            # sentinels do not catch (a return, a call's entry)
+            at = rop_eval.inline_int64(self.cx, value) if rop_eval.is_inline_int(self.cx, value) else 0
+            result.exit = exit_names[at - 1] if 0 < at <= len(exit_names) else "other"
+        if kind == 1:
+            # A raised exception's traceback owns the frame and its homes: collect
+            # the cycle that it forms with them
+            del value
+            gc.collect()
+        for n, o in objs.items():
+            result.refs[n] = refcount(id(o)) - 1
+            result.contents[n] = safe_repr(o)
+        return result
+
+    def _build_home_run(self, case: Case, runner, words: list[int],
+                        marker_slots: list[int], slot: int):
+        objs, names, (kind, value) = self._build_run(
+            case, runner, words, marker_slots,
+            [self.return_word(slot)] * MARKERS)
+        if kind:
+            return ("raise",) if kind == 1 else ("uncovered",)
+        norm = self.normalize(value, names)
+        if rop_eval.owns_count(self.cx, value):
+            decref(rop_eval.object_of(self.cx, value))
+        return norm
+
     def run_build(self, case: Case, runner=None) -> Result:
         """The case in the build.  Each run is in a forked child: a home that
         the arm left NULL cannot be returned, and the child's death by SIGSEGV
@@ -389,58 +439,20 @@ class Harness:
         runner = runner or self.capi.rop_run
         words = self.encode(case)
         marker_slots = [STATE_LOCALS + i for i in range(MARKERS)]
-        exit_names = ["next", "branch"]
 
-        def run(sentinels: list[int]):
-            objs, state = self.materialize(case)
-            slots = [(s, w) for s, w in state.items()]
-            slots += [(m, self.int_word(i + 1)) for i, m in enumerate(marker_slots)]
-            names = {id(o): n for n, o in objs.items()}
-            r = runner(self.template, words + sentinels, slots,
-                       [(self.fb_field(case), case.fb or self.header)])
-            return objs, names, r
-
-        def marker_run() -> Result:
-            objs, names, (kind, value) = run([self.return_word(m) for m in marker_slots])
-            result = Result("")
-            if kind == 2:
-                result.exit = f"uncovered: {value}"
-                return result
-            if kind == 1:
-                result.exit = "raise"
-                result.exc = (type(value).__name__, str(value))
-            else:
-                # A word that is not a marker: the arm left the frame by an exit that the
-                # sentinels do not catch (a return, a call's entry)
-                at = rop_eval.inline_int64(self.cx, value) if rop_eval.is_inline_int(self.cx, value) else 0
-                result.exit = exit_names[at - 1] if 0 < at <= len(exit_names) else "other"
-            if kind == 1:
-                # A raised exception's traceback owns the frame and its homes: collect
-                # the cycle that it forms with them
-                del value
-                gc.collect()
-            for n, o in objs.items():
-                result.refs[n] = refcount(id(o)) - 1
-                result.contents[n] = safe_repr(o)
-            return result
-
-        def home_run(slot: int):
-            objs, names, (kind, value) = run([self.return_word(slot)] * MARKERS)
-            if kind:
-                return ("raise",) if kind == 1 else ("uncovered",)
-            norm = self.normalize(value, names)
-            if rop_eval.owns_count(self.cx, value):
-                decref(rop_eval.object_of(self.cx, value))
-            return norm
-
-        ok, result = in_child(marker_run, self.capi)
+        ok, result = in_child(
+            lambda: self._build_marker_run(case, runner, words, marker_slots),
+            self.capi)
         if not ok:
             return Result(f"crash {result}")
         if result.exit == "raise" or result.exit.startswith("uncovered"):
             # The frame unwinds: the homes are not observable
             return result
         for operand, home in case.all_homes():
-            ok, norm = in_child(lambda: home_run(home.slot), self.capi)
+            ok, norm = in_child(
+                lambda s=home.slot: self._build_home_run(
+                    case, runner, words, marker_slots, s),
+                self.capi)
             result.homes[operand] = norm if ok else ("null",)
         return result
 

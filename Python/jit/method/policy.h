@@ -105,6 +105,7 @@ typedef enum {
 #define MJ_INLINE_L1I_LARGE_SITE_MAX      1024u
 #define MJ_INLINE_L1I_LARGE_PEA_MAX       1536u
 #define MJ_INLINE_L1I_FULL_PEA_MAX         512u
+#define MJ_INLINE_L1I_FULL_LEAF_MAX        384u
 #define MJ_INLINE_L1I_HEAVY_WORD_MIN_B      80u
 #define MJ_INLINE_L1I_HEAVY_LOOP_MAX      2048u
 

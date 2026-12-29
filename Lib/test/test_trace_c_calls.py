@@ -624,9 +624,12 @@ assert (1.5).is_integer() is False
         out = (res.out + res.err).decode("utf-8", errors="replace")
         self.assertIn("[method-jit] escape ", out)
         self.assertIn("[method-jit] measure ", out)
-        self.assertIn("MethodDescr.method", out)
-        self.assertIn("MethodDef.meth", out)
-        self.assertIn("call.CValue2", out)
+        # Monomorphic str.replace in escape() bakes its MethodDescr feedback
+        # and folds MethodDescr.method / MethodDef.meth to compile-time consts.
+        escape_ir = out.split("[method-jit] escape ", 1)[1].split("[method-jit] ", 1)[0]
+        self.assertNotIn("MethodDescr.method", escape_ir)
+        self.assertNotIn("MethodDef.meth", escape_ir)
+        self.assertIn("call.CValue2", escape_ir)
         self.assertIn("call.CValue3", out)
         self.assertIn("CFunction.ml", out)
         self.assertIn("Type.vectorcall", out)

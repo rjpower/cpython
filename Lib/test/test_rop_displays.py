@@ -447,7 +447,7 @@ class Unpack(unittest.TestCase):
     def test_targets_are_named_in_order(self):
         # The word names the destinations first target first, the order the
         # rows give the items in: nothing is reversed at run time
-        import io
+        import io, re
         from test.support import ir_dis
         def f(p):
             a, b, c = p
@@ -455,8 +455,18 @@ class Unpack(unittest.TestCase):
         f((1, 2, 3))
         out = io.StringIO()
         ir_dis.dis(f, file=out)
-        line = next(l for l in out.getvalue().splitlines() if "Unpack." in l)
-        self.assertIn("dsts=[r1, r2, r3]", line)
+        lines = out.getvalue().splitlines()
+        idx, line = next((i, l) for i, l in enumerate(lines) if "Unpack." in l)
+        if "dsts=[r1, r2, r3]" not in line:
+            # Cold fast-lowering unpacks into temp registers and stores them
+            # into r1, r2, r3 in order: verify dsts match target order.
+            m = re.search(r"dsts=\[(r\d+), (r\d+), (r\d+)\]", line)
+            self.assertIsNotNone(m, line)
+            dsts = list(m.groups())
+            stores = [l for l in lines[idx + 1:idx + 4] if "LocalWrite.Store" in l]
+            self.assertEqual(len(stores), 3, lines[idx:idx + 5])
+            for target_reg, dst_reg, sline in zip(("r1", "r2", "r3"), dsts, stores):
+                self.assertIn(f"local={target_reg} value={dst_reg}", sline)
 
     def test_every_item_is_written_before_a_finalizer_runs(self):
         # A finalizer of a displaced value finds the right side unpacked:

@@ -908,8 +908,198 @@ mj_dom_leaf_step_store(MJDomEpochLeafState *ls, uint32_t k,
 }
 
 static int
+mj_dom_ref_is_eval_breaker_check(JitInsSpan sp, _PyJitRef cond)
+{
+    if (cond >= sp.n) {
+        return 0;
+    }
+    const _PyJitIns *ci = &sp.ins[cond];
+    if ((ci->op == _PyJIT_OP_arith_Eq || ci->op == _PyJIT_OP_arith_Ne) &&
+        ci->nargs == 2)
+    {
+        const _PyJitRef *a = _PyJitSpan_Operands(sp, ci);
+        for (int side = 0; side < 2; side++) {
+            _PyJitRef r = a[side];
+            if (r >= cond) {
+                continue;
+            }
+            const _PyJitIns *ri = &sp.ins[r];
+            if (ri->op == _PyJIT_OP_thread_Load &&
+                ri->field == _PyJIT_FIELD_Thread_eval_breaker)
+            {
+                return 1;
+            }
+            if (ri->op == _PyJIT_OP_arith_And && ri->nargs == 2) {
+                const _PyJitRef *aa = _PyJitSpan_Operands(sp, ri);
+                for (int s2 = 0; s2 < 2; s2++) {
+                    if (aa[s2] < r &&
+                        sp.ins[aa[s2]].op == _PyJIT_OP_thread_Load &&
+                        sp.ins[aa[s2]].field == _PyJIT_FIELD_Thread_eval_breaker)
+                    {
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+/* Choose the V64/V65/V67-valid downgrade mode when stripping
+ * JIT_CLOSE_SAFE_DEALLOC at instruction `k` in block `bid`:
+ *   - `must_raise_bi`: MUST be JIT_CLOSE_NODRAIN (V64/V65 forbids draining
+ *     closes in must_raise blocks, and MJ_TERM_EXIT_RAISE drains).
+ *   - Otherwise, if a local frame.DrainFinalizers, eval_breaker drain fence,
+ *     or draining terminator follows `k` with no intervening guard, reentrant
+ *     op, or draining close, JIT_CLOSE_NODRAIN preserves any prior pending
+ *     drain and is drained locally.
+ *   - Otherwise, downgrade to JIT_CLOSE_DRAINING so V67 never observes
+ *     drain_pending=1 leaking out to an exit, body-gate, or backedge. */
+static JitCloseMode
+mj_dom_epoch_close_downgrade_mode(const MJMethod *m, JitBlockId bid,
+                                  JitInsSpan sp, uint32_t k,
+                                  int must_raise_bi)
+{
+    if (must_raise_bi) {
+        return JIT_CLOSE_NODRAIN;
+    }
+    for (uint32_t j = k + 1u; j < sp.n; j++) {
+        const _PyJitIns *ji = &sp.ins[j];
+        if (ji->op == _PyJIT_OP_frame_DrainFinalizers) {
+            return JIT_CLOSE_NODRAIN;
+        }
+        if (ji->op == _PyJIT_OP_core_Guard) {
+            if (ji->nargs >= 1 &&
+                mj_dom_ref_is_eval_breaker_check(sp, _PyJitSpan_Operands(sp, ji)[0]))
+            {
+                return JIT_CLOSE_NODRAIN;
+            }
+            return JIT_CLOSE_DRAINING;
+        }
+        if (ji->op == _PyJIT_OP_own_Close &&
+            _PyJitClose_Mode(ji) == JIT_CLOSE_DRAINING)
+        {
+            return JIT_CLOSE_DRAINING;
+        }
+        if (_PyJit_Ops[ji->op].reentry >= _PyJIT_REENTRY_DRAINS) {
+            return JIT_CLOSE_DRAINING;
+        }
+    }
+    MJTermKind tk = _PyMethodCfg_TermKind(m, bid);
+    if (tk == MJ_TERM_EXIT_RAISE || tk == MJ_TERM_GEN_RETURN) {
+        return JIT_CLOSE_NODRAIN;
+    }
+    if (tk == MJ_TERM_BRANCH) {
+        const MJTermBranch *br = _PyMethodCfg_TermBranch(m, bid);
+        if (br != NULL && mj_dom_ref_is_eval_breaker_check(sp, br->cond)) {
+            return JIT_CLOSE_NODRAIN;
+        }
+    }
+    else if (tk == MJ_TERM_MATERIALIZE) {
+        const MJTermMaterialize *mat = _PyMethodCfg_TermMaterialize(m, bid);
+        if (mat != NULL && mat->desc != NULL &&
+            (mat->desc->flags & (MJ_MAT_F_DRAIN | MJ_MAT_F_RAISE)) != 0)
+        {
+            return JIT_CLOSE_NODRAIN;
+        }
+    }
+    return JIT_CLOSE_DRAINING;
+}
+
+static int
+mj_dom_target_must_raise(const MJMethod *m, const uint8_t *must_raise,
+                         uint32_t nb, MJTarget t)
+{
+    if (mj_target_is_exit(t)) {
+        const MJExitAction *act = _PyMethodCfg_ExitAction(m, mj_target_exit(t));
+        return act != NULL && act->kind == MJ_EXIT_RAISE;
+    }
+    return t.raw >= 0 && (uint32_t)t.raw < nb && must_raise[t.raw];
+}
+
+static uint8_t *
+mj_dom_compute_must_raise(MJMethod *m, const MJDomTree *dt)
+{
+    uint32_t nb = dt->nb;
+    uint8_t *must_raise = _PyJitZone_Alloc(&m->zone, (size_t)nb);
+    if (must_raise == NULL) {
+        return NULL;
+    }
+    memset(must_raise, 0, (size_t)nb);
+    MJRpoIter rit = mj_rpo_iter_init(dt);
+    uint32_t bi;
+    while (mj_rpo_next(&rit, &bi)) {
+        if (_PyMethodCfg_TermKind(m, jit_block_id((int32_t)bi)) ==
+            MJ_TERM_EXIT_RAISE)
+        {
+            must_raise[bi] = 1;
+        }
+    }
+    int changed = 1;
+    while (changed) {
+        changed = 0;
+        MJRpoIter it = mj_rpo_iter_init(dt);
+        while (mj_rpo_next(&it, &bi)) {
+            if (must_raise[bi]) {
+                continue;
+            }
+            JitBlockId bid = jit_block_id((int32_t)bi);
+            MJTermKind tk = _PyMethodCfg_TermKind(m, bid);
+            int term_raises = 0;
+            if (tk == MJ_TERM_JUMP) {
+                term_raises = mj_dom_target_must_raise(
+                    m, must_raise, nb, _PyMethodCfg_SuccTarget(m, bid, 0));
+            }
+            else if (tk == MJ_TERM_BRANCH) {
+                term_raises =
+                    mj_dom_target_must_raise(
+                        m, must_raise, nb, _PyMethodCfg_SuccTarget(m, bid, 0)) &&
+                    mj_dom_target_must_raise(
+                        m, must_raise, nb, _PyMethodCfg_SuccTarget(m, bid, 1));
+            }
+            else if (tk == MJ_TERM_CASES) {
+                const MJTermCases *cs = _PyMethodCfg_TermCases(m, bid);
+                if (cs != NULL && cs->ncases > 0) {
+                    int all_raise = 1;
+                    for (int ci = 0; ci < cs->ncases; ci++) {
+                        if (!mj_dom_target_must_raise(
+                                m, must_raise, nb,
+                                _PyMethodCfg_SuccTarget(m, bid, ci)))
+                        {
+                            all_raise = 0;
+                            break;
+                        }
+                    }
+                    term_raises = all_raise;
+                }
+            }
+            if (!term_raises) {
+                continue;
+            }
+            uint16_t ng = _PyMethodCfg_NumGuards(m, bid);
+            int guards_ok = 1;
+            for (uint16_t g = 0; g < ng; g++) {
+                if (!mj_dom_target_must_raise(
+                        m, must_raise, nb,
+                        _PyMethodCfg_GuardTargetEx(m, bid, g)))
+                {
+                    guards_ok = 0;
+                    break;
+                }
+            }
+            if (guards_ok) {
+                must_raise[bi] = 1;
+                changed = 1;
+            }
+        }
+    }
+    return must_raise;
+}
+
+static int
 mj_dom_leaf_step_ins(MJMethod *m, JitBlockId bid, MJDomEpochLeafState *ls,
-                     uint32_t k, JitRewriter **rw_io, int *downgraded)
+                     uint32_t k, int must_raise_bi,
+                     JitRewriter **rw_io, int *downgraded)
 {
     const _PyJitIns *ins = &ls->sp.ins[k];
     ls->ref_leaf[k] = 0;
@@ -1044,7 +1234,10 @@ mj_dom_leaf_step_ins(MJMethod *m, JitBlockId bid, MJDomEpochLeafState *ls,
                         return -1;
                     }
                 }
-                _PyJitRw_SetCloseMode(*rw_io, k, JIT_CLOSE_NODRAIN);
+                _PyJitRw_SetCloseMode(
+                    *rw_io, k,
+                    mj_dom_epoch_close_downgrade_mode(
+                        m, bid, ls->sp, k, must_raise_bi));
                 *downgraded = 1;
                 may_dealloc = 1;
             }
@@ -1094,7 +1287,8 @@ mj_dom_leaf_step_ins(MJMethod *m, JitBlockId bid, MJDomEpochLeafState *ls,
 static int
 mj_dom_strip_block_epoch_safe_dealloc(MJMethod *m, JitBlockId bid,
                                       const MJDomFacts *in_f,
-                                      uint64_t local_mask)
+                                      uint64_t local_mask,
+                                      int must_raise_bi)
 {
     const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
     JitInsSpan sp = _PyJitIR_Span(ir);
@@ -1152,7 +1346,9 @@ mj_dom_strip_block_epoch_safe_dealloc(MJMethod *m, JitBlockId bid,
     JitRewriter *rw = NULL;
     int downgraded = 0;
     for (uint32_t k = 0; k < sp.n; k++) {
-        if (mj_dom_leaf_step_ins(m, bid, &ls, k, &rw, &downgraded) < 0) {
+        if (mj_dom_leaf_step_ins(m, bid, &ls, k, must_raise_bi,
+                                 &rw, &downgraded) < 0)
+        {
             return -1;
         }
     }
@@ -1185,6 +1381,10 @@ mj_dom_recheck_epoch_safe_dealloc(MJMethod *m, MJPassCtx *ctx,
     if (no_in == NULL || no_out == NULL || no_comp == NULL) {
         return -1;
     }
+    uint8_t *must_raise = mj_dom_compute_must_raise(m, dt);
+    if (must_raise == NULL) {
+        return -1;
+    }
     MJFcMap fc = {0};
     if (want_fc) {
         mj_dom_collect_fc_edges(m, dt, &fc);
@@ -1205,7 +1405,8 @@ mj_dom_recheck_epoch_safe_dealloc(MJMethod *m, MJPassCtx *ctx,
         uint32_t bi;
         while (mj_rpo_next(&rit, &bi)) {
             int rc = mj_dom_strip_block_epoch_safe_dealloc(
-                m, jit_block_id((int32_t)bi), &no_in[bi], local_mask);
+                m, jit_block_id((int32_t)bi), &no_in[bi], local_mask,
+                must_raise[bi]);
             if (rc < 0) {
                 return -1;
             }

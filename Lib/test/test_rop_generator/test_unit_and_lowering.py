@@ -1254,7 +1254,7 @@ class MachineTests(unittest.TestCase):
 
     def test_the_generated_files_are_current(self):
         program = _program()
-        sources = sorted(str(p.relative_to(ROOT)) for p in _source_files())
+        sources = [str(ROOT / s) for s in sorted(str(p.relative_to(ROOT)) for p in _source_files())]
         for name, writer in (("generated_jit_machine.c.h", rop_machine.write_machine),
                              ("generated_jit_x64.c.h", rop_machine.write_x64),
                              ("generated_jit_aarch64.c.h", rop_machine.write_aarch64),
@@ -1565,7 +1565,7 @@ class GeneratedAddIntTests(unittest.TestCase):
             self.assertIsNone(re.search(r"\.bits\b|_PyValue_BITS", text), text)
 
     def test_generated_files_are_current(self):
-        sources = sorted(str(p.relative_to(ROOT)) for p in _source_files())
+        sources = [str(ROOT / s) for s in sorted(str(p.relative_to(ROOT)) for p in _source_files())]
         for name, writer in (("Python/generated_rop_cases.c.h", rop_generator.write_cases),
                              ("Python/generated_rop_completions.c.h",
                               rop_generator.write_completions)):

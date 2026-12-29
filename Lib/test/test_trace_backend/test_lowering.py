@@ -216,6 +216,8 @@ class LoweringTests(unittest.TestCase):
                     self.assertEqual(run_kernel(t, a)[0] == 0, (a != 0) == (case == 0))
 
     @unittest.skipUnless(hasattr(capi, "honesty_run"), "honesty scopes need an assert build")
+    @unittest.skipUnless(sys.platform.startswith("linux"),
+                         "inline JIT honesty scopes require ELF static TLS")
     def test_a_call_runs_under_its_honesty_scope(self):
         """A trace sets each extern call's honesty scope (pycore_honesty.h)
         around it: test.Dishonest allocates when its operand is not 0,

@@ -28,6 +28,22 @@ class PerfMapTests(unittest.TestCase):
 
 @unittest.skipUnless(_has_c_backtrace(), "requires execinfo.h backtrace()")
 class UnwindTests(unittest.TestCase):
+    def _assert_unwinds_to_main(self, err):
+        lines = err.decode().splitlines()
+        if sys.platform == "darwin":
+            # Darwin's backtrace() walks the FP chain through _sigtramp, which
+            # records the faulting frame's LR (trace_kernel_run) rather than
+            # the faulting leaf PC ('<unknown>').
+            anchor = [k for k, line in enumerate(lines) if "trace_kernel_run" in line]
+            self.assertTrue(anchor, err)
+            self.assertTrue(any("_sigtramp" in line for line in lines[:anchor[0]]),
+                            err)
+        else:
+            anchor = [k for k, line in enumerate(lines) if "'<unknown>'" in line]
+            self.assertTrue(anchor, err)
+        self.assertTrue(any("Py_BytesMain" in line for line in lines[anchor[0] + 1:]),
+                        err)
+
     def test_fault_unwinds_through_the_trace(self):
         """faulthandler's C stack trace goes from a fault inside a trace,
         through the trace's frame, down to the program's entry"""
@@ -45,11 +61,7 @@ class UnwindTests(unittest.TestCase):
         """)
         with support.SuppressCrashReport():
             _, _, err = script_helper.assert_python_failure("-c", code)
-        lines = err.decode().splitlines()
-        trace = [k for k, line in enumerate(lines) if "'<unknown>'" in line]
-        self.assertTrue(trace, err)
-        self.assertTrue(any("Py_BytesMain" in line for line in lines[trace[0] + 1:]),
-                        err)
+        self._assert_unwinds_to_main(err)
 
     def test_fault_unwinds_through_large_probed_frames(self):
         """faulthandler unwinds cleanly through both unrolled (>4 KiB) and
@@ -71,11 +83,7 @@ class UnwindTests(unittest.TestCase):
                 """)
                 with support.SuppressCrashReport():
                     _, _, err = script_helper.assert_python_failure("-c", code)
-                lines = err.decode().splitlines()
-                trace = [k for k, line in enumerate(lines) if "'<unknown>'" in line]
-                self.assertTrue(trace, err)
-                self.assertTrue(any("Py_BytesMain" in line for line in lines[trace[0] + 1:]),
-                                err)
+                self._assert_unwinds_to_main(err)
 
 
 

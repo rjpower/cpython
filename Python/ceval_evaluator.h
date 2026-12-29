@@ -481,50 +481,6 @@ _PyEval_JitInterpret(Py_IR_TAIL_PARAMS)
     DISPATCH_INTERP();
 }
 
-/* Word-0 entry trampoline installed temporarily on burst-downgraded
- * COMPACT/NORMAL units while jit_tier2_countdown > 0; counts entries across
- * both interpreter and compiled callers and promotes once to FULL. */
-static Py_IR_TAIL_CC PyValue
-_PyEval_JitPromoteEntry(Py_IR_TAIL_PARAMS)
-{
-    IR_JIT_LEAVE();
-    _PyCodeExec *ir_exec = _PyFrame_Exec(frame);
-    _PyJitUnit *ir_unit = ir_exec->jit_unit;
-    if (ir_unit != NULL && ir_unit->invalid == 0) {
-        if (ir_exec->jit_tier2_countdown > 0 &&
-            --ir_exec->jit_tier2_countdown == 0)
-        {
-            frame->instr_ptr = next_instr;
-            _PyJitUnit *promoted = _PyJit_PromoteTier2(tstate, frame);
-            if (promoted != NULL && promoted->invalid == 0 &&
-                promoted->entries != NULL && !IR_IS_STATIC_WORD(next_instr))
-            {
-                const void *ep = promoted->entries[next_instr - frame->ir_words];
-                if (ep != (const void *)_PyEval_JitPromoteEntry) {
-                    Py_MUSTTAIL return ((_PyIRTailFn)ep)(
-                        tstate, frame, next_instr, ir_word);
-                }
-                if (promoted->entry0_saved != NULL) {
-                    Py_MUSTTAIL return ((_PyIRTailFn)promoted->entry0_saved)(
-                        tstate, frame, next_instr, ir_word);
-                }
-            }
-        }
-        else if (ir_unit->entry0_saved != NULL) {
-            Py_MUSTTAIL return ((_PyIRTailFn)ir_unit->entry0_saved)(
-                tstate, frame, next_instr, ir_word);
-        }
-    }
-    int opcode;
-    DISPATCH_INTERP();
-}
-
-const void *
-_PyEval_JitPromoteEntryAddr(void)
-{
-    return (const void *)_PyEval_JitPromoteEntry;
-}
-
 /* The entry of a word that changed its arm (Python/method_jit.c):
  * the word at next_instr, in this evaluator, under its new arm */
 Py_IR_TAIL_CC PyValue

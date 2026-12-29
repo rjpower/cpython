@@ -218,7 +218,7 @@ class TestR22PeaCloseOnlyStubOrderAndDrain(unittest.TestCase):
             p = Pt(take(box, 0), take(box, 1))
             return 1 if (p.x is not None and p.y is not None) else 0
 
-        for _ in range(3000):
+        for _ in range(20000):
             f_pea_inst([1, 2, 0])
 
         log.clear()

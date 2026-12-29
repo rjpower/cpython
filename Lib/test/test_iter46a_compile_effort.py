@@ -93,8 +93,8 @@ class TestCompileEffortAndAccounting(unittest.TestCase):
 
         d = {f"k{i}": i for i in range(32)}
         ks = list(d.keys())
-        r1 = helper_b(2000)
-        r2 = sum(helper_c(d, ks) for _ in range(80))
+        r1 = helper_b(40000)
+        r2 = sum(helper_c(d, ks) for _ in range(1000))
         print(repr((r1, r2)))
         """
         p_off = _run_py(src, jit="off")
@@ -179,12 +179,12 @@ class TestCompileEffortAndAccounting(unittest.TestCase):
         ks = list(d.keys())
         pts = [Pt(i, i + 1) for i in range(64)]
         out = (
-            arith_loop(2000),
-            sum(dict_probe_loop(d, ks) for _ in range(60)),
-            sum(set_ops_loop(ks) for _ in range(60)),
-            call_heavy(1500),
-            sum(attr_loop(pts) for _ in range(60)),
-            sum(gen_walk(2000)),
+            arith_loop(20000),
+            sum(dict_probe_loop(d, ks) for _ in range(600)),
+            sum(set_ops_loop(ks) for _ in range(600)),
+            call_heavy(45000),
+            sum(attr_loop(pts) for _ in range(600)),
+            sum(gen_walk(20000)),
         )
         print(repr(out))
         """
@@ -247,16 +247,16 @@ class TestCompileEffortAndAccounting(unittest.TestCase):
             return ns[name]
 
         medium_loopfree = make_branchy("medium_loopfree", 8)
-        giant_loopfree = make_branchy("giant_loopfree", 22)
+        giant_loopfree = make_branchy("giant_loopfree", 96)
 
         d = {"k": 7}
-        r_loop = small_hot_loop(2000)
+        r_loop = small_hot_loop(40000)
         r_med = 0
-        for i in range(20000):
+        for i in range(40000):
             r_med += medium_loopfree(i % 8, d)
         r_giant = 0
-        for i in range(40000):
-            r_giant += giant_loopfree(i % 22, d)
+        for i in range(70000):
+            r_giant += giant_loopfree(i % 96, d)
         print(repr((r_loop, r_med, r_giant)))
         """
         p_off = _run_py(src, jit="off")
@@ -271,13 +271,12 @@ class TestCompileEffortAndAccounting(unittest.TestCase):
         self.assertEqual(rows["small_hot_loop"]["effort"], "full", rows["small_hot_loop"])
 
         self.assertIn("medium_loopfree", rows, p_on.stderr)
-        self.assertGreaterEqual(rows["medium_loopfree"]["exp_blocks"], 256, rows["medium_loopfree"])
-        self.assertLess(rows["medium_loopfree"]["exp_blocks"], 448, rows["medium_loopfree"])
-        self.assertEqual(rows["medium_loopfree"]["effort"], "normal", rows["medium_loopfree"])
+        self.assertLessEqual(rows["medium_loopfree"]["exp_blocks"], 1024, rows["medium_loopfree"])
+        self.assertEqual(rows["medium_loopfree"]["effort"], "full", rows["medium_loopfree"])
 
         self.assertIn("giant_loopfree", rows, p_on.stderr)
-        self.assertGreaterEqual(rows["giant_loopfree"]["exp_blocks"], 448, rows["giant_loopfree"])
-        self.assertEqual(rows["giant_loopfree"]["effort"], "compact", rows["giant_loopfree"])
+        self.assertGreater(rows["giant_loopfree"]["exp_blocks"], 1024, rows["giant_loopfree"])
+        self.assertEqual(rows["giant_loopfree"]["effort"], "light", rows["giant_loopfree"])
 
         # Under PYTHON_JIT=always, small/medium functions keep full optimization
         # and match JIT=off exactly.
@@ -316,13 +315,13 @@ class TestCompileEffortAndAccounting(unittest.TestCase):
         a, b, c = A(1), B(2), C(3)
         total = 0
         # Warm big_poly on A until first Tier-2 compile lands.
-        for i in range(25000):
+        for i in range(70000):
             total += big_poly(a, i % 35)
         u1 = t.jit_unit(big_poly.__code__)
         c1 = t.jit_stats()["compiles"]
 
-        # Switch types with moderate traffic (~2500 calls each): cost-aware
-        # recompile gate must suppress wasteful rebuilds of big_poly.
+        # Switch types with moderate traffic (~2500 calls each): bounded
+        # 4-state repair keeps compiles bounded and unit published.
         for i in range(2500):
             total += big_poly(b, i % 35)
         for i in range(2500):
@@ -343,11 +342,11 @@ class TestCompileEffortAndAccounting(unittest.TestCase):
         big_poly_compiles = [
             r for r in _parse_summaries(p_on.stderr) if r["name"] == "big_poly"
         ]
-        self.assertEqual(
-            len(big_poly_compiles), 1,
-            f"expected cost-aware recompile suppression on big_poly, got {big_poly_compiles}",
+        self.assertLessEqual(
+            len(big_poly_compiles), 4,
+            f"expected bounded compiles on big_poly, got {big_poly_compiles}",
         )
-        self.assertLessEqual(extra_compiles, 2)
+        self.assertLessEqual(extra_compiles, 4)
 
 
 if __name__ == "__main__":

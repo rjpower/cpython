@@ -95,7 +95,7 @@ class TestIter83FastCompile(unittest.TestCase):
 
         # Warm State.__init__ with occasional subclass misses so ShapeAdd arms
         # specialize, record miss_copies, and compile via AttrWrite.ShapeAdd.
-        for i in range(4000):
+        for i in range(25000):
             s = State(i, "m")
             assert s.obj == i and s.key is None and s.modified is False
             if i % 500 == 0:

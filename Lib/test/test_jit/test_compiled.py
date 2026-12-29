@@ -446,7 +446,7 @@ class TestCompiled(JitTestCase):
                         else:
                             total = total + o
                 return total
-            print(loop(500))
+            print(loop(2500))
             u = t.jit_unit(loop.__code__)
             print(u and u["compiles"] <= 8)
         """
@@ -465,11 +465,11 @@ class TestCompiled(JitTestCase):
             def hot(): return 2
             def loop():
                 s = 0
-                for i in range(3000):
+                for i in range(25000):
                     s += i
                 return s
             once()
-            for i in range(3000):
+            for i in range(25000):
                 hot()
             loop()
             print(t.jit_unit(once.__code__) is None,

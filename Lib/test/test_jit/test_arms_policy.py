@@ -714,7 +714,7 @@ class TestJitPolicy(unittest.TestCase):
                     # import-only heat; actual post-import warmup compiles it.
                     res = mod.helper(41)
                     after_one = t.jit_unit(mod.helper.__code__) is not None
-                    for i in range(1100):
+                    for i in range(15000):
                         mod.helper(i)
                     after_hot = t.jit_unit(mod.helper.__code__) is not None
                     print(mod.COMPILED_DURING_IMPORT, after_import, after_one,

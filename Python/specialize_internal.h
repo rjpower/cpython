@@ -300,6 +300,7 @@ set_opcode(_PyInstr *instr, int opcode)
      * word is the current frame's. */
 #ifdef _PY_JIT_SUPPORTED
     _PyCodeExec *exec = _PyFrame_Exec(current_frame());
+    _PyJitPolicy_NoteFeedbackChange(exec);
     if (exec->jit_unit != NULL) {
         _PyFbHeader *h = instr_fb(instr);
         _PyJit_MarkWordChanged(exec, instr, h != NULL && h->state >= FB_POLY);

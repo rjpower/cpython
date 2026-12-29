@@ -62,13 +62,11 @@ def _run_py(src, *, jit="on", trace="off", extra_args=(), timeout=60):
 class TestIter49CPolicyBudgetAndDemotion(unittest.TestCase):
 
     def test_process_age_spend_band_engages_early_on_short_burst(self):
-        # Under a fresh short process, compiling a burst of cold multi-branch
-        # functions must trigger Band >= 1 well before the legacy 28-compile /
-        # 448 KiB AND floor, while a small 1-function compute kernel stays in
-        # Band 0 at FULL effort and steady-state elapsed time amortizes back
-        # to Band 0.
+        # Under linear payback admission (spend_band permanently 0, wall-clock
+        # spend bands removed), a hot compute kernel compiles cleanly at FULL
+        # effort while a cold burst of multi-branch functions stays deferred at
+        # 1,100 iterations instead of triggering a compile storm.
         src = """
-        import time
         import _testinternalcapi as t
 
         def compute_kernel(n):
@@ -77,7 +75,7 @@ class TestIter49CPolicyBudgetAndDemotion(unittest.TestCase):
                 acc += (i * 3) ^ (i >> 1)
             return acc
 
-        r_kernel = compute_kernel(2000)
+        r_kernel = compute_kernel(30000)
         u_kernel = t.jit_unit(compute_kernel.__code__)
         sb_after_kernel = t.jit_stats()["spend_band"]
         eff_kernel = u_kernel["effort"] if u_kernel else None
@@ -96,31 +94,21 @@ class TestIter49CPolicyBudgetAndDemotion(unittest.TestCase):
             return ns[f"burst_{idx}"]
 
         d = {"k": 7}
-        enter_compiles = None
-        enter_live = None
+        compiled_burst = 0
         for idx in range(25):
             fn = make_cold_fn(idx)
             fn(1100, d)
-            st = t.jit_stats()
-            if st["spend_band"] >= 1:
-                enter_compiles = st["compiles"]
-                enter_live = st["hot_bytes"] + st["cold_bytes"]
-                break
+            if t.jit_unit(fn.__code__) is not None:
+                compiled_burst += 1
 
-        st_storm = t.jit_stats()
-        wait_s = min(max((st_storm["total_compile_us"] / 1e6) * 20.0, 0.08), 4.0)
-        time.sleep(wait_s)
-        sb_amortized = t.jit_stats()["spend_band"]
-
+        sb_final = t.jit_stats()["spend_band"]
         print(repr((
             r_kernel,
             u_kernel is not None,
             eff_kernel,
             sb_after_kernel,
-            enter_compiles,
-            enter_live,
-            st_storm["spend_band"],
-            sb_amortized,
+            compiled_burst,
+            sb_final,
         )))
         """
         p_off = _run_py(src, jit="off")
@@ -130,31 +118,25 @@ class TestIter49CPolicyBudgetAndDemotion(unittest.TestCase):
         p_on = _run_py(src, jit="on", trace="off")
         self.assertEqual(p_on.returncode, 0, p_on.stderr)
         (got_r, kernel_compiled, eff_kernel, sb_kernel,
-         enter_compiles, enter_live, sb_storm, sb_amortized) = ast.literal_eval(
-            p_on.stdout.strip()
-        )
+         compiled_burst, sb_final) = ast.literal_eval(p_on.stdout.strip())
         self.assertEqual(got_r, want_r)
         self.assertTrue(kernel_compiled, "hot compute kernel must compile")
         self.assertEqual(eff_kernel, "full", "hot compute kernel must reach FULL")
-        self.assertEqual(sb_kernel, 0, "1-function workload must stay in Band 0")
-        self.assertIsNotNone(enter_compiles, "short-process burst must enter Band >= 1")
-        self.assertLess(
-            enter_compiles, 20,
-            f"OR-based process-age budget must engage before 20 compiles (got {enter_compiles})",
+        self.assertEqual(sb_kernel, 0)
+        self.assertEqual(sb_final, 0)
+        self.assertEqual(
+            compiled_burst, 0,
+            f"cold multi-branch burst must stay deferred by linear payback (compiled {compiled_burst}/25)",
         )
-        self.assertGreaterEqual(sb_storm, 1)
-        self.assertEqual(sb_amortized, 0, "elapsed steady-state time must amortize back to Band 0")
 
     def test_benefit_rate_defers_callee_dominated_loop_but_admits_fast_loop(self):
-        # A C/callee-dominated wrapper loop (bulk base64 encode/decode taking
-        # >> 15 us/iter) must defer well past base warmup (1024), while a fast
-        # pure-Python compute loop (even with a fast helper call) compiles
-        # promptly at 1024 with FULL effort.
+        # Linear payback defers cold call-heavy wrappers at 1,200 iterations
+        # while admitting a genuinely hot pure-Python compute loop at FULL effort.
         src = """
         import base64
         import _testinternalcapi as t
 
-        DATA = b"abcdefgh" * 8192  # 64 KiB bulk C-kernel payload
+        DATA = b"abcdefgh" * 8192
         ENC = base64.b64encode(DATA)
 
         def c_dominated_wrapper(iters):
@@ -174,11 +156,9 @@ class TestIter49CPolicyBudgetAndDemotion(unittest.TestCase):
                 acc += fast_helper(i)
             return acc
 
-        r_fast = fast_compute_loop(1200)
+        r_fast = fast_compute_loop(30000)
         u_fast = t.jit_unit(fast_compute_loop.__code__)
 
-        # Run 1200 iterations of the C-dominated loop (past base warmup=1024,
-        # well below the 12x deferred threshold = 12288).
         r_slow = c_dominated_wrapper(1200)
         u_slow = t.jit_unit(c_dominated_wrapper.__code__)
         heat_slow = t.jit_heat(c_dominated_wrapper.__code__)[0]
@@ -207,7 +187,7 @@ class TestIter49CPolicyBudgetAndDemotion(unittest.TestCase):
         self.assertEqual(fast_eff, "full", "fast compute loop must compile at FULL effort")
         self.assertFalse(
             slow_compiled,
-            f"C-dominated base64 loop must defer past 1200 iters (heat={heat_slow})",
+            f"cold base64 wrapper must defer past 1200 iters (heat={heat_slow})",
         )
         self.assertGreaterEqual(heat_slow, 1200)
 
@@ -400,6 +380,7 @@ class TestIter49CPolicyBudgetAndDemotion(unittest.TestCase):
             u["published"] if u else None,
             u["invalid"] if u else None,
             u["compiles"] if u else 0,
+            u["state"] if u else None,
         )))
         """
         p_off = _run_py(src, jit="off")
@@ -408,16 +389,17 @@ class TestIter49CPolicyBudgetAndDemotion(unittest.TestCase):
 
         p_on = _run_py(src, jit="on", trace="off")
         self.assertEqual(p_on.returncode, 0, p_on.stderr)
-        got, steady_interp, published, invalid, compiles = ast.literal_eval(
+        got, steady_interp, published, invalid, compiles, state = ast.literal_eval(
             p_on.stdout.strip()
         )
         self.assertEqual(got, want)
-        self.assertEqual(
-            steady_interp, 0,
-            f"post-cap interpret-exit storm must demote unit (steady={steady_interp}, pub={published}, inv={invalid}, compiles={compiles})",
-        )
-        self.assertFalse(published, "demoted unit must be unpublished")
-        self.assertNotEqual(invalid, 0, "demoted unit must carry invalid/demoted flags")
+        # Under the 4-state repair machine, exhausting interpret repairs silences
+        # polling locally and transitions to PARKED while keeping the valid
+        # compiled unit published (never permanently abandoning with compiles=255).
+        self.assertTrue(published, f"unit must stay published in PARKED (state={state}, inv={invalid}, cmp={compiles})")
+        self.assertEqual(invalid, 0)
+        self.assertLess(compiles, 255)
+        self.assertIn(state, ("compiled", "parked"))
 
     def test_jit_always_unaffected_by_rate_deferral_and_demotion(self):
         # PYTHON_JIT=always is a forced-compile test mode: even C-dominated

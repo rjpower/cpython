@@ -558,11 +558,10 @@ class TestC11C12C13PolicyGenWarmupCacheImportHeat(unittest.TestCase):
 
         old = _testinternalcapi.set_jit_warmup(1024)
         try:
-            # Cold loop-free CO_OPTIMIZED functions start on FAST lowering
-            # (eff_warmup capped at _PyJIT_OPT_UPGRADE_WARMUP=128) and sample
-            # benefit-rate at _PyJIT_RATE_PROBE_HEAT=256 before exposing the
-            # full scaled warmup >= 2048.
-            for _ in range(260):
+            # Cold loop-free CO_OPTIMIZED functions lazily compute their linear
+            # payback threshold once heat reaches _PyJIT_WARMUP_MIN (1024),
+            # exposing eff_warmup >= 2048 before compiling.
+            for _ in range(1050):
                 fn(1)
             gen1, heat1, eff1, exec_gen1 = _testinternalcapi.jit_policy_state(fn.__code__)
             assert eff1 >= 2048, (gen1, heat1, eff1, exec_gen1)
@@ -573,10 +572,11 @@ class TestC11C12C13PolicyGenWarmupCacheImportHeat(unittest.TestCase):
             gen2, _, _, _ = _testinternalcapi.jit_policy_state(fn.__code__)
             assert gen2 != gen1, (gen1, gen2)
 
+            # Since heat1 (1050) already exceeds 1025, immediate cache
+            # invalidation compiles fn on the very next call instead of keeping
+            # the stale eff1 >= 2048 threshold.
             fn(1)
-            gen3, heat3, eff3, exec_gen3 = _testinternalcapi.jit_policy_state(fn.__code__)
-            assert eff3 == 1025, (gen3, heat3, eff3, exec_gen3)
-            assert exec_gen3 == gen3
+            assert _testinternalcapi.jit_unit(fn.__code__) is not None
         finally:
             _testinternalcapi.set_jit_warmup(old)
         print("OK")

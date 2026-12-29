@@ -134,7 +134,7 @@ class TestMethodJitInlinedHotPaths(unittest.TestCase):
         """
         res = script_helper.assert_python_ok(
             "-X", "method_dump=cfg", "-c", textwrap.dedent(script),
-            PYTHON_JIT="on", PYTHON_TRACE="off",
+            PYTHON_JIT="on", PYTHON_TRACE="off", PYTHON_JIT_WARMUP="512",
             PYTHON_METHOD_FILTER="m8_poly_probe", __isolated=False,
         )
         self.assertEqual(res.out.decode().strip(), "OK")
@@ -243,7 +243,7 @@ class TestMethodJitInlinedHotPaths(unittest.TestCase):
         """
         res = script_helper.assert_python_ok(
             "-X", "method_dump=all", "-c", textwrap.dedent(script),
-            PYTHON_JIT="on", PYTHON_TRACE="off",
+            PYTHON_JIT="on", PYTHON_TRACE="off", PYTHON_JIT_WARMUP="512",
             PYTHON_METHOD_FILTER="m8_inline_driver", __isolated=False,
         )
         self.assertEqual(res.out.decode().strip(), "OK")

@@ -74,11 +74,12 @@ _PyJit_IsAvailable(void)
 static_assert(_PyJIT_EXIT_KINDS <= Py_ARRAY_LENGTH(((struct _ceval_state *)0)->jit_exits),
               "interp->ceval.jit_exits holds every exit kind");
 
-/* The code of exec compiles no more: it failed to compile or place */
+/* The code of exec compiles no more: it failed to compile or place (DEAD). */
 static void
 never_again(_PyCodeExec *exec)
 {
     exec->jit_compiles = UINT8_MAX;
+    exec->jit_state.state = _PyJIT_STATE_DEAD;
 }
 
 int
@@ -127,23 +128,10 @@ typedef struct {
     const void *jit_fast_entry_tuple2;
     const void *jit_leaf_entry;
     uint8_t jit_leaf_pure;
-    int want_promote_entry0;
 } JitPublishedState;
 
-static inline void
-restore_entry0_saved(_PyJitUnit *unit)
-{
-    if (unit != NULL && unit->entry0_saved != NULL) {
-        if (unit->entries != NULL && unit->nwords > 0) {
-            ((const void **)unit->entries)[0] = unit->entry0_saved;
-        }
-        unit->entry0_saved = NULL;
-    }
-}
-
 /* Pure derivation of every published entry pointer on exec from immutable
- * unit metadata plus (unit->invalid, unit->burst_downgraded,
- * exec->jit_tier2_countdown, unit->nlinked_traces, exec->observe). */
+ * unit metadata plus (unit->invalid, unit->nlinked_traces, exec->observe). */
 static JitPublishedState
 derive_published(const _PyCodeExec *exec, const _PyJitUnit *unit)
 {
@@ -155,9 +143,6 @@ derive_published(const _PyCodeExec *exec, const _PyJitUnit *unit)
     }
     int can_rejoin0 = (unit->entries != NULL && unit->nwords > 0 &&
                        _PyJitUnit_CanRejoin(unit, 0));
-    out.want_promote_entry0 = (unit->burst_downgraded != 0 &&
-                               exec->jit_tier2_countdown > 0 &&
-                               can_rejoin0);
     out.jit_entries = unit->entries;
     if (can_rejoin0 &&
         exec->observe == NULL &&
@@ -166,18 +151,11 @@ derive_published(const _PyCodeExec *exec, const _PyJitUnit *unit)
         exec->nwords > 0 &&
         IR_HANDLER(exec->words[0]) == ROP_HANDLER_Start_Frame)
     {
-        if (out.want_promote_entry0) {
-            out.jit_entry0 = _PyEval_JitPromoteEntryAddr();
-        }
-        else {
-            out.jit_entry0 = unit->entry0_saved != NULL
-                ? unit->entry0_saved : unit->entries[0];
-        }
+        out.jit_entry0 = unit->entries[0];
     }
-    /* Keep direct native fast_entry paths intact even while counting entries
-     * toward effort promotion; suppress frameless leaf_entry whenever >= 1
-     * trace is linked so callers enter via fast_entry/tail-call and reach the
-     * linked OSR site without mutating unit->leaf_entry. */
+    /* Suppress frameless leaf_entry whenever >= 1 trace is linked so callers
+     * enter via fast_entry/tail-call and reach the linked OSR site without
+     * mutating unit->leaf_entry. */
     out.jit_fast_entry = unit->fast_entry;
     out.jit_fast_entry_tuple2 = unit->fast_entry_tuple2;
     if (unit->nlinked_traces == 0 && unit->leaf_entry != NULL) {
@@ -224,15 +202,8 @@ _PyJit_VerifyPublishedState(const _PyCodeExec *exec)
     /* V84: unit->nlinked_traces must match the linked count on trace_entries. */
     assert(unit->nlinked_traces == count_linked_trace_entries(exec));
 
-    /* V85: entry0_saved is populated iff entries[0] holds the promote trampoline. */
-    int has_promote_trampoline =
-        (unit->entries != NULL && unit->nwords > 0 &&
-         unit->entries[0] == _PyEval_JitPromoteEntryAddr());
-    assert((unit->entry0_saved != NULL) == has_promote_trampoline);
-
     if (unit->invalid != 0) {
-        /* V84 + V85: invalid unit => unpublished and entry0_saved restored. */
-        assert(unit->entry0_saved == NULL);
+        /* V84: invalid unit => unpublished. */
         assert(exec->jit_entries == NULL);
         assert(exec->jit_entry0 == NULL);
         assert(exec->jit_fast_entry == NULL);
@@ -242,7 +213,8 @@ _PyJit_VerifyPublishedState(const _PyCodeExec *exec)
         return;
     }
 
-    /* V84: published fields must equal derive_published(exec, unit). */
+    /* V84 + V85: published fields must equal derive_published(exec, unit),
+     * and entries[0] is never overwritten by a promotion trampoline. */
     JitPublishedState expected = derive_published(exec, unit);
     assert(exec->jit_entries == expected.jit_entries);
     assert(exec->jit_entry0 == expected.jit_entry0);
@@ -273,25 +245,14 @@ _PyJit_RepublishExec(_PyCodeExec *exec)
     int was_published = (exec->jit_entries != NULL);
     int will_publish = (next.jit_entries != NULL);
 
-    if (unit != NULL) {
-        if (next.want_promote_entry0) {
-            if (unit->entry0_saved == NULL) {
-                unit->entry0_saved = unit->entries[0];
-                ((const void **)unit->entries)[0] = _PyEval_JitPromoteEntryAddr();
-            }
+    if (unit != NULL && unit->warm_heads) {
+        if (will_publish && !was_published) {
+            rewrite_heads(exec, ROP_HANDLER_Resume_Warm,
+                          ROP_HANDLER_Resume_Poll);
         }
-        else {
-            restore_entry0_saved(unit);
-        }
-        if (unit->warm_heads) {
-            if (will_publish && !was_published) {
-                rewrite_heads(exec, ROP_HANDLER_Resume_Warm,
-                              ROP_HANDLER_Resume_Poll);
-            }
-            else if (!will_publish && was_published) {
-                rewrite_heads(exec, ROP_HANDLER_Resume_Poll,
-                              ROP_HANDLER_Resume_Warm);
-            }
+        else if (!will_publish && was_published) {
+            rewrite_heads(exec, ROP_HANDLER_Resume_Poll,
+                          ROP_HANDLER_Resume_Warm);
         }
     }
 
@@ -346,7 +307,6 @@ static void
 unpublish_for_compile(_PyCodeExec *exec)
 {
     _PyJitUnit *unit = exec->jit_unit;
-    restore_entry0_saved(unit);
     if (exec->jit_entries != NULL && unit != NULL && unit->warm_heads) {
         rewrite_heads(exec, ROP_HANDLER_Resume_Poll, ROP_HANDLER_Resume_Warm);
     }
@@ -384,8 +344,7 @@ mark_stale(_PyJitUnit *unit)
 }
 
 /* Whether any backedge OSR site of unit currently hosts an active Trace-JIT
- * trace (either compiled or recording).  Demoting such a unit would unlink
- * its winning trace loop, so high-exit demotion defers while a trace is live. */
+ * trace (either compiled or recording). */
 static int
 unit_has_active_trace(const _PyCodeExec *exec, const _PyJitUnit *unit)
 {
@@ -399,40 +358,6 @@ unit_has_active_trace(const _PyCodeExec *exec, const _PyJitUnit *unit)
         }
     }
     return 0;
-}
-
-/* Unpublish and divert an unprofitable unit that exhausted repairs and kept
- * bleeding sustained exits.  Setting _PyJIT_STALE | _PyJIT_RETIRED |
- * _PyJIT_DEMOTED prevents compile-cap reprieve, marks sys._jit.is_active()
- * false, and keeps exec->jit_unit attached until code death or cooldown
- * recompile so trace_entries invariants remain intact. */
-static void
-demote_unit(PyInterpreterState *interp, _PyCodeExec *exec, _PyJitUnit *unit,
-            int32_t backoff)
-{
-    int was_retired = (unit->invalid & _PyJIT_RETIRED) != 0;
-    unit->invalid |= (_PyJIT_STALE | _PyJIT_RETIRED | _PyJIT_DEMOTED);
-    unit->interpret_hits = UINT16_MAX;
-    unit->burst_downgraded = 0;
-    if (exec->jit_unit == unit) {
-        unpublish(exec);
-        _PyTrace_UnitTransition(interp, exec, NULL, 0);
-    }
-    if (!was_retired && unit->method_meta != NULL) {
-        _PyMethodJit_DivertAll(unit);
-    }
-    exec->jit_heat = 0;
-    exec->jit_miss_count = 0;
-    exec->jit_divert_hits = 0;
-    exec->jit_tier2_countdown = 0;
-    if (backoff == INT32_MAX || backoff <= 0) {
-        never_again(exec);
-        exec->jit_eff_warmup = UINT32_MAX;
-    }
-    else {
-        exec->jit_eff_warmup = (uint32_t)backoff;
-    }
-    exec->jit_policy_gen = interp != NULL ? interp->ceval.jit_policy_gen : 0ULL;
 }
 
 /* Find the live compiled enclosing caller when a materialized inlined callee
@@ -526,10 +451,6 @@ _PyJit_MissReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
     int32_t backoff = 0;
     _PyJitRecompileAction act = _PyJitPolicy_RequestRecompile(
         interp, target_exec, unit, _PyJIT_RECOMPILE_MISS_REPAIR, &req, &backoff);
-    if (act == _PyJIT_RECOMP_DEMOTE) {
-        demote_unit(interp, target_exec, unit, backoff);
-        return;
-    }
     if (act != _PyJIT_RECOMP_ALLOW) {
         return;
     }
@@ -586,17 +507,13 @@ _PyJit_InterpretReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
     int32_t backoff = 0;
     _PyJitRecompileAction act = _PyJitPolicy_RequestRecompile(
         interp, exec, unit, _PyJIT_RECOMPILE_INTERPRET_REPAIR, &req, &backoff);
-    if (act == _PyJIT_RECOMP_DEMOTE) {
-        demote_unit(interp, exec, unit, backoff);
-        return;
-    }
     if (act == _PyJIT_RECOMP_SILENCE) {
+        /* Silence interpret polling locally while keeping the valid compiled
+         * unit published underneath compiled callers (PARKED). */
         unit->interpret_hits = UINT16_MAX;
         return;
     }
     if (act != _PyJIT_RECOMP_ALLOW) {
-        /* Prevent the sampling counter from saturating into UINT16_MAX while
-         * repairable sites or health windows are still accumulating evidence. */
         if (unit->interpret_hits >= 32768u) {
             unit->interpret_hits = 0;
         }
@@ -627,10 +544,6 @@ _PyJit_DivertReached(_PyInterpreterFrame *frame)
     int32_t backoff = 0;
     _PyJitRecompileAction act = _PyJitPolicy_RequestRecompile(
         interp, exec, unit, _PyJIT_RECOMPILE_DIVERT_REPAIR, &req, &backoff);
-    if (act == _PyJIT_RECOMP_DEMOTE) {
-        demote_unit(interp, exec, unit, backoff);
-        return;
-    }
     if (act != _PyJIT_RECOMP_ALLOW) {
         return;
     }
@@ -691,7 +604,7 @@ _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr, int forward)
         diverted_gate = _PyMethodJit_DivertWord(unit, i);
         _PyJit_RepublishExec(exec);
     }
-    if (unit == NULL || (unit->invalid & _PyJIT_DEMOTED) != 0) {
+    if (unit == NULL) {
         return;
     }
     /* If a lowered word changed without an internal body gate, unpublish and
@@ -730,7 +643,6 @@ _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr, int forward)
     }
     /* The recompile waits for the code to earn another warm-up */
     exec->jit_heat = 0;
-    exec->jit_miss_count = 0;
     mark_stale(unit);
 }
 
@@ -840,7 +752,6 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating,
         else {
             /* Deferred (e.g. near C stack soft limit): retry once headroom returns */
             exec->jit_heat = 0;
-            _PyJit_ResetWarmupEntries(exec);
         }
         if (unit->warm_heads) {
             rewrite_heads(exec, ROP_HANDLER_Resume_Poll, ROP_HANDLER_Resume_Warm);
@@ -859,18 +770,10 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating,
         return NULL;
     }
     exec->jit_compiles++;
-    exec->jit_miss_count = 0;
-    exec->jit_divert_hits = 0;
-    if (tier == _PyJIT_TIER_BASELINE) {
-        exec->jit_tier2_countdown =
-            (int32_t)interp->ceval.jit_config.jit_tier2_promote;
-    }
-    else if (unit->burst_downgraded) {
-        exec->jit_tier2_countdown = _PyJIT_EFFORT_PROMOTE_HEAT;
-    }
-    else {
-        exec->jit_tier2_countdown = 0;
-    }
+    exec->jit_tier2_countdown = 0;
+    exec->jit_state.repair_credit = 0u;
+    exec->jit_state.state = (exec->jit_state.repair_step >= 4u)
+        ? _PyJIT_STATE_PARKED : _PyJIT_STATE_COMPILED;
     interp->ceval.jit_compiled_codes += exec->jit_compiles == 1;
     interp->ceval.jit_compiles++;
     interp->ceval.jit_compiled_words += nwords;
@@ -931,27 +834,17 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
     }
     _PyJitUnit *unit = exec->jit_unit;
     if (unit != NULL && unit->invalid == 0) {
-        if (unit->burst_downgraded != 0 &&
-            unit->effort < _PyJIT_EFFORT_FULL &&
-            exec->jit_tier2_countdown > 0)
-        {
-            if (--exec->jit_tier2_countdown == 0) {
-                return _PyJit_PromoteTier2(tstate, frame);
-            }
-        }
         return unit;
     }
     PyCodeObject *code = _PyFrame_GetCode(frame);
-    int is_entry = _PyJit_IsWarmupEntry(frame);
-    switch (_PyJitPolicy_OnMethodEvent(interp, code, exec, is_entry)) {
+    switch (_PyJitPolicy_OnMethodEvent(interp, code, exec)) {
         case _PyJIT_DECISION_STAY:
             return NULL;
         case _PyJIT_DECISION_REPRIEVE:
             unit->invalid = 0;
+            exec->jit_state.state = _PyJIT_STATE_PARKED;
             publish(exec, unit);
             return unit;
-        case _PyJIT_DECISION_COMPILE_T1:
-            return compile(code, exec, frame, _PyJIT_TIER_BASELINE);
         case _PyJIT_DECISION_COMPILE_T2:
             return compile(code, exec, frame, _PyJIT_TIER_OPT);
         case _PyJIT_DECISION_ESTIMATE_T2: {
@@ -962,73 +855,6 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
             }
             return compile(code, exec, frame, _PyJIT_TIER_OPT);
         }
-    }
-    return NULL;
-}
-
-_PyJitUnit *
-_PyJit_PromoteTier2(PyThreadState *tstate, _PyInterpreterFrame *frame)
-{
-    _PyCodeExec *exec = _PyFrame_Exec(frame);
-    _PyJitUnit *unit = exec->jit_unit;
-    if (unit == NULL || unit->invalid != 0) {
-        return unit;
-    }
-    int is_effort_promote = (unit->tier == _PyJIT_TIER_OPT &&
-                             unit->burst_downgraded &&
-                             unit->effort < _PyJIT_EFFORT_FULL);
-    if (unit->tier != _PyJIT_TIER_BASELINE && !is_effort_promote) {
-        return unit;
-    }
-    PyInterpreterState *interp = tstate->interp;
-    const _PyJitConfig *cfg = &interp->ceval.jit_config;
-    int32_t backoff = 0;
-    if (is_effort_promote) {
-        _PyJitRecompileRequest req = {
-            .word_idx = UINT32_MAX,
-            .evidence_hits = _PyJIT_EFFORT_PROMOTE_HEAT,
-            .flags = 0u,
-        };
-        _PyJitRecompileAction act = _PyJitPolicy_RequestRecompile(
-            interp, exec, unit, _PyJIT_RECOMPILE_BURST_PROMOTE, &req, &backoff);
-        if (act != _PyJIT_RECOMP_ALLOW) {
-            if (act == _PyJIT_RECOMP_SILENCE || backoff == INT32_MAX) {
-                exec->jit_tier2_countdown = 0;
-                unit->burst_downgraded = 0;
-                publish(exec, unit);
-            }
-            else {
-                exec->jit_tier2_countdown = backoff;
-            }
-            return unit;
-        }
-        _PyJitUnit *promoted = compile(_PyFrame_GetCode(frame), exec, frame,
-                                       _PyJIT_TIER_OPT);
-        if (promoted != NULL) {
-            return promoted;
-        }
-        if (exec->jit_unit == unit && unit->invalid == 0) {
-            exec->jit_tier2_countdown = 0;
-            unit->burst_downgraded = 0;
-            publish(exec, unit);
-            return unit;
-        }
-        return NULL;
-    }
-    if (!_PyJitPolicy_CanPromoteTier2(interp, exec, unit, &backoff)) {
-        exec->jit_tier2_countdown = backoff;
-        publish(exec, unit);
-        return unit;
-    }
-    _PyJitUnit *tier2 = compile(_PyFrame_GetCode(frame), exec, frame, _PyJIT_TIER_OPT);
-    if (tier2 != NULL) {
-        return tier2;
-    }
-    if (exec->jit_unit == unit && unit->invalid == 0) {
-        exec->jit_tier2_countdown = _PyJitPolicy_CompilesLeft(exec)
-            ? (int32_t)cfg->jit_tier2_promote : INT32_MAX;
-        publish(exec, unit);
-        return unit;
     }
     return NULL;
 }
@@ -1050,9 +876,6 @@ backedge_needs_osr_reentry(PyThreadState *tstate, const _PyCodeExec *exec,
                            const _PyJitUnit *unit, uint32_t this_w,
                            uint32_t next_w)
 {
-    if (unit->tier == _PyJIT_TIER_BASELINE) {
-        return 1;
-    }
     /* When the loop header cannot be rejoined directly (e.g. guarded or
      * non-rejoinable header), re-enter through the retained Jump.Warm entry. */
     if (!_PyJitUnit_CanRejoin(unit, next_w)) {
@@ -1081,14 +904,7 @@ _PyJit_WarmBackedge(PyThreadState *tstate, _PyInterpreterFrame *frame,
     _PyCodeExec *exec = _PyFrame_Exec(frame);
     _PyJitUnit *unit = exec->jit_unit;
     if (unit != NULL && unit->invalid == 0 && exec->jit_entries != NULL) {
-        if ((unit->tier == _PyJIT_TIER_BASELINE ||
-             (unit->burst_downgraded && unit->effort < _PyJIT_EFFORT_FULL)) &&
-            exec->jit_tier2_countdown <= 0)
-        {
-            *resume_at = next_instr;
-            return _PyJit_PromoteTier2(tstate, frame);
-        }
-        if (unit->tier != _PyJIT_TIER_BASELINE && unit->warm_heads &&
+        if (unit->warm_heads &&
             IR_HANDLER(*this_instr) == ROP_HANDLER_Resume_Warm) {
             _PyIR_SetHandler(this_instr, ROP_HANDLER_Resume_Poll);
         }

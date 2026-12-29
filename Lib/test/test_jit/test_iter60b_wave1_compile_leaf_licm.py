@@ -183,7 +183,7 @@ class TestOptBookkeepingAndRepairLadder(unittest.TestCase):
                 for i in range(n):
                     s += fn(i)
                 return s
-            for _ in range(250):
+            for _ in range(1200):
                 assert caller_loop(leaf, 20) == 210
             print("OK")
         """)
@@ -240,7 +240,7 @@ class TestEntryInvariantsGenericLicmAndStaticTypeFold(unittest.TestCase):
                 for i in range(n):
                     s += i * G_SCALE
                 return s
-            for _ in range(250):
+            for _ in range(1200):
                 assert sum_scaled(30) == 1305
             print("OK")
         """)
@@ -292,7 +292,7 @@ class TestEntryInvariantsGenericLicmAndStaticTypeFold(unittest.TestCase):
                     s += (a * b) * x + a
                 return s
             xs = [float(i) for i in range(40)]
-            for _ in range(250):
+            for _ in range(1200):
                 res = affine_sum(xs, 2.5, 4.0)
                 assert res == 7900.0, res
             print("OK")

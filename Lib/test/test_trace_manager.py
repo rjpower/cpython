@@ -159,7 +159,7 @@ class TestCounter(unittest.TestCase):
     def test_tracing_off_counts_nothing(self):
         got = run("""
             t.trace_configure(5)
-            for _ in range(40):
+            for _ in range(250):
                 hot(100)
             print((t.trace_entries(loop.__code__), t.trace_info()[0],
                    t.jit_unit(loop.__code__) is not None))

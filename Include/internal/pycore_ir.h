@@ -711,6 +711,39 @@ _PyIRScope_IsAmbiguous(const _PyCodeIR *ir, uint32_t word)
 struct _PyTraceEntry;
 struct MJCallPatchSite;
 
+/* Per-code Method-JIT lifecycle state (embedded directly on _PyCodeExec so
+ * policy state lives and dies with its execution image — zero hash-table
+ * evictions and zero recycled-pointer corruption). */
+typedef enum {
+    _PyJIT_STATE_COUNTING = 0, /* warming up before initial or repair compile */
+    _PyJIT_STATE_COMPILED = 1, /* live compiled unit published */
+    _PyJIT_STATE_PARKED   = 2, /* repair budget exhausted; unit stays published */
+    _PyJIT_STATE_DEAD     = 3, /* compiler refused / uncompilable permanently */
+} _PyJitExecLifecycleState;
+
+/* _PyJitExecState.flags bitmask */
+#define _PyJIT_EXEC_F_ESTIMATED      1u /* est_blocks computed via EstimateCompile */
+#define _PyJIT_EXEC_F_DISABLE_INLINE 2u /* step 3: disable callee inlining on caller */
+
+typedef struct _PyJitExecState {
+    uint8_t  state;                /* _PyJitExecLifecycleState */
+    uint8_t  flags;                /* _PyJIT_EXEC_F_* */
+    uint8_t  repair_step;          /* 0:init, 1:feedback, 2:generic, 3:no_inline, 4:parked */
+    uint8_t  maturity_delays;      /* feedback-maturity extensions granted (max 2) */
+    uint8_t  inlined_miss_repairs; /* bounded inlined-callee miss repairs */
+    uint8_t  _pad;
+    uint16_t est_blocks;           /* pre-expansion predicted_blocks */
+    uint16_t last_blocks;          /* post-expansion blocks from last compile */
+    uint16_t _pad2;
+    uint32_t last_compile_us;      /* last compile duration (microseconds) */
+    uint32_t threshold;            /* linear payback admission threshold */
+    uint32_t repair_credit;        /* weighted miss/divert/interpret repair evidence */
+    uint32_t feedback_changes;     /* total feedback transitions observed */
+    uint32_t last_fb_heat;         /* jit_heat at most recent feedback transition */
+    uint32_t last_fb_changes;      /* feedback_changes snapshot at last maturity check */
+    uint32_t last_interp_word_p1;  /* last interpret-repaired word + 1 (0 = none) */
+} _PyJitExecState;
+
 typedef struct _PyCodeExec {
     _PyIRWord *words;
     /* The code object whose executing copy this is, which owns it */
@@ -763,14 +796,6 @@ typedef struct _PyCodeExec {
     uint8_t jit_has_loop;
     /* 1 if registered in main interpreter's live-exec table (Python/jit/method/jit.c) */
     uint8_t jit_live_tracked;
-    /* Bounded evidence-based diversion repair compiles granted under jit=on */
-    uint8_t jit_divert_repairs;
-    /* Saturating guard-miss counter since last compile/stale transition, used
-     * for miss-backoff before invalidating a live Method-JIT unit under jit=on. */
-    uint16_t jit_miss_count;
-    /* Saturating dynamic exit counter through _PyEval_JitDiverted once at the
-     * normal compile cap, triggering bounded repair for hot diverted sites. */
-    uint16_t jit_divert_hits;
     /* Doubly-linked list of monomorphic direct call-site patches targeting
      * this exec's native entry points (Python/jit/method/jit.c). */
     struct MJCallPatchSite *jit_call_sites;
@@ -779,8 +804,7 @@ typedef struct _PyCodeExec {
     struct _PyTraceEntry *trace_entries;
     /* Cached interpreter-local 64-bit policy generation
      * (interp->ceval.jit_policy_gen) so _PyJit_TryEnter stays on its inline
-     * fast path across pressure-scaled waiting intervals without 32-bit
-     * wraparound collision. */
+     * fast path across waiting intervals without 32-bit wraparound collision. */
     uint64_t jit_policy_gen;
     uint32_t jit_heat;
     int32_t jit_tier2_countdown;
@@ -789,20 +813,19 @@ typedef struct _PyCodeExec {
     uint8_t jit_miss_recompiles;
     /* _PyTRACE_F_* (Python/jit/trace/api/jit_trace.h) */
     uint8_t trace_flags;
-    /* Pre-expansion compile-cost multiplier (0 = not yet estimated, >= 1 = cached) */
-    uint8_t jit_est_mult;
     /* Lowering lifecycle flags (_PyEXEC_F_*) */
     uint8_t jit_lower_flags;
-    uint16_t jit_est_blocks;
-    /* Unpublished frames currently binding against this FAST execution image.
-     * While nonzero, _PyCode_TryUpgradeToOpt must not replace this image. */
-    uint32_t jit_pending_frames;
-    uint32_t jit_eff_warmup;
     /* Advisory saturating count (0..64) of compiled <-> interpreted EXIT_SWITCH
      * boundary crossings into this uncompiled code object, updated via
      * _PyJitPolicy_NoteSwitchBoundary() from _PyEval_JitDispatchInterp(). */
     uint8_t jit_switch_boundary;
-    uint8_t _jit_switch_pad[7];
+    uint8_t _jit_pad[2];
+    /* Unpublished frames currently binding against this FAST execution image.
+     * While nonzero, _PyCode_TryUpgradeToOpt must not replace this image. */
+    uint32_t jit_pending_frames;
+    uint32_t jit_eff_warmup;
+    /* Embedded per-code Method-JIT admission, maturity, and 4-state repair state. */
+    _PyJitExecState jit_state;
     /* Retired FAST execution image(s) retained until code_dealloc
      * (_PyCode_ClearExec) so no frame pointer into ir_words can dangle. */
     struct _PyCodeExec *retired_exec;
@@ -890,9 +913,26 @@ _PyJitPolicy_NoteSwitchBoundary(_PyCodeExec *exec)
     if (exec != NULL) {
         uint8_t cur = FT_ATOMIC_LOAD_UINT8_RELAXED(exec->jit_switch_boundary);
         if (cur < 64u) {
-            FT_ATOMIC_STORE_UINT8_RELAXED(exec->jit_switch_boundary,
-                                          (uint8_t)(cur + 1u));
+            uint8_t next = (uint8_t)(cur + 1u);
+            FT_ATOMIC_STORE_UINT8_RELAXED(exec->jit_switch_boundary, next);
+            /* Crossing 16 switches enables 2x compiled-caller boundary credit;
+             * clear cached policy_gen once so _PyJit_TryEnter re-evaluates. */
+            if (next == 16u) {
+                exec->jit_policy_gen = 0ULL;
+            }
         }
+    }
+}
+
+/* Record a specialization/feedback transition on exec so V8/Warp-style
+ * feedback-maturity gating delays compilation if feedback mutated near the
+ * end of the warmup window. */
+static inline void
+_PyJitPolicy_NoteFeedbackChange(_PyCodeExec *exec)
+{
+    if (exec != NULL) {
+        exec->jit_state.feedback_changes++;
+        exec->jit_state.last_fb_heat = exec->jit_heat;
     }
 }
 

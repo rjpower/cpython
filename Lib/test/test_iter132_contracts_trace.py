@@ -90,7 +90,7 @@ class DerivedPublicationContractsTests(unittest.TestCase):
             # MJ_CALL_PATCH_LEAF site to leaf_loop, then bring leaf_loop to 4
             # compiles (the default jit=on cap).
             t.trace_configure(10**6, 0)
-            for _ in range(1100):
+            for _ in range(20000):
                 assert caller(5) == 31
             assert t.jit_unit(leaf_loop.__code__) is not None
             assert t.jit_unit(caller.__code__) is not None

@@ -76,6 +76,8 @@ def _run_ir_dump(source, jit_mode="on"):
     env["PYTHON_JIT"] = jit_mode
     env["PYTHON_TRACE"] = "off"
     env["PYTHON_METHOD_DUMP"] = "ir"
+    if jit_mode == "on":
+        env["PYTHON_JIT_WARMUP"] = "512"
     proc = subprocess.run(
         [sys.executable, "-s", "-P", "-c", source],
         env=env,

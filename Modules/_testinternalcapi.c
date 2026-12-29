@@ -6019,7 +6019,7 @@ jit_unit(PyObject *self, PyObject *code_object)
         (Py_ssize_t)((unit->code.size + 4095) / 4096) +
         (Py_ssize_t)((unit->cold_code.size + 4095) / 4096);
     PyObject *result = Py_BuildValue(
-        "{sIsisnsnsIsIsIsisIsIsIsisisNsNsy#sy#sKsKsNsNsNsssI}",
+        "{sIsisnsnsIsIsIsisIsIsIsisisNsNsy#sy#sKsKsNsNsNsssIsssIsNsIsI}",
         "nwords", unit->nwords,
         "heads", heads,
         "code_bytes", (Py_ssize_t)total_code,
@@ -6043,7 +6043,12 @@ jit_unit(PyObject *self, PyObject *code_object)
         "entries", entries,
         "chain", chain,
         "effort", _PyJit_EffortName(unit->effort),
-        "compile_us", unit->compile_us);
+        "compile_us", unit->compile_us,
+        "state", _PyJit_StateName(exec->jit_state.state),
+        "est_blocks", (unsigned int)exec->jit_state.est_blocks,
+        "disable_inline", PyBool_FromLong((exec->jit_state.flags & _PyJIT_EXEC_F_DISABLE_INLINE) != 0),
+        "feedback_changes", exec->jit_state.feedback_changes,
+        "maturity_delays", (unsigned int)exec->jit_state.maturity_delays);
     return result;
 #else
     (void)code;
@@ -6119,6 +6124,41 @@ jit_policy_state(PyObject *self, PyObject *arg)
 #else
     return Py_BuildValue("(KOOO)", (unsigned long long)interp_gen,
                          Py_None, Py_None, Py_None);
+#endif
+}
+
+/* jit_exec_state(code): returns a dict of embedded _PyJitExecState fields for
+ * code's current _PyCodeExec (even before a unit is compiled), or None. */
+static PyObject *
+jit_exec_state(PyObject *self, PyObject *code_object)
+{
+    if (!PyCode_Check(code_object)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return NULL;
+    }
+#ifdef _PY_JIT_SUPPORTED
+    _PyCodeExec *exec = ((PyCodeObject *)code_object)->_co_exec;
+    if (exec == NULL) {
+        Py_RETURN_NONE;
+    }
+    const _PyJitExecState *st = &exec->jit_state;
+    return Py_BuildValue(
+        "{sssIsIsIsIsIsIsIsIsIsIsIsN}",
+        "state", _PyJit_StateName(st->state),
+        "nwords", exec->nwords,
+        "heat", exec->jit_heat,
+        "eff_warmup", exec->jit_eff_warmup,
+        "compiles", (unsigned int)exec->jit_compiles,
+        "est_blocks", (unsigned int)st->est_blocks,
+        "last_blocks", (unsigned int)st->last_blocks,
+        "threshold", st->threshold,
+        "repair_step", (unsigned int)st->repair_step,
+        "repair_credit", st->repair_credit,
+        "feedback_changes", st->feedback_changes,
+        "maturity_delays", (unsigned int)st->maturity_delays,
+        "disable_inline", PyBool_FromLong((st->flags & _PyJIT_EXEC_F_DISABLE_INLINE) != 0));
+#else
+    Py_RETURN_NONE;
 #endif
 }
 
@@ -6787,6 +6827,7 @@ static PyMethodDef module_functions[] = {
     {"jit_stats", jit_stats, METH_NOARGS},
     {"jit_heat", jit_heat, METH_O},
     {"jit_policy_state", jit_policy_state, METH_O},
+    {"jit_exec_state", jit_exec_state, METH_O},
     {"set_jit_warmup", set_jit_warmup, METH_O},
     {"call_with_suspended_activation", call_with_suspended_activation, METH_O},
     {"test_frame_arena", test_frame_arena, METH_NOARGS},

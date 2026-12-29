@@ -29,8 +29,7 @@
 #include "pass_impl.h"
 #undef PYJIT_ALLOW_METHOD_PASS_IMPL
 
-static_assert((int)MJ_EFFORT_COMPACT == (int)_PyJIT_EFFORT_COMPACT &&
-              (int)MJ_EFFORT_NORMAL == (int)_PyJIT_EFFORT_NORMAL &&
+static_assert((int)MJ_EFFORT_LIGHT == (int)_PyJIT_EFFORT_LIGHT &&
               (int)MJ_EFFORT_FULL == (int)_PyJIT_EFFORT_FULL,
               "MJCompileEffort must match _PyJitCompileEffort");
 
@@ -534,30 +533,27 @@ mj_validate_pass_registry_once(void)
             assert((meta->preserves & MJ_AN_DOM_STRUCT) != 0);
         }
     }
-    /* Validate minimal (baseline), COMPACT, NORMAL (with/without loops), and FULL. */
+    /* Validate minimal (baseline), LIGHT, and FULL effort profiles. */
     MJMethod dummy_noloop = {0};
     MJMethod dummy_loop = {.plan = {.nsites = 1}};
     MJCompileProfile baseline_prof = _PyMethodJit_CompileProfileFor(
-        &dummy_noloop, MJ_TIER_BASELINE, MJ_EFFORT_COMPACT);
-    MJCompileProfile compact_prof = _PyMethodJit_CompileProfileFor(
-        &dummy_noloop, MJ_TIER_OPT, MJ_EFFORT_COMPACT);
-    MJCompileProfile normal_noloop = _PyMethodJit_CompileProfileFor(
-        &dummy_noloop, MJ_TIER_OPT, MJ_EFFORT_NORMAL);
-    MJCompileProfile normal_loop = _PyMethodJit_CompileProfileFor(
-        &dummy_loop, MJ_TIER_OPT, MJ_EFFORT_NORMAL);
+        &dummy_noloop, MJ_TIER_BASELINE, MJ_EFFORT_LIGHT);
+    MJCompileProfile light_prof = _PyMethodJit_CompileProfileFor(
+        &dummy_noloop, MJ_TIER_OPT, MJ_EFFORT_LIGHT);
     MJCompileProfile full_prof = _PyMethodJit_CompileProfileFor(
         &dummy_loop, MJ_TIER_OPT, MJ_EFFORT_FULL);
     assert(!baseline_prof.run_opt_cfg && baseline_prof.pass_mask == 0u &&
            !baseline_prof.enable_snap && !baseline_prof.enable_carries &&
            !baseline_prof.enable_pinned && !baseline_prof.enable_known_zero);
-    assert(compact_prof.run_opt_cfg &&
-           (compact_prof.pass_mask & MJ_PASS_FWD_SLOTS) == 0u &&
-           !compact_prof.enable_snap && !compact_prof.enable_carries &&
-           !compact_prof.enable_pinned && !compact_prof.enable_known_zero);
+    assert(light_prof.run_opt_cfg &&
+           (light_prof.pass_mask & MJ_PASS_FWD_SLOTS) != 0u &&
+           (light_prof.pass_mask & (MJ_PASS_DOM_OPT | MJ_PASS_PEA |
+                                    MJ_PASS_ELIDE_RC_POST |
+                                    MJ_PASS_SINK_COPIES)) == 0u &&
+           light_prof.enable_snap && light_prof.enable_carries &&
+           light_prof.enable_pinned && light_prof.enable_known_zero);
     _PyJitPassRegistry_AssertValid(&spec, 0u, MJ_AN_DOM_ALL);
-    _PyJitPassRegistry_AssertValid(&spec, compact_prof.pass_mask, MJ_AN_DOM_ALL);
-    _PyJitPassRegistry_AssertValid(&spec, normal_noloop.pass_mask, 0u);
-    _PyJitPassRegistry_AssertValid(&spec, normal_loop.pass_mask, 0u);
+    _PyJitPassRegistry_AssertValid(&spec, light_prof.pass_mask, MJ_AN_DOM_ALL);
     _PyJitPassRegistry_AssertValid(&spec, full_prof.pass_mask, 0u);
     _Py_atomic_store_int_relaxed(&mj_pass_registry_validated, 1);
 }
@@ -571,41 +567,25 @@ mj_validate_pass_registry_once(void)
 /* Unified compilation profile derived from (tier, effort) so passes/pass.c,
  * snap.c, and codegen.c never disagree on enabled passes or backend analyses.
  *
- * - MJ_TIER_BASELINE:  no CFG opt passes; no snap/carries/pinned/known_zero.
- * - MJ_EFFORT_COMPACT: strictly linear O(N) passes with ZERO dominator builds,
- *                      skipping ForwardSlots, KnownZero, SnapPlan, EdgeCarries,
- *                      PinnedBudget, and CarryValidate.
- * - MJ_EFFORT_NORMAL:  single-dominator + linear passes with full codegen.
- * - MJ_EFFORT_FULL:    full optimization pipeline (MJ_PASS_ALL) + full codegen. */
+ * - MJ_TIER_BASELINE: no CFG opt passes; no snap/carries/pinned/known_zero.
+ * - MJ_EFFORT_LIGHT:  linear O(N) passes (FoldTpl, ElideRc, LowerTuple,
+ *                     ForwardSlots, LateCleanup) + PinnedLocals, KnownZero,
+ *                     SnapPlan, EdgeCarries, and _PyMethodJit_AnnotateLoops;
+ *                     skips only quadratic passes (DomOpt/PEA/ElideRcPost/Sink).
+ * - MJ_EFFORT_FULL:   full optimization pipeline (MJ_PASS_ALL) + full codegen. */
 MJCompileProfile
 _PyMethodJit_CompileProfileFor(const MJMethod *m, uint8_t tier,
                                MJCompileEffort effort)
 {
+    (void)m;
     if (tier == MJ_TIER_BASELINE) {
         return (MJCompileProfile){0};
     }
     switch (effort) {
-        case MJ_EFFORT_COMPACT:
+        case MJ_EFFORT_LIGHT:
             return (MJCompileProfile){
                 .pass_mask = MJ_PASS_FOLD_TPL |
                              MJ_PASS_ELIDE_RC |
-                             MJ_PASS_LOWER_TUP |
-                             MJ_PASS_LATE_CLEANUP,
-                .run_opt_cfg = 1,
-                .enable_snap = 0,
-                .enable_carries = 0,
-                .enable_pinned = 0,
-                .enable_known_zero = 0,
-            };
-        case MJ_EFFORT_NORMAL: {
-            uint32_t total_loops = (m != NULL)
-                ? (m->plan.nsites + (uint32_t)m->regions.nviter_loops) : 0u;
-            return (MJCompileProfile){
-                .pass_mask = MJ_PASS_FOLD_TPL |
-                             MJ_PASS_ELIDE_RC |
-                             MJ_PASS_DOM_OPT |
-                             MJ_PASS_SWITCH |
-                             (total_loops > 0 ? MJ_PASS_FORITER : 0u) |
                              MJ_PASS_LOWER_TUP |
                              MJ_PASS_FWD_SLOTS |
                              MJ_PASS_LATE_CLEANUP,
@@ -615,7 +595,6 @@ _PyMethodJit_CompileProfileFor(const MJMethod *m, uint8_t tier,
                 .enable_pinned = 1,
                 .enable_known_zero = 1,
             };
-        }
         case MJ_EFFORT_FULL:
         default:
             return (MJCompileProfile){
@@ -637,7 +616,7 @@ _PyMethodJit_CompileProfile(const MJMethod *m)
     }
     if (m->tier == MJ_TIER_BASELINE) {
         return _PyMethodJit_CompileProfileFor(m, MJ_TIER_BASELINE,
-                                              MJ_EFFORT_COMPACT);
+                                              MJ_EFFORT_LIGHT);
     }
     MJCompileEffort effort;
     if (m->unit != NULL) {

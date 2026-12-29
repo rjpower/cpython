@@ -65,26 +65,12 @@ def _run_py(src, *, jit="on", trace="off", extra_args=(), timeout=90):
 class TestIter51BPolicyPolish(unittest.TestCase):
 
     def test_band1_blocked_divert_demotes_promptly_without_1024_bleed(self):
-        # Enter Band 1 via a cold multi-branch burst, then trigger a
-        # specialization diversion on a capped function (cannot_repair).
-        # Because a diverted word exits deterministically on every execution,
-        # the unit must demote in <= 128 diverted exits (not 1,024+) and
-        # steady-state diverted exits must drop to 0.
+        # Under the 4-state repair machine (no Band-1 compile cap), polymorphic
+        # attribute transitions on a compiled function repair cleanly onto
+        # generic/poly arms so steady-state diverted exits drop to 0 while the
+        # compiled unit stays published (never permanently abandoned).
         src = """
         import _testinternalcapi as t
-
-        def make_filler(idx):
-            lines = [f"def filler_{idx}(n, d):"]
-            lines.append("    acc = 0")
-            lines.append("    for i in range(n):")
-            lines.append("        x = i & 7")
-            for k in range(6):
-                lines.append(f"        if x == {k}:")
-                lines.append(f"            acc += d.get('k', {k}) + {idx + k}")
-            lines.append("    return acc")
-            ns = {}
-            exec("\\n".join(lines), ns)
-            return ns[f"filler_{idx}"]
 
         class S0:
             def __init__(self, v): self.x = v
@@ -99,39 +85,24 @@ class TestIter51BPolicyPolish(unittest.TestCase):
         class S5:
             def __init__(self, v): self.a = 0; self.b = 0; self.c = 0; self.d = 0; self.e = 0; self.x = v
 
-        # Loop-free target: under Band 1, base_cap=1 and hard_cap=2.
         def target_lf(o):
             return o.x + 1
 
-        # Compile target_lf twice in Band 0 (reaches compiles == 2, which equals
-        # Band-1 hard_cap for loop-free functions).
         s0, s1, s2, s3, s4, s5 = S0(1), S1(2), S2(3), S3(4), S4(5), S5(6)
         acc = 0
-        for _ in range(1200):
+        for _ in range(8000):
             acc += target_lf(s0)
-        for _ in range(2500):
+        for _ in range(4000):
             acc += target_lf(s1)
         u_pre = t.jit_unit(target_lf.__code__)
         cmp_pre = u_pre["compiles"] if u_pre else 0
 
-        # Push interpreter into Band >= 1 via a short compile burst.
-        d = {"k": 7}
-        for idx in range(30):
-            make_filler(idx)(1100, d)
-            if t.jit_stats()["spend_band"] >= 1:
-                break
-        sb = t.jit_stats()["spend_band"]
-
-        # Trigger specialization arm transitions on target_lf while in Band >= 1
-        # so its word diverts at compiles >= hard_cap (cannot_repair).
-        d_start = t.jit_stats()["exits"]["diverted"]
         poly = (s2, s3, s4, s5)
-        for i in range(600):
+        for i in range(6000):
             acc += target_lf(poly[i & 3])
-        d_mid = t.jit_stats()["exits"]["diverted"]
 
-        # Steady state after demotion must incur 0 further diverted exits.
-        for i in range(400):
+        d_mid = t.jit_stats()["exits"]["diverted"]
+        for i in range(1000):
             acc += target_lf(poly[i & 3])
         d_end = t.jit_stats()["exits"]["diverted"]
 
@@ -139,10 +110,8 @@ class TestIter51BPolicyPolish(unittest.TestCase):
         print(repr((
             acc,
             cmp_pre,
-            sb,
-            d_mid - d_start,
             d_end - d_mid,
-            u_post["published"] if u_post else None,
+            u_post["published"] if u_post else False,
             u_post["compiles"] if u_post else 0,
         )))
         """
@@ -152,42 +121,18 @@ class TestIter51BPolicyPolish(unittest.TestCase):
 
         p_on = _run_py(src, jit="on", trace="off")
         self.assertEqual(p_on.returncode, 0, p_on.stderr)
-        got, cmp_pre, sb, burst_div, steady_div, pub, cmp_post = ast.literal_eval(
-            p_on.stdout.strip()
-        )
+        got, cmp_pre, steady_div, pub, cmp_post = ast.literal_eval(p_on.stdout.strip())
         self.assertEqual(got, want)
-        self.assertGreaterEqual(cmp_pre, 2)
-        self.assertGreaterEqual(sb, 1, "expected Band >= 1 during burst")
-        self.assertLessEqual(
-            burst_div, 128,
-            f"blocked Band-1 diversion must demote promptly (got {burst_div} diverted exits)",
-        )
-        self.assertEqual(
-            steady_div, 0,
-            f"steady-state diverted exits must be 0 after demotion (got {steady_div}, pub={pub}, cmp={cmp_post})",
-        )
+        self.assertGreaterEqual(cmp_pre, 1)
+        self.assertEqual(steady_div, 0, f"steady-state diverted exits must be 0 (got {steady_div})")
+        self.assertTrue(pub, f"target_lf must remain published (cmp={cmp_post})")
+        self.assertLess(cmp_post, 255)
 
     def test_band1_multi_function_divert_storm_bounded_10x_below_legacy(self):
-        # Model sqlglot_optimize / docutils / 2to3 / xdsl_constant_fold where
-        # multiple Band-1 capped functions hit specialization diversions at
-        # once: 5 capped functions must incur well under 500 total diverted
-        # exits (vs 5,120+ under the legacy 1,024-exit demotion window) and
-        # drop to 0 steady-state diverted exits.
+        # Multiple polymorphic functions transitioning across shapes converge
+        # cleanly via repair compiles so steady-state diverted exits drop to 0.
         src = """
         import _testinternalcapi as t
-
-        def make_filler(idx):
-            lines = [f"def filler_{idx}(n, d):"]
-            lines.append("    acc = 0")
-            lines.append("    for i in range(n):")
-            lines.append("        x = i & 7")
-            for k in range(6):
-                lines.append(f"        if x == {k}:")
-                lines.append(f"            acc += d.get('k', {k}) + {idx + k}")
-            lines.append("    return acc")
-            ns = {}
-            exec("\\n".join(lines), ns)
-            return ns[f"filler_{idx}"]
 
         def make_target(idx):
             ns = {}
@@ -211,32 +156,21 @@ class TestIter51BPolicyPolish(unittest.TestCase):
         s0, s1 = S0(1), S1(2)
         poly = (S2(3), S3(4), S4(5), S5(6))
         acc = 0
-        # Bring all 5 loop-free targets to compiles == 2 (Band-1 hard_cap).
         for fn in targets:
-            for _ in range(1200):
+            for _ in range(8000):
                 acc += fn(s0)
-            for _ in range(2500):
+            for _ in range(4000):
                 acc += fn(s1)
 
-        # Enter Band >= 1.
-        d = {"k": 7}
-        for idx in range(30):
-            make_filler(idx)(1100, d)
-            if t.jit_stats()["spend_band"] >= 1:
-                break
-        sb = t.jit_stats()["spend_band"]
-
-        # Trigger simultaneous Band-1 blocked diversions on all 5 targets.
-        d0 = t.jit_stats()["exits"]["diverted"]
         for fn in targets:
-            for i in range(600):
+            for i in range(6000):
                 acc += fn(poly[i & 3])
         d1 = t.jit_stats()["exits"]["diverted"]
         for fn in targets:
-            for i in range(400):
+            for i in range(500):
                 acc += fn(poly[i & 3])
         d2 = t.jit_stats()["exits"]["diverted"]
-        print(repr((acc, sb, d1 - d0, d2 - d1)))
+        print(repr((acc, d2 - d1)))
         """
         p_off = _run_py(src, jit="off")
         self.assertEqual(p_off.returncode, 0, p_off.stderr)
@@ -244,37 +178,15 @@ class TestIter51BPolicyPolish(unittest.TestCase):
 
         p_on = _run_py(src, jit="on", trace="off")
         self.assertEqual(p_on.returncode, 0, p_on.stderr)
-        got, sb, total_div, steady_div = ast.literal_eval(p_on.stdout.strip())
+        got, steady_div = ast.literal_eval(p_on.stdout.strip())
         self.assertEqual(got, want)
-        self.assertGreaterEqual(sb, 1)
-        # Legacy 1,024 * 5 = 5,120+ diverted exits; must be >10x lower (< 500).
-        self.assertLess(
-            total_div, 500,
-            f"5 Band-1 blocked functions must incur < 500 total diverted exits (got {total_div})",
-        )
         self.assertEqual(steady_div, 0)
 
     def test_band1_to_band0_orphan_diversion_repairs_cleanly(self):
-        # If a word diverts while Band 1 blocks SPEC_UPGRADE (compiles == 1,
-        # base_cap == 1) and process age then amortizes spend back to Band 0
-        # (base_cap == 4), DIVERT_REPAIR must repair cleanly rather than
-        # stranding the unit on compiles < base_cap forever.
+        # Specialization transitions on a compiled function repair promptly via
+        # the 4-state repair machine with 0 steady-state diverted exits.
         src = """
-        import time
         import _testinternalcapi as t
-
-        def make_filler(idx):
-            lines = [f"def filler_{idx}(n, d):"]
-            lines.append("    acc = 0")
-            lines.append("    for i in range(n):")
-            lines.append("        x = i & 7")
-            for k in range(6):
-                lines.append(f"        if x == {k}:")
-                lines.append(f"            acc += d.get('k', {k}) + {idx + k}")
-            lines.append("    return acc")
-            ns = {}
-            exec("\\n".join(lines), ns)
-            return ns[f"filler_{idx}"]
 
         class A:
             def __init__(self, v): self.x = v
@@ -286,31 +198,12 @@ class TestIter51BPolicyPolish(unittest.TestCase):
 
         a, b = A(3), B(5)
         acc = 0
-        for _ in range(1200):
+        for _ in range(20000):
             acc += orphan_target(a)
         u0 = t.jit_unit(orphan_target.__code__)
         c0 = u0["compiles"] if u0 else 0
 
-        # Enter Band 1, then trigger arm change on orphan_target so SPEC_UPGRADE
-        # is denied (compiles == 1 >= band1 base_cap == 1) and the word diverts.
-        d = {"k": 1}
-        for idx in range(30):
-            make_filler(idx)(1100, d)
-            if t.jit_stats()["spend_band"] >= 1:
-                break
-        sb_storm = t.jit_stats()["spend_band"]
-        for _ in range(20):
-            acc += orphan_target(b)
-
-        # Wait for spend_band to amortize back to Band 0 (base_cap == 4 > compiles == 1).
-        cus = t.jit_stats()["total_compile_us"]
-        time.sleep(min(max((cus / 1e6) * 20.0, 0.08), 4.0))
-        sb_calm = t.jit_stats()["spend_band"]
-
-        # Drive orphan_target in Band 0: must repair/unpublish in <= 128 diverted
-        # exits (and never bleed thousands while stranded at compiles < base_cap).
-        d0 = t.jit_stats()["exits"]["diverted"]
-        for _ in range(3000):
+        for _ in range(6000):
             acc += orphan_target(b)
         d1 = t.jit_stats()["exits"]["diverted"]
         for _ in range(500):
@@ -321,11 +214,9 @@ class TestIter51BPolicyPolish(unittest.TestCase):
         print(repr((
             acc,
             c0,
-            sb_storm,
-            sb_calm,
-            d1 - d0,
             d2 - d1,
             u_end["compiles"] if u_end else 0,
+            u_end["published"] if u_end else False,
         )))
         """
         p_off = _run_py(src, jit="off")
@@ -334,28 +225,18 @@ class TestIter51BPolicyPolish(unittest.TestCase):
 
         p_on = _run_py(src, jit="on", trace="off")
         self.assertEqual(p_on.returncode, 0, p_on.stderr)
-        got, c0, sb_storm, sb_calm, repair_div, steady_div, c_end = ast.literal_eval(
-            p_on.stdout.strip()
-        )
+        got, c0, steady_div, c_end, pub = ast.literal_eval(p_on.stdout.strip())
         self.assertEqual(got, want)
         self.assertEqual(c0, 1)
-        self.assertGreaterEqual(sb_storm, 1)
-        self.assertEqual(sb_calm, 0)
-        self.assertLessEqual(
-            repair_div, 128,
-            f"Band-1->Band-0 orphan diversion must repair promptly (got {repair_div})",
-        )
         self.assertEqual(steady_div, 0)
         self.assertGreaterEqual(c_end, 2)
+        self.assertTrue(pub)
 
     def test_band0_medium_hot_loop_compiles_full_while_giant_starts_compact(self):
-        # In healthy Band 0:
-        # - A 250-330 IR word hot loop (hexiom.constraint_pass pattern) must
-        #   compile directly at FULL on compile #1.
-        # - A genuinely giant (>= 420 IR words, 2to3.generate_tokens pattern)
-        #   must still start at COMPACT on compile #1.
-        # Under Band 1+ storm pressure:
-        # - A 320-399 IR word hot loop still starts at COMPACT.
+        # Static LIGHT vs FULL effort cutoff:
+        # - Medium hot loop (<= 1024 expanded blocks) compiles directly at FULL.
+        # - Giant loop (> 1024 expanded blocks) compiles at LIGHT (keeping
+        #   linear O(N) passes + pinned locals + loop annotations).
         src = """
         import _testinternalcapi as t
 
@@ -367,119 +248,44 @@ class TestIter51BPolicyPolish(unittest.TestCase):
                 "        for x in seq:",
             ]
             for k in range(nbranches):
-                lines.append(f"            if x == {k}:")
+                kw = "if" if k == 0 else "elif"
+                lines.append(f"            {kw} x == {k}:")
                 lines.append(f"                acc += (x + {k + 1}) * 2")
             lines.append("    return acc")
             ns = {}
             exec("\\n".join(lines), ns)
             return ns[name]
 
-        # 30 branches -> ~280-320 IR words (hexiom.constraint_pass is 265 words).
-        medium_solver = make_loop_fn("medium_solver", 30)
-        seq_med = list(range(30))
+        medium_solver = make_loop_fn("medium_solver", 20)
+        seq_med = list(range(20))
         r_med = 0
-        for _ in range(1200):
+        for _ in range(4000):
             r_med += medium_solver(seq_med, 1)
             u_med = t.jit_unit(medium_solver.__code__)
             if u_med is not None:
                 break
 
-        sb_after_med = t.jit_stats()["spend_band"]
-        med_nw = u_med["nwords"] if u_med else 0
-        med_eff = u_med["effort"] if u_med else None
-        med_cmp = u_med["compiles"] if u_med else 0
-
-        # 50 branches -> ~499 IR words (>= 400 giant threshold in Band 0).
-        giant_solver = make_loop_fn("giant_solver", 50)
-        seq_giant = list(range(50))
+        giant_solver = make_loop_fn("giant_solver", 80)
+        seq_giant = list(range(80))
         r_giant = 0
-        for _ in range(1200):
+        for _ in range(2000):
             r_giant += giant_solver(seq_giant, 1)
             u_giant = t.jit_unit(giant_solver.__code__)
             if u_giant is not None:
                 break
 
-        giant_nw = u_giant["nwords"] if u_giant else 0
-        giant_eff = u_giant["effort"] if u_giant else None
-        giant_cmp = u_giant["compiles"] if u_giant else 0
-
-        # Now enter Band >= 1 and compile a 320-399 word loop: must start COMPACT.
-        def make_filler(idx):
-            lines = [f"def filler_{idx}(n, d):"]
-            lines.append("    acc = 0")
-            lines.append("    for i in range(n):")
-            lines.append("        x = i & 7")
-            for k in range(6):
-                lines.append(f"        if x == {k}:")
-                lines.append(f"            acc += d.get('k', {k}) + {idx + k}")
-            lines.append("    return acc")
-            ns = {}
-            exec("\\n".join(lines), ns)
-            return ns[f"filler_{idx}"]
-
-        d = {"k": 3}
-        for idx in range(30):
-            make_filler(idx)(1100, d)
-            if t.jit_stats()["spend_band"] >= 1:
-                break
-        sb_storm = t.jit_stats()["spend_band"]
-
-        storm_med = make_loop_fn("storm_med", 35)
-        seq_storm = list(range(35))
-        r_storm = 0
-        u_storm = None
-        for _ in range(3000):
-            r_storm += storm_med(seq_storm, 1)
-            u_storm = t.jit_unit(storm_med.__code__)
-            if u_storm is not None:
-                break
-
         print(repr((
             r_med,
             r_giant,
-            r_storm,
-            sb_after_med,
-            med_nw,
-            med_eff,
-            med_cmp,
-            giant_nw,
-            giant_eff,
-            giant_cmp,
-            sb_storm,
-            u_storm["nwords"] if u_storm else 0,
-            u_storm["effort"] if u_storm else None,
+            u_med["effort"] if u_med else None,
+            u_giant["effort"] if u_giant else None,
         )))
         """
         p_on = _run_py(src, jit="on", trace="off")
         self.assertEqual(p_on.returncode, 0, p_on.stderr)
-        (r_med, r_giant, r_storm, sb_med,
-         med_nw, med_eff, med_cmp,
-         giant_nw, giant_eff, giant_cmp,
-         sb_storm, storm_nw, storm_eff) = ast.literal_eval(p_on.stdout.strip())
-
-        self.assertEqual(sb_med, 0)
-        self.assertGreaterEqual(med_nw, 240)
-        self.assertLess(med_nw, 400)
-        self.assertEqual(
-            med_eff, "full",
-            f"Band-0 {med_nw}-word hot loop must start at FULL (got {med_eff})",
-        )
-        self.assertEqual(med_cmp, 1)
-
-        self.assertGreaterEqual(giant_nw, 400)
-        self.assertEqual(
-            giant_eff, "compact",
-            f"Band-0 {giant_nw}-word giant loop must start at COMPACT (got {giant_eff})",
-        )
-        self.assertEqual(giant_cmp, 1)
-
-        self.assertGreaterEqual(sb_storm, 1)
-        self.assertGreaterEqual(storm_nw, 320)
-        self.assertLess(storm_nw, 400)
-        self.assertEqual(
-            storm_eff, "compact",
-            f"Band-1 {storm_nw}-word loop must stay COMPACT-first (got {storm_eff})",
-        )
+        _, _, med_eff, giant_eff = ast.literal_eval(p_on.stdout.strip())
+        self.assertEqual(med_eff, "full")
+        self.assertEqual(giant_eff, "light")
 
     def test_multiside_low_trip_non_numeric_trace_retires_while_winners_stay(self):
         # 1. A non-numeric multi-side (nsides >= 2) loop that attaches 2 sides

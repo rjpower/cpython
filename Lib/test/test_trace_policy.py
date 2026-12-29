@@ -1212,8 +1212,8 @@ class TraceObservabilityTests(unittest.TestCase):
                     s += x
                 return s
 
-            # Warm past Method JIT warmup (1024) + T_LOOP (500) under default heat gating
-            assert consume_gen(2000) == sum(i * 2 for i in range(2000))
+            # Warm past Method JIT warmup + T_LOOP (500) under default heat gating
+            assert consume_gen(25000) == sum(i * 2 for i in range(25000))
             s1 = t.trace_summary()
 
             # Megamorphic attribute loop (6 distinct shapes -> FB_MEGA GetAttr)
@@ -1235,7 +1235,7 @@ class TraceObservabilityTests(unittest.TestCase):
 
             # Saturate GetAttr to FB_MEGA before T_LOOP, then run hot
             assert sum_mega_attr(objs, 200) == sum((i % 6) + 1 for i in range(200))
-            assert sum_mega_attr(objs, 2000) == sum((i % 6) + 1 for i in range(2000))
+            assert sum_mega_attr(objs, 25000) == sum((i % 6) + 1 for i in range(25000))
             s2 = t.trace_summary()
             BLACKLISTED = 3
             gen_states = [e[1] for e in t.trace_entries(gen_body.__code__)]
@@ -1369,12 +1369,12 @@ class TraceObservabilityTests(unittest.TestCase):
             ps = (P0(1), P1(2), P2(3))
             qs = (Q0(10), Q1(20), Q2(30))
             assert poly_fanout_loop(ps, qs, 120) == 40 * (1 + 2 + 3 + 10 + 21 + 32)
-            assert poly_fanout_loop(ps, qs, 2000) == sum(
-                ps[i % 3].a + qs[i % 3].c for i in range(2000)
+            assert poly_fanout_loop(ps, qs, 25000) == sum(
+                ps[i % 3].a + qs[i % 3].c for i in range(25000)
             )
             tokens = [i % 6 for i in range(6000)]
-            assert lexer_dispatch_loop(tokens) == sum((c + 1) for c in tokens)
-            assert lexer_dispatch_loop(tokens) == sum((c + 1) for c in tokens)
+            for _ in range(8):
+                assert lexer_dispatch_loop(tokens) == sum((c + 1) for c in tokens)
 
             s = t.trace_summary()
             poly_st = [e[1] for e in t.trace_entries(poly_fanout_loop.__code__)]

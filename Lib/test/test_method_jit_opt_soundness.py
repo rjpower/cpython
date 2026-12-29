@@ -17,12 +17,10 @@ AVAILABLE = sys._jit.is_available() and _testinternalcapi is not None
 
 def run_code(code, *, jit="on", trace="off", extra_args=()):
     args = [*extra_args, "-c", textwrap.dedent(code)]
-    res = script_helper.assert_python_ok(
-        *args,
-        PYTHON_JIT=jit,
-        PYTHON_TRACE=trace,
-        __isolated=False,
-    )
+    env = {"PYTHON_JIT": jit, "PYTHON_TRACE": trace, "__isolated": False}
+    if jit == "on":
+        env["PYTHON_JIT_WARMUP"] = "512"
+    res = script_helper.assert_python_ok(*args, **env)
     return res.out.decode().strip(), res.err.decode()
 
 
@@ -1070,8 +1068,7 @@ class TestMethodJitOptSoundness(unittest.TestCase):
                 "-c", textwrap.dedent(ir_code),
                 PYTHON_JIT="on",
                 PYTHON_TRACE="off",
-                PYTHON_JIT_TIER1_WARMUP="10",
-                PYTHON_JIT_TIER2_PROMOTE="20",
+                PYTHON_JIT_WARMUP="32",
                 PYTHON_METHOD_DUMP="ir",
                 PYTHON_METHOD_FILTER=fname,
                 __isolated=False,
@@ -1080,7 +1077,7 @@ class TestMethodJitOptSoundness(unittest.TestCase):
             err = res.err.decode()
             # Take the final (Tier 2 OPT) method dump
             parts = err.split("[method-jit]")
-            self.assertGreaterEqual(len(parts), 3, err)
+            self.assertGreaterEqual(len(parts), 2, err)
             opt_dump = parts[-1]
             self.assertIn("tier=2", opt_dump)
             self.assertEqual(
@@ -1301,8 +1298,7 @@ class TestMethodJitOptSoundness(unittest.TestCase):
             "-c", textwrap.dedent(ir_code),
             PYTHON_JIT="on",
             PYTHON_TRACE="off",
-            PYTHON_JIT_TIER1_WARMUP="10",
-            PYTHON_JIT_TIER2_PROMOTE="20",
+            PYTHON_JIT_WARMUP="32",
             PYTHON_METHOD_DUMP="ir",
             PYTHON_METHOD_FILTER="caller_hole",
             __isolated=False,
@@ -1489,8 +1485,7 @@ class TestMethodJitOptSoundness(unittest.TestCase):
                 "-c", textwrap.dedent(ir_code),
                 PYTHON_JIT="on",
                 PYTHON_TRACE="off",
-                PYTHON_JIT_TIER1_WARMUP="10",
-                PYTHON_JIT_TIER2_PROMOTE="20",
+                PYTHON_JIT_WARMUP="32",
                 PYTHON_METHOD_DUMP="ir",
                 PYTHON_METHOD_FILTER=fname,
                 __isolated=False,
@@ -1498,7 +1493,7 @@ class TestMethodJitOptSoundness(unittest.TestCase):
             self.assertEqual(res.out.decode().strip(), "OK")
             err = res.err.decode()
             parts = err.split("[method-jit]")
-            self.assertGreaterEqual(len(parts), 3, err)
+            self.assertGreaterEqual(len(parts), 2, err)
             opt_dump = parts[-1]
             self.assertIn("tier=2", opt_dump)
             # Post-call hot block B4 should contain the epoch check

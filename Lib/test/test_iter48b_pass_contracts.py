@@ -139,20 +139,20 @@ class TestDomSplitAndV49Honesty(unittest.TestCase):
             exec("\\n".join(lines), ns)
             return ns[name]
 
-        medium_normal = make_branchy("medium_normal", 8)
-        giant_compact = make_branchy("giant_compact", 22)
+        medium_full = make_branchy("medium_full", 8)
+        giant_light = make_branchy("giant_light", 96)
 
         items = [1, 2, 3, 4, 5, 6]
         table = {1: 10, 3: 30, 5: 50}
         d = {"k": 7}
-        r_full = foriter_and_fwd_slots_full(items, table, 500)
-        r_norm = 0
-        for i in range(20000):
-            r_norm += medium_normal(i % 8, d)
-        r_comp = 0
+        r_full = foriter_and_fwd_slots_full(items, table, 4000)
+        r_med = 0
         for i in range(40000):
-            r_comp += giant_compact(i % 22, d)
-        print(repr((r_full, r_norm, r_comp)))
+            r_med += medium_full(i % 8, d)
+        r_light = 0
+        for i in range(70000):
+            r_light += giant_light(i % 96, d)
+        print(repr((r_full, r_med, r_light)))
         """
         p_off = _run_py(src, jit="off")
         self.assertEqual(p_off.returncode, 0, p_off.stderr)
@@ -168,8 +168,8 @@ class TestDomSplitAndV49Honesty(unittest.TestCase):
                 efforts[m.group("name")] = m.group("effort")
 
         self.assertEqual(efforts.get("foriter_and_fwd_slots_full"), "full", p_on.stderr)
-        self.assertEqual(efforts.get("medium_normal"), "normal", p_on.stderr)
-        self.assertEqual(efforts.get("giant_compact"), "compact", p_on.stderr)
+        self.assertEqual(efforts.get("medium_full"), "full", p_on.stderr)
+        self.assertEqual(efforts.get("giant_light"), "light", p_on.stderr)
 
     def test_fwd_slots_followed_by_elide_rc_post_with_finalizer_and_cold_rejoin(self):
         """Ensure fwd_slots invalidating MJ_AN_DOM_SUMMARY triggers fresh
@@ -232,7 +232,7 @@ class TestPassRegistryValidation(unittest.TestCase):
     def test_method_pass_table_contracts_and_compact_zero_dom(self):
         text = METHOD_PASS_C.read_text()
         self.assertIn("mj_validate_pass_registry_once", text)
-        self.assertIn("_PyJitPassRegistry_AssertValid(&spec, compact_prof.pass_mask, MJ_AN_DOM_ALL)", text)
+        self.assertIn("_PyJitPassRegistry_AssertValid(&spec, light_prof.pass_mask, MJ_AN_DOM_ALL)", text)
 
         m = re.search(
             r"static const MJPassDesc mj_passes\[\]\s*=\s*\{(.*?)\n\};",

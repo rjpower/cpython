@@ -592,7 +592,7 @@ class TestMethodJitCodeSizeAndLoweringsPart2(unittest.TestCase):
                 return pair, v
 
             box = Box(7)
-            for i in range(1500):
+            for i in range(25000):
                 p, v = build_pair_then_guard(box, i, i + 1)
                 assert p == (i, i + 1) and v == 7
             u = capi.jit_unit(build_pair_then_guard.__code__)
@@ -617,7 +617,7 @@ class TestMethodJitCodeSizeAndLoweringsPart2(unittest.TestCase):
             k0, k1, k2 = 0x40000010, 0x40000020, 0x40000040
             k_miss = 0x40000060
             memo = {k0: 100, k1: 200, k2: 300}
-            for _ in range(400):
+            for _ in range(6000):
                 assert lookup_memo(memo, k0) == 100
                 assert lookup_memo(memo, k1) == 200
                 assert lookup_memo(memo, k2) == 300
@@ -1530,7 +1530,7 @@ class TestMethodJitCodeSizeAndLoweringsPart2(unittest.TestCase):
         res = script_helper.assert_python_ok(
             "-X", "method_dump=ir",
             "-c", code,
-            PYTHON_JIT="on", PYTHON_TRACE="off",
+            PYTHON_JIT="on", PYTHON_TRACE="off", PYTHON_JIT_WARMUP="512",
             __isolated=False,
         )
         self.assertEqual(res.out.decode().strip(), "OK")
@@ -1621,7 +1621,7 @@ class TestMethodJitCodeSizeAndLoweringsPart2(unittest.TestCase):
         res = script_helper.assert_python_ok(
             "-X", "method_dump=ir",
             "-c", code,
-            PYTHON_JIT="on", PYTHON_TRACE="off",
+            PYTHON_JIT="on", PYTHON_TRACE="off", PYTHON_JIT_WARMUP="512",
             __isolated=False,
         )
         self.assertEqual(res.out.decode().strip(), "OK")
@@ -1733,7 +1733,7 @@ class TestMethodJitCodeSizeAndLoweringsPart2(unittest.TestCase):
         res = script_helper.assert_python_ok(
             "-X", "method_dump=ir",
             "-c", code,
-            PYTHON_JIT="on", PYTHON_TRACE="off",
+            PYTHON_JIT="on", PYTHON_TRACE="off", PYTHON_JIT_WARMUP="512",
             __isolated=False,
         )
         self.assertEqual(res.out.decode().strip(), "OK")
@@ -1861,7 +1861,7 @@ class TestMethodJitCodeSizeAndLoweringsPart2(unittest.TestCase):
         res = script_helper.assert_python_ok(
             "-X", "method_dump=ir",
             "-c", code,
-            PYTHON_JIT="on", PYTHON_TRACE="off",
+            PYTHON_JIT="on", PYTHON_TRACE="off", PYTHON_JIT_WARMUP="512",
             __isolated=False,
         )
         self.assertEqual(res.out.decode().strip(), "OK")
@@ -2072,7 +2072,7 @@ class TestMethodJitCodeSizeAndLoweringsPart2(unittest.TestCase):
         res = script_helper.assert_python_ok(
             "-X", "method_dump=ir",
             "-c", code,
-            PYTHON_JIT="on", PYTHON_TRACE="off",
+            PYTHON_JIT="on", PYTHON_TRACE="off", PYTHON_JIT_WARMUP="512",
             __isolated=False,
         )
         self.assertEqual(res.out.decode().strip(), "OK")

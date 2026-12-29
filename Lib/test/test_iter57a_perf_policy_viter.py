@@ -95,7 +95,7 @@ class TestIter57APerfPolicyViter(unittest.TestCase):
                 out += adj_pair_scan(c_list)
             return out
 
-        out = run_all(120)
+        out = run_all(3000)
 
         ex0 = t.jit_stats()["exits"]["interpret"]
         out += run_all(60)
@@ -242,9 +242,10 @@ class TestIter57APerfPolicyViter(unittest.TestCase):
 
         regs = [i * 3 for i in range(12)]
         total = 0
-        # Phase 1: warm exclusively on op 0 -> compile #1 cold-prunes ops 1..11.
+        # Phase 1: warm exclusively on op 0 past linear payback -> compile #1
+        # cold-prunes ops 1..11.
         ops0 = [0] * 64
-        for _ in range(30):
+        for _ in range(300):
             total += vm_dispatch(ops0, regs)
         u1 = t.jit_unit(vm_dispatch.__code__)
         c1 = u1["compiles"] if u1 else 0
@@ -398,26 +399,17 @@ class TestIter57APerfPolicyViter(unittest.TestCase):
         def hot_oo_method(o):
             return o.x * 3 + 1
 
-        # Compile hot_oo_method once in Band 0 (compiles == 1, divert_repairs == 0).
+        # Compile hot_oo_method once, then trigger shape change: under the
+        # 4-state repair machine it repairs cleanly (never abandoned) and
+        # reaches 0 steady-state diverted exits.
         p0, p1 = P0(2), P1(5)
         total = 0
-        for _ in range(1200):
+        for _ in range(20000):
             total += hot_oo_method(p0)
         u0 = t.jit_unit(hot_oo_method.__code__)
         c0 = u0["compiles"] if u0 else 0
 
-        # Push interpreter into Band >= 1 via a cold compile burst.
-        d = {"k": 7}
-        for idx in range(30):
-            make_filler(idx)(1100, d)
-            if t.jit_stats()["spend_band"] >= 1:
-                break
-        sb = t.jit_stats()["spend_band"]
-
-        # Trigger shape change while in Band >= 1: SPEC_UPGRADE is blocked at
-        # base_cap == 1, word diverts, and DIVERT_REPAIR must repair (not
-        # storm_blocked-demote) because jit_divert_repairs == 0.
-        for _ in range(4000):
+        for _ in range(6000):
             total += hot_oo_method(p1)
 
         d0 = t.jit_stats()["exits"]["diverted"]
@@ -429,7 +421,6 @@ class TestIter57APerfPolicyViter(unittest.TestCase):
         print(repr((
             total,
             c0,
-            sb,
             d1 - d0,
             u_end["published"] if u_end else False,
             u_end["invalid"] if u_end else -1,
@@ -442,16 +433,15 @@ class TestIter57APerfPolicyViter(unittest.TestCase):
 
         p_on = _run_py(src, jit="on", trace="off")
         self.assertEqual(p_on.returncode, 0, p_on.stderr)
-        got, c0, sb, steady_div, pub, invalid, c_end = ast.literal_eval(
+        got, c0, steady_div, pub, invalid, c_end = ast.literal_eval(
             p_on.stdout.strip()
         )
         self.assertEqual(got, want)
         self.assertEqual(c0, 1)
-        self.assertGreaterEqual(sb, 1)
         self.assertEqual(steady_div, 0)
         self.assertTrue(
             pub,
-            f"unit with 0 prior divert repairs must recover via repair compile (inv={invalid}, cmp={c_end})",
+            f"unit must recover via repair compile (inv={invalid}, cmp={c_end})",
         )
         self.assertEqual(invalid, 0)
         self.assertGreaterEqual(c_end, 2)

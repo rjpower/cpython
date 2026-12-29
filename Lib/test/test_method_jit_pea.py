@@ -17,14 +17,15 @@ AVAILABLE = sys._jit.is_available() and _testinternalcapi is not None
 
 
 def run_dump(code, *, dump="summary", jit="on", trace="off"):
+    env = {"PYTHON_JIT": jit, "PYTHON_TRACE": trace, "__isolated": False}
+    if jit == "on":
+        env["PYTHON_JIT_WARMUP"] = "512"
     res = script_helper.assert_python_ok(
         "-X",
         f"method_dump={dump}",
         "-c",
         textwrap.dedent(code),
-        PYTHON_JIT=jit,
-        PYTHON_TRACE=trace,
-        __isolated=False,
+        **env,
     )
     return res.out.decode().strip(), res.err.decode()
 

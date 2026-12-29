@@ -53,6 +53,7 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         env = {
             "PYTHON_JIT": "on",
             "PYTHON_TRACE": "off",
+            "PYTHON_JIT_WARMUP": "512",
             "PYTHON_METHOD_DUMP": "summary",
             "PYTHON_METHOD_FILTER": "many_closes",
             "__isolated": False,
@@ -713,7 +714,7 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
                     total += i * scale
                 return total
 
-            for _ in range(1200):
+            for _ in range(6000):
                 work(5)
 
             info = t.jit_memory_info()

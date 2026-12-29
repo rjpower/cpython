@@ -379,10 +379,10 @@ class TestFix2CallPublishParityStoreElimAndGlobalGate(unittest.TestCase):
 
             # Warm cold_branch_global predominantly on the fast miss path,
             # with a few hits so math.sqrt specializes as GlobalRead.Module.
-            for i in range(2500):
+            for i in range(25000):
                 cold_branch_global(4.0 if i < 20 else -1.0)
             xs = [1.0, 4.0, 9.0, 16.0]
-            for _ in range(600):
+            for _ in range(5000):
                 loop_global(xs)
         """)
         res = script_helper.assert_python_ok(

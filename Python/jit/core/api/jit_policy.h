@@ -1,20 +1,12 @@
 /*
- * Cross-tier compilation admission, warmup thresholds, unified JitBudget
- * spend accounting, CompileInvestment recompile arbitration, effort-level pass
- * selection, and code-budget pressure declarations implemented in
- * core/policy.c.
+ * Cross-tier compilation admission, calibrated linear payback warmup,
+ * feedback-maturity gating, static LIGHT/FULL effort selection, hard
+ * executable code-byte cap, and 4-state repair arbitration declarations
+ * implemented in core/policy.c.
  *
- * Arbitrates Tier-0 RegCFG lowering (_PyJitPolicy_LowerMode), Method JIT
- * Tier-1/Tier-2 warmup, effort selection, and promotion
- * (_PyJitPolicy_OnMethodEvent, _PyJitPolicy_AcceptCompileEstimate,
- * _PyJitPolicy_SelectEffort, _PyJitPolicy_RequestRecompile,
- * _PyJitPolicy_RecordMethodCompile, _PyJitPolicy_CanPromoteTier2,
- * _PyJitPolicy_UpdateWarmup), and Trace root eligibility
- * (_PyJitPolicy_AllowTraceRoot) from live hot/cold code byte counters,
- * active compile-time ratio hysteresis, and a single per-code compile budget.
- *
- * Loop-level trace admission, post-opt profitability, and OSR blacklisting
- * live in trace/policy.c.
+ * Per-code policy state lives directly in _PyCodeExec.jit_state (embedded,
+ * zero shadow hash tables). Loop-level trace admission, post-opt
+ * profitability, and OSR blacklisting live in trace/policy.c.
  */
 
 #ifndef Py_JIT_CORE_API_POLICY_H
@@ -37,35 +29,30 @@ typedef enum {
 
 typedef enum {
     _PyJIT_DECISION_STAY        = 0, /* keep executing in current tier */
-    _PyJIT_DECISION_COMPILE_T1  = 1, /* compile Tier-1 baseline unit */
-    _PyJIT_DECISION_COMPILE_T2  = 2, /* compile Tier-2 optimizing unit */
-    _PyJIT_DECISION_REPRIEVE    = 3, /* re-publish stale unit at compile cap */
-    _PyJIT_DECISION_ESTIMATE_T2 = 4, /* compute pre-expansion cost before T2 */
+    _PyJIT_DECISION_COMPILE_T2  = 1, /* compile Tier-2 optimizing unit */
+    _PyJIT_DECISION_REPRIEVE    = 2, /* re-publish stale unit at compile cap */
+    _PyJIT_DECISION_ESTIMATE_T2 = 3, /* compute pre-expansion cost before T2 */
 } _PyJitMethodDecision;
 
 typedef enum {
-    _PyJIT_EFFORT_COMPACT = 0, /* linear O(N) passes only; skip dominator build */
-    _PyJIT_EFFORT_NORMAL  = 1, /* single-dom + linear passes; skip PEA/stage2/sink */
-    _PyJIT_EFFORT_FULL    = 2, /* full optimization pipeline */
+    _PyJIT_EFFORT_LIGHT = 0, /* linear O(N) passes + pinned/fwd/known_zero/loop-annot */
+    _PyJIT_EFFORT_FULL  = 1, /* full optimization pipeline */
 } _PyJitCompileEffort;
 
-/* Unified recompile trigger reasons arbitrated by
- * _PyJitPolicy_RequestRecompile() under a single per-code CompileInvestment
- * cap and interpreter-wide JitBudget spend-band hysteresis. */
+/* Recompile trigger reasons arbitrated by _PyJitPolicy_RequestRecompile()
+ * via the 4-state repair machine (COUNTING / COMPILED / PARKED / DEAD). */
 typedef enum {
     _PyJIT_RECOMPILE_WARMUP           = 0, /* initial or heat-driven compile */
     _PyJIT_RECOMPILE_SPEC_UPGRADE     = 1, /* specialization transition / deopt */
-    _PyJIT_RECOMPILE_MISS_REPAIR      = 2, /* sustained guard-miss fallback repair */
-    _PyJIT_RECOMPILE_INTERPRET_REPAIR = 3, /* per-word interpret-exit repair */
-    _PyJIT_RECOMPILE_DIVERT_REPAIR    = 4, /* sustained diverted-exit repair */
-    _PyJIT_RECOMPILE_BURST_PROMOTE    = 5, /* one-time post-burst effort promote */
+    _PyJIT_RECOMPILE_MISS_REPAIR      = 2, /* guard-miss fallback / no-inline repair */
+    _PyJIT_RECOMPILE_INTERPRET_REPAIR = 3, /* interpret-exit repair or local silence */
+    _PyJIT_RECOMPILE_DIVERT_REPAIR    = 4, /* diverted-exit repair */
 } _PyJitRecompileReason;
 
 typedef enum {
-    _PyJIT_RECOMP_DENY    = 0, /* keep executing / accumulating evidence */
-    _PyJIT_RECOMP_ALLOW   = 1, /* approved: caller may stale/promote */
-    _PyJIT_RECOMP_SILENCE = 2, /* capped or unrepairable: stop polling */
-    _PyJIT_RECOMP_DEMOTE  = 3, /* sustained high-exit unit: unpublish/demote */
+    _PyJIT_RECOMP_DENY    = 0, /* keep executing / accumulating repair credit */
+    _PyJIT_RECOMP_ALLOW   = 1, /* approved: caller may mark unit stale */
+    _PyJIT_RECOMP_SILENCE = 2, /* parked or unrepairable: silence polling, keep published */
 } _PyJitRecompileAction;
 
 #define _PyJIT_RECOMP_F_DEOPT        1u /* SPEC_UPGRADE: backward deopt */
@@ -75,7 +62,7 @@ typedef enum {
 
 typedef struct {
     uint32_t word_idx;      /* triggering word index, or UINT32_MAX if N/A */
-    uint32_t evidence_hits; /* sampled hits or stride for evidence gating */
+    uint32_t evidence_hits; /* sampled hits or stride for credit accounting */
     uint8_t  flags;         /* _PyJIT_RECOMP_F_* */
 } _PyJitRecompileRequest;
 
@@ -106,25 +93,22 @@ extern int _PyJitPolicy_CompilesLeft(const _PyCodeExec *exec);
 extern uint32_t _PyJitPolicy_MethodWarmup(const PyInterpreterState *interp,
                                           const PyCodeObject *co);
 
-/* Advance warm-up heat on `exec` and decide the Method JIT tier transition.
- * `is_entry` is nonzero for frame entries/resumes (Resume.Warm) and zero for
- * loop backedges (Jump.Warm). */
+/* Advance warm-up heat on `exec` and decide the Method JIT transition. */
 extern _PyJitMethodDecision _PyJitPolicy_OnMethodEvent(
     PyInterpreterState *interp,
     const PyCodeObject *co,
-    _PyCodeExec *exec,
-    int is_entry);
+    _PyCodeExec *exec);
 
 /* Apply pre-expansion compile estimate to `exec`: returns 1 to proceed with
- * Tier-2 compilation immediately, or 0 to defer with scaled warmup. */
+ * Tier-2 compilation immediately, or 0 to defer with linear payback warmup. */
 extern int _PyJitPolicy_AcceptCompileEstimate(
     PyInterpreterState *interp,
     const PyCodeObject *co,
     _PyCodeExec *exec,
     const _PyJitCompileEstimate *est);
 
-/* Select optimization effort level from expanded CFG block count, lowered
- * loop backedge count, and current interpreter compile spend. */
+/* Select static optimization effort level (LIGHT vs FULL) from predicted /
+ * expanded CFG block count. */
 extern _PyJitCompileEffort _PyJitPolicy_SelectEffort(
     const PyInterpreterState *interp,
     const _PyCodeExec *exec,
@@ -132,11 +116,10 @@ extern _PyJitCompileEffort _PyJitPolicy_SelectEffort(
     uint32_t loop_sites);
 
 /* Record a completed or aborted Method-JIT compilation attempt's wall time
- * and expanded size into per-interpreter spend accounting and per-code
- * recompile cost history. */
+ * and expanded size into per-interpreter telemetry and embedded _PyJitExecState. */
 extern void _PyJitPolicy_RecordMethodCompile(
     PyInterpreterState *interp,
-    const _PyCodeExec *exec,
+    _PyCodeExec *exec,
     uint64_t compile_ns,
     uint32_t expanded_blocks,
     _PyJitCompileEffort effort,
@@ -145,41 +128,14 @@ extern void _PyJitPolicy_RecordMethodCompile(
 /* Return cumulative Method-JIT compilation time (nanoseconds) for `interp`. */
 extern uint64_t _PyJitPolicy_MethodCompileNs(const PyInterpreterState *interp);
 
-/* Return deterministic work-budget counters (executed-word clock and
- * cumulative loop-free/total compile work cost) for `interp`. */
-extern void _PyJitPolicy_WorkBudgetStats(const PyInterpreterState *interp,
-                                         uint64_t *work_out,
-                                         uint64_t *spent_out);
-
-/* Boundary-crossing notification helper `_PyJitPolicy_NoteSwitchBoundary()`
- * is defined inline in `pycore_ir.h` so `Python/ceval_evaluator.h` can mark
- * uncompiled EXIT_SWITCH frontier callees without pulling `jit_policy.h`
- * across the include firewall. */
-
-/* Return current interpreter compile-spend band (0 = healthy, 1 = med, 2 = high). */
-extern uint32_t _PyJitPolicy_SpendBand(const PyInterpreterState *interp);
-
-/* Return 1 if `effort` was downgraded below the band-0 effort due to a
- * spend-band burst and `exec` is eligible for one bounded promotion to FULL. */
-extern int _PyJitPolicy_IsBurstDowngraded(const PyInterpreterState *interp,
-                                          const _PyCodeExec *exec,
-                                          uint32_t expanded_blocks,
-                                          uint32_t loop_sites,
-                                          _PyJitCompileEffort effort);
-
-/* Return 1 if cold-branch/word pruning should be disabled when compiling
- * `exec` so an interpret-repair compile lowers all reachable arms at once. */
-extern int _PyJitPolicy_DisableColdPruning(const PyInterpreterState *interp,
-                                           const _PyCodeExec *exec);
-
 /* Return 1 if callee inlining should be disabled when compiling `exec`
- * after repeated inlined-callee guard misses on that caller. */
+ * (Step 3 of the 4-state repair progression after repeated inlined misses). */
 extern int _PyJitPolicy_DisableInlining(const PyInterpreterState *interp,
                                         const _PyCodeExec *exec);
 
-/* Single authoritative recompile arbiter routing SPEC_UPGRADE, MISS_REPAIR,
- * INTERPRET_REPAIR, DIVERT_REPAIR, and BURST_PROMOTE through one per-code
- * CompileInvestment budget and JitBudget storm-window guard. */
+/* 4-state repair arbiter (COUNTING / COMPILED / PARKED / DEAD): accumulates
+ * repair_credit and steps (1) current feedback -> (2) generic at missed sites
+ * -> (3) disable_inline -> (4) PARKED (keeping valid units published). */
 extern _PyJitRecompileAction _PyJitPolicy_RequestRecompile(
     PyInterpreterState *interp,
     _PyCodeExec *exec,
@@ -188,21 +144,13 @@ extern _PyJitRecompileAction _PyJitPolicy_RequestRecompile(
     const _PyJitRecompileRequest *req,
     int32_t *backoff_out);
 
-/* Initialize per-interpreter spend accounting and process-age clock anchor. */
+/* Initialize per-interpreter compile-time telemetry slot. */
 extern void _PyJitPolicy_InitInterpreter(const PyInterpreterState *interp);
 
-/* Release per-interpreter spend accounting slot during interpreter shutdown. */
+/* Release per-interpreter compile-time telemetry slot during shutdown. */
 extern void _PyJitPolicy_FiniInterpreter(const PyInterpreterState *interp);
 
-/* Check whether a live Tier-1 baseline unit may promote to Tier-2; when
- * denied due to code budget pressure, writes the next countdown into
- * *backoff_out (or INT32_MAX when permanently capped). */
-extern int _PyJitPolicy_CanPromoteTier2(const PyInterpreterState *interp,
-                                        const _PyCodeExec *exec,
-                                        const _PyJitUnit *unit,
-                                        int32_t *backoff_out);
-
-/* Recompute interp->ceval.jit_warmup from live hot/cold code bytes. */
+/* Recompute interp->ceval.jit_warmup and hard-cap gate from live code bytes. */
 extern void _PyJitPolicy_UpdateWarmup(PyInterpreterState *interp);
 
 /* Cross-tier admission gate for Trace JIT roots on `co`. */

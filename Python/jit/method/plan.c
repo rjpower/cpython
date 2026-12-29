@@ -2692,8 +2692,7 @@ _PyMethodPlan_Build(MJMethod *m)
     if (m->exec != NULL) {
         PyInterpreterState *interp = _PyInterpreterState_GET();
         if (interp->ceval.jit_config.jit == _PyJIT_ON &&
-            interp->opt_config.specialization_enabled &&
-            !_PyJitPolicy_DisableColdPruning(interp, m->exec)) {
+            interp->opt_config.specialization_enabled) {
             uint16_t warmup = adaptive_counter_warmup().value_and_backoff;
             for (uint32_t w = 0; w < nwords; ) {
                 uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);

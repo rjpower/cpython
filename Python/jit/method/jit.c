@@ -1089,10 +1089,6 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
             _PyMethodJit_SyncCallSites(exec);
         }
     }
-    if (i == 0 && unit->entry0_saved != NULL) {
-        ((const void **)(uintptr_t)unit->entries)[0] = unit->entry0_saved;
-        unit->entry0_saved = NULL;
-    }
     const MJUnitMeta *meta = (const MJUnitMeta *)unit->method_meta;
     const void *entry = unit->entries[i];
     if (mj_ptr_in_unit_code(unit, entry) &&
@@ -1140,12 +1136,6 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
 void
 _PyMethodJit_DivertAll(_PyJitUnit *unit)
 {
-    if (unit->entry0_saved != NULL) {
-        if (unit->entries != NULL && unit->nwords > 0) {
-            ((const void **)(uintptr_t)unit->entries)[0] = unit->entry0_saved;
-        }
-        unit->entry0_saved = NULL;
-    }
     unit->fast_entry = NULL;
     unit->fast_entry_tuple2 = NULL;
     unit->leaf_entry = NULL;
@@ -1808,10 +1798,9 @@ mj_effort_name(uint8_t tier, _PyJitCompileEffort effort)
         return "baseline";
     }
     switch (effort) {
-        case _PyJIT_EFFORT_COMPACT: return "compact";
-        case _PyJIT_EFFORT_NORMAL:  return "normal";
+        case _PyJIT_EFFORT_LIGHT: return "light";
         case _PyJIT_EFFORT_FULL:
-        default:                    return "full";
+        default:                  return "full";
     }
 }
 
@@ -2028,14 +2017,9 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
         last_expanded_blocks = _PyMethodCfg_NumBlocks(&m);
         uint32_t total_loops = m.plan.nsites + (uint32_t)m.regions.nviter_loops;
         last_effort = (m.tier == MJ_TIER_BASELINE)
-            ? _PyJIT_EFFORT_COMPACT
+            ? _PyJIT_EFFORT_LIGHT
             : _PyJitPolicy_SelectEffort(interp, exec, _PyMethodCfg_NumBlocks(&m), total_loops);
         unit->effort = (uint8_t)last_effort;
-        unit->burst_downgraded =
-            (m.tier == MJ_TIER_OPT &&
-             _PyJitPolicy_IsBurstDowngraded(interp, exec, _PyMethodCfg_NumBlocks(&m),
-                                            total_loops, last_effort))
-            ? 1u : 0u;
         annotate_osr_site_inline_flags(&m);
         _PyMethodJit_VerifyIR(&m, MJ_VERIFY_EXPAND, NULL);
         rc = _PyMethodJit_EmitMethod(&m);
@@ -2057,7 +2041,7 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
                 interp, exec, compile_ns, last_expanded_blocks, last_effort, 1);
             spend_recorded = 1;
             if (_PyJitLog_Enabled(interp, _PyJIT_LOG_METHOD_SUMMARY, code)) {
-                uint32_t est_blocks = exec->jit_est_blocks;
+                uint32_t est_blocks = exec->jit_state.est_blocks;
                 if (est_blocks == 0) {
                     _PyJitCompileEstimate est;
                     _PyMethodPlan_EstimateCompile(exec, &est);

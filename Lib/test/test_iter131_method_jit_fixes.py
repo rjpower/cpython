@@ -250,7 +250,7 @@ class TestSendGenericLowering(unittest.TestCase):
         async def main():
             loop = asyncio.get_running_loop()
             total = 0
-            for i in range(3000):
+            for i in range(15000):
                 total += await await_future(loop, i & 7)
             for i in range(400):
                 total += await mixed_gather(loop, i & 7)

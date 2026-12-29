@@ -59,8 +59,8 @@ static uint32_t
 mj_initial_blocks_cap(const MJMethod *m)
 {
     uint32_t est = 0;
-    if (m->exec != NULL && m->exec->jit_est_blocks > 0) {
-        uint32_t base = (uint32_t)m->exec->jit_est_blocks;
+    if (m->exec != NULL && m->exec->jit_state.est_blocks > 0) {
+        uint32_t base = (uint32_t)m->exec->jit_state.est_blocks;
         /* Reserve ~15% headroom above the pre-expansion estimate so typical
          * compilations complete without growing m->cfg->blocks during expansion. */
         est = base + (base >> 3) + 16u;

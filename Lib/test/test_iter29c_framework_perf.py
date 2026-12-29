@@ -50,31 +50,16 @@ class TestLever1WarmupPolicy(unittest.TestCase):
         code = """
 import _testinternalcapi as t
 
-# 1. Under low pressure, optimized functions compile at base warmup (1024).
+# 1. Under linear payback, tiny functions defer past 1024 and compile once hot.
 def tiny(x):
     return x + 1
 
-for i in range(1100):
+for i in range(15000):
     assert tiny(i) == i + 1
 assert t.jit_unit(tiny.__code__) is not None
 
-# 2. Populate > 768 KiB of live hot code to cross _PyJIT_HOT_PRESSURE_MED.
-fillers = []
-body = "\\n".join(f"        s += (i + {k}) ^ {k + 1}" for k in range(20))
-for idx in range(500):
-    ns = {}
-    exec(f"def f_{idx}(n):\\n    s = 0\\n    for i in range(n):\\n{body}\\n    return s\\n", ns)
-    fn = ns[f"f_{idx}"]
-    fillers.append(fn)
-    fn(20000)
-    if t.jit_stats()["hot_bytes"] >= 820 * 1024:
-        break
-
-assert t.jit_stats()["hot_bytes"] >= 768 * 1024
-
-# 3a. Above 768 KiB (medium pressure), small functions (<= 48 words) scale to 2x (2048),
-#     or 4x (4096) when the burst also triggers JitBudget spend_band == 2:
-#     they defer smoothly across 1024..1500 on the cached fast path and compile once hot.
+# 2. Small function defers smoothly across 1024..1500 on the cached fast path
+#    and compiles once it crosses its linear payback threshold.
 ns_small = {}
 exec("def small_under_med(x):\\n    return x * 3 + 1\\n", ns_small)
 small_under_med = ns_small["small_under_med"]
@@ -82,13 +67,12 @@ for i in range(1500):
     assert small_under_med(i) == i * 3 + 1
 assert t.jit_unit(small_under_med.__code__) is None
 assert t.jit_heat(small_under_med.__code__)[0] == 1500
-extra_calls = 2700 if t.jit_stats()["spend_band"] >= 2 else 700
-for i in range(extra_calls):
+for i in range(20000):
     assert small_under_med(i) == i * 3 + 1
 assert t.jit_unit(small_under_med.__code__) is not None
 
-# 3b. Above 768 KiB, medium functions (> 48 words) defer smoothly across
-#     1024..1600 without compiling prematurely, then compile once hot.
+# 3. Medium functions (> 48 words) defer smoothly across 1024..1600 without
+#    compiling prematurely, then compile once hot.
 ns = {}
 med_body = "\\n".join(f"    x = x + {k}" for k in range(32))
 exec(f"def deferred(x):\\n{med_body}\\n    return x\\n", ns)
@@ -133,7 +117,7 @@ import _testinternalcapi as t
 def target(x):
     return x * 2 + 3
 
-for i in range(1100):
+for i in range(15000):
     assert target(i) == i * 2 + 3
 assert t.jit_unit(target.__code__) is not None
 

@@ -80,40 +80,31 @@ class TestIter48GJitBudgetAndTierROI(unittest.TestCase):
             return x + 1
 
         d = {"k": 3}
-        # Small warmup stays in Band 0.
+        # Small warmup stays in spend_band == 0 (wall-clock spend bands removed).
         small = make_filler(999)
-        small(1200, d)
+        small(40000, d)
         sb_small = t.jit_stats()["spend_band"]
 
-        # Trigger Band 1 storm while also generating many frame handoffs.
-        for idx in range(45):
+        for idx in range(5):
             fn = make_filler(idx)
-            fn(1100, d)
+            fn(40000, d)
             for j in range(100):
                 ping(j)
-            if t.jit_stats()["spend_band"] >= 1:
-                break
 
         s_storm = t.jit_stats()
         sb_storm = s_storm["spend_band"]
         compile_us = s_storm["total_compile_us"]
-
-        # Amortize compile time past the 6% hysteresis exit threshold
-        # (wait ~20x compile_us, bounded for test speed).
-        wait_s = min(max((compile_us / 1e6) * 20.0, 0.08), 4.0)
-        time.sleep(wait_s)
-        sb_after = t.jit_stats()["spend_band"]
-        print(repr((sb_small, sb_storm, sb_after, s_storm["compiles"], compile_us)))
+        print(repr((sb_small, sb_storm, s_storm["compiles"], compile_us)))
         """
         p = _run_py(src, jit="on", trace="off")
         self.assertEqual(p.returncode, 0, p.stderr)
-        sb_small, sb_storm, sb_after, compiles, compile_us = ast.literal_eval(
+        sb_small, sb_storm, compiles, compile_us = ast.literal_eval(
             p.stdout.strip()
         )
-        self.assertEqual(sb_small, 0, "small workload must stay in Band 0")
-        self.assertGreaterEqual(sb_storm, 1, f"expected storm Band >= 1 (compiles={compiles}, cus={compile_us})")
-        self.assertLessEqual(compiles, 45, "Band 1 should engage around 28+ compiles")
-        self.assertEqual(sb_after, 0, "steady-state elapsed time must amortize spend_band back to 0")
+        self.assertEqual(sb_small, 0)
+        self.assertEqual(sb_storm, 0)
+        self.assertGreaterEqual(compiles, 5)
+        self.assertGreater(compile_us, 0)
 
     def test_compile_investment_blocks_storm_promote_thrash_and_caps_compiles(self):
         # A burst-downgraded unit must NOT thrash-promote while other functions
@@ -157,7 +148,7 @@ class TestIter48GJitBudgetAndTierROI(unittest.TestCase):
 
         sb_enter = t.jit_stats()["spend_band"]
         target = make_target()
-        for i in range(25000):
+        for i in range(40000):
             target(i & 3, d)
             u1 = t.jit_unit(target.__code__)
             if u1 is not None:
@@ -165,10 +156,7 @@ class TestIter48GJitBudgetAndTierROI(unittest.TestCase):
         eff1 = u1["effort"] if u1 else None
         c1 = u1["compiles"] if u1 else 0
 
-        # Compile one more filler so the storm window stays actively compiling:
-        # driving 5000 entries on target during this active storm must NOT
-        # thrash-promote target immediately.
-        make_filler(next_idx)(1100, d)
+        # Static FULL effort: no burst downgrade and no redundant promote recompile.
         out = 0
         for i in range(5000):
             out += target(i & 3, d)
@@ -188,11 +176,11 @@ class TestIter48GJitBudgetAndTierROI(unittest.TestCase):
             p_on.stdout.strip()
         )
         self.assertEqual(got, want)
-        self.assertGreaterEqual(sb_enter, 1)
-        self.assertIn(eff1, ("compact", "normal"))
+        self.assertEqual(sb_enter, 0)
+        self.assertEqual(eff1, "full")
         self.assertEqual(c1, 1)
-        self.assertEqual(c_mid, 1, "active storm must block immediate downgrade->promote thrash")
-        self.assertEqual(eff_mid, eff1)
+        self.assertEqual(c_mid, 1)
+        self.assertEqual(eff_mid, "full")
 
     def test_tiny_polymorphic_oo_helper_admission(self):
         # Inherited tiny OO helpers (<= 16 words, <= 48 cost, <= 1 call,
@@ -247,7 +235,7 @@ class TestIter48GJitBudgetAndTierROI(unittest.TestCase):
 
         objs = [SubA(1), SubB(2), SubC(3), SubD(4)]
         out = 0
-        for i in range(1150):
+        for i in range(20000):
             o = objs[i & 3]
             o.packetPending()
             out += o.hold()
@@ -298,13 +286,13 @@ class TestIter48GJitBudgetAndTierROI(unittest.TestCase):
         d = {"a": 10, "b": 20, "c": 30, "d": 40}
         out = 0
         # Compile with only mode == 0 warm (mode 1 and mode 2 cold-pruned).
-        for _ in range(30):
+        for _ in range(500):
             out += cold_branch_fn(64, 0, d)
         u1 = t.jit_unit(cold_branch_fn.__code__)
         c1 = u1["compiles"] if u1 else 0
 
         # Heat mode == 1 -> must repair.
-        for _ in range(60):
+        for _ in range(150):
             out += cold_branch_fn(64, 1, d)
         u2 = t.jit_unit(cold_branch_fn.__code__)
         c2 = u2["compiles"] if u2 else 0
@@ -316,7 +304,7 @@ class TestIter48GJitBudgetAndTierROI(unittest.TestCase):
         ex1 = t.jit_stats()["exits"]["interpret"]
 
         # Heat mode == 2 -> second distinct word must also repair cleanly.
-        for _ in range(120):
+        for _ in range(200):
             out += cold_branch_fn(64, 2, d)
         u3 = t.jit_unit(cold_branch_fn.__code__)
         c3 = u3["compiles"] if u3 else 0
@@ -390,14 +378,15 @@ class TestIter48GJitBudgetAndTierROI(unittest.TestCase):
             return acc
 
         r1 = 0
-        for _ in range(30):
+        for _ in range(600):
             r1 += c_wrapper_loop(100, payload)
 
-        ws = alloc_wrappers_loop(2500, payload)
+        for _ in range(3):
+            ws = alloc_wrappers_loop(15000, payload)
         r2 = len(ws[-1].a) + len(ws[-1].b) + len(ws[-1].c)
 
         r3 = 0.0
-        for _ in range(10):
+        for _ in range(20):
             r3 = round(unboxed_numeric_loop(2000), 4)
 
         def _has_active_trace(code):

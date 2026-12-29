@@ -82,11 +82,14 @@ class TestEntryAdaptersAndBounceElimination(unittest.TestCase):
 
         box = Box(0.25, 1.5, 50.0)
         res = 0.0
-        for _ in range(30):
+        for _ in range(60):
             res += nested_numeric_kernel(box, 20, 40, 0)
         # Wake the cold branch and re-enter after specialization.
-        for _ in range(10):
+        for _ in range(20):
             res += nested_numeric_kernel(box, 20, 40, -1)
+        # Let trace side-trees settle after repair recompile.
+        for _ in range(40):
+            res += nested_numeric_kernel(box, 20, 40, 0)
         # Steady-state bounce check: 30 more calls (24,000 inner loop iters)
         # must produce ZERO interpret bounces.
         interp_before = t.jit_stats()["exits"]["interpret"]
@@ -203,7 +206,7 @@ class TestTwoPassLoopWideOsrElision(unittest.TestCase):
 
         ops = [0, 1, 2, 3, 4, 5, 0, 1, 2, 3] * 40
         total = 0
-        for _ in range(40):
+        for _ in range(100):
             total += dispatch4(ops)
         u = t.jit_unit(dispatch4.__code__)
         entries = t.trace_entries(dispatch4.__code__)

@@ -546,16 +546,13 @@ class FastStreakAbortAndShortTripTests(unittest.TestCase):
                 assert pop_non_numeric([1, 2, 3], [], 0, 0, 0) == 3
                 assert peekable_foriter(5) == 10
                 assert numeric_while(5, 0, 0, 0, 0) == 10
-            band = t.jit_stats().get("spend_band", 0)
-            assert band >= 1, f"expected spend_band >= 1, got {band}"
             assert t.jit_compile(pop_non_numeric.__code__)
             assert t.jit_compile(peekable_foriter.__code__)
             assert t.jit_compile(numeric_while.__code__)
 
-            # Drive short trips past T_LOOP + the 16,384 resample probe:
-            # pop_non_numeric must reject conservatively and saturate to
-            # permanent blacklist (INT32_MAX), never auto-admitting with 0
-            # entry evidence.
+            # Drive short trips past T_LOOP + resample probe:
+            # pop_non_numeric must reject short trips and saturate to
+            # permanent blacklist (INT32_MAX).
             for _ in range(6500):
                 assert pop_non_numeric([1, 2, 3], [], 0, 0, 0) == 3
 
@@ -566,10 +563,9 @@ class FastStreakAbortAndShortTripTests(unittest.TestCase):
             e_nonnum = t.trace_entries(pop_non_numeric.__code__)
             st_for = [e[1] for e in t.trace_entries(peekable_foriter.__code__)]
             st_num = [e[1] for e in t.trace_entries(numeric_while.__code__)]
-            print(repr((band, [(e[1], e[6]) for e in e_nonnum], st_for, st_num)))
+            print(repr(([(e[1], e[6]) for e in e_nonnum], st_for, st_num)))
         """, jit="on", trace="on")
-        band, e_nonnum, st_for, st_num = got
-        self.assertGreaterEqual(band, 1)
+        e_nonnum, st_for, st_num = got
         self.assertTrue(
             e_nonnum and all(st == BLACKLISTED and cnt == INT32_MAX
                              for st, cnt in e_nonnum),

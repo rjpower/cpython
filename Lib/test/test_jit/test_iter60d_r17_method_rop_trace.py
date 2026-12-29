@@ -116,7 +116,7 @@ class TestIter60DMethodJit(unittest.TestCase):
                 u, v = lst
                 return u + v + len(lst)
 
-            for i in range(3500):
+            for i in range(25000):
                 assert use_lst2(i, i + 1) == 2 * i + 4
             print("OK")
         """)

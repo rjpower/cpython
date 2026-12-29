@@ -91,7 +91,6 @@ typedef enum {
 /* _PyJitUnit.invalid, which compiled code tests */
 #define _PyJIT_STALE    1   // compiled code found a word whose handler changed
 #define _PyJIT_RETIRED  2   // the code is monitored: leave at once
-#define _PyJIT_DEMOTED  4   // unit demoted for sustained high exit rate
 
 /* Warm-up events (frame entries and backward transfers) before jit=on
  * compiles a code object.  A stale unit recompiles after as many more
@@ -127,41 +126,20 @@ typedef enum {
 #define _PyJIT_TIER1_MAX_WORDS      512
 #define _PyJIT_MAX_DEOPTS_ON        2
 #define _PyJIT_MAX_COMPILES         8
-/* Tighter per-code compile cap under default jit=on so polymorphic functions
- * stabilize onto generic/diverted arms instead of compile-storm thrashing. */
+/* Per-code compile cap under default jit=on. */
 #define _PyJIT_MAX_COMPILES_ON      4
-/* Exponential guard-miss backoff before a live unit is marked stale in jit=on
- * mode: require (_PyJIT_MISS_BACKOFF_BASE << min(compiles, MAX_SHIFT)) misses
- * so isolated cold misses never discard a hot compiled unit. */
-#define _PyJIT_MISS_BACKOFF_BASE      16u
-#define _PyJIT_MISS_BACKOFF_MAX_SHIFT 5u
 /* The recompiles per code that words newly missing in compiled code ask for
  * (_PyJit_MissReached()), apart from the deopts */
 #define _PyJIT_MAX_MISS_RECOMPILES  3
-/* Bounded rate-based repair for hot _PyEval_JitInterpret exits: sample every
- * _PyJIT_INTERPRET_SAMPLE_STRIDE (power-of-2) interpret exits into per-word
- * profiles inside core/policy.c so newly warm cold-pruned or arm-drifted words
- * trigger a bounded repair recompile while genuinely unrepairable words silence
- * cleanly with zero steady-state overhead. */
-#define _PyJIT_MAX_INTERPRET_REPAIRS   2u
-#define _PyJIT_INTERPRET_REPAIR_HITS   512u
+/* Sampling stride for _PyEval_JitInterpret exits (power of 2). */
 #define _PyJIT_INTERPRET_SAMPLE_STRIDE 64u
 #define _PyJIT_INTERPRET_SAMPLE_MASK   (_PyJIT_INTERPRET_SAMPLE_STRIDE - 1u)
-/* Post-compile execution entries required before a burst-downgraded
- * COMPACT/NORMAL Tier-2 unit promotes once to FULL effort. */
-#define _PyJIT_EFFORT_PROMOTE_HEAT   4096
 /* _PyJitUnit.stale_reason values distinguishing specialized transitions from
  * hot miss/interpret/divert repair triggers. */
 #define _PyJIT_STALE_REASON_NONE      0u
 #define _PyJIT_STALE_REASON_MISS      1u
 #define _PyJIT_STALE_REASON_INTERPRET 2u
 #define _PyJIT_STALE_REASON_DIVERT    3u
-/* Bounded evidence-based diversion repair under jit=on: when a live unit at
- * the compile cap accumulates sustained dynamic exits via _PyEval_JitDiverted,
- * grant up to _PyJIT_MAX_DIVERT_REPAIRS extra compiles so hot steady-state
- * functions repair diverted sites instead of exiting forever. */
-#define _PyJIT_MAX_DIVERT_REPAIRS   2u
-#define _PyJIT_DIVERT_REPAIR_HITS   512u
 /* Warm-up heat threshold to lazily upgrade a cold FAST-lowered CO_OPTIMIZED
  * function to full OPT RegCFG lowering before Method-JIT compilation. */
 #define _PyJIT_OPT_UPGRADE_WARMUP   128u
@@ -197,9 +175,6 @@ typedef struct _PyJitUnit {
     uint8_t effort;
     /* Reason the unit was marked stale (_PyJIT_STALE_REASON_*) */
     uint8_t stale_reason;
-    /* 1 if compiled below its band-0 effort during a spend-band burst and
-     * eligible for one bounded promotion to FULL once hot. */
-    uint8_t burst_downgraded;
     /* Sampling counter for _PyEval_JitInterpret exits (UINT16_MAX = silenced). */
     uint16_t interpret_hits;
     /* Wall-clock compile duration for this unit in microseconds (clamped). */
@@ -229,9 +204,6 @@ typedef struct _PyJitUnit {
     /* Heap-allocated dispatch pointer table (one address per word): a head
      * word's entry (in hot or cold RX code), or _PyEval_JitBadEntry. */
     const void *const *entries;
-    /* Saved native word-0 entry while entries[0] holds the burst-promotion
-     * countdown trampoline (_PyEval_JitPromoteEntryAddr()), or NULL. */
-    const void *entry0_saved;
     /* Direct native call/ret entry points for single-value and 2-tuple returns,
      * or NULL if this unit is not eligible. */
     const void *fast_entry;
@@ -292,54 +264,10 @@ extern _PyJitUnit *_PyJit_Event(PyThreadState *tstate,
  * warmup settings change (Python/jit/core/policy.c). */
 PyAPI_FUNC(void) _PyJit_BumpPolicyGen(PyInterpreterState *interp);
 
-/* Classify whether the current warm-up event is a frame entry/resume
- * (Resume.Warm) rather than a loop backedge (Jump.Warm).  Both handlers
- * publish frame->instr_ptr to their own word before invoking _PyJit_TryEnter. */
-static inline int
-_PyJit_IsWarmupEntry(const struct _PyInterpreterFrame *frame)
-{
-    if (frame == NULL || frame->instr_ptr == NULL) {
-        return 0;
-    }
-    int h = IR_HANDLER(*frame->instr_ptr);
-    return h >= 0 && h < IR_NUM_HANDLERS &&
-           _PyIR_HandlerFamily[h] == IR_FAMILY_Resume;
-}
-
-/* During cold pre-compile warmup (exec->jit_unit == NULL), reuse the
- * otherwise-unused jit_miss_count field to count Resume.Warm frame entries on
- * looping code objects so benefit-rate sampling can distinguish in-invocation
- * loop backedges from inter-call arrival spacing. */
-static inline void
-_PyJit_RecordWarmupEntry(_PyCodeExec *exec)
-{
-    if (exec->jit_unit == NULL && exec->jit_has_loop &&
-        exec->jit_miss_count < UINT16_MAX)
-    {
-        exec->jit_miss_count++;
-    }
-}
-
-static inline uint32_t
-_PyJit_WarmupEntries(const _PyCodeExec *exec)
-{
-    return (exec != NULL && exec->jit_unit == NULL)
-        ? (uint32_t)exec->jit_miss_count : 0u;
-}
-
-static inline void
-_PyJit_ResetWarmupEntries(_PyCodeExec *exec)
-{
-    if (exec != NULL && exec->jit_unit == NULL) {
-        exec->jit_miss_count = 0;
-    }
-}
-
 /* Fast-path warm-up check: suppresses heat accumulation when suppress_heat
- * is set (for example during imports under jit=on), increments cold or
- * demoted-code heat inline up to the cached effective threshold when the
- * interpreter's policy generation matches, and delegates compilation/policy
- * to _PyJit_Event(). */
+ * is set (for example during imports under jit=on), increments cold-code heat
+ * inline up to the cached effective threshold when the interpreter's policy
+ * generation matches, and delegates compilation/policy to _PyJit_Event(). */
 static inline _PyJitUnit *
 _PyJit_TryEnter(PyThreadState *tstate, struct _PyInterpreterFrame *frame,
                 _PyCodeExec *exec, uint64_t policy_gen, int suppress_heat)
@@ -352,11 +280,6 @@ _PyJit_TryEnter(PyThreadState *tstate, struct _PyInterpreterFrame *frame,
             uint32_t limit = exec->jit_eff_warmup;
             if (limit > 1u && exec->jit_heat < limit - 1u) {
                 exec->jit_heat++;
-                if (exec->jit_unit == NULL && exec->jit_has_loop &&
-                    _PyJit_IsWarmupEntry(frame))
-                {
-                    _PyJit_RecordWarmupEntry(exec);
-                }
                 return NULL;
             }
         }
@@ -365,12 +288,6 @@ _PyJit_TryEnter(PyThreadState *tstate, struct _PyInterpreterFrame *frame,
 }
 
 #ifdef _PY_JIT_SUPPORTED
-
-/* Promote a hot Tier-1 baseline unit to a full Tier-2 optimized unit,
- * publishing Tier-2 and superseding (synchronously reclaiming when safe)
- * the Tier-1 unit. */
-extern _PyJitUnit *_PyJit_PromoteTier2(PyThreadState *tstate,
-                                       struct _PyInterpreterFrame *frame);
 
 /* Warm backedge re-entry policy (Python/jit/core/jit.c): when a published unit has an
  * unlowered word in the loop body, re-enter at the backedge word itself so its
@@ -442,14 +359,11 @@ extern void _PyJit_DivertReached(struct _PyInterpreterFrame *frame);
 extern void _PyJit_InterpretReached(struct _PyInterpreterFrame *frame,
                                     const _PyInstr *instr);
 
-/* Return the evaluator tail-call trampoline for burst-downgraded effort
- * promotion (defined in Python/ceval_evaluator.h). */
-extern const void *_PyEval_JitPromoteEntryAddr(void);
-
-/* Read-only policy and effort telemetry helpers for _testinternalcapi. */
+/* Read-only policy, lifecycle state, and effort telemetry helpers for _testinternalcapi. */
 PyAPI_FUNC(uint32_t) _PyJit_GetSpendBand(const PyInterpreterState *interp);
 PyAPI_FUNC(uint64_t) _PyJit_GetTotalCompileUs(const PyInterpreterState *interp);
 PyAPI_FUNC(const char *) _PyJit_EffortName(uint8_t effort);
+PyAPI_FUNC(const char *) _PyJit_StateName(uint8_t state);
 
 /* Whether word i's entry in unit goes to the evaluator, which
  * _PyJit_MarkWordChanged() makes it do */
@@ -483,6 +397,7 @@ static inline void _PyJit_FiniInterpreter(PyInterpreterState *Py_UNUSED(interp))
 static inline uint32_t _PyJit_GetSpendBand(const PyInterpreterState *Py_UNUSED(interp)) { return 0u; }
 static inline uint64_t _PyJit_GetTotalCompileUs(const PyInterpreterState *Py_UNUSED(interp)) { return 0ULL; }
 static inline const char *_PyJit_EffortName(uint8_t Py_UNUSED(effort)) { return "full"; }
+static inline const char *_PyJit_StateName(uint8_t Py_UNUSED(state)) { return "counting"; }
 
 #endif  /* _PY_JIT_SUPPORTED */
 

@@ -154,12 +154,16 @@ _PyJit_UseFastLowering(const PyInterpreterState *interp, const PyCodeObject *co)
 #define _PyJIT_WARMUP_MIN                 1024u
 #define _PyJIT_WARMUP_MAX                65536u
 
-/* 2x compiled-caller boundary credit: halve admission threshold (down to
- * _PyJIT_WARMUP_MIN) for small/medium callees (<= 256 pre-opt predicted
- * blocks, ~<= 150 post-opt blocks) once >= 16 compiled->interpreted
- * EXIT_SWITCH crossings have occurred. */
+/* 4x compiled-caller boundary credit: quarter admission threshold (down to
+ * _PyJIT_WARMUP_MIN) for small/medium callees (<= 512 pre-opt predicted
+ * blocks, ~<= 340 post-opt blocks) once >= 16 compiled->interpreted
+ * EXIT_SWITCH crossings have occurred. Keeping PAYBACK=6000 untouched for
+ * isolated callers protects cold setup/one-shot workloads (sqlalchemy, 2to3),
+ * while 4x boundary credit eliminates compiled->interpreted EXIT_SWITCH bleed
+ * across hot call graphs (html5lib, dulwich, django_template, argparse). */
 #define _PyJIT_BOUNDARY_CREDIT_HITS         16u
-#define _PyJIT_BOUNDARY_CREDIT_MAX_BLOCKS  256u
+#define _PyJIT_BOUNDARY_CREDIT_MAX_BLOCKS  512u
+#define _PyJIT_BOUNDARY_CREDIT_SHIFT         2u
 
 /* V8/Warp feedback-maturity delay: if feedback mutated in the final 1/8 of
  * the warmup window, extend threshold by 1/4 (at most 2 extensions). */
@@ -448,14 +452,14 @@ linear_payback_threshold(const _PyCodeExec *exec, uint32_t predicted_blocks)
         credit_words = _PyJIT_PAYBACK_MAX_WORDS;
     }
     uint64_t t = (uint64_t)predicted_blocks * _PyJIT_PAYBACK_RATIO / credit_words;
-    /* 2x compiled-caller boundary credit: halve threshold (down to floor 1024)
-     * for small/medium (<= 128-block) callees once >= 16 compiled->interpreted
-     * EXIT_SWITCH crossings have occurred. */
+    /* 4x compiled-caller boundary credit: quarter threshold (down to floor
+     * _PyJIT_WARMUP_MIN) for small/medium (<= 512 predicted-block) callees
+     * once >= 16 compiled->interpreted EXIT_SWITCH crossings have occurred. */
     uint8_t sw_hits = FT_ATOMIC_LOAD_UINT8_RELAXED(exec->jit_switch_boundary);
     if (sw_hits >= _PyJIT_BOUNDARY_CREDIT_HITS &&
         predicted_blocks <= _PyJIT_BOUNDARY_CREDIT_MAX_BLOCKS)
     {
-        t >>= 1;
+        t >>= _PyJIT_BOUNDARY_CREDIT_SHIFT;
     }
     if (t < _PyJIT_WARMUP_MIN) {
         t = _PyJIT_WARMUP_MIN;

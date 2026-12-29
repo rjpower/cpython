@@ -6,9 +6,9 @@ Covers:
 2. Day-0 calibrated linear payback admission:
    target = clamp(predicted_blocks * 6000 / clamp(nwords, 16, 128), 1024, 65536),
    plus clean PYTHON_JIT_WARMUP and PYTHON_JIT=always overrides.
-3. 2x compiled-caller boundary credit (EXIT_SWITCH >= 16 crossings halves
-   threshold down to floor 1024 for <= 256-block callees, without opening
-   floodgates on > 256-block callees).
+3. 4x compiled-caller boundary credit (EXIT_SWITCH >= 16 crossings quarters
+   threshold down to floor 1024 for <= 512-block callees, without opening
+   floodgates on > 512-block callees).
 4. V8/Warp feedback-maturity delay (mutating feedback in final 1/8 of warmup
    window extends threshold by 1/4, capped at 2 delays).
 5. Static LIGHT vs FULL effort cutoff (<= 1024 expanded blocks -> full,
@@ -234,12 +234,13 @@ class TestIter133MethodPolicy(unittest.TestCase):
         self.assertEqual(p_al.returncode, 0, p_al.stderr)
         self.assertTrue(ast.literal_eval(p_al.stdout.strip()))
 
-    def test_compiled_caller_boundary_credit_halves_small_callee_threshold(self):
-        # Two identical medium callees (<= 128 blocks): one called from a
-        # compiled caller (>= 16 EXIT_SWITCH crossings) gets 2x boundary credit
-        # (halved threshold), while its twin called from interpreted code keeps
-        # its full linear payback threshold. A bloated callee (> 128 blocks)
-        # does NOT receive boundary credit.
+    def test_compiled_caller_boundary_credit_quarters_medium_callee_threshold(self):
+        # Two identical medium callees (<= 512 predicted blocks): one called
+        # from a compiled caller (>= 16 EXIT_SWITCH crossings) gets 4x boundary
+        # credit (quartered threshold, down to floor 1024), while its twin
+        # called from interpreted code keeps its full linear payback threshold.
+        # A bloated callee (> 512 predicted blocks) does NOT receive boundary
+        # credit.
         src = """
         import _testinternalcapi as t
 
@@ -251,6 +252,10 @@ class TestIter133MethodPolicy(unittest.TestCase):
                 f"        acc += d.get('a', 1)\\n"
                 f"    else:\\n"
                 f"        acc += d.get('b', 2)\\n"
+                f"    if x & 2:\\n"
+                f"        acc += d.get('c', 3)\\n"
+                f"    else:\\n"
+                f"        acc += d.get('d', 4)\\n"
                 f"    return acc\\n"
             )
 
@@ -260,10 +265,10 @@ class TestIter133MethodPolicy(unittest.TestCase):
         callee_interp = ns["callee_interp"]
         callee_boundary = ns["callee_boundary"]
 
-        # Bloated callee (> 128 predicted blocks) must NOT be halved.
+        # Bloated callee (> 512 predicted blocks) must NOT be quartered.
         big_lines = ["def callee_bloated(x, d):", "    acc = 0"]
-        for k in range(32):
-            big_lines.append(f"    if (x & 31) == {k}:")
+        for k in range(64):
+            big_lines.append(f"    if (x & 63) == {k}:")
             big_lines.append(f"        acc += d.get('k{k}', {k}) + d.get('m{k}', {k})")
         big_lines.append("    return acc + x")
         exec("\\n".join(big_lines), ns)
@@ -276,7 +281,7 @@ class TestIter133MethodPolicy(unittest.TestCase):
             return s
 
         d = {"a": 1, "b": 2, "c": 3, "d": 4}
-        for k in range(32):
+        for k in range(64):
             d[f"k{k}"] = k
             d[f"m{k}"] = k + 1
 
@@ -302,7 +307,7 @@ class TestIter133MethodPolicy(unittest.TestCase):
         print(repr((
             r1 == r2,
             st_i["est_blocks"], st_i["threshold"], raw_thresh(st_i),
-            st_b["est_blocks"], st_b["threshold"], max(raw_thresh(st_b) // 2, 1024),
+            st_b["est_blocks"], st_b["threshold"], max(raw_thresh(st_b) // 4, 1024),
             st_big["est_blocks"], st_big["threshold"], raw_thresh(st_big),
         )))
         """
@@ -312,12 +317,12 @@ class TestIter133MethodPolicy(unittest.TestCase):
          eb_b, th_b, exp_b,
          eb_big, th_big, exp_big) = ast.literal_eval(p.stdout.strip())
         self.assertTrue(same_res)
-        self.assertLessEqual(eb_b, 256)
+        self.assertLessEqual(eb_b, 512)
         self.assertEqual(th_i, exp_i)
         self.assertEqual(th_b, exp_b)
-        self.assertLess(th_b, th_i, f"boundary credit must halve threshold ({th_b} vs {th_i})")
-        self.assertGreater(eb_big, 256)
-        self.assertEqual(th_big, exp_big, "bloated >256-block callee must NOT get boundary halving")
+        self.assertLess(th_b, th_i, f"boundary credit must quarter threshold ({th_b} vs {th_i})")
+        self.assertGreater(eb_big, 512)
+        self.assertEqual(th_big, exp_big, "bloated >512-block callee must NOT get boundary credit")
 
     def test_feedback_maturity_delays_mid_specialization_compile(self):
         # Mutating feedback in the final 1/8 of the warmup window must delay

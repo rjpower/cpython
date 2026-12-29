@@ -502,7 +502,7 @@ def pea_return_epilogue(p, q, r):
 v0 = Vec3(0.0, 0.0, 0.0)
 v1 = Vec3(0.0, 0.0, 5.0)
 v2 = Vec3(0.0, 0.0, 1.0)
-for _ in range(1500):
+for _ in range(20000):
     inline_return_epilogue(1.0, 2.0, 50.0)
     inline_return_epilogue(10.0, 20.0, 50.0)
     inline_return_epilogue(-1.0, -2.0, 1.0)
@@ -568,7 +568,7 @@ def multi_arm_globals(op, x):
 def repeated_list_index(a, i, j):
     return a[i] + a[j] + a[i]
 
-for _ in range(1500):
+for _ in range(20000):
     multi_arm_globals(0, 1)
     multi_arm_globals(1, 2)
     multi_arm_globals(2, 3)

@@ -453,17 +453,18 @@ class TestIter26EPolicyTuning(unittest.TestCase):
             large_loopfree_fn = ns["large_loopfree_fn"]
 
             for i in range(1100):
-                small_fn(i)
                 large_loopfree_fn(i)
-            large_loop_fn(1100)
-
-            assert t.jit_unit(small_fn.__code__) is not None, "small_fn must compile at 1024"
-            assert t.jit_unit(large_loop_fn.__code__) is not None, "large_loop_fn must compile at 1024"
             assert t.jit_unit(large_loopfree_fn.__code__) is None, "large loop-free fn should defer at 1100"
 
-            # Push large loop-free function past cost-scaled threshold -> compiles!
-            for i in range(9000):
+            # Warm all three past calibrated linear payback -> all compile!
+            for i in range(15000):
+                small_fn(i)
+            large_loop_fn(30000)
+            for i in range(30000):
                 large_loopfree_fn(i)
+
+            assert t.jit_unit(small_fn.__code__) is not None, "small_fn must compile once hot"
+            assert t.jit_unit(large_loop_fn.__code__) is not None, "large_loop_fn must compile once hot"
             assert t.jit_unit(large_loopfree_fn.__code__) is not None, "genuinely hot loop-free fn must compile"
             print("POLICY_OK")
             """

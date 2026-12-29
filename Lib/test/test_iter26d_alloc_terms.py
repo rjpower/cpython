@@ -69,11 +69,11 @@ def step(a, b, s):
 a = Vec3(3.0, 4.0, 5.0)
 b = Vec3(1.0, 2.0, 3.0)
 acc = 0.0
-for i in range(4000):
+for i in range(20000):
     acc += step(a, b, 0.5)
     mv = make_vec(1.0, 2.0, 3.0)
     acc += mv.x - mv.x
-assert abs(acc - 4000.0 * 6.0) < 1e-6, acc
+assert abs(acc - 20000.0 * 6.0) < 1e-6, acc
 print("OK")
 """
         env = os.environ.copy()

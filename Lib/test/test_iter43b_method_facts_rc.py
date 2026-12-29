@@ -437,7 +437,7 @@ class TestEdgeFactsAndRcIrAsm(unittest.TestCase):
             "        return t\n"
             "    return -1.0\n"
             "fns = [neg_branch]\n"
-            "for i in range(500):\n"
+            "for i in range(15000):\n"
             "    fns[i & 0](-4.0, 7.0, 10.0)\n"
             "ann = _testinternalcapi.jit_unit_annotations(neg_branch.__code__)\n"
             "assert ann is not None and ann['tier'] == 2, ann\n"
@@ -514,7 +514,7 @@ class TestEdgeFactsAndRcIrAsm(unittest.TestCase):
             "        s += prev.v\n"
             "    return s\n"
             "h = Node(Node(Node(Node(None, 4), 3), 2), 1)\n"
-            "for _ in range(400):\n"
+            "for _ in range(4000):\n"
             "    assert walk(h) == 10\n"
         )
         env = dict(os.environ)

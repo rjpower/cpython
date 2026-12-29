@@ -81,7 +81,7 @@ class VirtualIterTraceParityTests(unittest.TestCase):
 
         a = list(range(120))
         b = list(range(10, 130))
-        for _ in range(40):
+        for _ in range(200):
             r_zip = zip2_loop(a, b)
             r_adj = adj_zip_loop(a)
             r_eadj = enum_adj_zip_loop(a)

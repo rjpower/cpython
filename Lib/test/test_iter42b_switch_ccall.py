@@ -641,14 +641,16 @@ def ccall_hot(data):
         b3 = pickle.dumps(data, 4)
         n += len(b1) + len(b2) + len(b3) + (g_getpid() & 1)
     return n
-for _ in range(250):
+for _ in range(1200):
     ccall_hot([1, 2, 3])
 """
+        env = os.environ.copy()
+        env["PYTHON_JIT_WARMUP"] = "512"
         proc = subprocess.run(
             [sys.executable, "-X", "jit=on", "-X", "trace=off",
              "-X", "method_dump=ir", "-X", "method_dump_filter=ccall_hot",
              "-c", code],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, text=True, env=env, timeout=30,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         combined = proc.stdout + proc.stderr

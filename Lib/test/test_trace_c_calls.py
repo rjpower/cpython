@@ -577,7 +577,7 @@ assert run(3000) == 9000
 """
         res = script_helper.assert_python_ok(
             "-X", "trace_dump=basic", "-X", "trace_filter=run", "-c", code,
-            PYTHON_JIT="on", PYTHON_TRACE="on",
+            PYTHON_JIT="on", PYTHON_JIT_WARMUP="512", PYTHON_TRACE="on",
         )
         out = (res.out + res.err).decode("utf-8", errors="replace")
         self.assertIn("pytrace-trace 1", out)
@@ -619,7 +619,7 @@ assert (1.5).is_integer() is False
 """
         res = script_helper.assert_python_ok(
             "-X", "method_dump=ir", "-c", code,
-            PYTHON_JIT="on", PYTHON_TRACE="off",
+            PYTHON_JIT="on", PYTHON_JIT_WARMUP="512", PYTHON_TRACE="off",
         )
         out = (res.out + res.err).decode("utf-8", errors="replace")
         self.assertIn("[method-jit] escape ", out)
@@ -687,7 +687,7 @@ assert dov.calls == 200 and dov[-1] == 199
 """
         res = script_helper.assert_python_ok(
             "-X", "trace_dump=basic", "-X", "trace_filter=fill_deque", "-c", code,
-            PYTHON_JIT="on", PYTHON_TRACE="on",
+            PYTHON_JIT="on", PYTHON_JIT_WARMUP="512", PYTHON_TRACE="on",
         )
         out = (res.out + res.err).decode("utf-8", errors="replace")
         self.assertIn("pytrace-trace 1", out)
@@ -782,7 +782,7 @@ assert ol.calls == 1 and sl == [10] and ol == [30]
 """
         res = script_helper.assert_python_ok(
             "-X", "trace_dump=basic", "-X", "trace_filter=drain_list", "-c", code,
-            PYTHON_JIT="on", PYTHON_TRACE="on",
+            PYTHON_JIT="on", PYTHON_JIT_WARMUP="512", PYTHON_TRACE="on",
         )
         out = (res.out + res.err).decode("utf-8", errors="replace")
         self.assertIn("pytrace-trace 1", out)
@@ -873,7 +873,7 @@ assert od.get("alpha") == ("override", 5)
 """
         res = script_helper.assert_python_ok(
             "-X", "trace_dump=basic", "-X", "trace_filter=sum_str_dict", "-c", code,
-            PYTHON_JIT="on", PYTHON_TRACE="on",
+            PYTHON_JIT="on", PYTHON_JIT_WARMUP="512", PYTHON_TRACE="on",
         )
         out = (res.out + res.err).decode("utf-8", errors="replace")
         self.assertIn("pytrace-trace 1", out)
@@ -967,7 +967,7 @@ assert check_edges(edge_items, "a", "abc") == oracle(edge_items, "a", "abc")
 """
         res = script_helper.assert_python_ok(
             "-X", "trace_dump=basic", "-X", "trace_filter=count_affixes", "-c", code,
-            PYTHON_JIT="on", PYTHON_TRACE="on",
+            PYTHON_JIT="on", PYTHON_JIT_WARMUP="512", PYTHON_TRACE="on",
         )
         out = (res.out + res.err).decode("utf-8", errors="replace")
         self.assertIn("pytrace-trace 1", out)
@@ -1120,7 +1120,7 @@ assert sum(1 for r in refs if r() is not None) == 0
                 if trace == "on":
                     args = ["-X", "trace_dump=basic", "-X", "trace_filter=run_bound_deque", "-c", code]
                 res = script_helper.assert_python_ok(
-                    *args, PYTHON_JIT="on", PYTHON_TRACE=trace,
+                    *args, PYTHON_JIT="on", PYTHON_JIT_WARMUP="512", PYTHON_TRACE=trace,
                 )
                 if trace == "on":
                     out = (res.out + res.err).decode("utf-8", errors="replace")

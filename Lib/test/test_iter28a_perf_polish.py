@@ -410,7 +410,7 @@ for i in range(1100):
     probe_fn(i)
 assert t.jit_unit(probe_fn.__code__) is None, "should defer at 1100 above 768 KiB"
 
-for i in range(3500):
+for i in range(15000):
     probe_fn(i)
 assert t.jit_unit(probe_fn.__code__) is not None, "hot fn must still compile above 768 KiB"
 print("PRESSURE_768K_OK", round(hot_kb, 1))

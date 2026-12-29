@@ -16,8 +16,10 @@ from test.support import import_helper
 capi = import_helper.import_module("_testinternalcapi")
 
 
-def _run_child(code, extra_args=("-X", "jit=on", "-X", "trace=on")):
+def _run_child(code, extra_args=("-X", "jit=on", "-X", "trace=on"), extra_env=None):
     env = os.environ.copy()
+    if extra_env:
+        env.update(extra_env)
     cmd = [sys.executable, *extra_args, "-c", code]
     proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30)
     if proc.returncode != 0:
@@ -76,7 +78,8 @@ def sum_stencil(g):
     return acc
 
 g = Grid2D(60, 60)
-res = sum_stencil(g)
+for _ in range(10):
+    res = sum_stencil(g)
 expected = 0.0
 for y in range(1, 59):
     for x in range(1, 59):
@@ -90,7 +93,9 @@ assert res == expected, (res, expected)
 print("OK", res)
 """
         out, err = _run_child(
-            code, extra_args=("-X", "jit=on", "-X", "trace=on", "-X", "trace_dump=1")
+            code,
+            extra_args=("-X", "jit=on", "-X", "trace=on", "-X", "trace_dump=1"),
+            extra_env={"PYTHON_JIT_WARMUP": "512"},
         )
         self.assertIn("OK ", out)
         loop = _loop_ir(err, "sum_stencil")
@@ -133,6 +138,8 @@ def daxpy_rows(m):
         for c in range(m.n):
             m[r][c] -= m[r][0] * m[0][c]
 
+for _ in range(15):
+    daxpy_rows(RowMatrix(40))
 m = RowMatrix(40)
 daxpy_rows(m)
 ref = [array.array('d', [float(r * 40 + c) for c in range(40)]) for r in range(40)]
@@ -144,7 +151,9 @@ for r in range(40):
 print("OK")
 """
         out, err = _run_child(
-            code, extra_args=("-X", "jit=on", "-X", "trace=on", "-X", "trace_dump=1")
+            code,
+            extra_args=("-X", "jit=on", "-X", "trace=on", "-X", "trace_dump=1"),
+            extra_env={"PYTHON_JIT_WARMUP": "512"},
         )
         self.assertIn("OK", out)
         loop = _loop_ir(err, "daxpy_rows")

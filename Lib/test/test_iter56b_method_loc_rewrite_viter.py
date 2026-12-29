@@ -447,7 +447,7 @@ def outer(n):
         s += b
     return s
 
-for _ in range(400):
+for _ in range(800):
     assert outer(50) == sum(((i * 3 + 1) + 2) + i for i in range(50))
 
 ua = _testinternalcapi.jit_unit_annotations(outer.__code__)
@@ -503,7 +503,7 @@ def outer(n):
         s += leaf(i)
     return s
 
-for _ in range(400):
+for _ in range(800):
     outer(30)
 """
         _, err = _run_py(

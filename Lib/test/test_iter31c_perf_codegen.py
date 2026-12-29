@@ -445,7 +445,7 @@ class TestNativeAnnotationsAndTraceBytes(unittest.TestCase):
             "h, w = 8, 12\n"
             "e = memoryview(array.array('d', [float(k % 7) for k in range(h*w)])).cast('B').cast('d', shape=[h, w])\n"
             "d = memoryview(array.array('d', [0.0]*(h*w))).cast('B').cast('d', shape=[h, w])\n"
-            "for _ in range(100):\n"
+            "for _ in range(500):\n"
             "    seam(e, d, h, w)\n"
             "    make_rec(7, 42)\n"
             "a1 = _testinternalcapi.jit_unit_annotations(seam.__code__)\n"
@@ -526,7 +526,7 @@ class TestNativeAnnotationsAndTraceBytes(unittest.TestCase):
             "def untraced():\n"
             "    return 1\n"
             "u = [1.0] * 130\n"
-            "for i in range(40):\n"
+            "for i in range(160):\n"
             "    part_A_times_u(i, u)\n"
             "tb = _testinternalcapi.trace_unit_bytes(part_A_times_u.__code__)\n"
             "tb_none = _testinternalcapi.trace_unit_bytes(untraced.__code__)\n"
@@ -545,7 +545,7 @@ class TestNativeAnnotationsAndTraceBytes(unittest.TestCase):
             "    'nexits': len(tb['exits']), 'name': tb['name'],\n"
             "    'exit0_keys': sorted(tb['exits'][0].keys()) if tb['exits'] else [],\n"
             "}))\n",
-            extra_env={"PYTHON_JIT": "on", "PYTHON_TRACE": "on"},
+            extra_env={"PYTHON_JIT": "on", "PYTHON_JIT_WARMUP": "512", "PYTHON_TRACE": "on"},
         )
         info = json.loads(out)
         self.assertGreater(info["code_size"], 64)

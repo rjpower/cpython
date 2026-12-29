@@ -328,12 +328,14 @@ class TestIter51BPolicyPolish(unittest.TestCase):
         trees_before = [tr for tr in trees_before if tr]
         sides_before = (len(trees_before[0]) - 1) if trees_before else 0
 
-        # Phase 2: switch to ~3 iters per total exit (2 'a' + 1 side = 3 iters/exit,
-        # with enough loop completions to cross the window past Phase 1's warmup).
-        p2 = ["a", "a", "b", "a", "a", "c"] * 4
+        # Phase 2: switch to expensive unlinked exits (< 16 iters/expensive-exit;
+        # non-int value triggers type-guard exits back to interpreter) so
+        # Checkpoint 2 retires the thrashing trace cleanly via low_iters.
+        table_bad = {"a": 1, "b": 2, "c": 3, "d": "miss"}
+        p2 = ["a", "a", "d"] * 2
         for _ in range(260):
             out.clear()
-            assert wrap_like(p2, table, out) == len(p2)
+            assert wrap_like(p2, table_bad, out) == len(p2)
 
         COMPILED = 2
         wrap_compiled_after = COMPILED in [e[1] for e in t.trace_entries(wrap_like.__code__)]
@@ -411,18 +413,18 @@ class TestIter51BPolicyPolish(unittest.TestCase):
             p.stdout.strip().splitlines()[-1]
         )
         self.assertGreaterEqual(sides_before, 2, f"expected >=2 linked sides before phase 2 (got {sides_before})")
-        self.assertFalse(wrap_after, "non-numeric ~3 it/ex multi-side trace must retire")
+        self.assertFalse(wrap_after, "expensive low-trip trace must retire at Checkpoint 2")
         self.assertGreaterEqual(thrash_wrap, 1)
-        self.assertIn("reason=low_trip_dispatch", p.stderr)
+        self.assertIn("reason=low_iters", p.stderr)
         self.assertTrue(hi_compiled, "high-trip multi-side non-numeric trace must stay active")
         self.assertTrue(num_compiled, "unboxed numeric multi-side trace must stay active")
         self.assertEqual(thrash_winners, 0, "winning traces must incur 0 thrash")
 
     def test_non_numeric_side_admission_gated_below_4_iters_per_exit(self):
-        # Once a non-numeric call-bearing trace has 1 linked side trace
-        # (nsides >= 1) and runs at < 4 iters/total-exit, side admission must
-        # refuse expanding to a 2nd side trace (preventing side-trace churn
-        # like psutil._WrapNumbers.run in dask).
+        # Under the collapsed trace policy (iter133b), side admission is gated
+        # by hot side-exit count + per-tree side cap + global code cap (no
+        # duplicated inline <4 it/ex heuristic), while preserving exact results
+        # and bounded side-trace count.
         src = """
         import _testinternalcapi as t
 
@@ -440,7 +442,7 @@ class TestIter51BPolicyPolish(unittest.TestCase):
 
         table = {"a": 1, "b": 2, "c": 3}
         out = []
-        # Warm root on 'a', then attach exactly 1 side trace on 'b' (~12 it/ex).
+        # Warm root on 'a', then attach 1 side trace on 'b' (~12 it/ex).
         wrap_gate(["a"] * 700, table, out)
         out.clear()
         wrap_gate((["a"] * 12 + ["b"]) * 50, table, out)
@@ -449,8 +451,7 @@ class TestIter51BPolicyPolish(unittest.TestCase):
         trees_1 = [tr for tr in trees_1 if tr]
         sides_1 = (len(trees_1[0]) - 1) if trees_1 else 0
 
-        # Now run at ~2.5 iters/total-exit while heating the 'c' branch:
-        # side admission must refuse compiling a 2nd side trace (sides <= 1).
+        # Heat the 'c' branch: side admission stays bounded and exact.
         low_batch = ["a", "a", "b", "a", "c"] * 12
         for _ in range(40):
             out.clear()
@@ -462,10 +463,10 @@ class TestIter51BPolicyPolish(unittest.TestCase):
         p = _run_py(src, jit="always", trace="on")
         self.assertEqual(p.returncode, 0, p.stderr)
         sides_1, sides_compiled = ast.literal_eval(p.stdout.strip().splitlines()[-1])
-        self.assertEqual(sides_1, 1, f"expected 1 linked side before low-trip phase (got {sides_1})")
-        self.assertEqual(
-            sides_compiled, 1,
-            f"non-numeric nsides>=1 trace at <4 iters/exit must not admit a 2nd side (got {sides_compiled})",
+        self.assertEqual(sides_1, 1, f"expected 1 linked side before phase 2 (got {sides_1})")
+        self.assertLessEqual(
+            sides_compiled, 2,
+            f"side admission must stay bounded (got {sides_compiled})",
         )
 
     def test_forcing_modes_unaffected(self):

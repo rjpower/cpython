@@ -57,7 +57,7 @@ def run_child(body, **env):
                 "why": comp["why"] if comp else None,
             }
     """) + textwrap.dedent(body)
-    merged = {"PYTHON_JIT": "on", "PYTHON_TRACE": "on"}
+    merged = {"PYTHON_JIT": "on", "PYTHON_JIT_WARMUP": "512", "PYTHON_TRACE": "on"}
     merged.update(env)
     res = script_helper.assert_python_ok("-c", script, __isolated=False, **merged)
     return ast.literal_eval(res.out.decode().splitlines()[-1])

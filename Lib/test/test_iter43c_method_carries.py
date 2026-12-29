@@ -355,7 +355,7 @@ def kernel(boxes, tbl, n):
 
 boxes = [Box([1, 2, 3, 4])] * 64
 tbl = [10, 20, 30, 40, 50, 60, 70, 80]
-for _ in range(120):
+for _ in range(500):
     assert kernel(boxes, tbl, 64) == 2240
 
 if hasattr(ti, "jit_unit_annotations"):

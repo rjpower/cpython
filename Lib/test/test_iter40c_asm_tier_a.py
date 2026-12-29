@@ -377,7 +377,7 @@ class Box:
 def run():
     boxes = [Box(i) for i in range(16)]
     total = 0
-    for i in range(3000):
+    for i in range(25000):
         b = boxes[i & 15]
         b.x = (b.x + 1) & 0xFFFF
         total += b.x
@@ -471,7 +471,7 @@ def hot_trace(items):
     return hits, len(out)
 
 items = [Item((i % 5) - 1) for i in range(600)]
-for _ in range(15):
+for _ in range(60):
     res = hot_trace(items)
 assert res[1] == 600
 

@@ -453,7 +453,7 @@ class TraceIRStaticHardeningTests(unittest.TestCase):
 
         xs = list(range(120))
         _capi.trace_configure(30)
-        for _ in range(60):
+        for _ in range(250):
             self.assertEqual(hot_sum(xs), sum(i * i for i in range(120)))
         last = _capi.trace_compile_last()
         if last is not None and last.get("trace"):

@@ -283,7 +283,7 @@ for idx in range(250):
     exec(f"def filler_{idx}(n):\\n    s = 0\\n    for i in range(n):\\n{filler_body}\\n    return s\\n", ns)
     fn = ns[f"filler_{idx}"]
     filler_fns.append(fn)
-    fn(10000)
+    fn(30000)
     if t.jit_stats()["hot_bytes"] >= 300 * 1024:
         break
 
@@ -296,7 +296,7 @@ ns = {}
 exec(f"def med_loopfree_fn(x):\\n{med_body}\\n    return x\\n", ns)
 med_loopfree_fn = ns["med_loopfree_fn"]
 
-# 3. Looping function (192 < nwords <= 256) -> compiles promptly (<= 2x cost-scaled)
+# 3. Looping function (192 < nwords <= 256) -> compiles once past linear payback
 loop_body = "\\n".join(f"        s += (i + {k}) ^ {k + 1}" for k in range(30))
 exec(f"def big_loop_fn(n):\\n    s = 0\\n    for i in range(n):\\n{loop_body}\\n    return s\\n", ns)
 big_loop_fn = ns["big_loop_fn"]
@@ -309,17 +309,17 @@ large_loopfree_fn = ns["large_loopfree_fn"]
 for i in range(1100):
     med_loopfree_fn(i)
     large_loopfree_fn(i)
-big_loop_fn(2200)
+big_loop_fn(30000)
 
 loop_u = t.jit_unit(big_loop_fn.__code__)
 large_u_early = t.jit_unit(large_loopfree_fn.__code__)
 
-assert loop_u is not None, f"big_loop_fn must compile at 2200 (hot_kb={hot_kb:.1f})"
+assert loop_u is not None, f"big_loop_fn must compile once hot (hot_kb={hot_kb:.1f})"
 assert 192 < loop_u["nwords"] <= 256, loop_u["nwords"]
 assert large_u_early is None, "large_loopfree_fn (>128 words) should defer at 1100"
 
-# Push med_loopfree_fn and large_loopfree_fn past cost-scaled warmup -> must compile!
-for i in range(16000):
+# Push med_loopfree_fn and large_loopfree_fn past linear payback -> must compile!
+for i in range(30000):
     med_loopfree_fn(i)
 med_u = t.jit_unit(med_loopfree_fn.__code__)
 assert med_u is not None, f"genuinely hot med_loopfree_fn must compile (hot_kb={hot_kb:.1f})"

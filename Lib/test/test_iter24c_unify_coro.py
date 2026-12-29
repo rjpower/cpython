@@ -54,7 +54,7 @@ class TestIter24CSyncCoroQueue(unittest.TestCase):
                 for maxsize in (0, 10):
                     q = asyncio.Queue(maxsize=maxsize)
                     # Warm up caller + Queue.{put,get} + helpers through Tier-2 JIT-M
-                    for _ in range(25):
+                    for _ in range(120):
                         assert await put_get_loop(q, 200) == sum(range(200))
                     coro = put_get_loop(q, 2000)
                     tracemalloc.start()

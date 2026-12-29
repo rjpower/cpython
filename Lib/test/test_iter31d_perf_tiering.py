@@ -19,12 +19,12 @@ if not hasattr(_testinternalcapi, "jit_stats"):
     raise unittest.SkipTest("method JIT is compiled out")
 
 
-def run_child(body, *, jit="on", trace="on", extra_args=()):
+def run_child(body, *, jit="on", trace="on", extra_args=(), extra_env=None):
     script = "import _testinternalcapi as t\n" + textwrap.dedent(body)
-    res = script_helper.assert_python_ok(
-        *extra_args, "-c", script,
-        PYTHON_JIT=jit, PYTHON_TRACE=trace, __isolated=False,
-    )
+    env = {"PYTHON_JIT": jit, "PYTHON_TRACE": trace, "__isolated": False}
+    if extra_env:
+        env.update(extra_env)
+    res = script_helper.assert_python_ok(*extra_args, "-c", script, **env)
     out = res.out.decode().strip().splitlines()
     err = res.err.decode()
     return ast.literal_eval(out[-1]), err
@@ -75,7 +75,7 @@ class CompactUnpackTests(unittest.TestCase):
         sub_l = SubList(range(10))
         want = 45
 
-        r_tup = dense_unpack(tup, 1200)
+        r_tup = dense_unpack(tup, 30000)
         unit_after_tup = t.jit_unit(dense_unpack.__code__)
         stats_after_tup = t.jit_stats()
 
@@ -92,7 +92,7 @@ class CompactUnpackTests(unittest.TestCase):
         hot_bytes = unit_after_tup["hot_bytes"] if unit_after_tup else -1
         compiles_delta = stats_after_lst["compiles"] - stats_after_tup["compiles"]
         print(repr((
-            r_tup == want * 1200,
+            r_tup == want * 30000,
             r_lst == want * 1200,
             r_gen == want,
             r_custom == want,
@@ -294,7 +294,7 @@ class RecompileBackoffAndStormTests(unittest.TestCase):
 
         a = A(10)
         b = B(20)
-        for _ in range(1500):
+        for _ in range(15000):
             assert read_x(a) == 11
         s0 = t.jit_stats()
         u0 = t.jit_unit(read_x.__code__)
@@ -398,7 +398,7 @@ class TraceProfitabilityGateTests(unittest.TestCase):
             res_num = part_A_times_u(u)
 
         rows = [["a&b", "c<d", "plain"] * 10 for _ in range(40)]
-        for _ in range(10):
+        for _ in range(30):
             res_tpl = render_rows(rows)
 
         num_compiled = any(e[5] for e in t.trace_entries(part_A_times_u.__code__))

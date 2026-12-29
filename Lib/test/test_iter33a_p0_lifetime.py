@@ -761,8 +761,8 @@ class TestP201RelinkL3Profitability(unittest.TestCase):
                 s += f_cl(i)
             return s
 
-        rm = run_mono(6000)
-        assert rm == expected_cl, (rm, expected_cl)
+        rm = run_mono(25000)
+        assert rm == sum(i + 5 for i in range(25000)), (rm,)
         mono_tr = any(e[5] for e in t.trace_entries(run_mono.__code__))
         mono_mj = t.jit_unit(run_mono.__code__) is not None
         assert mono_mj, "run_mono should compile with Method-JIT"

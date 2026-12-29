@@ -71,14 +71,14 @@ class TestIter25CCompactGenIR(unittest.TestCase):
 
             a = ("x", "y")
             k = {"a": "1", "b": "2"}
-            for _ in range(600):
+            for _ in range(4000):
                 assert not check_promises(a, k)
             assert check_promises((Promise(),), {})
 
             for _ in range(600):
                 assert "".join(outer_yield_from(30)) == "a" * 30
 
-            assert asyncio.run(run_coro_dyn(tiny_coro, 2500)) == sum(range(1, 2501))
+            assert asyncio.run(run_coro_dyn(tiny_coro, 15000)) == sum(range(1, 15001))
             print("COMPACT_OK")
             """,
             extra_env={"PYTHON_METHOD_DUMP": "summary"},
@@ -397,7 +397,7 @@ class TestIter25CDequeCommitPinningF2(unittest.TestCase):
             async def main():
                 for maxsize in (0, 8):
                     q = asyncio.Queue(maxsize=maxsize)
-                    for _ in range(25):
+                    for _ in range(120):
                         assert await put_get_loop(q, 200) == sum(range(200))
                     coro = put_get_loop(q, 2000)
                     tracemalloc.start()

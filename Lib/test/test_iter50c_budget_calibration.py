@@ -87,13 +87,13 @@ class TestIter50CBudgetCalibration(unittest.TestCase):
         items = (1, 2, 3)
         acc_lf = 0
         acc_sl = 0
-        # 2200 calls of loopfree_caller (> est_mult=2 -> 2048 warmup) and
-        # 400 calls * 4 events = 1600 events of short_loop_caller (> 1024),
-        # each separated by >50 us external C work.
-        for i in range(2200):
-            base64.b64encode(GAP_PAYLOAD)
+        # Warm both past linear payback with periodic >50 us external C gaps
+        # between invocations.
+        for i in range(30000):
+            if (i & 31) == 0:
+                base64.b64encode(GAP_PAYLOAD)
             acc_lf += loopfree_caller(i)
-            if i < 400:
+            if i < 8000:
                 acc_sl += short_loop_caller(items)
 
         u_lf = t.jit_unit(loopfree_caller.__code__)
@@ -178,11 +178,10 @@ class TestIter50CBudgetCalibration(unittest.TestCase):
             )
 
     def test_giant_function_starts_compact_then_promotes_while_small_starts_full(self):
-        # A giant (>= 250 IR words) function must compile at COMPACT on initial
-        # warmup (avoiding giant FULL Tier-2 compile storms in short
-        # subprocesses), while a small/medium hot loop compiles directly at
-        # FULL.  Once the giant function proves sustained steady-state volume,
-        # it promotes once to its Band-0 target effort.
+        # Static LIGHT vs FULL effort cutoff:
+        # - Small/medium hot loop (<= 1024 expanded blocks) compiles at FULL.
+        # - Giant function (> 1024 expanded blocks) compiles directly at LIGHT
+        #   in a single compile (no stranded COMPACT->FULL promotion cliff).
         src = """
         import _testinternalcapi as t
 
@@ -198,7 +197,7 @@ class TestIter50CBudgetCalibration(unittest.TestCase):
             "    for _ in range(n):",
             "        for x in seq:",
         ]
-        for k in range(50):
+        for k in range(180):
             lines.append(f"            if x == {k}:")
             lines.append(f"                acc += (x + {k + 1}) * 2")
         lines.append("    return acc")
@@ -206,14 +205,14 @@ class TestIter50CBudgetCalibration(unittest.TestCase):
         exec("\\n".join(lines), ns)
         giant_dispatcher = ns["giant_dispatcher"]
 
-        r_small = small_hot_loop(1500)
+        r_small = small_hot_loop(20000)
         u_small = t.jit_unit(small_hot_loop.__code__)
 
         # Warm giant_dispatcher until its first compile (via loop backedges).
-        seq = list(range(50))
+        seq = list(range(180))
         r_giant_init = 0
         u_giant_init = None
-        for _ in range(1200):
+        for _ in range(500):
             r_giant_init += giant_dispatcher(seq, 1)
             u_giant_init = t.jit_unit(giant_dispatcher.__code__)
             if u_giant_init is not None:
@@ -223,8 +222,8 @@ class TestIter50CBudgetCalibration(unittest.TestCase):
         init_effort = u_giant_init["effort"] if u_giant_init else None
         init_compiles = u_giant_init["compiles"] if u_giant_init else 0
 
-        # Drive sustained steady-state entries past _PyJIT_EFFORT_PROMOTE_HEAT
-        # (4096) with a tiny seq so promotion triggers cleanly in Band 0.
+        # Sustained steady-state calls keep giant_dispatcher stable at LIGHT
+        # with no redundant promotion recompile.
         short_seq = [0]
         r_giant_steady = 0
         for _ in range(4500):
@@ -258,15 +257,12 @@ class TestIter50CBudgetCalibration(unittest.TestCase):
         self.assertEqual(small_eff, "full", "small hot loop must start at FULL effort")
         self.assertGreaterEqual(init_nwords, 250, f"expected >= 250 words (got {init_nwords})")
         self.assertEqual(
-            init_eff, "compact",
-            f"giant function ({init_nwords} words) must start at COMPACT on initial warmup",
+            init_eff, "light",
+            f"giant function ({init_nwords} words) must compile at LIGHT effort",
         )
         self.assertEqual(init_cmp, 1)
-        self.assertIn(
-            post_eff, ("normal", "full"),
-            f"giant function should promote once sustained volume is reached (got {post_eff})",
-        )
-        self.assertEqual(post_cmp, 2, "giant promotion must compile exactly once more")
+        self.assertEqual(post_eff, "light")
+        self.assertEqual(post_cmp, 1)
 
     def test_jit_always_unaffected_by_50c_calibration(self):
         # PYTHON_JIT=always is a forced-compile test mode: both C-dominated

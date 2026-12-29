@@ -541,12 +541,12 @@ def promo_const_loop(xs):
     return hits
 
 pairs = [([1.0, 2.0, 3.0], [0.1, 0.2, 0.3]) for _ in range(8)]
-for _ in range(25):
+for _ in range(120):
     const_index_loop(pairs, 40)
-for _ in range(25):
+for _ in range(120):
     scale_int_loop(400)
 xs = [G_PTR] * 400
-for _ in range(25):
+for _ in range(120):
     promo_const_loop(xs)
 
 perf_map = f"/tmp/perf-{os.getpid()}.map"

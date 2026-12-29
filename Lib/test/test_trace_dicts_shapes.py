@@ -18,6 +18,7 @@ def run_trace_dump(body):
     code = textwrap.dedent(body)
     env = os.environ.copy()
     env["PYTHON_JIT"] = "on"
+    env["PYTHON_JIT_WARMUP"] = "512"
     env["PYTHON_TRACE"] = "on"
     proc = subprocess.run(
         [sys.executable, "-S", "-X", "trace_dump", "-c", code],

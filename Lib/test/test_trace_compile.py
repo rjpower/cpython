@@ -1017,7 +1017,10 @@ class VisibleListTests(unittest.TestCase):
         want = run(PYTHON_JIT="off")
         for jit, trace in (("on", "on"), ("on", "always"), ("always", "always")):
             with self.subTest(jit=jit, trace=trace):
-                got = run(PYTHON_JIT=jit, PYTHON_TRACE=trace)
+                kw = {"PYTHON_JIT": jit, "PYTHON_TRACE": trace}
+                if jit == "on":
+                    kw["PYTHON_JIT_WARMUP"] = "512"
+                got = run(**kw)
                 self.assertEqual(got[:3], want[:3])
                 # Each of the three functions has an installed trace
                 self.assertGreaterEqual(len(got[3]), 3, got[3])
@@ -1052,7 +1055,8 @@ class VisibleListTests(unittest.TestCase):
             print(repr(t.trace_compile_last()["trace"]))
             """)
         res = script_helper.assert_python_ok("-c", script, __isolated=False,
-                                             PYTHON_JIT="on", PYTHON_TRACE="on")
+                                             PYTHON_JIT="on", PYTHON_JIT_WARMUP="512",
+                                             PYTHON_TRACE="on")
         trace = ast.literal_eval(res.out.decode().splitlines()[-1])
         self.assertIsNotNone(trace)
         self.assertIn("ForIter.Slot", trace)

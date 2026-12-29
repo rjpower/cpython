@@ -42,9 +42,9 @@ def u8_out_of_loop_lookup(d, k):
 
 d = {f"k{i:02d}": i for i in range(40)}
 ks = list(d.keys())
-for _ in range(120):
+for _ in range(500):
     assert u8_loop_lookup(d, ks) == sum(range(40))
-for _ in range(1500):
+for _ in range(15000):
     assert u8_out_of_loop_lookup(d, "k05") == 5
 """
         log = _run_method_dump(code, dump_level="summary")

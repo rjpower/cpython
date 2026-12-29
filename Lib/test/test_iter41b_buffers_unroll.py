@@ -304,7 +304,7 @@ def transform_inner(data, n, dual, w_real, w_imag, a):
         data[i + 1] += wd_imag
 
 data = array.array('d', [float(i % 13) * 0.1 for i in range(8192)])
-for _ in range(6):
+for _ in range(20):
     transform_inner(data, 4096, 1, 0.707, -0.707, 0)
 print('SUM:', round(sum(data), 4))
 """
@@ -388,7 +388,7 @@ def fmt_loop(n):
         out += len(s)
     return out
 
-for _ in range(4):
+for _ in range(15):
     r = fmt_loop(2000)
 print("RESULT:", r)
 """
@@ -542,8 +542,9 @@ def f_arr(a, n):
 
 a1 = array.array('d', [float(i) for i in range(5000)])
 a2 = array.array('d', [float(i) for i in range(5000)])
-r1 = f_sum(a1, 5000)
-r2 = f_arr(a2, 5000)
+for _ in range(6):
+    r1 = f_sum(a1, 5000)
+    r2 = f_arr(a2, 5000)
 stats = {s['qualname']: s['iterations'] for s in _testinternalcapi.trace_summary()['root_stats']}
 print(f"OUT:{r1}:{r2}:{stats.get('f_sum', 0)}:{stats.get('f_arr', 0)}")
 """

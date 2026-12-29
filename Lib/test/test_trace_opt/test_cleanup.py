@@ -237,7 +237,8 @@ class Stage3CleanupTests(unittest.TestCase):
             assert s["aborts"].get("refused", 0) == 0, s
         """)
         script_helper.assert_python_ok(
-            "-c", program, PYTHON_JIT="on", PYTHON_TRACE="on", __isolated=False)
+            "-c", program, PYTHON_JIT="on", PYTHON_JIT_WARMUP="512",
+            PYTHON_TRACE="on", __isolated=False)
 
     def test_unicode_ascii_char_return_facts_elide_dup_and_type_guard(self):
         # obj.UnicodeAsciiChar returns PyValue_NULL or an immortal exact

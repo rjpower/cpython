@@ -57,10 +57,10 @@ RETIREMENT_RE = re.compile(
 
 def run_child(body, *, jit="on", trace="on", extra_args=()):
     script = "import _testinternalcapi as t\n" + textwrap.dedent(body)
-    res = script_helper.assert_python_ok(
-        *extra_args, "-c", script,
-        PYTHON_JIT=jit, PYTHON_TRACE=trace, __isolated=False,
-    )
+    env = {"PYTHON_JIT": jit, "PYTHON_TRACE": trace, "__isolated": False}
+    if jit == "on":
+        env["PYTHON_JIT_WARMUP"] = "512"
+    res = script_helper.assert_python_ok(*extra_args, "-c", script, **env)
     out = res.out.decode().strip().splitlines()
     err = res.err.decode()
     return ast.literal_eval(out[-1]), err

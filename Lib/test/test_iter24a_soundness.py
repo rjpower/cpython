@@ -291,7 +291,7 @@ class TestMulAndMaskGuardSoundness(unittest.TestCase):
             "    for ch in s:\n"
             "        h = ((h ^ ord(ch)) * 16777619) & 0xFFFFFFFF\n"
             "    return h % mod\n"
-            "for _ in range(400):\n"
+            "for _ in range(1200):\n"
             "    r = _det_bucket('feature_segment_channel_fold_42', 1024)\n"
             "assert r == _det_bucket('feature_segment_channel_fold_42', 1024)\n"
         )

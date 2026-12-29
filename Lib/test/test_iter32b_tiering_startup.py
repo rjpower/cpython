@@ -102,13 +102,13 @@ class MethodVsTraceHandoffTests(unittest.TestCase):
                 append("</tr>")
             return "".join(buf)
 
-        r_kw = run_kw(5000)
-        r_cl = run_closure(5000)
+        r_kw = run_kw(25000)
+        r_cl = run_closure(25000)
         u = [1.0] * 100
         for _ in range(5):
             r_sn = part_A_times_u(u)
         rows = [["a&b", "c<d", "plain"] * 10 for _ in range(40)]
-        for _ in range(10):
+        for _ in range(30):
             r_mk = render_rows(rows)
 
         kw_tr = any(e[5] for e in t.trace_entries(run_kw.__code__))
@@ -217,7 +217,7 @@ class ShortTripRecoveryTests(unittest.TestCase):
                 s += x
             return s
 
-        for _ in range(40):
+        for _ in range(300):
             assert consume_gen(50) == 1225
 
         rows, cols = 20, 20
@@ -332,11 +332,11 @@ class DiversionRepairAndCompileEstimateTests(unittest.TestCase):
         r1 = big_dispatcher(seq, 28)
         u_cold = t.jit_unit(big_dispatcher.__code__)
 
-        # Now run genuinely hot (~15,000+ backedges) so it compiles cleanly.
-        r2 = big_dispatcher(seq, 400)
+        # Now run genuinely hot (> 65,536 backedges) so it compiles cleanly.
+        r2 = big_dispatcher(seq, 1600)
         u_hot = t.jit_unit(big_dispatcher.__code__)
         want_one = sum((x + 1) + x for x in seq)
-        print(repr((r1 == want_one * 28, r2 == want_one * 400, u_cold is not None, u_hot is not None)))
+        print(repr((r1 == want_one * 28, r2 == want_one * 1600, u_cold is not None, u_hot is not None)))
         """
         ok1, ok2, compiled_cold, compiled_hot = run_child(
             body, jit="on", trace="off",
@@ -400,9 +400,9 @@ class FastThenOptColdLoweringTests(unittest.TestCase):
 
         # Warm past OPT upgrade and Method-JIT compilation.
         total = 0
-        for i in range(2500):
+        for i in range(25000):
             total += compute_and_maybe_fail(i, i + 1)
-        assert total == sum((i * 3 + 1) + (i + 3) for i in range(2500))
+        assert total == sum((i * 3 + 1) + (i + 3) for i in range(25000))
 
         # Traceback after OPT + Method-JIT must report the exact same line & message.
         try:
@@ -414,7 +414,7 @@ class FastThenOptColdLoweringTests(unittest.TestCase):
 
         # Test a function that upgrades BEFORE frame inspection, and another
         # that gets inspected cold (pinned) and still runs hot cleanly.
-        for i in range(2500):
+        for i in range(25000):
             assert inspect_locals(i, 5) == (i + 5) * 2
         hot_locals = inspect_locals(10, 20, grab=True)
 
@@ -425,7 +425,7 @@ class FastThenOptColdLoweringTests(unittest.TestCase):
             return w
 
         cold_locals = cold_inspected(9, 4, grab=True)
-        for i in range(2500):
+        for i in range(25000):
             assert cold_inspected(i + 10, i) == 10
         after_locals = cold_inspected(9, 4, grab=True)
 

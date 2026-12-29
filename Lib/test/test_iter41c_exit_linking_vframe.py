@@ -27,10 +27,10 @@ if not hasattr(_testinternalcapi, "trace_entries"):
 
 def run_child(body, *, jit="on", trace="on", extra_args=()):
     script = "import _testinternalcapi as t\n" + textwrap.dedent(body)
-    res = script_helper.assert_python_ok(
-        *extra_args, "-c", script,
-        PYTHON_JIT=jit, PYTHON_TRACE=trace, __isolated=False,
-    )
+    env = {"PYTHON_JIT": jit, "PYTHON_TRACE": trace, "__isolated": False}
+    if jit == "on":
+        env["PYTHON_JIT_WARMUP"] = "512"
+    res = script_helper.assert_python_ok(*extra_args, "-c", script, **env)
     out = res.out.decode().strip().splitlines()
     err = res.err.decode()
     return ast.literal_eval(out[-1]), err
@@ -68,7 +68,7 @@ class ExitLinkingPolicyTests(unittest.TestCase):
         pairs = [(pts[i], pts[j]) for i in range(len(pts)) for j in range(i + 1, len(pts))]
         top_pairs = pairs * 2
         r1 = 0.0
-        for _ in range(200):
+        for _ in range(1500):
             r1 += sum_pairs(top_pairs, 0.01)
         r2 = sibling_loops(pairs, pts, 0.01)
         stats = t.trace_summary()
@@ -136,7 +136,7 @@ class ExitLinkingPolicyTests(unittest.TestCase):
         # Phase 1: compile on normal trips, then switch to short trips to
         # trigger thrash retirement into exponential-backoff cooldown.
         r1 = 0
-        for _ in range(80):
+        for _ in range(700):
             r1 += work(warm_xs)
         for _ in range(600):
             r1 += work(short_xs)
@@ -264,7 +264,7 @@ class VirtualizedPushPlanTests(unittest.TestCase):
                 logger.debug("hello %s")
 
         lg = Logger(30)
-        bench(lg, 2000)
+        bench(lg, 30000)
         lg.level = 10
         bench(lg, 2)
         print(repr((len(lg.records), lg.records[0])))

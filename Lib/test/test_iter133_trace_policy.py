@@ -227,8 +227,9 @@ class CollapsedTracePolicyTests(unittest.TestCase):
 
         xs = list(range(30))
         expect = sum(x * 2 + 1 for x in xs)
-        # Compile healthy_loop under JIT=on / TRACE=on.
-        for _ in range(80):
+        # Compile healthy_loop under JIT=on / TRACE=on (linear payback
+        # threshold under iter133a method policy + 500-trip trace warmup).
+        for _ in range(500):
             assert healthy_loop(xs) == expect
         assert any(e[1] == 2 for e in t.trace_entries(healthy_loop.__code__))
 

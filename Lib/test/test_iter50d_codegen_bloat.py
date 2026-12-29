@@ -35,6 +35,7 @@ B64 = base64.b64encode(DATA)
 def _run_ir_dump(snippet, func_names):
     env = os.environ.copy()
     env["PYTHON_JIT"] = "on"
+    env["PYTHON_JIT_WARMUP"] = "512"
     env["PYTHON_TRACE"] = "off"
     env["PYTHON_METHOD_DUMP"] = "ir"
     proc = subprocess.run(
@@ -136,9 +137,9 @@ def stmt_call_retire_loop(n):
         non_inlined_callee(i + 1)
     return 0
 
-bench_b64_like(200)
-getattr_mod_loop(2000)
-stmt_call_retire_loop(2000)
+bench_b64_like(2000)
+getattr_mod_loop(20000)
+stmt_call_retire_loop(20000)
 """
         m = _run_ir_dump(
             snippet,

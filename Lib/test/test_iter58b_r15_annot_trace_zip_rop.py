@@ -87,6 +87,7 @@ class SideTraceAnnotationTests(unittest.TestCase):
             """,
             extra_env={
                 "PYTHON_JIT": "on",
+                "PYTHON_JIT_WARMUP": "512",
                 "PYTHON_TRACE": "on",
                 "PYTHON_JIT_ANNOTATE": "1",
             },
@@ -143,6 +144,7 @@ class SideTraceAnnotationTests(unittest.TestCase):
             """,
             extra_env={
                 "PYTHON_JIT": "on",
+                "PYTHON_JIT_WARMUP": "512",
                 "PYTHON_TRACE": "on",
                 "PYTHON_JIT_ANNOTATE": "1",
             },

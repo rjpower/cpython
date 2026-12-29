@@ -167,7 +167,7 @@ class TestDomainIrEmissionAndPrinterFormatting(unittest.TestCase):
                 for _ in range(n):
                     out = base64.b64encode(buf)
                 return out
-            for _ in range(200):
+            for _ in range(600):
                 res = encode_loop(b"hello world 123456", 50)
             assert res == b"aGVsbG8gd29ybGQgMTIzNDU2"
             print("OK")

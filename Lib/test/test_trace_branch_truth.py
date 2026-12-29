@@ -50,7 +50,7 @@ def run_child(body, **env):
                 "why": comp["why"] if comp else None,
             }
     """) + textwrap.dedent(body)
-    merged = {"PYTHON_JIT": "on", "PYTHON_TRACE": "on"}
+    merged = {"PYTHON_JIT": "on", "PYTHON_JIT_WARMUP": "512", "PYTHON_TRACE": "on"}
     merged.update(env)
     res = script_helper.assert_python_ok("-c", script, __isolated=False, **merged)
     return ast.literal_eval(res.out.decode().splitlines()[-1])
@@ -75,8 +75,10 @@ def run_side(body, jit="always", trace="always"):
             after = t.trace_side_stats()
             return {k: after[k] - before[k] for k in before}
     """) + textwrap.dedent(body)
-    res = script_helper.assert_python_ok(
-        "-c", script, PYTHON_JIT=jit, PYTHON_TRACE=trace, __isolated=False)
+    env = {"PYTHON_JIT": jit, "PYTHON_TRACE": trace, "__isolated": False}
+    if jit == "on":
+        env["PYTHON_JIT_WARMUP"] = "512"
+    res = script_helper.assert_python_ok("-c", script, **env)
     return ast.literal_eval(res.out.decode().splitlines()[-1])
 
 

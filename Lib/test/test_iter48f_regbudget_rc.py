@@ -28,6 +28,8 @@ def _run_py(src, *, jit="on", trace="off", annotate=False, perf_map=False,
             malloc_debug=False, timeout=60):
     env = os.environ.copy()
     env["PYTHON_JIT"] = jit
+    if jit == "on":
+        env["PYTHON_JIT_WARMUP"] = "512"
     env["PYTHON_TRACE"] = trace
     if annotate:
         env["PYTHON_JIT_ANNOTATE"] = "1"
@@ -104,14 +106,14 @@ class TestIter48FRegBudgetAndRC(unittest.TestCase):
 
         # Also exercise stdlib copy._deepcopy_tuple directly (Iter 47 regression target).
         sample_tup = ({"a": [1, 2, 3]}, [4, 5, 6], ("x", "y", [7, 8]))
-        for _ in range(150):
+        for _ in range(1200):
             cp = copy.deepcopy(sample_tup)
             assert cp == sample_tup
 
         items = [[i, i + 1] for i in range(25)]
         d = {"k": "v", "flag": True}
         rc_total = 0
-        for _ in range(150):
+        for _ in range(1200):
             memo = {}
             out, seen, _ = call_rc_loop(items, memo, d, "T")
             rc_total += seen + len(out)
@@ -209,7 +211,7 @@ class TestIter48FRegBudgetAndRC(unittest.TestCase):
         items = [[i, i + 1] for i in range(25)]
         d = {"k": "v", "flag": True}
         rc_total = 0
-        for _ in range(150):
+        for _ in range(1200):
             memo = {}
             out, seen, _ = call_rc_loop(items, memo, d, "T")
             rc_total += seen + len(out)

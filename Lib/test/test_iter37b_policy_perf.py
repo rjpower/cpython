@@ -130,23 +130,23 @@ class CostAwareAdmissionTests(unittest.TestCase):
                     c += i
             return a + b + c
 
-        # 1. Active loop compiles eagerly on a single call (> 1024 backedges).
-        loop_val = hot_loop(1200)
+        # 1. Hot loop compiles once past linear payback.
+        loop_val = hot_loop(30000)
         loop_compiled = t.jit_unit(hot_loop.__code__) is not None
 
-        # 2. Tiny clean leaf compiles eagerly around 1024 calls.
+        # 2. Tiny clean leaf compiles once past linear payback.
         leaf_sum = 0.0
-        for i in range(1100):
+        for i in range(15000):
             leaf_sum += tiny_leaf(i & 31, (i + 1) & 31)
         leaf_compiled = t.jit_unit(tiny_leaf.__code__) is not None
 
         # 3. Entry-driven flat dispatcher defers at 1200 calls, then compiles
-        #    once sustained heat is reached.
+        #    once sustained linear-payback heat is reached.
         d_acc = 0
         for i in range(1200):
             d_acc += flat_dispatcher(i, i & 3)
         flat_deferred_at_1200 = t.jit_unit(flat_dispatcher.__code__) is None
-        for i in range(1200, 10000):
+        for i in range(1200, 40000):
             d_acc += flat_dispatcher(i, i & 3)
         flat_compiled_at_10000 = t.jit_unit(flat_dispatcher.__code__) is not None
 
@@ -156,12 +156,12 @@ class CostAwareAdmissionTests(unittest.TestCase):
         for i in range(1200):
             c_acc += cold_loop_fn(i, False)
         cold_loop_deferred = t.jit_unit(cold_loop_fn.__code__) is None
-        for i in range(1200, 9000):
+        for i in range(1200, 40000):
             c_acc += cold_loop_fn(i, False)
         cold_loop_compiled = t.jit_unit(cold_loop_fn.__code__) is not None
 
         print(repr((
-            loop_val == sum((i * 3) ^ 1 for i in range(1200)),
+            loop_val == sum((i * 3) ^ 1 for i in range(30000)),
             loop_compiled,
             leaf_compiled,
             flat_deferred_at_1200,
@@ -392,7 +392,7 @@ class TraceFactBranchSettlingTests(unittest.TestCase):
 
         visited = {(i, i * 2) for i in range(100)}
         pairs = [(i % 100, (i % 100) * 2) for i in range(1000)]
-        for _ in range(15):
+        for _ in range(30):
             assert scan_pairs(pairs, visited) == 1000
         entries = t.trace_entries(scan_pairs.__code__)
         print("INSTALLED:", any(e[5] for e in entries))

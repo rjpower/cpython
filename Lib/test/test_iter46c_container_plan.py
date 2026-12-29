@@ -9,6 +9,7 @@ def _method_dump_summary(code_snippet, func_name):
     """Run code_snippet under -X method_dump=summary and return (hot_bytes, cold_bytes, nblocks)."""
     env = dict(
         PYTHON_JIT="on",
+        PYTHON_JIT_WARMUP="512",
         PYTHON_TRACE="off",
     )
     proc = subprocess.run(
@@ -443,30 +444,30 @@ def bfs_u32_str(adj, start):
 
 s_str = [f"k{i}" for i in range(60)]
 s_tup = [(i, i + 1) for i in range(60)]
-for _ in range(80):
+for _ in range(400):
     assert set_add_mono_str(set(), s_str) == 60
     assert set_add_other(set(), s_tup) == 60
 
 # Trigger polymorphic str+int feedback on set_add_poly before Method JIT compiles
 # by forcing a miss/respecialize or exercising mixed keys.
-for i in range(80):
+for i in range(400):
     assert set_add_poly(set(), s_str if i % 2 == 0 else list(range(60))) == 60
 
 n = 70000
 keys = [f"n{i}" for i in range(n)]
 big_d = {keys[i]: i for i in range(n)}
 probe = keys[:60]
-for _ in range(80):
+for _ in range(400):
     assert dict_u32_str(big_d, probe) == 1770
 
 small_d = {f"s{i}": i for i in range(40)}
 small_d.update({i: i for i in range(40)})
 small_ks = [f"s{i}" for i in range(40)] + list(range(40))
-for _ in range(80):
+for _ in range(400):
     assert dict_u8_poly(small_d, small_ks) == 1560
 
 u_d = {f"u{i}": i for i in range(50)}
-for _ in range(80):
+for _ in range(400):
     assert items_unicode_only(u_d) == 1225
 
 adj = {keys[i]: {keys[(i + 1) % n]: None} for i in range(n)}
@@ -474,7 +475,7 @@ adj[keys[0]] = {keys[1]: None, keys[2]: None}
 adj[keys[1]] = {keys[3]: None}
 adj[keys[2]] = {keys[3]: None}
 adj[keys[3]] = {}
-for _ in range(300):
+for _ in range(3000):
     assert bfs_u32_str(adj, keys[0]) == 4
 """
         m_mono, log = _method_dump_summary(code, "set_add_mono_str")
@@ -519,7 +520,7 @@ sd = {f"k{i}": i for i in range(50)}
 sks = list(sd.keys())
 td = {(i, i + 1): i for i in range(50)}
 tks = list(td.keys())
-for _ in range(50):
+for _ in range(400):
     assert lookup_str(sd, sks) == 1225
     assert lookup_tuple(td, tks) == 1225
 """

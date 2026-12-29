@@ -26,6 +26,7 @@
 #include "pycore_rop_metadata.h"
 #include "pycore_tstate.h"
 #include "pycore_tuple.h"
+#include "pycore_typeobject.h"
 #include "jit_intrinsic_emit.h"
 #include "jit_ir.h"
 #include "pycore_value.h"
@@ -1824,6 +1825,167 @@ _PyMethodJit_BeEmitNodrainClosesPreservingExc(MJBlockEmit *be,
     }
 }
 
+/* Unwrap a compile-time constant PyObject* (either direct core.Const or
+ * own.Dup(core.Const)) whose provenance is immortal or keepalive-pinned. */
+static int
+wc_unwrap_const_obj_word(const MJMethod *m, JitInsSpan sp, _PyJitRef ref,
+                         PyObject **out_obj)
+{
+    if (ref >= sp.n) {
+        return 0;
+    }
+    if (sp.ins[ref].op == _PyJIT_OP_own_Dup && sp.ins[ref].nargs == 1) {
+        ref = _PyJitSpan_Operands(sp, &sp.ins[ref])[0];
+    }
+    if (ref >= sp.n || sp.ins[ref].op != _PyJIT_OP_core_Const ||
+        sp.ins[ref].rep != _PyJIT_REP_WORD)
+    {
+        return 0;
+    }
+    MJConstOrigin origin = mj_const_origin(&sp.ins[ref]);
+    if (origin != MJ_CONST_IMMORTAL && origin != MJ_CONST_PINNED) {
+        return 0;
+    }
+    PyValueBorrow cv = {(uintptr_t)sp.ins[ref].imm};
+    if (PyValue_IsNull(cv) || !PyValue_IsObject(cv)) {
+        return 0;
+    }
+    PyObject *obj = PyValue_AsKnownObjectBorrow(cv);
+    if (!_Py_IsImmortal(obj) && !_PyMethodJit_KeepaliveContains(m, obj)) {
+        return 0;
+    }
+    *out_obj = obj;
+    return 1;
+}
+
+static const PyMethodDef *
+wc_resolve_const_method_def(const WordCtx *wc, const MJBlockEmit *be,
+                            JitInsSpan sp, uintptr_t ptr)
+{
+    if (ptr == (uintptr_t)wc->baked_bound_def) {
+        return (const PyMethodDef *)ptr;
+    }
+    if (be->ebb == NULL ||
+        _PyIR_HandlerFamily[wc->m->winfo[wc->w].handler] != IR_FAMILY_Call)
+    {
+        return NULL;
+    }
+    int fn_slot = (int)IR_B(wc->m->words[wc->w]);
+    if (fn_slot < 0 || fn_slot >= (int)be->ebb->nslots_used ||
+        be->ebb->slot_val[fn_slot] == _PyJIT_NO_REF)
+    {
+        return NULL;
+    }
+    PyObject *fo = NULL;
+    if (!wc_unwrap_const_obj_word(wc->m, sp, be->ebb->slot_val[fn_slot], &fo)) {
+        return NULL;
+    }
+    if (Py_IS_TYPE(fo, &PyMethodDescr_Type) &&
+        (uintptr_t)((const PyMethodDescrObject *)fo)->d_method == ptr)
+    {
+        return (const PyMethodDef *)ptr;
+    }
+    if (Py_IS_TYPE(fo, &PyCFunction_Type) &&
+        (uintptr_t)((const PyCFunctionObject *)fo)->m_ml == ptr)
+    {
+        return (const PyMethodDef *)ptr;
+    }
+    return NULL;
+}
+
+/* Fold immutable metadata loads on compile-time constant method descriptors
+ * and functions (from baked GetMethod / co_consts / watched globals) so
+ * downstream Call.Descriptor* / Call.Exact drop redundant type, flag, and
+ * indirect method-pointer checks during expansion.  Returns 1 if folded,
+ * 0 to continue normal expansion, -1 on fatal error. */
+static int
+wc_try_fold_const_descr_op(WordCtx *wc, MJBlockEmit *be,
+                           const _PyJitTplOp *op, const _PyJitRef *args, int n)
+{
+    if (wc->m->tier != MJ_TIER_OPT ||
+        _PyMethodCfg_IsCold(be->m, jit_block_id(be->bid)) ||
+        op->dst == _PyJIT_TPL_NO_VALUE || n != 1)
+    {
+        return 0;
+    }
+    JitInsSpan sp = _PyJitIR_Span(
+        _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
+    if (op->op == _PyJIT_OP_val_AsObject ||
+        op->op == _PyJIT_OP_val_IsObject ||
+        op->op == _PyJIT_OP_val_Present)
+    {
+        PyObject *obj = NULL;
+        if (!wc_unwrap_const_obj_word(wc->m, sp, args[0], &obj)) {
+            return 0;
+        }
+        _PyJitRef folded = (op->op == _PyJIT_OP_val_AsObject)
+            ? _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)obj)
+            : _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1);
+        wc_def_val(wc, be, op->dst, folded);
+        return wc->m->failed ? -1 : 1;
+    }
+    if (op->op != _PyJIT_OP_obj_LoadField || args[0] >= sp.n ||
+        sp.ins[args[0]].op != _PyJIT_OP_core_Const ||
+        sp.ins[args[0]].rep != _PyJIT_REP_PTR ||
+        sp.ins[args[0]].imm == 0)
+    {
+        return 0;
+    }
+    uintptr_t ptr = (uintptr_t)sp.ins[args[0]].imm;
+    if (op->aux == _PyJIT_FIELD_Object_type ||
+        op->aux == _PyJIT_FIELD_MethodDescr_method ||
+        op->aux == _PyJIT_FIELD_MethodDescr_d_type)
+    {
+        PyObject *obj = (PyObject *)ptr;
+        if (!_Py_IsImmortal(obj) && !_PyMethodJit_KeepaliveContains(wc->m, obj)) {
+            return 0;
+        }
+        if (op->aux == _PyJIT_FIELD_Object_type) {
+            PyTypeObject *tp = Py_TYPE(obj);
+            if (!_PyJitType_HasImmutableClass(tp)) {
+                return 0;
+            }
+            wc_def_val(wc, be, op->dst,
+                       _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
+                                            (int64_t)(uintptr_t)tp));
+            return wc->m->failed ? -1 : 1;
+        }
+        if (!Py_IS_TYPE(obj, &PyMethodDescr_Type)) {
+            return 0;
+        }
+        const PyMethodDescrObject *md = (const PyMethodDescrObject *)obj;
+        uintptr_t fptr = (op->aux == _PyJIT_FIELD_MethodDescr_method)
+            ? (uintptr_t)md->d_method : (uintptr_t)md->d_common.d_type;
+        if (fptr == 0) {
+            return 0;
+        }
+        wc_def_val(wc, be, op->dst,
+                   _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, (int64_t)fptr));
+        return wc->m->failed ? -1 : 1;
+    }
+    if (op->aux == _PyJIT_FIELD_MethodDef_flags ||
+        op->aux == _PyJIT_FIELD_MethodDef_meth)
+    {
+        const PyMethodDef *ml = wc_resolve_const_method_def(wc, be, sp, ptr);
+        if (ml == NULL) {
+            return 0;
+        }
+        if (op->aux == _PyJIT_FIELD_MethodDef_flags) {
+            wc_def_val(wc, be, op->dst,
+                       _PyMethodJit_BeConst(be, op->rep, (int64_t)ml->ml_flags));
+            return wc->m->failed ? -1 : 1;
+        }
+        if (ml->ml_meth == NULL) {
+            return 0;
+        }
+        wc_def_val(wc, be, op->dst,
+                   _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
+                                        (int64_t)(uintptr_t)ml->ml_meth));
+        return wc->m->failed ? -1 : 1;
+    }
+    return 0;
+}
+
 static int
 wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyJitTplBlock *tb,
              int op_idx, const _PyJitTplOp *op, const _PyJitTplOp *next_op)
@@ -1885,6 +2047,11 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyJitTplBlock *tb,
         if (fo_rc != 0) {
             return fo_rc;
         }
+    }
+
+    int descr_rc = wc_try_fold_const_descr_op(wc, be, op, args, n);
+    if (descr_rc != 0) {
+        return descr_rc < 0 ? -1 : 0;
     }
 
     int ex_rc = wc_try_expand_exact_call_op(wc, be, op, args, n);
@@ -2105,6 +2272,261 @@ _PyMethodJit_TplReadRecipeField(MJTplWalk *tw, MJBlockEmit *be,
     return -1;
 }
 
+static PyObject *
+wc_word_attr_name(const WordCtx *wc)
+{
+    if (wc->m->code == NULL || wc->m->code->co_names == NULL ||
+        !PyTuple_Check(wc->m->code->co_names))
+    {
+        return NULL;
+    }
+    int h = wc->m->winfo[wc->w].handler;
+    const _PyIRFormat *fmt = _PyIR_FormatOf(h);
+    _PyIRWord word = wc->m->words[wc->w];
+    uint32_t name_idx;
+    if (fmt->imm == _PyIR_LOC_D) {
+        name_idx = IR_D(word);
+    }
+    else if (fmt->imm == _PyIR_LOC_C) {
+        name_idx = IR_C(word);
+    }
+    else {
+        return NULL;
+    }
+    if (name_idx >= (uint32_t)PyTuple_GET_SIZE(wc->m->code->co_names)) {
+        return NULL;
+    }
+    PyObject *name = _PyTrace_NameAt(wc->m->code, name_idx);
+    return (name != NULL && PyUnicode_CheckExact(name)) ? name : NULL;
+}
+
+/* Verify that a monomorphic class-value GetMethod / GetAttr feedback entry is
+ * still live and consistent with the guarded type version before baking its
+ * fields as compile-time constants.  The hot path still guards the exact type
+ * version (plus inline-values validity / lazy-dict absence / metaclass version
+ * as required by the arm), so type mutation, instance shadowing, or type GC
+ * fails the guard before any use of the baked constant. */
+/* Return 1 if a later word in the same straight-line EBB is an inline
+ * Call.Bound1 / Call.Bound2 / Call.BoundMethod2 consuming this GetMethod's
+ * callable slot.  In that intra-block case, dom_transfer.c / verify.c V63
+ * (mj_verify_slot_attr_borrowed) require AttrEntry.class_value provenance to
+ * prove own.Close(fn) is SAFE_DEALLOC so shape/object facts survive across
+ * inline bound calls like list.append(obj.x).  Never bake type_version without
+ * class_value (they must stay atomic), so skip baking the whole entry when a
+ * mortal class_value feeds an intra-EBB inline bound call. */
+static int
+wc_ebb_has_inline_bound_call(const WordCtx *wc)
+{
+    const MJMethod *m = wc->m;
+    int h = m->winfo[wc->w].handler;
+    if (_PyIR_HandlerFamily[h] != IR_FAMILY_GetMethod) {
+        return 0;
+    }
+    int callable_slot = (int)IR_A(m->words[wc->w]);
+    uint32_t nw = m->winfo[wc->w].ebb_next;
+    while (nw != UINT32_MAX && nw < m->nwords) {
+        int nh = m->winfo[nw].handler;
+        int narm = _PyIR_DeclaredArm(nh);
+        if ((narm == ROP_HANDLER_Call_Bound1 ||
+             narm == ROP_HANDLER_Call_Bound2 ||
+             narm == ROP_HANDLER_Call_BoundMethod2) &&
+            (int)IR_B(m->words[nw]) == callable_slot)
+        {
+            return 1;
+        }
+        nw = m->winfo[nw].ebb_next;
+    }
+    return 0;
+}
+
+static int
+wc_attr_class_value_fb_valid(const WordCtx *wc, int arm, const _PyFbAttr *afb)
+{
+    int is_class_arm = (arm == ROP_HANDLER_GetAttr_Class ||
+                        arm == ROP_HANDLER_GetMethod_ClassMethod);
+    uint32_t guard_tv = is_class_arm ? afb->class_version : afb->type_version;
+    if (guard_tv == 0) {
+        return 0;
+    }
+    PyValueBorrow cv = _PyValueGuarded_Load(afb->class_value);
+    if (PyValue_IsNull(cv) || PyValue_IsMalformed(cv)) {
+        return 0;
+    }
+    if (PyValue_IsPointerSpace(cv) &&
+        !_Py_IsImmortal(PyValue_AsKnownObjectBorrow(cv)) &&
+        wc_ebb_has_inline_bound_call(wc))
+    {
+        return 0;
+    }
+    PyTypeObject *tp = _PyType_LookupByVersion(guard_tv);
+    if (tp == NULL || tp->tp_version_tag != guard_tv) {
+        return 0;
+    }
+    PyObject *name = wc_word_attr_name(wc);
+    if (name == NULL) {
+        return 0;
+    }
+    switch (arm) {
+        case ROP_HANDLER_GetMethod_NoDict:
+        case ROP_HANDLER_GetAttr_NonDescriptorNoDict:
+            if ((tp->tp_flags & (Py_TPFLAGS_INLINE_VALUES |
+                                 Py_TPFLAGS_MANAGED_DICT)) != 0 ||
+                tp->tp_dictoffset != 0)
+            {
+                return 0;
+            }
+            break;
+        case ROP_HANDLER_GetMethod_MethodValues:
+        case ROP_HANDLER_GetAttr_NonDescriptorValues:
+            if ((tp->tp_flags & Py_TPFLAGS_INLINE_VALUES) == 0) {
+                return 0;
+            }
+#ifndef Py_GIL_DISABLED
+            if (((PyHeapTypeObject *)tp)->ht_cached_keys == NULL ||
+                _PyDictKeys_StringLookup(
+                    ((PyHeapTypeObject *)tp)->ht_cached_keys, name) >= 0)
+            {
+                return 0;
+            }
+#endif
+            break;
+        case ROP_HANDLER_GetMethod_LazyDict:
+            if ((tp->tp_flags & Py_TPFLAGS_INLINE_VALUES) != 0) {
+                return 0;
+            }
+            if ((tp->tp_flags & Py_TPFLAGS_MANAGED_DICT) != 0) {
+                if (afb->dictoffset != 0) {
+                    return 0;
+                }
+            }
+            else if (tp->tp_dictoffset <= 0 ||
+                     tp->tp_dictoffset > INT32_MAX ||
+                     afb->dictoffset !=
+                         (uint32_t)(tp->tp_dictoffset - MANAGED_DICT_OFFSET))
+            {
+                return 0;
+            }
+            break;
+        case ROP_HANDLER_GetMethod_ClassMethod:
+            if (Py_TYPE(tp) != &PyType_Type || !PyValue_IsObject(cv) ||
+                !Py_IS_TYPE(PyValue_AsKnownObjectBorrow(cv), &PyClassMethod_Type) ||
+                (afb->type_version != 0 &&
+                 Py_TYPE(tp)->tp_version_tag != afb->type_version))
+            {
+                return 0;
+            }
+            break;
+        case ROP_HANDLER_GetAttr_Class:
+            if ((Py_TYPE(tp)->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) == 0) {
+                if (afb->type_version == 0 ||
+                    Py_TYPE(tp)->tp_version_tag != afb->type_version)
+                {
+                    return 0;
+                }
+            }
+            else if (afb->type_version != 0 &&
+                     Py_TYPE(tp)->tp_version_tag != afb->type_version)
+            {
+                return 0;
+            }
+            break;
+        default:
+            return 0;
+    }
+    PyValue live = PyValue_NULL;
+    unsigned int live_tv = 0;
+    int found = _PyType_TryLookupValueNoAlloc(tp, name, &live, &live_tv);
+    int ok = (found == 1 && live_tv == guard_tv &&
+              _PyValue_Word(live) == _PyValue_Word(cv));
+    PyValue_XCLOSE(live);
+    return ok;
+}
+
+/* Snapshot a validated monomorphic FB_ATTR field into a compile-time constant
+ * (pinning non-immortal AttrEntry.class_value objects in m->keepalive).
+ * Returns 1 if folded, 0 to fall back to dynamic fb load, -1 on error. */
+static int
+wc_try_expand_baked_attr_fb(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op)
+{
+    int h = wc->m->winfo[wc->w].handler;
+    int arm = _PyIR_DeclaredArm(h);
+    int is_shape_get = (h == ROP_HANDLER_GetAttr_Shape ||
+                        h == ROP_HANDLER_GetAttr_Shape_TL);
+    int is_shape_set = (h == ROP_HANDLER_AttrWrite_Shape ||
+                        h == ROP_HANDLER_AttrWrite_Shape_LL ||
+                        h == ROP_HANDLER_AttrWrite_Shape_TT);
+    int is_shape_add = (h == ROP_HANDLER_AttrWrite_ShapeAdd ||
+                        h == ROP_HANDLER_AttrWrite_ShapeAdd_LL);
+    int is_mod_attr = (arm == ROP_HANDLER_GetAttr_Module ||
+                       arm == ROP_HANDLER_GetMethod_Module);
+    int is_class_val_attr = (arm == ROP_HANDLER_GetMethod_NoDict ||
+                             arm == ROP_HANDLER_GetMethod_MethodValues ||
+                             arm == ROP_HANDLER_GetMethod_LazyDict ||
+                             arm == ROP_HANDLER_GetMethod_ClassMethod ||
+                             arm == ROP_HANDLER_GetAttr_Class ||
+                             arm == ROP_HANDLER_GetAttr_NonDescriptorValues ||
+                             arm == ROP_HANDLER_GetAttr_NonDescriptorNoDict);
+    /* Note: do NOT fold FB_GLOBAL fields here.  Stable watched globals already
+     * take try_expand_baked_global(); reaching wc_expand_fb_load for
+     * GlobalRead.Module/Builtin means the global was unwatched or its
+     * fb->globals_version was already stale relative to dk_version, so reading
+     * the live FB_GLOBAL slot lets the interpreter refresh it in place. */
+    if ((op->aux == _PyJIT_FIELD_AttrEntry_class_value && !is_class_val_attr) ||
+        !(is_shape_get || is_shape_set || is_shape_add || is_mod_attr ||
+          is_class_val_attr))
+    {
+        return 0;
+    }
+    const _PyFbHeader *fb = word_fb_entry(wc);
+    if (fb == NULL || fb->kind != FB_ATTR) {
+        return 0;
+    }
+    const _PyFbAttr *afb = (const _PyFbAttr *)fb;
+    int valid = 0;
+    if (is_mod_attr) {
+        /* Soundness: hot path still guards IsObject, PyModule_Type,
+         * DictKeys.version == keys_version (non-zero monotonic tag invalidated
+         * on any key layout change/delete/insert/resize), offset < dk_nentries,
+         * and val.Present. */
+        valid = (afb->dict_version != 0);
+    }
+    else if (is_class_val_attr) {
+        valid = wc_attr_class_value_fb_valid(wc, arm, afb);
+    }
+    else {
+        valid = (afb->type_version != 0 && afb->shape != 0 &&
+                 (!is_shape_get || afb->read_kind == _Py_FB_READ_SHAPE) &&
+                 (!is_shape_add || afb->shape_to != 0));
+    }
+    if (!valid) {
+        return 0;
+    }
+    int64_t cval = 0;
+    MJConstOrigin origin = MJ_CONST_IMMEDIATE;
+    if (!_PyMethodInline_SnapshotFbFieldOrigin(fb, op->aux, h, &cval, &origin)) {
+        return 0;
+    }
+    if (op->aux == _PyJIT_FIELD_AttrEntry_class_value) {
+        if (origin == MJ_CONST_PINNED) {
+            PyValueBorrow cv = {(uintptr_t)cval};
+            if (!PyValue_IsNull(cv) && PyValue_IsPointerSpace(cv) &&
+                !PyValue_IsMalformed(cv) &&
+                _PyMethodJit_KeepalivePin(
+                    wc->m, PyValue_AsKnownObjectBorrow(cv)) < 0)
+            {
+                return -1;
+            }
+        }
+        wc->val_rep[op->dst] = _PyJIT_REP_WORD;
+        wc_def_val(wc, be, op->dst,
+                   _PyMethodJit_BeConstOrigin(be, _PyJIT_REP_WORD, cval, origin));
+    }
+    else {
+        wc_def_val(wc, be, op->dst, _PyMethodJit_BeConst(be, op->rep, cval));
+    }
+    return wc->m->failed ? -1 : 1;
+}
+
 static int
 wc_expand_fb_load(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op)
 {
@@ -2143,50 +2565,11 @@ wc_expand_fb_load(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op)
     }
     if (!guarded && a->kind == _PyJIT_TPLARG_FB &&
         wc->m->tier == MJ_TIER_OPT &&
-        !_PyMethodCfg_IsCold(be->m, jit_block_id(be->bid)) &&
-        op->aux != _PyJIT_FIELD_AttrEntry_class_value)
+        !_PyMethodCfg_IsCold(be->m, jit_block_id(be->bid)))
     {
-        int h = wc->m->winfo[wc->w].handler;
-        int arm = _PyIR_DeclaredArm(h);
-        int is_shape_get = (h == ROP_HANDLER_GetAttr_Shape ||
-                            h == ROP_HANDLER_GetAttr_Shape_TL);
-        int is_shape_set = (h == ROP_HANDLER_AttrWrite_Shape ||
-                            h == ROP_HANDLER_AttrWrite_Shape_LL ||
-                            h == ROP_HANDLER_AttrWrite_Shape_TT);
-        int is_shape_add = (h == ROP_HANDLER_AttrWrite_ShapeAdd ||
-                            h == ROP_HANDLER_AttrWrite_ShapeAdd_LL);
-        int is_mod_attr = (arm == ROP_HANDLER_GetAttr_Module ||
-                           arm == ROP_HANDLER_GetMethod_Module);
-        /* Note: do NOT fold FB_GLOBAL fields here.  Stable watched globals
-         * already take try_expand_baked_global(); reaching wc_expand_fb_load
-         * for GlobalRead.Module/Builtin means the global was unwatched or its
-         * fb->globals_version was already stale relative to dk_version, so
-         * reading the live FB_GLOBAL slot lets the interpreter refresh it in
-         * place instead of permanently failing a stale baked constant. */
-        if (is_shape_get || is_shape_set || is_shape_add || is_mod_attr) {
-            const _PyFbHeader *fb = word_fb_entry(wc);
-            if (fb != NULL && fb->kind == FB_ATTR) {
-                const _PyFbAttr *afb = (const _PyFbAttr *)fb;
-                int valid = 0;
-                if (is_mod_attr) {
-                    /* Soundness: hot path still guards IsObject, PyModule_Type,
-                     * DictKeys.version == keys_version (non-zero monotonic tag
-                     * invalidated on any key layout change/delete/insert/resize),
-                     * offset < dk_nentries, and val.Present. */
-                    valid = (afb->dict_version != 0);
-                }
-                else {
-                    valid = (afb->type_version != 0 && afb->shape != 0 &&
-                             (!is_shape_get || afb->read_kind == _Py_FB_READ_SHAPE) &&
-                             (!is_shape_add || afb->shape_to != 0));
-                }
-                int64_t cval = 0;
-                if (valid && _PyMethodInline_SnapshotFbField(fb, op->aux, h, &cval)) {
-                    wc_def_val(wc, be, op->dst,
-                               _PyMethodJit_BeConst(be, op->rep, cval));
-                    return wc->m->failed ? -1 : 0;
-                }
-            }
+        int brc = wc_try_expand_baked_attr_fb(wc, be, op);
+        if (brc != 0) {
+            return brc < 0 ? -1 : 0;
         }
     }
     _PyJitRef base = wc_arg_ref(wc, be, a, _PyJIT_REP_PTR);
@@ -2229,6 +2612,15 @@ _PyMethodJit_TplExpandRecipe(MJTplWalk *tw, MJBlockEmit *be,
             rep = _PyJIT_REP_PTR;
         }
         _PyJitRef v = _PyMethodJit_TplArgRef(tw, be, va, rep);
+        if (field == _PyJIT_FIELD_AttrRecipe_class_value &&
+            rep == _PyJIT_REP_PTR && v != _PyJIT_NO_REF)
+        {
+            JitInsSpan sp = _PyJitIR_Span(
+                _PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
+            if (v < sp.n && sp.ins[v].rep == _PyJIT_REP_WORD) {
+                rep = _PyJIT_REP_WORD;
+            }
+        }
         rec->field[rec->n] = (uint16_t)field;
         rec->tpl_slot[rec->n] = -1;
         rec->cur_ref[rec->n] = v;
@@ -2520,7 +2912,15 @@ _PyMethodJit_TplExpandHomeOp(MJTplWalk *tw, MJBlockEmit *be,
             JitInsSpan bsp = _PyJitIR_Span(_PyMethodCfg_BlockIR(be->m, jit_block_id(be->bid)));
             if (r != _PyJIT_NO_REF && op->rep == _PyJIT_REP_PTR &&
                 r < bsp.n && bsp.ins[r].rep == _PyJIT_REP_WORD) {
-                r = _PyMethodJit_BeEmitUnary(be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, r);
+                PyObject *obj = NULL;
+                if (wc_unwrap_const_obj_word(be->m, bsp, r, &obj)) {
+                    r = _PyMethodJit_BeConst(
+                        be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)obj);
+                }
+                else {
+                    r = _PyMethodJit_BeEmitUnary(
+                        be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, r);
+                }
             }
             h->def_val(ctx, be, op->dst, r);
             return tw->m->failed ? -1 : 0;

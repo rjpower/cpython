@@ -675,6 +675,11 @@ frozen_hash_mix_bytes(uint64_t *h1, uint64_t *h2, const uint8_t *data, size_t le
 uint64_t
 _PyFrozenIR_SchemaHash(void)
 {
+    static uint64_t cached_hash = 0;
+    static int cached_ready = 0;
+    if (_Py_atomic_load_int_acquire(&cached_ready)) {
+        return _Py_atomic_load_uint64_relaxed(&cached_hash);
+    }
     uint64_t h = UINT64_C(14695981039346656037);
     h = fnv1a_u64(h, (uint64_t)_PyFROZEN_IR_SCHEMA_VERSION);
     h = fnv1a_u64(h, (uint64_t)sizeof(_PyCodeIR));
@@ -710,6 +715,8 @@ _PyFrozenIR_SchemaHash(void)
         h = fnv1a_u64(h, ((uint64_t)f->edges << 32) |
                          (uint64_t)f->events);
     }
+    _Py_atomic_store_uint64_relaxed(&cached_hash, h);
+    _Py_atomic_store_int_release(&cached_ready, 1);
     return h;
 }
 

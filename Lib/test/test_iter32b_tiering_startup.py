@@ -141,9 +141,10 @@ class MethodVsTraceHandoffTests(unittest.TestCase):
 class ShortTripRecoveryTests(unittest.TestCase):
 
     def test_short_to_long_foriter_and_while_recover_tracing(self):
-        # Loops warmed on 8-element inputs (10,000 calls = 80,000 backedges)
-        # must NOT stay permanently blacklisted when inputs later shift to
-        # 512 elements.
+        # Loops warmed on 8-element inputs past T_LOOP into temporary
+        # BLACKLISTED(SHORT_TRIP) (1,500 calls = 12,000 backedges, within the
+        # 16,384-backedge resample window) must NOT stay permanently
+        # blacklisted when inputs later shift to 512 elements.
         body = """
         def sum_list(a):
             s = 0
@@ -161,7 +162,7 @@ class ShortTripRecoveryTests(unittest.TestCase):
 
         short_l = list(range(8))
         long_l = list(range(512))
-        for _ in range(10000):
+        for _ in range(1500):
             assert sum_list(short_l) == 28
             assert sum_while(8, 0, 0, 0, 0) == 28
 
@@ -230,7 +231,8 @@ class ShortTripRecoveryTests(unittest.TestCase):
             dp_2d(mv, rows, cols)
 
         short_l = list(range(8))
-        # 15,000 calls * 8 = 120,000 backedges (> 500 + 4096 + 16384 + 65536).
+        # 15,000 calls * 8 = 120,000 backedges (well past the 1-resample
+        # 16,384-backedge saturation bound).
         for _ in range(15000):
             assert always_short(short_l) == 28
 

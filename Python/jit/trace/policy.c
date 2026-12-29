@@ -78,9 +78,9 @@ static const _PyTraceRootCostPolicy TRACE_ROOT_COST_POLICY = {
     .max_mega_call_sites             = 0u,
     .foriter_nested_min_len          = 8,
     .foriter_top_level_min_len       = 20,
-    .foriter_max_indexed_short_trips = 6u,
+    .foriter_max_indexed_short_trips = 3u,
     .foriter_range_defer_limit       = 4u,
-    .foriter_max_range_short_trips   = 8u,
+    .foriter_max_range_short_trips   = 5u,
 };
 
 /* ---- Names for diagnostics & telemetry ---- */
@@ -922,17 +922,22 @@ _PyTracePolicy_OnUnitRepublished(_PyTraceEntry *entry)
 
 typedef struct {
     uint8_t at_first;       // first abort blacklists in _PyTRACE_ON
-    uint8_t streak;         // consecutive aborts that blacklist in _PyTRACE_ON (0: none)
+    uint8_t streak;         // consecutive/bounded aborts that blacklist in _PyTRACE_ON (0: none)
+    uint8_t heat_gate_only; // apply streak only under default heat-gated _PyTRACE_ON
 } abort_rule;
 
 /* Per-cause abort policy table shared by root loops and side exits in default
  * mode.  Every abort counts toward _PyTRACE_MAX_ABORTS; a cause may also
- * blacklist at the first occurrence (generators) or after a short consecutive
- * streak (returns, which any other cause or a compile resets). */
+ * blacklist at the first occurrence (generators, fiber switches), after a
+ * consecutive return streak (which any other cause or a compile resets), or
+ * after a fast streak of leaves/refused aborts under default heat-gated
+ * _PyTRACE_ON so unviable trace loops promptly bypass OSR gates. */
 static const abort_rule abort_rules[_PyTrace_STATUS_COUNT] = {
     [_PyTrace_ABORT_GENERATOR]    = {.at_first = 1},
     [_PyTrace_ABORT_FIBER_SWITCH] = {.at_first = 1},
     [_PyTrace_ABORT_RETURN]       = {.streak = _PyTRACE_MAX_RETURN_ABORTS},
+    [_PyTrace_ABORT_LEAVES]       = {.streak = 2, .heat_gate_only = 1},
+    [_PyTrace_ABORT_REFUSED]      = {.streak = 2, .heat_gate_only = 1},
 };
 
 /* Doubling warm-up backoff (used for retired/evicted roots and side aborts). */
@@ -974,9 +979,25 @@ apply_abort_rule(const _PyTraceManager *mgr, _PyTraceStatus cause,
     int on = mgr->mode == _PyTRACE_ON;
     const abort_rule *rule = &abort_rules[cause];
     *aborts = (uint8_t)(*aborts + (on && rule->at_first ? _PyTRACE_MAX_ABORTS : 1));
-    *return_aborts = rule->streak ? (uint8_t)(*return_aborts + 1) : 0;
-    return *aborts >= _PyTRACE_MAX_ABORTS ||
-           (on && rule->streak && *return_aborts >= rule->streak);
+    if (cause == _PyTrace_ABORT_RETURN) {
+        *return_aborts = (uint8_t)(*return_aborts + 1);
+    }
+    else {
+        *return_aborts = 0;
+    }
+    if (*aborts >= _PyTRACE_MAX_ABORTS) {
+        return 1;
+    }
+    if (!on || !rule->streak) {
+        return 0;
+    }
+    if (cause == _PyTrace_ABORT_RETURN) {
+        return *return_aborts >= rule->streak;
+    }
+    if (rule->heat_gate_only && !mgr->use_heat_gate) {
+        return 0;
+    }
+    return *aborts >= rule->streak;
 }
 
 void
@@ -1254,10 +1275,14 @@ static void propagate_header_retirement(PyInterpreterState *interp,
                                         int blacklisted);
 
 /* Bounded saturating resample schedule for temporary short-trip rejections:
- * sleeps for 4096, 16384, then 65536 backedges (up to 3 resamples) before
- * permanently blacklisting and bypassing the OSR gate. */
+ * allow 1 resample after 16384 backedges before permanently blacklisting and
+ * bypassing the OSR gate (avoids burning 86k backedges of OSR counter
+ * decrements on persistently short-trip loops while still letting
+ * warmup-short loops recover when inputs lengthen). */
+#define _PyTRACE_SHORT_TRIP_RESAMPLE_LIMIT 1u
+
 static const int32_t SHORT_TRIP_RESAMPLE_DELAYS[_PyTRACE_SHORT_TRIP_MAX_RESAMPLES] = {
-    4096, 16384, 65536,
+    16384, 16384, 16384,
 };
 
 /* Exponential backoff cooldown for thrash-retired entries: quadruples from
@@ -1308,7 +1333,8 @@ reject_short_trip(PyInterpreterState *interp, _PyTraceEntry *entry, int propagat
         if (entry->temp_resamples < _PyTRACE_SHORT_TRIP_MAX_RESAMPLES) {
             entry->temp_resamples++;
         }
-        if (entry->temp_resamples >= _PyTRACE_SHORT_TRIP_MAX_RESAMPLES) {
+        if (entry->temp_resamples >= _PyTRACE_SHORT_TRIP_RESAMPLE_LIMIT) {
+            entry->temp_resamples = _PyTRACE_SHORT_TRIP_MAX_RESAMPLES;
             entry->reject_reason = _PyTRACE_REJECT_UNSUPPORTED;
         }
     }
@@ -1535,6 +1561,63 @@ prefilter_short_foriter(PyInterpreterState *interp, const _PyTraceManager *mgr,
     return prefilter_short_total_and_rem(interp, entry, total, rem, min_len);
 }
 
+/* Known-length ForIter handlers whose container/iterator length is directly
+ * inspected by inspect_foriter_trip() / prefilter_short_foriter() (matching
+ * codegen.c:is_peekable_for_iter, which intentionally omits loop_entry_slot
+ * on these headers). */
+static int
+is_peekable_for_iter_handler(int hdr_h)
+{
+    return hdr_h == ROP_HANDLER_ForIter_List ||
+           hdr_h == ROP_HANDLER_ForIter_Tuple ||
+           hdr_h == ROP_HANDLER_ForIter_Range ||
+           hdr_h == ROP_HANDLER_ForIter_Dict ||
+           hdr_h == ROP_HANDLER_ForIter_DictItems ||
+           hdr_h == ROP_HANDLER_ForIter_DictValues ||
+           hdr_h == ROP_HANDLER_ForIter_Set ||
+           hdr_h == ROP_HANDLER_ForIter_FrozenSet ||
+           hdr_h == ROP_HANDLER_ForIter_Indexed ||
+           hdr_h == ROP_HANDLER_ForIter_Gen;
+}
+
+/* Matches codegen.c:mj_loop_is_numeric_compute(): under spend Band 1+,
+ * codegen only guarantees loop_entry_slot emission for non-peekable loops
+ * that satisfy this predicate.  Non-numeric loops may omit loop_entry_slot,
+ * so total_entries == 0 on them provides no evidence of long trip length. */
+static int
+loop_has_numeric_compute(const _PyIRWord *words, uint32_t header,
+                         uint32_t loop_end)
+{
+    if (words == NULL || header >= loop_end) {
+        return 0;
+    }
+    for (uint32_t u = header; u < loop_end; ) {
+        uint32_t ulen = (uint32_t)_PyIR_WordLength(words[u]);
+        if (ulen == 0) {
+            break;
+        }
+        int h = (int)IR_HANDLER(words[u]);
+        if ((h >= ROP_HANDLER_Binary_Int_NB_INPLACE_ADD_LLL &&
+             h <= ROP_HANDLER_Binary_Float_NB_INPLACE_POWER) ||
+            h == ROP_HANDLER_Add_Float ||
+            h == ROP_HANDLER_Add_Float_TTT)
+        {
+            return 1;
+        }
+        u += ulen;
+    }
+    return 0;
+}
+
+static inline uint32_t
+entry_header_word(const _PyTraceEntry *e)
+{
+    if (e->header != UINT32_MAX) {
+        return e->header;
+    }
+    return e->site.slot != NULL ? e->site.slot->header : UINT32_MAX;
+}
+
 int
 _PyTracePolicy_TryRecoverShortTrip(PyInterpreterState *interp,
                                    _PyTraceManager *mgr,
@@ -1557,16 +1640,47 @@ _PyTracePolicy_TryRecoverShortTrip(PyInterpreterState *interp,
         entry->short_trip_probing = 0;
         uint64_t took = (entry->armed_count > 0 && entry->armed_count < INT32_MAX)
             ? (uint64_t)entry->armed_count : 0u;
+        uint32_t header = (target != NULL && frame != NULL)
+            ? (uint32_t)(target - frame->ir_words) : entry->header;
         uint64_t seen_entries = 0u;
         if (entry->site.slot != NULL) {
             seen_entries = entry->site.slot->entries;
             entry->site.slot->entries = 0;
         }
-        uint64_t mean_trip = (seen_entries > 1u)
-            ? ((took > 0u ? took - 1u : 0u) / (seen_entries - 1u))
-            : took;
-        uint32_t header = (target != NULL && frame != NULL)
-            ? (uint32_t)(target - frame->ir_words) : entry->header;
+        uint32_t loop_end = entry->word;
+        if (header != UINT32_MAX && entry->exec != NULL) {
+            _PyTraceEntry *sib;
+            _Py_DLIST_FOR_EACH(sib, entry->exec->trace_entries, code_next) {
+                if (sib == entry || entry_header_word(sib) != header) {
+                    continue;
+                }
+                if (sib->word > loop_end && sib->word < entry->exec->nwords) {
+                    loop_end = sib->word;
+                }
+                if (sib->site.slot != NULL) {
+                    seen_entries += sib->site.slot->entries;
+                    sib->site.slot->entries = 0;
+                }
+            }
+        }
+        uint64_t mean_trip;
+        if (seen_entries > 1u) {
+            mean_trip = (took > 0u ? took - 1u : 0u) / (seen_entries - 1u);
+        }
+        else if (seen_entries == 1u) {
+            mean_trip = took;
+        }
+        else {
+            /* seen_entries == 0: only treat as a proven long uninterrupted
+             * trip when codegen unconditionally emitted loop_entry_slot
+             * (numeric compute loop); otherwise entry counting may have been
+             * omitted under spend Band 1+, so stay conservative. */
+            int has_counter = (header != UINT32_MAX &&
+                               entry->exec != NULL &&
+                               loop_has_numeric_compute(entry->exec->words,
+                                                        header, loop_end));
+            mean_trip = has_counter ? took : 0u;
+        }
         int nested = (header != UINT32_MAX)
             ? for_iter_has_enclosing_loop(entry->exec->code, header) : 0;
         uint32_t min_trip = nested ? pol->min_mean_trip_nested
@@ -1622,15 +1736,6 @@ _PyTracePolicy_TryRecoverShortTrip(PyInterpreterState *interp,
     return 0;
 }
 
-static inline uint32_t
-entry_header_word(const _PyTraceEntry *e)
-{
-    if (e->header != UINT32_MAX) {
-        return e->header;
-    }
-    return e->site.slot != NULL ? e->site.slot->header : UINT32_MAX;
-}
-
 static uint32_t
 fb_poly_arity(const _PyIRWord *words, const _PyFbHeader *fb)
 {
@@ -1649,7 +1754,8 @@ fb_poly_arity(const _PyIRWord *words, const _PyFbHeader *fb)
 
 static int
 check_loop_mean_trip(PyInterpreterState *interp, const _PyTraceManager *mgr,
-                     _PyTraceEntry *entry, uint32_t header,
+                     _PyTraceEntry *entry, const _PyInterpreterFrame *frame,
+                     const _PyInstr *target, uint32_t header,
                      uint32_t *out_loop_end, uint32_t *out_n_backedges)
 {
     const _PyTraceRootCostPolicy *pol = &TRACE_ROOT_COST_POLICY;
@@ -1681,8 +1787,36 @@ check_loop_mean_trip(PyInterpreterState *interp, const _PyTraceManager *mgr,
     }
     *out_loop_end = loop_end;
     *out_n_backedges = n_backedges;
-    if (total_entries == 0 || total_backedges < (uint64_t)mgr->t_loop) {
+    if (total_backedges < (uint64_t)mgr->t_loop) {
         return 1;
+    }
+    if (total_entries == 0) {
+        int hdr_h = (entry->exec != NULL && entry->exec->words != NULL &&
+                     header < entry->exec->nwords)
+            ? (int)IR_HANDLER(entry->exec->words[header]) : 0;
+        Py_ssize_t tmp_total = 0, tmp_rem = 0, tmp_min = 0;
+        int tmp_range = 0;
+        if (is_peekable_for_iter_handler(hdr_h) ||
+            inspect_foriter_trip(entry, frame, target,
+                                 &tmp_total, &tmp_rem,
+                                 &tmp_min, &tmp_range) != 0)
+        {
+            /* Known-length ForIter headers (including unspecialized
+             * ForIter.Generic over built-in containers/ranges) are verified
+             * directly by prefilter_short_foriter(). */
+            return 1;
+        }
+        if (loop_has_numeric_compute(entry->exec->words, header, loop_end)) {
+            /* Numeric compute loops always emit loop_entry_slot in all spend
+             * bands, so 0 preheader entries across >= t_loop backedges proves
+             * a single uninterrupted long trip (e.g. mid-loop OSR entry). */
+            return 1;
+        }
+        /* Non-numeric, non-peekable loops may omit loop_entry_slot under
+         * spend Band 1+; without entry-count evidence, do not assume infinite
+         * mean trip length. */
+        reject_short_trip(interp, entry, 1);
+        return 0;
     }
     /* Exclude the currently in-progress entry (which may be on iter 1 after a
      * ForIter deferral) so exact-T loops never round down to T-1. */
@@ -2117,7 +2251,7 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
     }
     uint32_t loop_end = backedge;
     uint32_t n_backedges = 1u;
-    if (!check_loop_mean_trip(interp, mgr, entry, header,
+    if (!check_loop_mean_trip(interp, mgr, entry, frame, target, header,
                               &loop_end, &n_backedges))
     {
         return 0;

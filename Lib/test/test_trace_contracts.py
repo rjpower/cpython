@@ -459,7 +459,9 @@ SOURCES = {
            if name.startswith("NB_INPLACE_") and name != "NB_INPLACE_ADD"},
         "NB_INPLACE_ADD": "c = [a]\nc[0] += b\nreturn c[0]",
     },
-    "AppendText": {"NB_INPLACE_ADD": "a += b; return a"},
+    # Use a 1-iteration loop so PYTHON_JIT=on's loop-free fast lowering does
+    # not skip StoreElim before force_arm inspects the AppendText word.
+    "AppendText": {"NB_INPLACE_ADD": "for _ in (0,):\n    a += b\nreturn a"},
     "Compare": {rel: f"return a {sym} b" for rel, sym in RELATIONS.items()},
     "TestBranch": {
         **{f"TEST_{rel}": f"if a {sym} b:\n    return True\nreturn False"

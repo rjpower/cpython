@@ -1844,7 +1844,7 @@ class TraceTemplateTests(unittest.TestCase):
 
     def test_generated_file_is_current(self):
         out = io.StringIO()
-        sources = sorted(str(p.relative_to(ROOT)) for p in _source_files())
+        sources = [str(ROOT / s) for s in sorted(str(p.relative_to(ROOT)) for p in _source_files())]
         pool = rop_templates.Pool()
         pool.consts = dict(self.pool.consts)
         pool.strings = dict(self.pool.strings)

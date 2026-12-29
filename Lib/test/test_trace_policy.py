@@ -151,17 +151,17 @@ class TracePolicyTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(budget, 8192)
         self.assertGreaterEqual(roots, 1)
-        # Cold older trees are evicted so live code bytes and active trees stay bounded.
-        self.assertGreaterEqual(evicted, 1)
+        # Global trace budget is a clean stop-admitting cap (no cold-tree eviction).
+        self.assertEqual(evicted, 0)
         self.assertLess(active_trees, 20)
         self.assertGreater(code_bytes, 0)
         self.assertLessEqual(code_bytes, budget)
 
     def test_cold_tree_eviction_under_tight_budget(self):
-        # Under a tight code budget, a colder/older loop is evicted to make room
-        # for a new hot loop, keeping live trace_code_bytes <= code_budget,
-        # preserving hot loops, never blacklisting evicted loops, and returning
-        # exact results for all loops.
+        # Under a tight code budget, admission stops cleanly at the global cap
+        # without evicting live traces: trace_code_bytes stays <= code_budget,
+        # existing hot trees stay COMPILED, unadmitted loops stay COUNTING
+        # (never blacklisted) and can compile once space is freed by unlink.
         got = run_eval("""
             import _testinternalcapi as t
 
@@ -170,44 +170,46 @@ class TracePolicyTests(unittest.TestCase):
                 exec(f"def f(n):\\n s = 0\\n for i in range(n):\\n  s += i + {k}\\n return s", ns)
                 return ns["f"]
 
-            cold_a = make_loop(1)
-            hot_b = make_loop(2)
-            new_c = make_loop(3)
-            new_d = make_loop(4)
+            first_a = make_loop(1)
+            later_b = make_loop(2)
+            later_c = make_loop(3)
+            later_d = make_loop(4)
 
-            assert cold_a(600) == 600 * 599 // 2 + 600
-            assert hot_b(50000) == 50000 * 49999 // 2 + 100000
-            # Both compiled; now compile new loops to exceed a tight 4 KiB budget.
-            assert new_c(2000) == 2000 * 1999 // 2 + 6000
-            assert new_d(2000) == 2000 * 1999 // 2 + 8000
+            assert first_a(600) == 600 * 599 // 2 + 600
+            # Subsequent loops exceed a tight 4 KiB budget and must not evict first_a.
+            assert later_b(2000) == 2000 * 1999 // 2 + 4000
+            assert later_c(2000) == 2000 * 1999 // 2 + 6000
+            assert later_d(2000) == 2000 * 1999 // 2 + 8000
 
             s1 = t.trace_summary()
-            cold_state_after_evict = [e[1] for e in t.trace_entries(cold_a.__code__)]
-            hot_state_after_evict = [e[1] for e in t.trace_entries(hot_b.__code__)]
+            first_state = [e[1] for e in t.trace_entries(first_a.__code__)]
+            later_states = [
+                [e[1] for e in t.trace_entries(fn.__code__)]
+                for fn in (later_b, later_c, later_d)
+            ]
 
-            # Evicted cold_a is still runnable with exact results and can recompile
-            # when hot again (not blacklisted).
-            assert cold_a(5000) == 5000 * 4999 // 2 + 5000
-            assert hot_b(5000) == 5000 * 4999 // 2 + 10000
-            assert new_c(500) == 500 * 499 // 2 + 1500
-            assert new_d(500) == 500 * 499 // 2 + 2000
-
-            cold_state_recompiled = [e[1] for e in t.trace_entries(cold_a.__code__)]
+            # Unlinking first_a frees budget so an unadmitted loop can now compile.
+            for e in t.trace_entries(first_a.__code__):
+                t.trace_unlink(first_a.__code__, e[0], 3)
+            # Re-run unadmitted loops well past backed-off thresholds.
+            for idx, fn in enumerate((later_b, later_c, later_d), 2):
+                assert fn(5000) == 5000 * 4999 // 2 + 5000 * idx
             s2 = t.trace_summary()
             print((s1["trees_evicted"], s1["trace_code_bytes"], s1["code_budget"],
-                   cold_state_after_evict, hot_state_after_evict,
-                   cold_state_recompiled, s2["trace_code_bytes"]))
+                   first_state, later_states, s2["trace_code_bytes"],
+                   s2["roots_compiled"] > s1["roots_compiled"]))
         """, jit="always", trace="on", extra_env={"PYTHON_TRACE_CODE_BUDGET": "4096"})
-        (evicted, bytes1, budget, cold_after, hot_after,
-         cold_recompiled, bytes2) = got
+        (evicted, bytes1, budget, first_state, later_states,
+         bytes2, admitted_after_unlink) = got
         COUNTING, COMPILED, BLACKLISTED = 0, 2, 3
-        self.assertGreaterEqual(evicted, 1)
+        self.assertEqual(evicted, 0)
         self.assertLessEqual(bytes1, budget)
         self.assertLessEqual(bytes2, budget)
-        self.assertEqual(cold_after, [COUNTING])
-        self.assertNotIn(BLACKLISTED, cold_after)
-        self.assertEqual(hot_after, [COMPILED])
-        self.assertEqual(cold_recompiled, [COMPILED])
+        self.assertEqual(first_state, [COMPILED])
+        for st in later_states:
+            self.assertNotIn(BLACKLISTED, st)
+        self.assertTrue(any(st == [COUNTING] for st in later_states))
+        self.assertTrue(admitted_after_unlink)
 
     def test_cold_exit_gated_by_heat_ratio(self):
         # A cold exit taken 1 time in 500 (0.2% < 1%) fires 200 times over
@@ -537,19 +539,21 @@ class TracePolicyTests(unittest.TestCase):
                 return s
 
             # Compile monomorphically on f0, then switch to 3 alternating callees
-            # (with side traces disabled so the call guard forces thrash -> reactive demotion).
+            # (with side traces disabled so the call guard forces thrash retirement).
             t.trace_configure(50, 0)
             assert shift_loop((f0,), 200) == 200
             for _ in range(15):
                 assert shift_loop((f0, f1, f2), 300) == 100 * 6
             shift_entries = t.trace_entries(shift_loop.__code__)
             shift_compiled = any(e[1] == COMPILED and e[5] for e in shift_entries)
-            print((poly_compiled, poly_thrash, shift_compiled))
+            shift_thrash = t.trace_aborts().get("thrash", 0)
+            print((poly_compiled, poly_thrash, shift_compiled, shift_thrash))
         """, jit="always", trace="on")
-        poly_compiled, poly_thrash, shift_compiled = got
+        poly_compiled, poly_thrash, shift_compiled, shift_thrash = got
         self.assertTrue(poly_compiled)
         self.assertEqual(poly_thrash, 0)
-        self.assertTrue(shift_compiled)
+        self.assertFalse(shift_compiled)
+        self.assertGreaterEqual(shift_thrash, 1)
 
 
 @JIT

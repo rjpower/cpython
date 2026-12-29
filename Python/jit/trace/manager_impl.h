@@ -57,6 +57,7 @@ struct _PyTraceManager {
     uint64_t evict_epoch;
     uint64_t compile_ns;
     void *summary_retired;
+    _PyTracePolicyState *policy_state;
     _PyTraceTestArmed test_armed;
 };
 

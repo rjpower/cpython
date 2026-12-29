@@ -634,6 +634,21 @@ _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTrace *tra
 {
     assert(entry->state == _PyTRACE_RECORDING && entry->trace == NULL);
     _PyTraceManager *mgr = _PyTrace_ManagerOf(interp);
+    size_t cb = _PyTrace_OwnCodeBytes((_PyCompiledTrace *)trace);
+    if (_PyTracePolicy_GlobalBudgetFull(mgr, cb)) {
+        trace->free(trace);
+        if (mgr->code_budget == 0) {
+            _PyTrace_SetState(entry, _PyTRACE_COUNTING, _PyTRACE_BL_NONE);
+            _PyTrace_Arm(entry, INT32_MAX);
+        }
+        else {
+            entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
+            _PyTrace_SetState(entry, _PyTRACE_COUNTING, _PyTRACE_BL_NONE);
+            _PyTrace_ArmEntry(entry);
+        }
+        _PyTrace_VerifyOsrState(interp, entry->exec);
+        return -1;
+    }
     trace->tree = trace;
     trace->owner = entry;
     trace->sides = NULL;
@@ -650,7 +665,6 @@ _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTrace *tra
     trace->side_eligible_exits = 0;
     trace->evict_epoch = ++mgr->evict_epoch;
     _PyList_InsertHead(&mgr->active_roots, &trace->active_node);
-    size_t cb = _PyTrace_OwnCodeBytes((_PyCompiledTrace *)trace);
     trace->tree_code_bytes = cb;
     _PyTrace_NoteCodeBytes(mgr, cb);
     mgr->roots_compiled++;
@@ -665,7 +679,6 @@ _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTrace *tra
     }
     _PyTrace_ArmEntry(entry);
     _PyTrace_VerifyOsrState(interp, entry->exec);
-    _PyTracePolicy_OnPostInstallBudget(interp, mgr, trace);
     return 0;
 }
 

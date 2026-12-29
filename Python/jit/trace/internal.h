@@ -25,8 +25,8 @@ extern "C" {
 /* Post-optimization Trace-JIT Tier-ROI summary computed over the steady-state
  * loop body (after trace.Loop) before native code emission.  Shared between
  * _PyTracePolicy_AcceptRootIR() (pre-emission positive-signal gate) and
- * _PyTracePolicy_AcceptCompiledRoot() (post-emission code-size/spill gate) so
- * the IR is scanned once and declined traces never pay native codegen cost. */
+ * _PyTracePolicy_AcceptCompiledRoot() (post-emission code-size gate) so the
+ * IR is scanned once and declined traces never pay native codegen cost. */
 typedef struct {
     uint32_t loop_insns;
     uint32_t c_calls;
@@ -41,6 +41,10 @@ typedef struct {
     uint32_t container_fast_ops;
     uint32_t explicit_container_ops;
 } _PyTraceTierROI;
+
+/* Opaque per-manager trace policy window and retirement state owned by
+ * Python/jit/trace/policy.c and attached directly to _PyTraceManager. */
+typedef struct _PyTracePolicyState _PyTracePolicyState;
 
 /* Trace policy internal hooks (Python/jit/trace/policy.c) */
 extern _PyTraceStatus _PyTracePolicy_ClassifyCompileError(void);

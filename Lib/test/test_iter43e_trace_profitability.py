@@ -350,35 +350,38 @@ class TraceProfitabilityTests(unittest.TestCase):
             self.assertIn("unstable", row["trace"])
 
     def test_linked_churn_retires_with_structured_attribution(self):
-        # A non-inlined trace tree whose side trace is taken on >80% of
-        # completed iterations after probation retires with reason=linked_churn
-        # and exact window-local window_linked / window_iters attribution.
+        # A non-numeric trace tree whose linked side exits + method exits push
+        # Checkpoint 2's weighted requirement (16 * expensive + 4 * method +
+        # 1 * linked_non_numeric) above completed iterations retires cleanly
+        # with reason=low_iters and exact window-local attribution.
         body = """
-        def churn_loop(xs):
-            s = 0
-            for x in xs:
-                if x & 1:
-                    s += x * 3
+        def churn_loop(keys, table, out):
+            ap = out.append
+            for k in keys:
+                v = table[k]
+                if v == 1:
+                    ap(10)
                 else:
-                    s += x + 1
-            return s
+                    ap(20)
+            return len(out)
 
-        # Compile on homogeneous even list, attach the side trace on a light
-        # 10% odd mix past the 65536-iteration probation window, then switch
-        # to alternating [2, 1] (>80% linked exits across root->side->root)
-        # so linked_churn fires cleanly.
-        r = 0
-        even = [2 * i for i in range(100)]
-        for _ in range(80):
-            r += churn_loop(even)
-        light_mix = ([2] * 9 + [1]) * 10
-        for _ in range(800):
-            r += churn_loop(light_mix)
-        churn = [2, 2] + [2, 1] * 60
-        for _ in range(400):
-            r += churn_loop(churn)
+        table = {"a": 1, "b": 2}
+        out = []
+        # Compile on homogeneous 'a' runs, attach side trace on 'b' at high
+        # trip count, then switch to short alternating 3-item trips where
+        # 4 * method + 1 * linked_non_numeric exceeds completed iterations.
+        for _ in range(40):
+            out.clear()
+            churn_loop(["a"] * 60, table, out)
+        for _ in range(10):
+            out.clear()
+            churn_loop((["a"] * 9 + ["b"]) * 8, table, out)
+        total = 0
+        for _ in range(1200):
+            out.clear()
+            total += churn_loop(["a", "a", "b"], table, out)
         summary = t.trace_summary()
-        print(repr((r, summary)))
+        print(repr((total, summary)))
         """
         want, _ = run_child(body, jit="off", trace="off")
         got, err = run_child(body, jit="on", trace="on",
@@ -387,11 +390,10 @@ class TraceProfitabilityTests(unittest.TestCase):
         summary = got[1]
         self.assertGreaterEqual(summary["aborts"].get("thrash", 0), 1)
         rows = parse_retirements(err)
-        churn_rows = [r for r in rows if r["reason"] == "linked_churn"]
-        self.assertGreaterEqual(len(churn_rows), 1,
-                                f"expected linked_churn row:\n{err}")
-        row = churn_rows[0]
-        self.assertGreater(row["window_linked"] * 5, row["window_iters"] * 4)
+        self.assertGreaterEqual(len(rows), 1, f"expected retirement row:\n{err}")
+        row = rows[0]
+        self.assertEqual(row["reason"], "low_iters")
+        self.assertGreater(row["min_iters"], row["window_iters"])
         self.assertIn("churn_loop", row["trace"])
 
 

@@ -304,7 +304,8 @@ class UnlinkJumpLeafEntryRestoreTests(unittest.TestCase):
         self.assertFalse(published_after)
 
     def test_eviction_restores_leaf_entry_and_keeps_exact_results(self):
-        # Under a tight trace code budget, evicting a leaf_entry loop's trace
+        # Under a tight trace code budget, admission stops cleanly at the cap
+        # without evicting live trees, and unlinking a leaf_entry loop's trace
         # restores leaf_entry cleanly without leaking leaf_entry == NULL.
         got = run_child("""
             def leaf_sum(n):
@@ -342,25 +343,29 @@ class UnlinkJumpLeafEntryRestoreTests(unittest.TestCase):
             assert leaf_sum(600) == 3 * (600 * 599 // 2)
             compiled_before = any(e[1] == 2 for e in t.trace_entries(leaf_sum.__code__))
 
-            # Compile other hot loops with high recent activity so leaf_sum
-            # (now idle) is the coldest active tree and gets evicted under a
-            # tight 4 KiB budget.
+            # Run other hot loops under a tight 4 KiB budget: stop-admitting
+            # keeps trace_code_bytes <= 4096 with 0 evictions.
             others = [make_other(k) for k in range(1, 5)]
             for idx, fn in enumerate(others, 1):
                 assert fn(2000) == 2000 * 1999 // 2 + 2000 * idx
-                for prev_i, prev_fn in enumerate(others[:idx], 1):
-                    assert prev_fn(5000) == 5000 * 4999 // 2 + 5000 * prev_i
 
-            evicted = t.trace_summary()["trees_evicted"]
+            s = t.trace_summary()
+            evicted = s["trees_evicted"]
+            under_cap = s["trace_code_bytes"] <= s["code_budget"]
+
+            # Explicitly unlink leaf_sum's traces and verify leaf_entry restores.
+            for e in t.trace_entries(leaf_sum.__code__):
+                t.trace_unlink(leaf_sum.__code__, e[0], 3)
             state_after = [e[1] for e in t.trace_entries(leaf_sum.__code__)]
             c0 = [e[6] for e in t.trace_entries(leaf_sum.__code__)]
             assert caller(30) == 3 * 435 + 1
             c1 = [e[6] for e in t.trace_entries(leaf_sum.__code__)]
-            print(repr((compiled_before, evicted >= 1, state_after, c0 == c1)))
+            print(repr((compiled_before, evicted == 0, under_cap, state_after, c0 == c1)))
         """, jit="always", trace="on", extra_env={"PYTHON_TRACE_CODE_BUDGET": "4096"})
-        compiled_before, evicted, state_after, leaf_restored = got
+        compiled_before, zero_evictions, under_cap, state_after, leaf_restored = got
         self.assertTrue(compiled_before)
-        self.assertTrue(evicted)
+        self.assertTrue(zero_evictions)
+        self.assertTrue(under_cap)
         self.assertEqual(state_after, [COUNTING, COUNTING])
         self.assertTrue(leaf_restored)
 

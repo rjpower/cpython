@@ -312,7 +312,7 @@ jobs:
 
       - name: Run interleaved ABABAB paired ARM64 benchmarks
         run: |
-          BENCH_ROOT=$("$RUNNER_TEMP/bench-host/bin/python" -c 'import pathlib, pyperformance._manifest as pm; print(pathlib.Path(pm.__file__).parent / "data-files" / "benchmarks")')
+          BENCH_ROOT=$("$RUNNER_TEMP/bench-host/bin/python" -c 'import importlib.util, pathlib; spec = importlib.util.find_spec("pyperformance"); assert spec and spec.origin; print(pathlib.Path(spec.origin).parent / "data-files" / "benchmarks")')
           mkdir -p "$PWD/bench-out"
           "$RUNNER_TEMP/bench-host/bin/python" Tools/pyjit/bench_macos_paired.py \
             --upstream-python "$RUNNER_TEMP/build-upstream/python.exe" \

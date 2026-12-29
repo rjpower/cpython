@@ -10,6 +10,8 @@ Traces are built by hand in the kernel form, as test_trace_opt builds them.
 """
 
 import ctypes
+import platform
+import struct
 import sys
 import textwrap
 import unittest
@@ -27,9 +29,24 @@ from test.test_trace_opt import ALL, LIST_KERNEL_WRITTEN, REFCOUNT, as_input, op
 HARNESS = backend.HARNESS
 # The owned-mask immediate of the generic count test (Py_OWNED_MASK)
 OWNED_MASK = (0xFFFF << 48 | 3).to_bytes(8, "little")
+IS_AARCH64 = platform.machine().lower() in ("aarch64", "arm64")
 # A Py_REF_DEBUG build counts through calls (_PyTrace_RefDup and
 # _PyTrace_RefClose), so the lowering's code shapes are of other builds
 REF_DEBUG = hasattr(sys, "gettotalrefcount")
+
+
+def has_owned_mask_test(code):
+    """Whether `code` contains the generic Py_OWNED_MASK (0xffff000000000003)
+    test: an 8-byte literal on x86-64, or a 4-byte logical-immediate TST
+    (ANDS XZR, Xn, #0xffff000000000003 -> 0xf250441f | (rn << 5)) on AArch64."""
+    if OWNED_MASK in code:
+        return True
+    if IS_AARCH64:
+        for i in range(0, len(code) - 3, 4):
+            insn = struct.unpack_from("<I", code, i)[0]
+            if (insn & 0xFFFFFC1F) == 0xF250441F:
+                return True
+    return False
 
 
 def code_of(trace):
@@ -126,7 +143,7 @@ class LoweringTests(unittest.TestCase):
     def test_unknown_word_tests_null_and_tags(self):
         t = self.compile(count_kernel([]))
         if not REF_DEBUG:
-            self.assertIn(OWNED_MASK, code_of(t))
+            self.assertTrue(has_owned_mask_test(code_of(t)))
         self.run_counts(t, [])
 
     def test_object_tests_the_immortal_tag_only(self):
@@ -134,9 +151,13 @@ class LoweringTests(unittest.TestCase):
         t = self.compile(count_kernel([], guard=is_object))
         generic = self.compile(count_kernel([]))
         if not REF_DEBUG:
-            self.assertNotIn(OWNED_MASK, code_of(t))
-            self.assertLess(capi.trace_code_info(t)["code_size"],
-                            capi.trace_code_info(generic)["code_size"])
+            self.assertFalse(has_owned_mask_test(code_of(t)))
+            # On AArch64, generic tests Py_OWNED_MASK in a single 4-byte TST
+            # logical immediate, so adding an explicit IsObject guard + exit
+            # stub is not smaller than generic even though OWNED_MASK is gone.
+            if not IS_AARCH64:
+                self.assertLess(capi.trace_code_info(t)["code_size"],
+                                capi.trace_code_info(generic)["code_size"])
         self.run_counts(t, [])
         self.run_counts(t, None)        # an immortal object: its tag skips the count
 
@@ -149,7 +170,7 @@ class LoweringTests(unittest.TestCase):
         is_object = [I("val.IsObject", None), I("core.Guard", 1, snap=0)]
         tagged = self.compile(count_kernel([], guard=is_object))
         if not REF_DEBUG:
-            self.assertNotIn(OWNED_MASK, code_of(bare))
+            self.assertFalse(has_owned_mask_test(code_of(bare)))
             self.assertLess(capi.trace_code_info(bare)["code_size"],
                             capi.trace_code_info(tagged)["code_size"])
         before = sys.getrefcount(keep)
@@ -162,7 +183,7 @@ class LoweringTests(unittest.TestCase):
         is_int = [I("val.BothInlineInt", None, None), I("core.Guard", 1, snap=0)]
         t = self.compile(count_kernel([], guard=is_int))
         unknown = self.compile(count_kernel([]))
-        self.assertNotIn(OWNED_MASK, code_of(t))
+        self.assertFalse(has_owned_mask_test(code_of(t)))
         self.assertLess(capi.trace_code_info(t)["code_size"],
                         capi.trace_code_info(unknown)["code_size"])
         status, outs, _ = run_kernel(t, HARNESS.int_word(5))

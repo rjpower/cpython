@@ -20,6 +20,7 @@
 #include "ir_impl.h"
 #include "jit_log.h"
 #include "pycore_ceval.h"
+#include "pycore_ceval_jit.h"
 #include "pycore_interpframe.h"
 #include "pycore_ir_outcomes.h"
 #include "pycore_jit_memory.h"
@@ -47,9 +48,10 @@ mj_verify_stage_name(MJVerifyStage stage, const char *detail)
         case MJ_VERIFY_EXPAND:      return "expand";
         case MJ_VERIFY_PASS:        return "pass";
         case MJ_VERIFY_RC:          return "rc";
-        case MJ_VERIFY_OPT:         return "opt";
-        case MJ_VERIFY_PRE_CODEGEN: return "pre-codegen";
-        case MJ_VERIFY_GENERAL:     return "verify";
+        case MJ_VERIFY_OPT:          return "opt";
+        case MJ_VERIFY_PRE_CODEGEN:  return "pre-codegen";
+        case MJ_VERIFY_POST_CODEGEN: return "post-codegen";
+        case MJ_VERIFY_GENERAL:      return "verify";
     }
     return "verify";
 }
@@ -6126,6 +6128,253 @@ _PyMethodJit_VerifySnapPlanV66(const MJMethod *m, const uint8_t *reachable,
                                            MJ_VERIFY_PRE_CODEGEN, "snap-plan");
         mj_verify_block_owner_balance_v66(m, &m->cfg->blocks[bi], bp,
                                           MJ_VERIFY_PRE_CODEGEN, "snap-plan");
+    }
+}
+
+static int
+mj_v81_target_reaches_interpret_word(const MJMethod *m, MJTarget gt,
+                                     uint32_t word)
+{
+    if (mj_target_is_exit(gt)) {
+        const MJExitAction *act = _PyMethodCfg_ExitAction(m, mj_target_exit(gt));
+        return act->kind == MJ_EXIT_INTERPRET && act->word == word;
+    }
+    if (!mj_target_is_block(gt)) {
+        return 0;
+    }
+    JitBlockId bid = mj_target_block(gt);
+    uint32_t nb = m->cfg->nblocks;
+    for (int hop = 0; hop < 4; hop++) {
+        if (!jit_block_is_valid(bid) || (uint32_t)bid.v >= nb) {
+            return 0;
+        }
+        MJTermKind tk = _PyMethodCfg_TermKind(m, bid);
+        if (tk == MJ_TERM_EXIT_INTERPRET) {
+            return _PyMethodCfg_TermExit(m, bid)->word == word;
+        }
+        if (tk == MJ_TERM_JUMP && _PyMethodCfg_NumGuards(m, bid) == 0) {
+            bid = _PyMethodCfg_Succ(m, bid, 0);
+            continue;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+static int
+mj_v80_entry_is_uncond_bail(const MJMethod *m, JitBlockId bid)
+{
+    uint32_t nb = m->cfg->nblocks;
+    for (int hop = 0; hop < 4; hop++) {
+        if (!jit_block_is_valid(bid) || (uint32_t)bid.v >= nb) {
+            return 0;
+        }
+        if (_PyMethodCfg_NumGuards(m, bid) != 0) {
+            return 0;
+        }
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            uint16_t op = ir->ins[k].op;
+            if (op != _PyJIT_OP_core_Const &&
+                op != _PyJIT_OP_core_Frame &&
+                op != _PyJIT_OP_core_Thread)
+            {
+                return 0;
+            }
+        }
+        MJTermKind tk = _PyMethodCfg_TermKind(m, bid);
+        if (tk == MJ_TERM_EXIT_INTERPRET) {
+            return 1;
+        }
+        if (tk == MJ_TERM_JUMP) {
+            bid = _PyMethodCfg_Succ(m, bid, 0);
+            continue;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+/* Post-codegen unit contract verifier (Rules V80, V81, and E6):
+ * Called at the end of mj_emit_place_and_attach() in asserts builds to verify
+ * that the placed unit's entries[], rejoin_bits, Jump.Warm headers/adapters,
+ * and external-entry carry invariants agree with the authoritative
+ * MJWordEntryPlan table. */
+void
+_PyMethodJit_VerifyPublishedUnit(const MJMethod *m,
+                                 const MJWordEntryPlan *entry_plan,
+                                 const uint8_t *reachable,
+                                 const uint8_t *block_carry_in,
+                                 const int32_t *block_hot_word,
+                                 int32_t w0_entry_block)
+{
+    if (m == NULL || m->unit == NULL || m->unit->entries == NULL ||
+        m->unit->method_meta == NULL || entry_plan == NULL ||
+        reachable == NULL)
+    {
+        return;
+    }
+    MJVerifyStage stage = MJ_VERIFY_POST_CODEGEN;
+    const char *detail = "unit-contracts";
+    const _PyJitUnit *unit = m->unit;
+    const MJUnitMeta *meta = (const MJUnitMeta *)unit->method_meta;
+    uint32_t nb = m->cfg->nblocks;
+
+    MJ_VERIFY_CHECK(unit->nwords == m->nwords,
+                    "V80: unit->nwords=%u != m->nwords=%u",
+                    unit->nwords, m->nwords);
+
+    /* V80 (CanRejoin <-> Entry Table Exactness) + E6 (External Entry Zero-Carry-In) */
+    for (uint32_t w = 0; w < unit->nwords; w++) {
+        const MJWordEntryPlan *wp = &entry_plan[w];
+        const void *addr = unit->entries[w];
+        int can_rejoin = _PyJitUnit_CanRejoin(unit, w);
+
+        if (!m->winfo[w].is_head) {
+            MJ_VERIFY_CHECK(!wp->want_ext_entry && !wp->can_rejoin && !can_rejoin,
+                            "V80: non-head word %u has ext/rejoin set", w);
+            MJ_VERIFY_CHECK(unit->arms[w] == 0,
+                            "V80: non-head word %u has arms=%u",
+                            w, (unsigned)unit->arms[w]);
+            MJ_VERIFY_CHECK(addr == (const void *)_PyEval_JitBadEntry,
+                            "V80: non-head word %u entry=%p != JitBadEntry",
+                            w, addr);
+            continue;
+        }
+
+        int in_hot = (unit->code.start != NULL &&
+                      (const uint8_t *)addr >= unit->code.start &&
+                      (const uint8_t *)addr < unit->code.start + unit->code.size);
+        int in_cold = (unit->cold_code.start != NULL &&
+                       (const uint8_t *)addr >= unit->cold_code.start &&
+                       (const uint8_t *)addr < unit->cold_code.start + unit->cold_code.size);
+        int in_rx = in_hot || in_cold;
+        int is_diverted = _PyJit_IsDiverted(unit, w);
+        int is_return = (_PyIR_HandlerFamily[m->winfo[w].handler] == IR_FAMILY_Return);
+
+        MJ_VERIFY_CHECK(wp->can_rejoin == (uint8_t)can_rejoin,
+                        "V80: word %u plan can_rejoin=%u != unit CanRejoin=%d",
+                        w, (unsigned)wp->can_rejoin, can_rejoin);
+
+        if (wp->want_ext_entry) {
+            MJ_VERIFY_CHECK(m->winfo[w].lowered && unit->arms[w] != 0,
+                            "V80: word %u want_ext_entry but lowered=%u arms=%u",
+                            w, (unsigned)m->winfo[w].lowered,
+                            (unsigned)unit->arms[w]);
+            MJ_VERIFY_CHECK(wp->entry_bid >= 0 && (uint32_t)wp->entry_bid < nb &&
+                            reachable[wp->entry_bid],
+                            "V80: word %u want_ext_entry with invalid/unreachable B%d",
+                            w, wp->entry_bid);
+            JitBlockId ebid = jit_block_id(wp->entry_bid);
+            MJ_VERIFY_CHECK(!_PyMethodCfg_NoExtEntry(m, ebid),
+                            "V80: word %u want_ext_entry on NoExtEntry B%d",
+                            w, wp->entry_bid);
+            MJ_VERIFY_CHECK(!wp->is_uncond_bail && !mj_v80_entry_is_uncond_bail(m, ebid),
+                            "V80/L1: word %u compiled external entry B%d unconditionally "
+                            "bails to _PyEval_JitInterpret",
+                            w, wp->entry_bid);
+            MJ_VERIFY_CHECK(in_rx,
+                            "V80: word %u want_ext_entry addr=%p outside unit RX pools",
+                            w, addr);
+            MJ_VERIFY_CHECK(addr != meta->shared_interpret_stub,
+                            "V80: word %u want_ext_entry points to shared_interpret_stub",
+                            w);
+            MJ_VERIFY_CHECK(!is_diverted,
+                            "V80: word %u newly placed unit entry is diverted", w);
+
+            /* E6: External entry must have zero register carries on entry. */
+            if (block_carry_in != NULL) {
+                uint8_t ckind = block_carry_in[wp->entry_bid];
+                MJ_VERIFY_CHECK(ckind != (uint8_t)MJ_CARRY_IN_UNIFORM,
+                                "E6: external entry word %u targets B%d with uniform carry-in",
+                                w, wp->entry_bid);
+                if (ckind == (uint8_t)MJ_CARRY_IN_SPLIT) {
+                    MJ_VERIFY_CHECK(
+                        (block_hot_word == NULL || block_hot_word[wp->entry_bid] < 0) &&
+                        wp->entry_bid != w0_entry_block &&
+                        (wp->entry_reasons &
+                         (MJ_ENTRY_FUNC | MJ_ENTRY_CALL_CONT |
+                          MJ_ENTRY_GEN_RESUME)) == 0,
+                        "E6: hot/inline external entry word %u targets split-carry B%d",
+                        w, wp->entry_bid);
+                }
+            }
+        }
+        else {
+            MJ_VERIFY_CHECK(!can_rejoin,
+                            "V80: word %u !want_ext_entry but CanRejoin==1", w);
+            MJ_VERIFY_CHECK(addr == (const void *)_PyEval_JitInterpret ||
+                            (meta->shared_interpret_stub != NULL &&
+                             addr == meta->shared_interpret_stub),
+                            "V80: word %u !want_ext_entry has non-interpret entry=%p",
+                            w, addr);
+        }
+
+        int expect_rejoin =
+            (unit->arms[w] != 0 &&
+             in_rx &&
+             addr != meta->shared_interpret_stub &&
+             !is_diverted &&
+             !is_return &&
+             !wp->is_guarded_adapter &&
+             !wp->is_uncond_bail);
+        MJ_VERIFY_CHECK(can_rejoin == expect_rejoin,
+                        "V80: word %u CanRejoin=%d != expected=%d "
+                        "(arms=%u in_rx=%d shared_stub=%d diverted=%d ret=%d "
+                        "guarded_jw=%d uncond_bail=%d)",
+                        w, can_rejoin, expect_rejoin,
+                        (unsigned)unit->arms[w], in_rx,
+                        addr == meta->shared_interpret_stub, is_diverted,
+                        is_return, (int)wp->is_guarded_adapter,
+                        (int)wp->is_uncond_bail);
+    }
+
+    /* V81: Loop Header Enterability & Guarded Jump.Warm Anti-Livelock */
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        if (!m->winfo[w].is_head || !m->winfo[w].lowered ||
+            m->winfo[w].handler != ROP_HANDLER_Jump_Warm)
+        {
+            continue;
+        }
+        int tgt = _PyIR_StaticTarget(m->words, w);
+        if (tgt >= 0 && (uint32_t)tgt < m->nwords &&
+            m->winfo[tgt].is_head && m->winfo[tgt].lowered)
+        {
+            uint32_t hdr = (uint32_t)tgt;
+            int32_t hdr_eb = m->winfo[hdr].entry_block;
+            if (hdr_eb >= 0 && (uint32_t)hdr_eb < nb && reachable[hdr_eb]) {
+                const MJWordEntryPlan *hwp = &entry_plan[hdr];
+                MJ_VERIFY_CHECK(hwp->want_ext_entry,
+                                "V81: Jump.Warm word %u targets lowered header word %u "
+                                "(B%d) without valid compiled external entry "
+                                "(no_ext=%d uncond_bail=%u reasons=0x%x)",
+                                w, hdr, hdr_eb,
+                                _PyMethodCfg_NoExtEntry(m, jit_block_id(hdr_eb)),
+                                (unsigned)hwp->is_uncond_bail,
+                                (unsigned)hwp->entry_reasons);
+                MJ_VERIFY_CHECK(hwp->can_rejoin || hwp->is_guarded_adapter,
+                                "V81: Jump.Warm header word %u is neither rejoinable "
+                                "nor a guarded adapter",
+                                hdr);
+            }
+        }
+
+        /* Anti-livelock: no guarded adapter on Jump.Warm word w may bail back
+         * to MJ_EXIT_INTERPRET(w). */
+        int32_t eb = m->winfo[w].entry_block;
+        if (eb >= 0 && (uint32_t)eb < nb && reachable[eb]) {
+            JitBlockId ebid = jit_block_id(eb);
+            uint16_t ng = _PyMethodCfg_NumGuards(m, ebid);
+            if (_PyMethodCfg_IsCold(m, ebid) && ng > 0) {
+                for (uint16_t g = 0; g < ng; g++) {
+                    MJTarget gt = _PyMethodCfg_GuardTargetEx(m, ebid, g);
+                    MJ_VERIFY_CHECK(!mj_v81_target_reaches_interpret_word(m, gt, w),
+                                    "V81: guarded Jump.Warm adapter B%d on word %u "
+                                    "guard %u bails to MJ_EXIT_INTERPRET(%u) (livelock)",
+                                    eb, w, (unsigned)g, w);
+                }
+            }
+        }
     }
 }
 

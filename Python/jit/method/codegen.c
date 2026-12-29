@@ -3008,7 +3008,8 @@ typedef struct {
     uint32_t norder;
     uint32_t hot_dispatch_count;
     int32_t w0_entry_block;
-    uint8_t *entry_reasons;
+    int w0_inline;
+    MJWordEntryPlan *entry_plan;
     uint8_t *hot_entry;
     int32_t *block_hot_word;
     int has_hot_entries;
@@ -4082,6 +4083,29 @@ mj_compute_reachability_full(const MJMethod *m, uint8_t *reachable,
  * Redirect the adapter's guard-fail exits from word w to the backedge's target
  * header word (ir_tail_Jump_Warm already polled eval_breaker before
  * dispatching to _PyJit_WarmBackedge). */
+/* Return 1 if block `bid` (following up to 4 guardless unconditional jumps)
+ * exits to MJ_TERM_EXIT_INTERPRET on `word`. */
+static int
+mj_block_reaches_interpret_word(const MJMethod *m, JitBlockId bid, uint32_t word)
+{
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
+    for (int hop = 0; hop < 4; hop++) {
+        if (!jit_block_is_valid(bid) || (uint32_t)bid.v >= nb) {
+            return 0;
+        }
+        MJTermKind tk = _PyMethodCfg_TermKind(m, bid);
+        if (tk == MJ_TERM_EXIT_INTERPRET) {
+            return _PyMethodCfg_TermExit(m, bid)->word == word;
+        }
+        if (tk == MJ_TERM_JUMP && _PyMethodCfg_NumGuards(m, bid) == 0) {
+            bid = _PyMethodCfg_Succ(m, bid, 0);
+            continue;
+        }
+        return 0;
+    }
+    return 0;
+}
+
 static int
 mj_fixup_jump_warm_ext_adapters(MJMethod *m)
 {
@@ -4105,6 +4129,7 @@ mj_fixup_jump_warm_ext_adapters(MJMethod *m)
         }
         uint32_t target_w = (uint32_t)tgt;
         JitBlockId target_interp = JIT_BLOCK_NONE;
+        JitBlockId target_sealed = JIT_BLOCK_NONE;
         MJExitId target_exit = MJ_EXIT_NONE;
         for (uint16_t g = 0; g < ng; g++) {
             MJTarget gt = _PyMethodCfg_GuardTargetEx(m, ebid, g);
@@ -4126,9 +4151,7 @@ mj_fixup_jump_warm_ext_adapters(MJMethod *m)
                 }
             }
             else if (mj_target_is_block(gt) &&
-                     (uint32_t)mj_target_block(gt).v < _PyMethodCfg_NumBlocks(m) &&
-                     _PyMethodCfg_TermKind(m, mj_target_block(gt)) == MJ_TERM_EXIT_INTERPRET &&
-                     _PyMethodCfg_TermExit(m, mj_target_block(gt))->word == w)
+                     mj_block_reaches_interpret_word(m, mj_target_block(gt), w))
             {
                 if (!jit_block_is_valid(target_interp)) {
                     target_interp = _PyMethodCfg_GetInterpretBlock(m, target_w);
@@ -4136,7 +4159,24 @@ mj_fixup_jump_warm_ext_adapters(MJMethod *m)
                         return -1;
                     }
                 }
-                _PyMethodCfg_SetGuardTarget(m, ebid, g, target_interp);
+                if (_PyMethodCfg_TermKind(m, mj_target_block(gt)) ==
+                    MJ_TERM_EXIT_INTERPRET)
+                {
+                    _PyMethodCfg_SetGuardTarget(m, ebid, g, target_interp);
+                }
+                else {
+                    if (!jit_block_is_valid(target_sealed)) {
+                        uint32_t vm = _PyMethodCfg_BlockViterMask(m, ebid) |
+                                      _PyMethodCfg_HeaderOwnViterMask(m, ebid);
+                        uint32_t lm = _PyMethodCfg_BlockLeaseMask(m, ebid);
+                        target_sealed = _PyMethodCfg_SealExitForMasks(
+                            m, target_interp, vm, lm);
+                        if (!jit_block_is_valid(target_sealed)) {
+                            return -1;
+                        }
+                    }
+                    _PyMethodCfg_SetGuardTarget(m, ebid, g, target_sealed);
+                }
             }
         }
     }
@@ -4780,9 +4820,14 @@ mj_osr_loop_is_unviable(const MJMethod *m, uint32_t hdr_w, uint32_t back_w)
 /* In default heat-gated trace mode (_PyTRACE_ON), convert statically
  * trace-unviable or permanently-blacklisted Tier-2 MJ_TERM_JUMP_WARM sites
  * into a lightweight eval_breaker periodic poll guard + MJ_TERM_JUMP and
- * compact unit->sites.  This eliminates both loop-header entry increments
- * and latch OSR gates/counters/cold stubs on never-traced Method-JIT loops
- * (closing the +Tr vs -Tr gap without backend changes). */
+ * compact unit->sites.
+ *
+ * Two-pass design (L3):
+ *   Pass 1 (read-only on unmodified CFG): decide uniformly per loop/site which
+ *           backedges are elided so eliding backedge #1 never changes the
+ *           surviving backedge count seen by backedge #2 on multi-backedge
+ *           dispatch loops.
+ *   Pass 2: rewrite all decided MJ_TERM_JUMP_WARM blocks and compact sites. */
 static int
 mj_elide_dead_osr_sites(MJEmitCtx *ec)
 {
@@ -4803,15 +4848,17 @@ mj_elide_dead_osr_sites(MJEmitCtx *ec)
         return 0;
     }
 
-    uint8_t *elide_site = _PyJitZone_Alloc(&m->zone, (size_t)m->plan.nsites);
-    if (elide_site == NULL) {
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
+    uint8_t *elide_blk = _PyJitZone_Alloc(&m->zone, (size_t)nb);
+    uint8_t *site_blocked = _PyJitZone_Alloc(&m->zone, (size_t)m->plan.nsites);
+    if (elide_blk == NULL || site_blocked == NULL) {
         return -1;
     }
-    memset(elide_site, 0, (size_t)m->plan.nsites);
+    memset(elide_blk, 0, (size_t)nb);
+    memset(site_blocked, 0, (size_t)m->plan.nsites);
 
-    int any_elided = 0;
-    uint32_t nb = _PyMethodCfg_NumBlocks(m);
-    uint8_t *elided_jw = NULL;
+    /* Pass 1: read-only loop-wide decision on the unmodified CFG. */
+    int any_cand = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
         JitBlockId bid = jit_block_id((int32_t)bi);
         if (_PyMethodCfg_TermKind(m, bid) != MJ_TERM_JUMP_WARM) {
@@ -4832,8 +4879,38 @@ mj_elide_dead_osr_sites(MJEmitCtx *ec)
             !mj_osr_loop_is_unviable(m, hdr_w, back_w) ||
             _PyMethodCfg_NumGuards(m, bid) >= MJ_MAX_BLOCK_GUARDS)
         {
+            site_blocked[sidx] = 1;
             continue;
         }
+        elide_blk[bi] = 1;
+        any_cand = 1;
+    }
+    if (!any_cand) {
+        return 0;
+    }
+
+    uint8_t *elide_site = _PyJitZone_Alloc(&m->zone, (size_t)m->plan.nsites);
+    uint8_t *elided_jw = _PyJitZone_Alloc(&m->zone, (size_t)nb);
+    if (elide_site == NULL || elided_jw == NULL) {
+        return -1;
+    }
+    memset(elide_site, 0, (size_t)m->plan.nsites);
+    memset(elided_jw, 0, (size_t)nb);
+
+    /* Pass 2: rewrite all decided MJ_TERM_JUMP_WARM blocks uniformly. */
+    int any_elided = 0;
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (!elide_blk[bi]) {
+            continue;
+        }
+        JitBlockId bid = jit_block_id((int32_t)bi);
+        MJTermJumpWarm jw = *_PyMethodCfg_TermJumpWarm(m, bid);
+        uint32_t sidx = jw.site_idx;
+        if (site_blocked[sidx]) {
+            continue;
+        }
+        JitBlockId succ0 = _PyMethodCfg_Succ(m, bid, 0);
+        uint32_t back_w = jw.word;
         JitBlockId poll_bid = _PyMethodCfg_GetInterpretBlock(m, back_w);
         if (!jit_block_is_valid(poll_bid)) {
             return -1;
@@ -4854,13 +4931,6 @@ mj_elide_dead_osr_sites(MJEmitCtx *ec)
             return -1;
         }
         _PyMethodCfg_SetJump(m, bid, succ0);
-        if (elided_jw == NULL) {
-            elided_jw = _PyJitZone_Alloc(&m->zone, (size_t)nb);
-            if (elided_jw == NULL) {
-                return -1;
-            }
-            memset(elided_jw, 0, (size_t)nb);
-        }
         elided_jw[bi] = 1;
         elide_site[sidx] = 1;
         if (back_w < m->nwords) {
@@ -4923,9 +4993,7 @@ mj_elide_dead_osr_sites(MJEmitCtx *ec)
     return 0;
 }
 
-static int mj_compute_entry_reasons(const MJMethod *m, int w0_inline,
-                                    uint8_t *entry_reasons, uint8_t *hot_entry,
-                                    int32_t *block_hot_word);
+static int mj_build_word_entry_plan(MJEmitCtx *ec);
 
 static void
 mj_propagate_hot_reachability(MJMethod *m, int is_baseline,
@@ -5243,19 +5311,6 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
         next_in_order[order[oi]] = (int32_t)order[oi + 1];
     }
 
-    uint8_t *entry_reasons = _PyJitZone_Alloc(&m->zone, (size_t)m->nwords);
-    uint8_t *hot_entry = _PyJitZone_Alloc(&m->zone, (size_t)m->nwords);
-    int32_t *block_hot_word = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(int32_t));
-    if (entry_reasons == NULL || hot_entry == NULL || block_hot_word == NULL) {
-        return -1;
-    }
-    int w0_inline = (w0_entry_block >= 0 && nhot > 0 &&
-                     order[0] == (uint32_t)w0_entry_block);
-    ec->has_hot_entries = mj_compute_entry_reasons(
-        m, w0_inline, entry_reasons, hot_entry, block_hot_word);
-    ec->entry_reasons = entry_reasons;
-    ec->hot_entry = hot_entry;
-    ec->block_hot_word = block_hot_word;
     ec->reachable = reachable;
     ec->tpl_live_in = tpl_live_in;
     ec->tpl_live_out = tpl_live_out;
@@ -5265,6 +5320,9 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
     ec->norder = norder;
     ec->hot_dispatch_count = hot_dispatch_count;
     ec->w0_entry_block = w0_entry_block;
+    if (mj_build_word_entry_plan(ec) < 0) {
+        return -1;
+    }
     return 0;
 }
 
@@ -6498,16 +6556,28 @@ mj_emit_plan_carries(MJEmitCtx *ec)
     memset(hot_bad, 0, (size_t)nb);
     memset(is_hot_ext, 0, (size_t)nb);
 
+    /* Drive external-entry zero-carry-in (E6) directly from the authoritative
+     * MJWordEntryPlan table so carry planning and external entry emission can
+     * never disagree. */
     for (uint32_t w = 0; w < m->nwords; w++) {
-        if (m->winfo[w].is_head && m->winfo[w].lowered && m->winfo[w].entry_block >= 0) {
+        const MJWordEntryPlan *ep = &ec->entry_plan[w];
+        if (ep->want_ext_entry && ep->entry_bid >= 0 &&
+            (uint32_t)ep->entry_bid < nb)
+        {
+            plist[ep->entry_bid].overflow = 1;
+            if ((ep->entry_reasons &
+                 (MJ_ENTRY_FUNC | MJ_ENTRY_CALL_CONT | MJ_ENTRY_GEN_RESUME)) != 0)
+            {
+                is_hot_ext[ep->entry_bid] = 1;
+            }
+        }
+        else if (m->winfo[w].is_head && m->winfo[w].lowered &&
+                 m->winfo[w].entry_block >= 0 &&
+                 (uint32_t)m->winfo[w].entry_block < nb)
+        {
             int32_t eb = m->winfo[w].entry_block;
             if (w == 0 || !_PyMethodCfg_NoExtEntry(m, jit_block_id(eb))) {
                 plist[eb].overflow = 1;
-            }
-            if ((ec->entry_reasons[w] &
-                 (MJ_ENTRY_CALL_CONT | MJ_ENTRY_GEN_RESUME)) != 0)
-            {
-                is_hot_ext[eb] = 1;
             }
         }
     }
@@ -9540,21 +9610,70 @@ mj_prev_word_resume_reason(const MJMethod *m, uint32_t w)
     return (uint8_t)MJ_ENTRY_CALL_CONT;
 }
 
-/* Classify every head word's external entry reasons into entry_reasons[w] and
- * derive the hot-trampoline placement mask hot_entry[w] and inline mid-body
- * prologue map block_hot_word[bi].  Only genuinely hot reasons (FUNC,
- * CALL_CONT, GEN_RESUME, OSR_LOOP) emit trampolines in .hot; EXC_HANDLER,
- * TRACE_EXIT, and LEADER_COLD stay valid in exec->jit_entries[w] via .cold. */
+/* Return 1 if `bid` unconditionally bails to _PyEval_JitInterpret without
+ * performing any guards or side-effecting instructions (L1/V80 guard). */
 static int
-mj_compute_entry_reasons(const MJMethod *m, int w0_inline,
-                         uint8_t *entry_reasons, uint8_t *hot_entry,
-                         int32_t *block_hot_word)
+mj_entry_block_is_uncond_interpret_bail(const MJMethod *m, JitBlockId bid)
 {
-    memset(entry_reasons, 0, (size_t)m->nwords);
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
+    for (int hop = 0; hop < 4; hop++) {
+        if (!jit_block_is_valid(bid) || (uint32_t)bid.v >= nb) {
+            return 0;
+        }
+        if (_PyMethodCfg_NumGuards(m, bid) != 0) {
+            return 0;
+        }
+        const _PyJitIR *ir = _PyMethodCfg_BlockIR(m, bid);
+        JitInsSpan sp = _PyJitIR_Span(ir);
+        for (uint32_t k = 0; k < sp.n; k++) {
+            uint16_t op = sp.ins[k].op;
+            if (op != _PyJIT_OP_core_Const &&
+                op != _PyJIT_OP_core_Frame &&
+                op != _PyJIT_OP_core_Thread)
+            {
+                return 0;
+            }
+        }
+        MJTermKind tk = _PyMethodCfg_TermKind(m, bid);
+        if (tk == MJ_TERM_EXIT_INTERPRET) {
+            return 1;
+        }
+        if (tk == MJ_TERM_JUMP) {
+            bid = _PyMethodCfg_Succ(m, bid, 0);
+            continue;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+/* Build the single authoritative per-word external entry plan (MJWordEntryPlan)
+ * right after CFG simplification, dead-OSR elision, Jump.Warm adapter fixups,
+ * and hot/cold ordering.  IsCold is layout-only: it controls .hot vs .cold
+ * stub placement (is_hot) and never suppresses required loop/OSR or resume
+ * external entries. */
+static int
+mj_build_word_entry_plan(MJEmitCtx *ec)
+{
+    MJMethod *m = ec->m;
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
+    MJWordEntryPlan *plan = _PyJitZone_Alloc(
+        &m->zone, (size_t)m->nwords * sizeof(MJWordEntryPlan));
+    uint8_t *hot_entry = _PyJitZone_Alloc(&m->zone, (size_t)m->nwords);
+    int32_t *block_hot_word = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(int32_t));
+    if (plan == NULL || hot_entry == NULL || block_hot_word == NULL) {
+        return -1;
+    }
+    memset(plan, 0, (size_t)m->nwords * sizeof(MJWordEntryPlan));
     memset(hot_entry, 0, (size_t)m->nwords);
-    for (uint32_t bi = 0; bi < _PyMethodCfg_NumBlocks(m); bi++) {
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        plan[w].entry_bid = -1;
+    }
+    for (uint32_t bi = 0; bi < nb; bi++) {
         block_hot_word[bi] = -1;
     }
+
+    /* Pass 1: collect entry_reasons[] across all head words. */
     uint8_t prev_resume_reason = 0;
     for (uint32_t w = 0; w < m->nwords; w++) {
         if (!m->winfo[w].is_head) {
@@ -9563,62 +9682,62 @@ mj_compute_entry_reasons(const MJMethod *m, int w0_inline,
         uint16_t h = m->winfo[w].handler;
         int fam = _PyIR_HandlerFamily[h];
         if (w == 0) {
-            entry_reasons[w] |= (uint8_t)MJ_ENTRY_FUNC;
+            plan[w].entry_reasons |= (uint8_t)MJ_ENTRY_FUNC;
         }
         if (fam == IR_FAMILY_Resume) {
-            entry_reasons[w] |= (uint8_t)MJ_ENTRY_GEN_RESUME;
+            plan[w].entry_reasons |= (uint8_t)MJ_ENTRY_GEN_RESUME;
         }
-        entry_reasons[w] |= prev_resume_reason;
+        plan[w].entry_reasons |= prev_resume_reason;
         prev_resume_reason = mj_prev_word_resume_reason(m, w);
 
         if (m->winfo[w].is_exc_handler) {
-            entry_reasons[w] |= (uint8_t)MJ_ENTRY_EXC_HANDLER;
+            plan[w].entry_reasons |= (uint8_t)MJ_ENTRY_EXC_HANDLER;
         }
         /* _PyJit_WarmBackedge() re-enters unit->entries[this_w] directly on a
          * Jump.Warm backedge when the loop body has unlowered gaps, even after
          * dead OSR sites are elided from unit->sites[]. */
         if (h == ROP_HANDLER_Jump_Warm && m->winfo[w].lowered) {
-            entry_reasons[w] |= (uint8_t)MJ_ENTRY_CALL_CONT_COLD;
+            plan[w].entry_reasons |= (uint8_t)MJ_ENTRY_CALL_CONT_COLD;
         }
         if (m->winfo[w].is_leader) {
-            entry_reasons[w] |= (uint8_t)((m->plan.nsites > 0 ||
-                                           m->plan.had_osr_sites)
-                                          ? MJ_ENTRY_TRACE_EXIT
-                                          : MJ_ENTRY_LEADER_COLD);
+            plan[w].entry_reasons |= (uint8_t)((m->plan.nsites > 0 ||
+                                                m->plan.had_osr_sites)
+                                               ? MJ_ENTRY_TRACE_EXIT
+                                               : MJ_ENTRY_LEADER_COLD);
         }
 
         int32_t eb = m->winfo[w].entry_block;
-        int is_cold_eb = (eb >= 0 && _PyMethodCfg_IsCold(m, jit_block_id(eb)));
-        if (m->winfo[w].lowered && !is_cold_eb)
+        int is_cold_eb = (eb >= 0 && (uint32_t)eb < nb &&
+                          _PyMethodCfg_IsCold(m, jit_block_id(eb)));
+        /* Send.* and ForIter.* resume their static completion target via
+         * external entries[tgt] when a child generator/coroutine returns.
+         * IsCold only chooses hot vs cold placement, never entry retention. */
+        if (m->winfo[w].lowered &&
+            (fam == IR_FAMILY_Send || fam == IR_FAMILY_ForIter))
         {
-            /* Send.* and ForIter.{Gen,Generic} (and any ForIter falling back
-             * to generic) resume their static completion target via external
-             * entries[tgt] when the child generator or coroutine returns. */
-            if (fam == IR_FAMILY_Send || fam == IR_FAMILY_ForIter)
+            int32_t tgt = _PyIR_StaticTarget(m->words, w);
+            if (tgt > 0 && (uint32_t)tgt < m->nwords &&
+                m->winfo[tgt].is_head && m->winfo[tgt].lowered)
             {
-                int32_t tgt = _PyIR_StaticTarget(m->words, w);
-                if (tgt > 0 && (uint32_t)tgt < m->nwords &&
-                    m->winfo[tgt].is_head && m->winfo[tgt].lowered)
+                int32_t teb = m->winfo[tgt].entry_block;
+                if (teb >= 0 && (uint32_t)teb < nb &&
+                    !_PyMethodCfg_NoExtEntry(m, jit_block_id(teb)))
                 {
-                    int32_t teb = m->winfo[tgt].entry_block;
-                    if (teb >= 0 &&
-                        !_PyMethodCfg_IsCold(m, jit_block_id(teb)) &&
-                        !_PyMethodCfg_NoExtEntry(m, jit_block_id(teb)))
-                    {
-                        uint8_t rbit = (fam == IR_FAMILY_Send ||
-                                        h == ROP_HANDLER_ForIter_Gen ||
-                                        h == ROP_HANDLER_ForIter_Generic)
-                            ? (uint8_t)MJ_ENTRY_GEN_RESUME
-                            : (uint8_t)MJ_ENTRY_CALL_CONT_COLD;
-                        entry_reasons[tgt] |= rbit;
-                    }
+                    int hot_ok = (!is_cold_eb &&
+                                  !_PyMethodCfg_IsCold(m, jit_block_id(teb)) &&
+                                  (fam == IR_FAMILY_Send ||
+                                   h == ROP_HANDLER_ForIter_Gen ||
+                                   h == ROP_HANDLER_ForIter_Generic));
+                    plan[tgt].entry_reasons |= hot_ok
+                        ? (uint8_t)MJ_ENTRY_GEN_RESUME
+                        : (uint8_t)MJ_ENTRY_CALL_CONT_COLD;
                 }
             }
         }
         /* Backward jump / Jump.Warm loop headers can be entered via OSR or
-         * interpreter/trace rejoin (even when the backedge itself was merged
-         * into an EBB with entry_block == -1, or when the loop header is
-         * fronted by a cold dom-fact entry adapter). */
+         * interpreter/trace rejoin (even when the backedge was merged into an
+         * EBB or the header is fronted by a cold dom-fact entry adapter).
+         * IsCold is strictly layout-only and never suppresses the entry. */
         if (m->winfo[w].lowered &&
             (h == ROP_HANDLER_Jump_Warm || fam == IR_FAMILY_Jump))
         {
@@ -9627,36 +9746,70 @@ mj_compute_entry_reasons(const MJMethod *m, int w0_inline,
                 m->winfo[tgt].is_head && m->winfo[tgt].lowered)
             {
                 int32_t teb = m->winfo[tgt].entry_block;
-                if (teb >= 0 && !_PyMethodCfg_NoExtEntry(m, jit_block_id(teb))) {
+                if (teb >= 0 && (uint32_t)teb < nb &&
+                    !_PyMethodCfg_NoExtEntry(m, jit_block_id(teb)))
+                {
                     uint8_t rbit = (!_PyMethodCfg_IsCold(m, jit_block_id(teb)) &&
                                     !is_cold_eb)
                         ? (uint8_t)MJ_ENTRY_OSR_LOOP
                         : (uint8_t)MJ_ENTRY_CALL_CONT_COLD;
-                    entry_reasons[tgt] |= rbit;
+                    plan[tgt].entry_reasons |= rbit;
                 }
             }
         }
     }
 
-    int has_hot_entries = 0;
+    /* Pass 2: finalize want_ext_entry, can_rejoin, is_guarded_adapter, and
+     * layout-only is_hot / block_hot_word from the single plan table. */
     for (uint32_t w = 0; w < m->nwords; w++) {
-        if (!m->winfo[w].is_head || (w == 0 && w0_inline) ||
-            !m->winfo[w].lowered)
-        {
+        if (!m->winfo[w].is_head || !m->winfo[w].lowered) {
             continue;
         }
         int32_t eb = m->winfo[w].entry_block;
-        if (eb < 0) {
+        if (eb < 0 || (uint32_t)eb >= nb || !ec->reachable[eb]) {
             continue;
         }
         JitBlockId ebid = jit_block_id(eb);
-        if (_PyMethodCfg_IsCold(m, ebid) || _PyMethodCfg_NoExtEntry(m, ebid)) {
+        if (_PyMethodCfg_NoExtEntry(m, ebid)) {
             continue;
         }
-        uint8_t hot_bits = (uint8_t)(entry_reasons[w] & MJ_ENTRY_HOT_MASK);
+        plan[w].entry_bid = eb;
+        plan[w].is_uncond_bail =
+            (uint8_t)mj_entry_block_is_uncond_interpret_bail(m, ebid);
+        plan[w].is_guarded_adapter =
+            (m->winfo[w].handler == ROP_HANDLER_Jump_Warm &&
+             _PyMethodCfg_IsCold(m, ebid) &&
+             _PyMethodCfg_NumGuards(m, ebid) > 0) ? 1u : 0u;
+        if ((plan[w].entry_reasons & MJ_ENTRY_KEEP_MASK) != 0 &&
+            !plan[w].is_uncond_bail)
+        {
+            plan[w].want_ext_entry = 1;
+            if (_PyIR_HandlerFamily[m->winfo[w].handler] != IR_FAMILY_Return &&
+                !plan[w].is_guarded_adapter)
+            {
+                plan[w].can_rejoin = 1;
+            }
+        }
+    }
+
+    int w0_inline = (m->nwords > 0 && ec->w0_entry_block >= 0 &&
+                     ec->nhot > 0 && ec->order[0] == (uint32_t)ec->w0_entry_block &&
+                     plan[0].want_ext_entry);
+    int has_hot_entries = 0;
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        if (!plan[w].want_ext_entry || (w == 0 && w0_inline)) {
+            continue;
+        }
+        int32_t eb = plan[w].entry_bid;
+        JitBlockId ebid = jit_block_id(eb);
+        if (_PyMethodCfg_IsCold(m, ebid)) {
+            continue;
+        }
+        uint8_t hot_bits = (uint8_t)(plan[w].entry_reasons & MJ_ENTRY_HOT_MASK);
         if (hot_bits == 0) {
             continue;
         }
+        plan[w].is_hot = hot_bits;
         hot_entry[w] = hot_bits;
         has_hot_entries = 1;
         uint16_t h = m->winfo[w].handler;
@@ -9674,7 +9827,13 @@ mj_compute_entry_reasons(const MJMethod *m, int w0_inline,
             block_hot_word[eb] = (int32_t)w;
         }
     }
-    return has_hot_entries;
+
+    ec->w0_inline = w0_inline;
+    ec->entry_plan = plan;
+    ec->hot_entry = hot_entry;
+    ec->block_hot_word = block_hot_word;
+    ec->has_hot_entries = has_hot_entries;
+    return 0;
 }
 
 static void
@@ -9974,12 +10133,11 @@ mj_prepare_code_stream_targets(MJEmitCtx *ec)
         return -1;
     }
     for (uint32_t w = 0; w < m->nwords; w++) {
+        const MJWordEntryPlan *ep = &ec->entry_plan[w];
         word_entries[w].is_head = m->winfo[w].is_head;
         word_entries[w].lowered = m->winfo[w].lowered;
-        word_entries[w].want_ext_entry =
-            (ec->entry_reasons != NULL &&
-             (ec->entry_reasons[w] & MJ_ENTRY_KEEP_MASK) != 0) ? 1 : 0;
-        word_entries[w].entry_block = m->winfo[w].entry_block;
+        word_entries[w].want_ext_entry = ep->want_ext_entry;
+        word_entries[w].entry_block = ep->want_ext_entry ? ep->entry_bid : -1;
     }
     mj_sync_emit_desc(ec, word_entries);
     return 0;
@@ -10463,8 +10621,7 @@ mj_emit_code_streams(MJEmitCtx *ec)
     };
 
     int needs_prologue = _PyMethodTarget_NeedsSharedPrologue(c, me);
-    int w0_inline = (ec->w0_entry_block >= 0 && ec->nhot > 0 &&
-                     ec->order[0] == (uint32_t)ec->w0_entry_block);
+    int w0_inline = ec->w0_inline;
     int inline_rest_prologues =
         _PyMethodTarget_CanInlineRestPrologues(c, ec->above);
 
@@ -10742,28 +10899,15 @@ mj_emit_place_and_attach(MJEmitCtx *ec)
         if (!m->winfo[w].is_head) {
             continue;
         }
-        int is_compiled_ext =
-            (ec->entry_off[w] != UINT32_MAX &&
-             m->winfo[w].lowered &&
-             (ec->entry_reasons != NULL &&
-              (ec->entry_reasons[w] & MJ_ENTRY_KEEP_MASK) != 0) &&
-             m->winfo[w].entry_block >= 0 &&
-             !_PyMethodCfg_NoExtEntry(m, jit_block_id(m->winfo[w].entry_block)));
-        if (!is_compiled_ext) {
+        const MJWordEntryPlan *ep = &ec->entry_plan[w];
+        if (!ep->want_ext_entry) {
             if (shared_interp_stub == NULL && ec->entry_off[w] != UINT32_MAX) {
                 shared_interp_stub = entries[w];
             }
             continue;
         }
-        if (_PyIR_HandlerFamily[m->winfo[w].handler] != IR_FAMILY_Return) {
-            JitBlockId ebid = jit_block_id(m->winfo[w].entry_block);
-            int jw_guarded_ext =
-                (m->winfo[w].handler == ROP_HANDLER_Jump_Warm &&
-                 _PyMethodCfg_IsCold(m, ebid) &&
-                 _PyMethodCfg_NumGuards(m, ebid) > 0);
-            if (!jw_guarded_ext) {
-                rejoin_bits[w >> 6] |= (uint64_t)1 << (w & 63);
-            }
+        if (ep->can_rejoin) {
+            rejoin_bits[w >> 6] |= (uint64_t)1 << (w & 63);
         }
     }
     meta->nwords = m->nwords;
@@ -10816,6 +10960,28 @@ mj_emit_place_and_attach(MJEmitCtx *ec)
     if (meta->ncall_sites > 0) {
         _PyMethodJit_AttachCallSites(unit, m->exec, /*pre_patched=*/1);
     }
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+    {
+        uint32_t nb = _PyMethodCfg_NumBlocks(m);
+        uint8_t *block_carry_in = (nb > 0)
+            ? _PyJitZone_Alloc(&m->zone, (size_t)nb) : NULL;
+        if (block_carry_in != NULL) {
+            for (uint32_t bi = 0; bi < nb; bi++) {
+                if (ec->carries != NULL && ec->carries[bi].active) {
+                    block_carry_in[bi] = ec->carries[bi].split_entry
+                        ? (uint8_t)MJ_CARRY_IN_SPLIT
+                        : (uint8_t)MJ_CARRY_IN_UNIFORM;
+                }
+                else {
+                    block_carry_in[bi] = (uint8_t)MJ_CARRY_IN_NONE;
+                }
+            }
+        }
+        _PyMethodJit_VerifyPublishedUnit(m, ec->entry_plan, ec->reachable,
+                                         block_carry_in, ec->block_hot_word,
+                                         ec->w0_entry_block);
+    }
+#endif
     return 0;
 }
 
@@ -11082,6 +11248,30 @@ _PyMethodJit_VerifyEmissionPlan(const MJEmitCtx *ec)
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /* 5. E6 pre-emission check: every word marked want_ext_entry in
+     * MJWordEntryPlan must have zero register carries on entry (no uniform
+     * carry; split-entry reload stubs must never be attached to hot/inline
+     * entry prologues). */
+    if (ec->entry_plan != NULL) {
+        for (uint32_t w = 0; w < m->nwords; w++) {
+            const MJWordEntryPlan *ep = &ec->entry_plan[w];
+            if (!ep->want_ext_entry) {
+                continue;
+            }
+            assert(ep->entry_bid >= 0 && (uint32_t)ep->entry_bid < nb);
+            assert(ec->reachable[ep->entry_bid]);
+            const MJCarry *ecy = &ec->carries[ep->entry_bid];
+            if (ecy->active) {
+                assert(ecy->split_entry);
+                assert(ec->block_hot_word[ep->entry_bid] < 0);
+                assert(ep->entry_bid != ec->w0_entry_block);
+                assert((ep->entry_reasons &
+                        (MJ_ENTRY_FUNC | MJ_ENTRY_CALL_CONT |
+                         MJ_ENTRY_GEN_RESUME)) == 0);
             }
         }
     }

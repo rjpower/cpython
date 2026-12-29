@@ -915,6 +915,27 @@ typedef enum {
     (MJ_ENTRY_HOT_MASK | MJ_ENTRY_EXC_HANDLER | MJ_ENTRY_CALL_CONT_COLD | \
      MJ_ENTRY_TRACE_EXIT)
 
+/* Authoritative per-word external entry plan computed once in codegen right
+ * after CFG simplification, dead-OSR elision, and Jump.Warm adapter fixups.
+ * Drives carry planning (E6), external entry emission, unit dispatch tables,
+ * and unit->rejoin_bits from a single source of truth. */
+typedef struct {
+    uint8_t entry_reasons;      /* MJEntryReason bitmask */
+    uint8_t want_ext_entry;     /* 1 iff a compiled external entry is emitted */
+    uint8_t can_rejoin;         /* 1 iff unit->rejoin_bits[w] is set */
+    uint8_t is_hot;             /* hot MJ_ENTRY_HOT_MASK bits (layout only) */
+    uint8_t is_guarded_adapter; /* 1 iff cold guarded adapter on Jump.Warm */
+    uint8_t is_uncond_bail;     /* 1 iff entry_bid unconditionally bails */
+    int32_t entry_bid;          /* target block id for compiled entry, or -1 */
+} MJWordEntryPlan;
+
+/* Carry-in kind per block passed to post-codegen verifier (E6). */
+typedef enum {
+    MJ_CARRY_IN_NONE    = 0, /* no incoming register carries */
+    MJ_CARRY_IN_UNIFORM = 1, /* block->label expects live carried registers */
+    MJ_CARRY_IN_SPLIT   = 2, /* block->label is a zero-carry reload stub */
+} MJCarryInKind;
+
 /* Per-word compilation plan (populated once by plan.c) */
 typedef struct {
     uint8_t is_head;
@@ -1681,6 +1702,7 @@ typedef enum {
     MJ_VERIFY_RC,
     MJ_VERIFY_OPT,
     MJ_VERIFY_PRE_CODEGEN,
+    MJ_VERIFY_POST_CODEGEN,
     MJ_VERIFY_GENERAL,
 } MJVerifyStage;
 
@@ -1692,6 +1714,12 @@ extern void _PyMethodJit_VerifyRematSlotV54(const MJMethod *m,
                                             int16_t rslot,
                                             const uint32_t *bids,
                                             const int32_t *clr_ks, int nblks);
+extern void _PyMethodJit_VerifyPublishedUnit(const MJMethod *m,
+                                             const MJWordEntryPlan *entry_plan,
+                                             const uint8_t *reachable,
+                                             const uint8_t *block_carry_in,
+                                             const int32_t *block_hot_word,
+                                             int32_t w0_entry_block);
 #else
 static inline void
 _PyMethodJit_VerifyIR(const MJMethod *Py_UNUSED(m),
@@ -1707,6 +1735,15 @@ _PyMethodJit_VerifyRematSlotV54(const MJMethod *Py_UNUSED(m),
                                 const uint32_t *Py_UNUSED(bids),
                                 const int32_t *Py_UNUSED(clr_ks),
                                 int Py_UNUSED(nblks))
+{
+}
+static inline void
+_PyMethodJit_VerifyPublishedUnit(const MJMethod *Py_UNUSED(m),
+                                 const MJWordEntryPlan *Py_UNUSED(entry_plan),
+                                 const uint8_t *Py_UNUSED(reachable),
+                                 const uint8_t *Py_UNUSED(block_carry_in),
+                                 const int32_t *Py_UNUSED(block_hot_word),
+                                 int32_t Py_UNUSED(w0_entry_block))
 {
 }
 #endif

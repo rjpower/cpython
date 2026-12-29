@@ -1386,7 +1386,9 @@ class TraceObservabilityTests(unittest.TestCase):
         self.assertEqual(roots, 0)
         self.assertEqual(thrash, 0)
         self.assertTrue(poly_st and all(s == BLACKLISTED for s in poly_st))
-        self.assertTrue(lex_st and all(s == BLACKLISTED for s in lex_st))
+        # Multi-backedge dispatch loops are uniformly elided at compile time
+        # (empty lex_st) or runtime-blacklisted; no OSR site may compile.
+        self.assertTrue(all(s == BLACKLISTED for s in lex_st))
 
     def test_fast_entry_not_demoted_or_interpreted_on_rejected_loop(self):
         # When a fast_entry callee hits slot->count == 0 on a rejected short-trip

@@ -138,6 +138,105 @@ mj_dom_emit_init_fact_guards(MJBlockEmit *be, const MJDomInitSet *init_f,
     return 0;
 }
 
+/* Pre-flight check before allocating an external entry guard adapter block:
+ * verifies every incoming init-field fact is guardable and that worst-case
+ * guard/instruction emission fits within single-block caps so adapter build
+ * never emits a fail-closed bounce block (L1) or leaves orphan blocks (L2). */
+static int
+mj_dom_can_emit_hdr_ext_adapter(const MJMethod *m, const MJDomFacts *f,
+                                const MJDomInitSet *init_f)
+{
+    if (!mj_dom_can_emit_init_fact_guards(f, init_f)) {
+        return 0;
+    }
+    uint32_t est_guards = 0;
+    uint32_t est_ins = 8;
+    if (f->globals_checked && m->plan.compile_globals != NULL) {
+        est_guards += 1;
+        est_ins += 6;
+    }
+    if (f->builtins_checked && m->plan.compile_builtins != NULL) {
+        est_guards += 1;
+        est_ins += 6;
+    }
+    if (f->globals_valid_ok && m->plan.globals_cell != NULL) {
+        est_guards += 1;
+        est_ins += 6;
+    }
+    if (f->builtins_valid_ok && m->plan.builtins_cell != NULL) {
+        est_guards += 1;
+        est_ins += 6;
+    }
+    uint64_t all_slots = f->slot_is_int | f->slot_is_float | f->slot_is_obj |
+                         f->slot_is_tagged_index;
+    for (uint8_t i = 0; i < f->nobj; i++) {
+        if (f->obj[i].slot >= 0 && f->obj[i].slot < MJ_DOM_MAX_SLOTS) {
+            all_slots |= (1ULL << f->obj[i].slot);
+        }
+    }
+    uint64_t rem = all_slots;
+    while (rem != 0) {
+        int sl = __builtin_ctzll(rem);
+        rem &= rem - 1ULL;
+        uint64_t bit = 1ULL << sl;
+        if ((f->slot_is_int | f->slot_is_float | f->slot_is_tagged_index) & bit) {
+            est_guards += 1;
+            est_ins += 6;
+            continue;
+        }
+        const MJSlotObjFact *so = _PyMethodOpt_DomFindObjConst(f, sl);
+        int need_obj = ((f->slot_is_obj & bit) != 0) ||
+                       (so != NULL && (so->exact_tp != NULL ||
+                                       so->type_ver != 0 || so->shape != 0));
+        if (need_obj) {
+            est_guards += 2;
+            est_ins += 8;
+            if (so != NULL) {
+                if (so->exact_tp != NULL) {
+                    est_guards += 1;
+                    est_ins += 6;
+                }
+                if (so->type_ver != 0) {
+                    est_guards += 1;
+                    est_ins += 6;
+                }
+                if (so->shape != 0) {
+                    est_guards += 1;
+                    est_ins += 8;
+                }
+            }
+        }
+    }
+    if (init_f != NULL) {
+        for (uint8_t i = 0; i < init_f->n; i++) {
+            const MJDomInitFact *it = &init_f->items[i];
+            est_guards += (it->base_field != _PyJIT_FIELD_COUNT) ? 2u : 1u;
+            est_ins += 16u;
+        }
+    }
+    uint64_t guarded_unc = f->slot_is_int | f->slot_is_float |
+                           f->slot_is_tagged_index;
+    for (uint8_t i = 0; i < f->nobj; i++) {
+        if ((f->obj[i].exact_tp == (const void *)&_PyNone_Type ||
+             f->obj[i].exact_tp == (const void *)&PyBool_Type) &&
+            f->obj[i].slot >= 0 && f->obj[i].slot < MJ_DOM_MAX_SLOTS)
+        {
+            guarded_unc |= (1ULL << f->obj[i].slot);
+        }
+    }
+    uint64_t extra_unc = f->slot_is_uncounted & ~guarded_unc;
+    while (extra_unc != 0) {
+        extra_unc &= extra_unc - 1ULL;
+        est_guards += 2u;
+        est_ins += 16u;
+    }
+    if (m->plan.epoch_tpl_slot_plus1 != 0) {
+        est_ins += 8u;
+    }
+    return est_guards + 4u < MJ_MAX_BLOCK_GUARDS &&
+           est_ins + 32u < _PyJIT_MAX_INS;
+}
+
 static int32_t
 mj_dom_emit_hdr_ext_adapter(MJMethod *m, uint32_t h_bid, uint32_t entry_w,
                             const MJDomFacts *f, const MJDomInitSet *init_f)
@@ -145,10 +244,15 @@ mj_dom_emit_hdr_ext_adapter(MJMethod *m, uint32_t h_bid, uint32_t entry_w,
     if (entry_w >= m->nwords) {
         return -1;
     }
+    /* Never install a fail-closed bounce adapter that unconditionally bails
+     * to _PyEval_JitInterpret (L1), and fail before allocating any CFG block
+     * when guards cannot fit (L2). */
+    if (!mj_dom_can_emit_hdr_ext_adapter(m, f, init_f)) {
+        return -1;
+    }
     JitBlockId h_id = jit_block_id((int32_t)h_bid);
     JitBlockId interp_bid = _PyMethodCfg_GetInterpretBlock(m, entry_w);
-    JitBlockId ext_bid = _PyMethodCfg_AddBlockFrom(m, -1, 1, h_id);
-    if (!jit_block_is_valid(interp_bid) || !jit_block_is_valid(ext_bid)) {
+    if (!jit_block_is_valid(interp_bid)) {
         return -1;
     }
     uint32_t seal_vm = _PyMethodCfg_BlockViterMask(m, h_id) |
@@ -159,11 +263,9 @@ mj_dom_emit_hdr_ext_adapter(MJMethod *m, uint32_t h_bid, uint32_t entry_w,
     if (!jit_block_is_valid(bail_bid)) {
         return -1;
     }
-    if (!mj_dom_can_emit_init_fact_guards(f, init_f)) {
-        /* Fail closed: route external/cold entry to interpreter bailout when
-         * an incoming immutable-field fact cannot be safely re-verified. */
-        _PyMethodCfg_SetJump(m, ext_bid, bail_bid);
-        return m->failed ? -1 : ext_bid.v;
+    JitBlockId ext_bid = _PyMethodCfg_AddBlockFrom(m, -1, 1, h_id);
+    if (!jit_block_is_valid(ext_bid)) {
+        return -1;
     }
     MJBlockEmit be;
     _PyMethodJit_BeInit(&be, m, ext_bid.v, entry_w, MJ_FRAME_LIVE, NULL);
@@ -329,6 +431,68 @@ mj_dom_collect_fc_edges(MJMethod *m, const MJDomTree *dt,
     }
 }
 
+/* Atomically build the cold guard adapter and seal header `u` (and any LICM
+ * preheader `target_bid`) ONLY after adapter creation succeeds (L2).
+ * On failure, a required Jump.Warm header aborts the compile cleanly via
+ * m->failed = 1 so no header is ever left sealed without a valid external
+ * entry and no orphan blocks survive into codegen. */
+static int
+mj_seal_header_with_adapter(MJMethod *m, uint32_t nb, uint32_t u,
+                            uint32_t target_bid, uint32_t entry_w,
+                            const MJDomFacts *f, const MJDomInitSet *init_f,
+                            int is_jw_hdr, const MJFcMap *fc, int is_fc_r,
+                            uint8_t *fc_has_ext)
+{
+    JitBlockId u_id = jit_block_id((int32_t)u);
+    JitBlockId target_id = jit_block_id((int32_t)target_bid);
+    uint32_t nb_before = _PyMethodCfg_NumBlocks(m);
+    int32_t ext_bid = mj_dom_emit_hdr_ext_adapter(
+        m, target_bid, entry_w, f, init_f);
+    if (ext_bid < 0) {
+        if (is_jw_hdr || m->failed || _PyMethodCfg_NumBlocks(m) != nb_before) {
+            /* Never leave a Jump.Warm header unenterable or an orphan block
+             * behind; fail the specialized compile cleanly. */
+            m->failed = 1;
+            return 0;
+        }
+        /* Pre-flight rejected a non-loop fast-call return before allocating
+         * any block: seal cleanly without an adapter so external callers fall
+         * back to shared_interpret_stub (can_rejoin == 0). */
+        int changed = _PyMethodCfg_MarkNoExtEntry(m, u_id);
+        if (target_bid != u) {
+            changed |= _PyMethodCfg_MarkNoExtEntry(m, target_id);
+        }
+        return changed;
+    }
+
+    (void)_PyMethodCfg_MarkNoExtEntry(m, u_id);
+    if (target_bid != u) {
+        (void)_PyMethodCfg_MarkNoExtEntry(m, target_id);
+    }
+    JitBlockId ext_id = jit_block_id(ext_bid);
+    (void)_PyMethodCfg_RedirectEntries(m, target_id, ext_id);
+    if (target_bid != u) {
+        (void)_PyMethodCfg_RedirectEntries(m, u_id, ext_id);
+    }
+    _PyMethodCfg_SetEntry(m, entry_w, ext_id);
+    _PyMethodOpt_RedirectColdEdgesTo(m, nb, (int32_t)u, ext_bid);
+    if (target_bid != u) {
+        _PyMethodOpt_RedirectColdEdgesTo(m, nb, (int32_t)target_bid, ext_bid);
+    }
+    if (is_fc_r) {
+        if (fc_has_ext != NULL) {
+            fc_has_ext[u] = 1;
+        }
+        for (uint32_t fi = 0; fi < fc->nedges; fi++) {
+            if (fc->edges[fi].ret_bi == u) {
+                _PyMethodCfg_SetDispatchRet1(
+                    m, jit_block_id((int32_t)fc->edges[fi].call_bi), u_id);
+            }
+        }
+    }
+    return 1;
+}
+
 static int
 mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
                            const MJDomTree *dt, const MJDomFacts *in_f,
@@ -353,10 +517,9 @@ mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
     if (entry_w < 0) {
         return 0;
     }
-    int changed = _PyMethodCfg_MarkNoExtEntry(m, u_id);
     int32_t cur_eb = m->winfo[entry_w].entry_block;
     if (!(dt->is_jw_hdr[u] || is_fc_r)) {
-        return changed;
+        return _PyMethodCfg_MarkNoExtEntry(m, u_id);
     }
     if (ph >= 0) {
         /* Never install an external adapter jumping directly to `u` when LICM
@@ -365,51 +528,24 @@ mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
         if (cur_eb != ph ||
             _PyMethodCfg_EntryKind(m, jit_block_id(ph)) == MJ_ENTRY_INTERNAL)
         {
-            return changed;
+            return _PyMethodCfg_MarkNoExtEntry(m, u_id);
         }
     }
     else if (cur_eb != (int32_t)u) {
-        return changed;
+        return _PyMethodCfg_MarkNoExtEntry(m, u_id);
     }
     /* When LICM placed a preheader `ph` at winfo[entry_w].entry_block, guard
      * `in_f[ph]` (not `in_f[u]`, which the loop backedge may have weakened)
-     * and seal `ph` so external entries cannot bypass the adapter. */
+     * and seal `ph` atomically with adapter creation so external entries can
+     * neither bypass the adapter nor observe a sealed unenterable header. */
     uint32_t target_bid = (ph >= 0) ? (uint32_t)ph : u;
-    JitBlockId target_id = jit_block_id((int32_t)target_bid);
-    if (target_bid != u) {
-        if (target_bid >= nb || dt->is_must_ext[target_bid]) {
-            return changed;
-        }
-        changed |= _PyMethodCfg_MarkNoExtEntry(m, target_id);
+    if (target_bid != u && (target_bid >= nb || dt->is_must_ext[target_bid])) {
+        return _PyMethodCfg_MarkNoExtEntry(m, u_id);
     }
-    int32_t ext_bid = mj_dom_emit_hdr_ext_adapter(
-        m, target_bid, (uint32_t)entry_w, &in_f[target_bid],
-        init_in != NULL ? &init_in[target_bid] : NULL);
-    if (ext_bid < 0) {
-        return changed;
-    }
-    JitBlockId ext_id = jit_block_id(ext_bid);
-    (void)_PyMethodCfg_RedirectEntries(m, target_id, ext_id);
-    if (target_bid != u) {
-        (void)_PyMethodCfg_RedirectEntries(m, u_id, ext_id);
-    }
-    _PyMethodCfg_SetEntry(m, (uint32_t)entry_w, ext_id);
-    _PyMethodOpt_RedirectColdEdgesTo(m, nb, (int32_t)u, ext_bid);
-    if (target_bid != u) {
-        _PyMethodOpt_RedirectColdEdgesTo(m, nb, (int32_t)target_bid, ext_bid);
-    }
-    if (is_fc_r) {
-        if (fc_has_ext != NULL) {
-            fc_has_ext[u] = 1;
-        }
-        for (uint32_t fi = 0; fi < fc->nedges; fi++) {
-            if (fc->edges[fi].ret_bi == u) {
-                _PyMethodCfg_SetDispatchRet1(
-                    m, jit_block_id((int32_t)fc->edges[fi].call_bi), u_id);
-            }
-        }
-    }
-    return 1;
+    return mj_seal_header_with_adapter(
+        m, nb, u, target_bid, (uint32_t)entry_w, &in_f[target_bid],
+        init_in != NULL ? &init_in[target_bid] : NULL,
+        dt->is_jw_hdr[u] != 0, fc, is_fc_r, fc_has_ext);
 }
 
 int
@@ -449,6 +585,9 @@ mj_dom_mark_no_ext_entries(MJMethod *m, const MJDomTree *dt,
                                        licm_ph_of_hdr, licm_ph_len,
                                        fc, is_fc_r, fc_has_ext)) {
             added_blocks = 1;
+        }
+        if (m->failed) {
+            return added_blocks;
         }
         if (is_fc_r) {
             for (uint32_t fi = 0; fi < fc->nedges; fi++) {

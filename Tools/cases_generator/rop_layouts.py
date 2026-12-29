@@ -536,11 +536,15 @@ def member_access(layouts: Layouts, ref: FieldRef, base: str, index: str | None)
 
 
 def shared_access(kind: FieldType, op: str) -> str | None:
-    """`_Py_atomic_load_uint64_relaxed` for a `shared` field of this kind,
-    or None for a kind with no relaxed access of its width"""
+    """`_Py_atomic_load_*_relaxed` (or `_PyRop_Atomic*U64Relaxed` for U64,
+    which binds both unsigned long and unsigned long long across LP64 targets)
+    for a `shared` field of this kind, or None for a kind with no relaxed
+    access of its width"""
     if isinstance(kind, PtrKind):
         return f"_Py_atomic_{op.lower()}_ptr_relaxed"
     if isinstance(kind, ScalarType) and kind.scalar in ATOMIC_WIDTH:
+        if kind.scalar is Scalar.U64:
+            return f"_PyRop_Atomic{op.capitalize()}U64Relaxed"
         return f"_Py_atomic_{op.lower()}_{ATOMIC_WIDTH[kind.scalar].lower()}_relaxed"
     return None
 

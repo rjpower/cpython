@@ -74,6 +74,79 @@ static_assert(ROP_NUMERIC_NB_INPLACE_SUBTRACT == NB_INPLACE_SUBTRACT, "Numeric N
 static_assert(ROP_NUMERIC_NB_INPLACE_TRUE_DIVIDE == NB_INPLACE_TRUE_DIVIDE, "Numeric NB_INPLACE_TRUE_DIVIDE");
 static_assert(ROP_NUMERIC_NB_INPLACE_XOR == NB_INPLACE_XOR, "Numeric NB_INPLACE_XOR");
 
+/* Relaxed 64-bit shared field atomics: ROP's U64 scalar binds to 64-bit
+ * unsigned C members (asserted by layout_checks), which may be unsigned long
+ * (e.g. uintptr_t on LP64) or unsigned long long (uint64_t on Darwin LP64). */
+#if SIZEOF_LONG == 8
+static inline uint64_t
+_PyRop_AtomicLoadULong64Relaxed(const unsigned long *obj)
+{
+    static_assert(sizeof(unsigned long) == sizeof(uint64_t),
+                  "U64 shared field requires 64-bit unsigned long");
+#if defined(__GNUC__) || defined(__clang__)
+    return (uint64_t)__atomic_load_n(obj, __ATOMIC_RELAXED);
+#else
+    return _Py_atomic_load_uint64_relaxed((const uint64_t *)obj);
+#endif
+}
+
+static inline void
+_PyRop_AtomicStoreULong64Relaxed(unsigned long *obj, uint64_t value)
+{
+    static_assert(sizeof(unsigned long) == sizeof(uint64_t),
+                  "U64 shared field requires 64-bit unsigned long");
+#if defined(__GNUC__) || defined(__clang__)
+    __atomic_store_n(obj, (unsigned long)value, __ATOMIC_RELAXED);
+#else
+    _Py_atomic_store_uint64_relaxed((uint64_t *)obj, value);
+#endif
+}
+#endif
+
+static inline uint64_t
+_PyRop_AtomicLoadULLong64Relaxed(const unsigned long long *obj)
+{
+    static_assert(sizeof(unsigned long long) == sizeof(uint64_t),
+                  "U64 shared field requires 64-bit unsigned long long");
+#if defined(__GNUC__) || defined(__clang__)
+    return (uint64_t)__atomic_load_n(obj, __ATOMIC_RELAXED);
+#else
+    return _Py_atomic_load_uint64_relaxed((const uint64_t *)obj);
+#endif
+}
+
+static inline void
+_PyRop_AtomicStoreULLong64Relaxed(unsigned long long *obj, uint64_t value)
+{
+    static_assert(sizeof(unsigned long long) == sizeof(uint64_t),
+                  "U64 shared field requires 64-bit unsigned long long");
+#if defined(__GNUC__) || defined(__clang__)
+    __atomic_store_n(obj, (unsigned long long)value, __ATOMIC_RELAXED);
+#else
+    _Py_atomic_store_uint64_relaxed((uint64_t *)obj, value);
+#endif
+}
+
+#if SIZEOF_LONG == 8
+#define _PyRop_AtomicLoadU64Relaxed(obj) \
+    _Generic((obj), \
+        unsigned long *: _PyRop_AtomicLoadULong64Relaxed, \
+        const unsigned long *: _PyRop_AtomicLoadULong64Relaxed, \
+        unsigned long long *: _PyRop_AtomicLoadULLong64Relaxed, \
+        const unsigned long long *: _PyRop_AtomicLoadULLong64Relaxed \
+    )(obj)
+#define _PyRop_AtomicStoreU64Relaxed(obj, value) \
+    _Generic((obj), \
+        unsigned long *: _PyRop_AtomicStoreULong64Relaxed, \
+        unsigned long long *: _PyRop_AtomicStoreULLong64Relaxed \
+    )((obj), (value))
+#else
+#define _PyRop_AtomicLoadU64Relaxed(obj) \
+    _Py_atomic_load_uint64_relaxed(obj)
+#define _PyRop_AtomicStoreU64Relaxed(obj, value) \
+    _Py_atomic_store_uint64_relaxed((obj), (value))
+#endif
+
 /* An arm's operand (a B) is an object exactly when it is in pointer space:
  * it is never NULL, and the other words below Py_PTR_LIMIT that
  * PyValue_IsObject() rejects are a debug build's PyValue_Wrap() pointers,

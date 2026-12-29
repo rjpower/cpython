@@ -317,10 +317,12 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
             funcs[home->frame] = home_word(home, read_loc(trace, state, home->loc));
         }
     }
+    int materialized = 0;
     for (uint32_t i = 1; i < info->nframes; i++) {
         const _PyTraceExitFrame *f = &info->frames[i];
         if (f->exec != NULL) {
             frames[i] = materialize(tstate, frames[i - 1], funcs[i], f);
+            materialized = 1;
             if (trace->base.tree != NULL) {
                 trace->base.tree->mat_frames++;
             }
@@ -486,11 +488,17 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     if (info->link != NULL) {
         /* Linked exits stay in compiled trace code (into a side trace or back
-         * to the root) and do not charge thrash — including virtual-frame
-         * inlined side traces, whose code growth is governed by per-tree and
-         * global side and byte budgets. */
+         * to the root).  However, a linked exit that materialized virtual
+         * frame(s) paid full C-exit and frame-materialization cost and must
+         * still advance tree retirement accounting so materializing root/side
+         * cycles cannot evade thrash detection indefinitely. */
         assert(info->side_state == _PyTRACE_SIDE_LINKED);
         _PyTrace_NoteExitLinked(mgr);
+        if (materialized) {
+            if (_PyTrace_TreeMaterializedExit(tstate->interp, trace)) {
+                return resume_at(tstate, frame, info->word, state);
+            }
+        }
         state->out_frame = frames[0];
         return info->link;
     }

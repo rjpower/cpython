@@ -51,6 +51,15 @@ typedef struct {
 #define _PyJIT_OSR_LOOP_OPT_BUFFER       1u  /* Tier-2 loop has 2D buffer/lease/PEA fast paths */
 #define _PyJIT_OSR_LOOP_FRAMELESS_INLINE 2u  /* Tier-2 loop framelessly inlined >=1 call site */
 
+/* Authoritative trip-count evidence source recorded by Method codegen on
+ * each _PyTraceSite so trace policy never guesses whether a preheader entry
+ * counter was emitted. */
+typedef enum {
+    _PyJIT_TRIP_UNKNOWN = 0, /* no entry counter emitted or not yet annotated */
+    _PyJIT_TRIP_PEEK    = 1, /* known-length ForIter inspected directly at OSR */
+    _PyJIT_TRIP_COUNTER = 2, /* preheader loop_entry_slot increment emitted */
+} _PyJitTripSource;
+
 /* A backedge OSR site of a compiled method-JIT unit: its counter slot, the
  * trampoline's final jump patch site, the hot backedge gate patched to
  * branch to trampoline when a trace is linked, and the trampoline (which
@@ -63,6 +72,8 @@ typedef struct _PyTraceSite {
     uint8_t *bypass;
     uint8_t mj_loop_flags;
     uint8_t mj_uninlined_py_calls; /* uninlined Python call sites in [header, backedge) */
+    uint8_t trip_source;           /* _PyJitTripSource */
+    uint8_t has_entry_counter;     /* 1 iff preheader loop_entry_slot increment emitted */
 } _PyTraceSite;
 
 #ifdef _PY_JIT_SUPPORTED
@@ -88,10 +99,17 @@ extern int _PyJitOsr_LoopIsPermanentlyBlacklisted(const _PyCodeExec *exec,
                                                   uint32_t done_word);
 extern int _PyJitOsr_HeatGateEnabled(const PyInterpreterState *interp);
 
-/* Re-link direct call-site rel32 patches after fast/leaf entry restoration
- * (defined in Python/jit/core/jit.c; called by Trace manager without
- * importing Method JIT internals). */
-extern void _PyJit_SyncCallSites(_PyCodeExec *exec);
+/* Deterministically re-derive and publish exec's jit_* entry pointers from
+ * its current unit state, promotion countdown, linked trace count, and
+ * observation flags, re-syncing direct call sites when fast/leaf targets
+ * change (defined in Python/jit/core/jit.c). */
+extern void _PyJit_RepublishExec(_PyCodeExec *exec);
+
+/* Unlink any fast-link trace method-exits targeting exec's unit without
+ * withdrawing live OSR trace links (defined in Python/jit/trace/manager.c;
+ * called when a unit is marked stale or retired). */
+extern void _PyTrace_UnlinkMethodExits(PyInterpreterState *interp,
+                                       _PyCodeExec *exec);
 
 #endif  /* _PY_JIT_SUPPORTED */
 

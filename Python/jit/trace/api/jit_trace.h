@@ -49,6 +49,18 @@ typedef enum {
     _PyTRACE_BLACKLISTED,
 } _PyTraceState;
 
+/* Explicit sub-state when _PyTraceEntry.state == _PyTRACE_BLACKLISTED,
+ * separating temporary cooldowns and reprieve-eligible return streaks from
+ * permanent blacklists without changing the coarse _PyTraceState values. */
+typedef enum {
+    _PyTRACE_BL_NONE = 0,               /* state != _PyTRACE_BLACKLISTED */
+    _PyTRACE_BL_COOLDOWN_SHORT_TRIP,    /* temporary short-trip resample sleep/probe */
+    _PyTRACE_BL_COOLDOWN_THRASH,        /* temporary exponential-backoff thrash cooldown */
+    _PyTRACE_BL_RETURN_REPRIEVE,        /* return-streak: bypass live gate, reprieve on republish */
+    _PyTRACE_BL_OBSERVED_PAUSED,        /* monitoring abort: re-arm on unobserve */
+    _PyTRACE_BL_PERM,                   /* permanently blacklisted: bypass gate & elide site */
+} _PyTraceBlacklistState;
+
 /* Explicit root rejection reason: separates temporary dynamic unprofitability
  * (short-trip warmup inputs that may later lengthen) from permanent structural
  * incompatibility or semantic barriers. */
@@ -118,6 +130,7 @@ typedef struct _PyTraceEntry {
     uint32_t word;                  // the backedge word
     uint32_t header;                // target loop-header word, or UINT32_MAX until hot
     uint8_t state;                  // _PyTraceState
+    uint8_t blacklist_state;        // _PyTraceBlacklistState (non-zero iff _PyTRACE_BLACKLISTED)
     uint8_t aborts;
     uint8_t return_aborts;          // the aborts in a row at a return
     uint8_t observed_aborted;       // aborted due to observed callee/root; re-arm on unobserve

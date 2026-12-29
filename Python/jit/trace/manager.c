@@ -14,12 +14,11 @@
 #include "pycore_initconfig.h"      // _PyStatus_NO_MEMORY()
 #include "pycore_interpframe.h"     // _PyFrame_Exec()
 #include "pycore_jit.h"             // _PyJIT_OFF, _PyJit_ThreadsMayRun()
-#include "pycore_lock.h"            // PyMutex
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #define PYJIT_ALLOW_TRACE_MANAGER_IMPL 1
 #include "manager_impl.h"
 #include "jit_log.h"                // _PyJitLog_ChannelOn(), _PyJitLog_Sink()
-#include "jit_osr.h"                // _PyJit_SyncCallSites()
+#include "jit_osr.h"                // _PyJit_RepublishExec()
 #include "jit_target.h"             // _PyJitTarget_LinkOsrSite()
 #include "jit_trace_target.h"       // _PyTraceTarget_UnlinkExit()
 
@@ -54,50 +53,31 @@ _PyJitOsr_BackedgeHasActiveTrace(const _PyCodeExec *exec, uint32_t word)
     return 0;
 }
 
-static inline int32_t
-thrash_cooldown_delay(const _PyTraceEntry *e)
-{
-    uint8_t step = e->temp_resamples > 0 ? (uint8_t)(e->temp_resamples - 1) : 0;
-    if (step > 5) {
-        step = 5;
-    }
-    return (int32_t)(16384u << (step * 2u));
-}
-
-static inline void
-arm_entry(_PyTraceEntry *entry)
-{
-    int32_t count = (entry->state == _PyTRACE_BLACKLISTED &&
-                     entry->reject_reason == _PyTRACE_REJECT_UNSTABLE_FEEDBACK)
-        ? thrash_cooldown_delay(entry)
-        : _PyTrace_ArmedCount(entry);
-    _PyTrace_Arm(entry, count);
-}
-
 static inline int
 entry_is_permanently_blacklisted(const _PyTraceEntry *e)
 {
-    if (e->state != _PyTRACE_BLACKLISTED) {
-        return 0;
-    }
-    if (e->observed_aborted) {
-        return 0;
-    }
-    if (e->reject_reason == _PyTRACE_REJECT_UNSTABLE_FEEDBACK) {
-        return 0;
-    }
-    if (e->reject_reason == _PyTRACE_REJECT_SHORT_TRIP &&
-        e->temp_resamples < _PyTRACE_SHORT_TRIP_MAX_RESAMPLES)
-    {
-        return 0;
-    }
-    return 1;
+    return e->state == _PyTRACE_BLACKLISTED &&
+           e->blacklist_state == _PyTRACE_BL_PERM;
+}
+
+static inline int
+entry_should_bypass_osr_gate(const _PyTraceEntry *e)
+{
+    return e->state == _PyTRACE_BLACKLISTED &&
+           (e->blacklist_state == _PyTRACE_BL_PERM ||
+            e->blacklist_state == _PyTRACE_BL_RETURN_REPRIEVE);
 }
 
 int
 _PyTrace_EntryIsPermanentlyBlacklisted(const _PyTraceEntry *e)
 {
     return entry_is_permanently_blacklisted(e);
+}
+
+int
+_PyTrace_EntryShouldBypassOsrGate(const _PyTraceEntry *e)
+{
+    return entry_should_bypass_osr_gate(e);
 }
 
 int
@@ -155,7 +135,7 @@ _PyTrace_SyncOsrGate(_PyTraceEntry *entry)
     if (entry->site.gate == NULL) {
         return;
     }
-    if (entry_is_permanently_blacklisted(entry)) {
+    if (entry_should_bypass_osr_gate(entry)) {
         if (!entry->linked && !entry->gate_bypassed &&
             entry->site.bypass != NULL &&
             entry->site.bypass != entry->site.gate)
@@ -376,7 +356,7 @@ entry_create(_PyTraceManager *mgr, _PyCodeExec *exec, uint32_t word)
     e->exec = exec;
     e->word = word;
     e->header = UINT32_MAX;
-    e->state = _PyTRACE_COUNTING;
+    _PyTrace_SetState(e, _PyTRACE_COUNTING, _PyTRACE_BL_NONE);
     e->threshold = mgr->t_loop;
     table_insert_bucket(mgr, e);
     _Py_DLIST_INSERT_HEAD(exec->trace_entries, e, code_prev, code_next);
@@ -437,151 +417,131 @@ dead_push(_PyTraceManager *mgr, _PyTrace *trace)
     mgr->dead = trace;
 }
 
-/* Saved frameless leaf_entry metadata suppressed while a trace is linked on
- * `exec`'s current unit.  Keyed by (mgr, exec) so multiple interpreters never
- * collide and cleanup runs deterministically on unlink, unit transition, code
- * death, and interpreter finalization. */
-typedef struct SavedLeafEntry {
-    struct SavedLeafEntry *next;
-    const _PyTraceManager *mgr;
-    const _PyCodeExec *exec;
-    const _PyJitUnit *unit;
-    const void *leaf_entry;
-    uint8_t leaf_pure;
-    uint32_t rejoin_count;
-} SavedLeafEntry;
+/* ---- OSR state & site contract verifier (asserts builds) ---- */
 
-static PyMutex saved_leaf_lock = {0};
-static SavedLeafEntry *saved_leaf_entries = NULL;
-
-static uint32_t
-unit_rejoin_count(const _PyJitUnit *unit)
-{
-    if (unit == NULL || unit->rejoin_bits == NULL || unit->nwords == 0) {
-        return 0;
-    }
-    uint32_t count = 0;
-    size_t nw = ((size_t)unit->nwords + 63u) / 64u;
-    for (size_t i = 0; i < nw; i++) {
-        uint64_t v = unit->rejoin_bits[i];
-        while (v != 0) {
-            v &= v - 1u;
-            count++;
-        }
-    }
-    return count;
-}
-
+#ifndef NDEBUG
 static int
-unit_arms_intact(const _PyCodeExec *exec, const _PyJitUnit *unit)
+ptr_in_unit_rx(const _PyJitUnit *unit, const uint8_t *p)
 {
-    if (exec == NULL || exec->words == NULL || unit == NULL ||
-        unit->arms == NULL || unit->nwords > exec->nwords)
-    {
+    if (p == NULL) {
         return 0;
     }
-    for (uint32_t w = 0; w < unit->nwords; w++) {
-        if (unit->arms[w] != 0 &&
-            unit->arms[w] != IR_HANDLER(exec->words[w]))
-        {
-            return 0;
-        }
-    }
-    return 1;
+    return (unit->code.start != NULL &&
+            p >= unit->code.start &&
+            p < unit->code.start + unit->code.size) ||
+           (unit->cold_code.start != NULL &&
+            p >= unit->cold_code.start &&
+            p < unit->cold_code.start + unit->cold_code.size);
 }
 
-static void
-saved_leaf_record(const _PyTraceManager *mgr, const _PyCodeExec *exec,
-                  const _PyJitUnit *unit, const void *leaf_entry,
-                  uint8_t leaf_pure)
+void
+_PyTrace_VerifyOsrState(const PyInterpreterState *interp,
+                        const _PyCodeExec *exec)
 {
-    if (mgr == NULL || exec == NULL || unit == NULL || leaf_entry == NULL) {
+    if (interp == NULL || interp->ceval.trace == NULL || exec == NULL) {
         return;
     }
-    uint32_t rcount = unit_rejoin_count(unit);
-    PyMutex_Lock(&saved_leaf_lock);
-    for (SavedLeafEntry *s = saved_leaf_entries; s != NULL; s = s->next) {
-        if (s->mgr == mgr && s->exec == exec) {
-            s->unit = unit;
-            s->leaf_entry = leaf_entry;
-            s->leaf_pure = leaf_pure;
-            s->rejoin_count = rcount;
-            PyMutex_Unlock(&saved_leaf_lock);
-            return;
-        }
-    }
-    SavedLeafEntry *s = PyMem_RawMalloc(sizeof(*s));
-    if (s != NULL) {
-        s->mgr = mgr;
-        s->exec = exec;
-        s->unit = unit;
-        s->leaf_entry = leaf_entry;
-        s->leaf_pure = leaf_pure;
-        s->rejoin_count = rcount;
-        s->next = saved_leaf_entries;
-        saved_leaf_entries = s;
-    }
-    PyMutex_Unlock(&saved_leaf_lock);
-}
-
-static int
-saved_leaf_pop(const _PyTraceManager *mgr, const _PyCodeExec *exec,
-               SavedLeafEntry *out)
-{
-    if (mgr == NULL || exec == NULL) {
-        return 0;
-    }
-    PyMutex_Lock(&saved_leaf_lock);
-    SavedLeafEntry **link = &saved_leaf_entries;
-    while (*link != NULL) {
-        SavedLeafEntry *s = *link;
-        if (s->mgr == mgr && s->exec == exec) {
-            *link = s->next;
-            if (out != NULL) {
-                *out = *s;
-                out->next = NULL;
+    const _PyTraceManager *mgr = interp->ceval.trace;
+    const _PyJitUnit *unit = exec->jit_unit;
+    if (unit != NULL) {
+        /* V82: every live _PyTraceSite on unit has valid slab slot, word
+         * bounds, static header agreement, RX pointers, and trip_source. */
+        for (uint32_t i = 0; i < unit->nsites; i++) {
+            const _PyTraceSite *s = &unit->sites[i];
+            assert(s->slot != NULL && slot_in_slabs(mgr, s->slot));
+            assert(s->slot->word < unit->nwords);
+            if (s->slot->header != UINT32_MAX && exec->words != NULL) {
+                int tgt = _PyIR_StaticTarget(exec->words, s->slot->word);
+                assert(tgt >= 0 && (uint32_t)tgt == s->slot->header);
             }
-            PyMem_RawFree(s);
-            PyMutex_Unlock(&saved_leaf_lock);
-            return 1;
+            assert(ptr_in_unit_rx(unit, s->gate));
+            assert(ptr_in_unit_rx(unit, s->jump));
+            assert(ptr_in_unit_rx(unit, s->trampoline));
+            assert(ptr_in_unit_rx(unit, s->bypass));
+            assert(s->bypass != s->gate);
+            assert(s->trip_source <= _PyJIT_TRIP_COUNTER);
+            assert((s->trip_source == _PyJIT_TRIP_COUNTER) ==
+                   (s->has_entry_counter != 0));
         }
-        link = &s->next;
     }
-    PyMutex_Unlock(&saved_leaf_lock);
-    return 0;
-}
 
-static void
-saved_leaf_discard_exec(const _PyTraceManager *mgr, const _PyCodeExec *exec)
-{
-    (void)saved_leaf_pop(mgr, exec, NULL);
-}
+    /* V83: every _PyTraceEntry on exec->trace_entries has exact agreement
+     * between explicit (state, blacklist_state), linked, gate_bypassed,
+     * trace pointer, and armed_count / slot->count. */
+    uint16_t linked_count = 0;
+    for (const _PyTraceEntry *e = exec->trace_entries;
+         e != NULL; e = e->code_next)
+    {
+        assert(e->exec == exec);
+        assert(e->word < exec->nwords);
+        assert(e->state <= _PyTRACE_BLACKLISTED);
+        assert(e->blacklist_state <= _PyTRACE_BL_PERM);
+        if (e->state == _PyTRACE_BLACKLISTED) {
+            assert(e->blacklist_state != _PyTRACE_BL_NONE);
+        }
+        else if (e->state != _PyTRACE_RECORDING) {
+            assert(e->blacklist_state == _PyTRACE_BL_NONE);
+        }
 
-static void
-saved_leaf_discard_mgr(const _PyTraceManager *mgr)
-{
-    if (mgr == NULL) {
-        return;
-    }
-    PyMutex_Lock(&saved_leaf_lock);
-    SavedLeafEntry **link = &saved_leaf_entries;
-    while (*link != NULL) {
-        SavedLeafEntry *s = *link;
-        if (s->mgr == mgr) {
-            *link = s->next;
-            PyMem_RawFree(s);
+        if (e->state == _PyTRACE_COMPILED) {
+            assert(e->trace != NULL);
+            assert(e->armed_count == INT32_MAX);
         }
         else {
-            link = &s->next;
+            assert(e->trace == NULL);
+        }
+
+        if (e->state == _PyTRACE_BLACKLISTED &&
+            (e->blacklist_state == _PyTRACE_BL_PERM ||
+             e->blacklist_state == _PyTRACE_BL_RETURN_REPRIEVE ||
+             e->blacklist_state == _PyTRACE_BL_OBSERVED_PAUSED))
+        {
+            assert(e->armed_count == INT32_MAX);
+        }
+
+        int expect_linked = (e->state == _PyTRACE_COMPILED &&
+                             e->trace != NULL &&
+                             e->site.jump != NULL &&
+                             e->site.gate != NULL);
+        assert((e->linked != 0) == expect_linked);
+        assert(!(e->gate_bypassed && e->linked));
+        if (e->linked) {
+            linked_count++;
+        }
+
+        if (e->site.slot == NULL) {
+            assert(e->site.jump == NULL && e->site.gate == NULL);
+            assert(!e->linked && !e->gate_bypassed);
+        }
+        else {
+            assert(slot_in_slabs(mgr, e->site.slot));
+            assert(e->site.slot->word == e->word);
+            if (e->site.gate != NULL && e->site.bypass != NULL &&
+                e->site.bypass != e->site.gate)
+            {
+                int expect_bypass = entry_should_bypass_osr_gate(e) && !e->linked;
+                assert((e->gate_bypassed != 0) == expect_bypass);
+            }
+            else {
+                assert(!e->gate_bypassed);
+            }
+            if (e->state != _PyTRACE_RECORDING) {
+                assert(e->site.slot->count <= e->armed_count ||
+                       (e->state == _PyTRACE_COUNTING &&
+                        e->site.slot->count <= e->threshold));
+            }
         }
     }
-    PyMutex_Unlock(&saved_leaf_lock);
+    if (unit != NULL) {
+        assert(unit->nlinked_traces == linked_count);
+    }
 }
+#endif
 
 /* The backedge OSR site patch */
 
 static void
-link_trace(const _PyTraceManager *mgr, _PyTraceEntry *entry)
+link_trace(_PyTraceEntry *entry)
 {
     assert(entry->trace != NULL && !entry->linked && entry->site.jump != NULL);
     assert(entry->site.gate != NULL && entry->site.trampoline != NULL);
@@ -596,76 +556,65 @@ link_trace(const _PyTraceManager *mgr, _PyTraceEntry *entry)
         Py_FatalError("trace manager: OSR site cannot be linked");
     }
     entry->linked = 1;
-    /* Frameless leaf_entry loops do not dispatch OSR trace sites: demote
-     * leaf_entry when a loop trace is actually linked so callers enter via
-     * fast_entry/tail-call and take the OSR trace (fast_entry itself is
-     * never demoted).  Save leaf_entry so unlink_jump() can restore it
-     * cleanly if this unit remains valid and undiverted once no traces are
-     * linked. */
-    int had_leaf = (entry->exec->jit_leaf_entry != NULL);
-    if (entry->exec->jit_unit != NULL) {
-        if (had_leaf && entry->exec->jit_unit->leaf_entry != NULL) {
-            saved_leaf_record(mgr, entry->exec, entry->exec->jit_unit,
-                              entry->exec->jit_unit->leaf_entry,
-                              entry->exec->jit_unit->leaf_pure);
+    /* Frameless leaf_entry loops do not dispatch OSR trace sites: increment
+     * unit->nlinked_traces and republish exec so exec->jit_leaf_entry is
+     * derived as NULL while unit->leaf_entry stays immutable. */
+    if (entry->exec != NULL) {
+        if (entry->exec->jit_unit != NULL) {
+            assert(entry->exec->jit_unit->nlinked_traces < UINT16_MAX);
+            entry->exec->jit_unit->nlinked_traces++;
         }
-        entry->exec->jit_unit->leaf_entry = NULL;
-        entry->exec->jit_unit->leaf_pure = 0;
-    }
-    entry->exec->jit_leaf_entry = NULL;
-    entry->exec->jit_leaf_pure = 0;
-    if (had_leaf) {
-        _PyJit_SyncCallSites(entry->exec);
+        _PyJit_RepublishExec(entry->exec);
     }
 }
 
 static void
-unlink_jump(const _PyTraceManager *mgr, _PyTraceEntry *entry,
-            _PyTraceUnlink cause)
+unlink_jump(_PyTraceEntry *entry)
 {
-    if (entry->linked) {
-        assert(entry->site.gate != NULL && entry->site.jump != NULL);
-        _PyJitTarget_UnlinkOsrSite(entry->site.jump, entry->site.gate,
-                                   &entry->saved_osr);
-        entry->linked = 0;
-    }
-    _PyCodeExec *exec = entry->exec;
-    if (exec == NULL) {
+    if (!entry->linked) {
         return;
     }
-    for (const _PyTraceEntry *e = exec->trace_entries;
-         e != NULL; e = e->code_next)
-    {
-        if (e->linked) {
-            return;
+    assert(entry->site.gate != NULL && entry->site.jump != NULL);
+    _PyJitTarget_UnlinkOsrSite(entry->site.jump, entry->site.gate,
+                               &entry->saved_osr);
+    entry->linked = 0;
+    if (entry->exec != NULL) {
+        if (entry->exec->jit_unit != NULL) {
+            assert(entry->exec->jit_unit->nlinked_traces > 0);
+            entry->exec->jit_unit->nlinked_traces--;
+        }
+        _PyJit_RepublishExec(entry->exec);
+    }
+}
+
+static void
+unlink_method_exits_for_exec(_PyCodeExec *exec)
+{
+    _PyTraceEntry *e;
+    _Py_DLIST_FOR_EACH(e, exec->trace_entries, code_next) {
+        assert(e->exec == exec);
+        for (_PyTrace *tr = e->trace; tr != NULL;
+             tr = (tr == e->trace) ? tr->sides : tr->next_side)
+        {
+            _PyCompiledTrace *ct = (_PyCompiledTrace *)tr;
+            for (uint32_t ex = 0; ex < ct->nexits; ex++) {
+                if (ct->exits[ex].link == NULL &&
+                    ct->exits[ex].fast_link.start != NULL)
+                {
+                    _PyTraceTarget_UnlinkExit(ct, ex);
+                }
+            }
         }
     }
-    SavedLeafEntry saved;
-    if (!saved_leaf_pop(mgr, exec, &saved)) {
+}
+
+void
+_PyTrace_UnlinkMethodExits(PyInterpreterState *interp, _PyCodeExec *exec)
+{
+    if (interp == NULL || interp->ceval.trace == NULL || exec == NULL) {
         return;
     }
-    if (cause == _PyTRACE_UNLINK_ROOT_DEAD ||
-        cause == _PyTRACE_UNLINK_ROOT_OBSERVED ||
-        cause == _PyTRACE_UNLINK_SUPERSEDED)
-    {
-        return;
-    }
-    _PyJitUnit *unit = exec->jit_unit;
-    if (unit == NULL || unit != saved.unit ||
-        exec->jit_entries != unit->entries ||
-        unit->invalid != 0 || unit->superseded != 0 ||
-        unit->fast_entry == NULL || exec->jit_fast_entry != unit->fast_entry ||
-        unit->leaf_entry != NULL || exec->jit_leaf_entry != NULL ||
-        unit_rejoin_count(unit) != saved.rejoin_count ||
-        !unit_arms_intact(exec, unit))
-    {
-        return;
-    }
-    unit->leaf_entry = saved.leaf_entry;
-    unit->leaf_pure = saved.leaf_pure;
-    exec->jit_leaf_entry = saved.leaf_entry;
-    exec->jit_leaf_pure = saved.leaf_pure;
-    _PyJit_SyncCallSites(exec);
+    unlink_method_exits_for_exec(exec);
 }
 
 /* Recording abort delegation (policy in Python/jit/trace/policy.c) */
@@ -675,6 +624,7 @@ _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,
                _PyTraceStatus cause, _PyCodeExec *residual)
 {
     _PyTracePolicy_OnRootAbort(_PyTrace_ManagerOf(interp), entry, cause, residual);
+    _PyTrace_VerifyOsrState(interp, entry->exec);
 }
 
 /* Installation and unlinking */
@@ -709,11 +659,12 @@ _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTrace *tra
     _PyTracePolicy_ArmExits(mgr, (_PyCompiledTrace *)trace);
     _PyTracePolicy_OnRootInstalled(mgr, trace);
     entry->trace = trace;
-    entry->state = _PyTRACE_COMPILED;
+    _PyTrace_SetState(entry, _PyTRACE_COMPILED, _PyTRACE_BL_NONE);
     if (entry->site.jump != NULL) {
-        link_trace(mgr, entry);
+        link_trace(entry);
     }
-    _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+    _PyTrace_ArmEntry(entry);
+    _PyTrace_VerifyOsrState(interp, entry->exec);
     _PyTracePolicy_OnPostInstallBudget(interp, mgr, trace);
     return 0;
 }
@@ -767,13 +718,14 @@ _PyTrace_Unlink(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTraceUnlink
     }
     _PyTracePolicy_RecordUnlink(mgr, cause);
     _PyTracePolicy_OnTreeUnlinked(mgr, entry->trace, cause);
-    unlink_jump(mgr, entry, cause);
+    unlink_jump(entry);
     unlink_tree(mgr, entry->trace);
     _PyTrace *trace = entry->trace;
     entry->trace = NULL;
-    entry->state = _PyTRACE_COUNTING;
+    _PyTrace_SetState(entry, _PyTRACE_COUNTING, _PyTRACE_BL_NONE);
     dead_push(mgr, trace);
-    _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+    _PyTrace_ArmEntry(entry);
+    _PyTrace_VerifyOsrState(interp, entry->exec);
 }
 
 /* The evaluator's decision (_PyEval_JitTraceHot(), Python/ceval_evaluator.h) */
@@ -813,8 +765,9 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
              * forbids */
             if (!_PyInterpreterState_CallsHooked(interp) &&
                 _PyTrace_StartRecording(tstate, frame, target, slot->word) == 0) {
-                entry->state = _PyTRACE_RECORDING;
-                arm_entry(entry);
+                _PyTrace_SetState(entry, _PyTRACE_RECORDING, _PyTRACE_BL_NONE);
+                _PyTrace_ArmEntry(entry);
+                _PyTrace_VerifyOsrState(interp, entry->exec);
                 return _PyTRACE_RECORD;
             }
             _PyTrace_Abort(interp, entry, _PyTrace_ABORT_DECLINED, NULL);
@@ -823,71 +776,83 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
         case _PyTRACE_COMPILED:
             /* The slot ran out while the trace is linked (it counts
              * entries from the copy: 2**31 of them) */
-            arm_entry(entry);
+            _PyTrace_ArmEntry(entry);
             *trace = entry->trace;
             return _PyTRACE_ENTER;
         case _PyTRACE_RECORDING:
-            arm_entry(entry);
+            _PyTrace_ArmEntry(entry);
             return _PyTRACE_RESUME;
         case _PyTRACE_BLACKLISTED: {
-            if (entry->reject_reason == _PyTRACE_REJECT_UNSTABLE_FEEDBACK) {
-                /* Thrash exponential-backoff cooldown expired: re-enter
-                 * admission so phase-change loops can recover while retaining
-                 * temp_resamples for continued backoff if thrash recurs. */
-                _PyTrace_DrainDead(interp);
-                _PyTraceManager *mgr = _PyTrace_ManagerOf(interp);
-                entry->state = _PyTRACE_COUNTING;
-                entry->reject_reason = _PyTRACE_REJECT_NONE;
-                entry->short_trip_probing = 0;
-                entry->threshold = mgr->t_loop;
-                entry->window_backedges = 0;
-                entry->window_entries = 0;
-                if (entry->site.slot != NULL) {
-                    entry->site.slot->entries = 0;
-                }
-                if (!_PyTracePolicy_CanAdmitRoot(interp, mgr, entry,
-                                                 frame, target))
-                {
-                    return _PyTRACE_RESUME;
-                }
-                if (!_PyInterpreterState_CallsHooked(interp) &&
-                    _PyTrace_StartRecording(tstate, frame, target,
-                                            slot->word) == 0)
-                {
-                    entry->state = _PyTRACE_RECORDING;
-                    _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
-                    return _PyTRACE_RECORD;
-                }
-                _PyTrace_Abort(interp, entry, _PyTrace_ABORT_DECLINED, NULL);
-                return _PyTRACE_RESUME;
-            }
-            if (entry->reject_reason == _PyTRACE_REJECT_SHORT_TRIP &&
-                entry->temp_resamples < _PyTRACE_SHORT_TRIP_MAX_RESAMPLES)
-            {
-                _PyTrace_DrainDead(interp);
-                _PyTraceManager *mgr = _PyTrace_ManagerOf(interp);
-                if (_PyTracePolicy_TryRecoverShortTrip(interp, mgr, entry,
-                                                       frame, target))
-                {
+            switch ((_PyTraceBlacklistState)entry->blacklist_state) {
+                case _PyTRACE_BL_COOLDOWN_THRASH: {
+                    /* Thrash exponential-backoff cooldown expired: re-enter
+                     * admission so phase-change loops can recover while
+                     * retaining temp_resamples for continued backoff if thrash
+                     * recurs. */
+                    _PyTrace_DrainDead(interp);
+                    _PyTraceManager *mgr = _PyTrace_ManagerOf(interp);
+                    _PyTrace_SetState(entry, _PyTRACE_COUNTING, _PyTRACE_BL_NONE);
+                    entry->reject_reason = _PyTRACE_REJECT_NONE;
+                    entry->short_trip_probing = 0;
+                    entry->threshold = mgr->t_loop;
+                    entry->window_backedges = 0;
+                    entry->window_entries = 0;
+                    if (entry->site.slot != NULL) {
+                        entry->site.slot->entries = 0;
+                    }
                     if (!_PyTracePolicy_CanAdmitRoot(interp, mgr, entry,
-                                                     frame, target)) {
+                                                     frame, target))
+                    {
                         return _PyTRACE_RESUME;
                     }
                     if (!_PyInterpreterState_CallsHooked(interp) &&
                         _PyTrace_StartRecording(tstate, frame, target,
                                                 slot->word) == 0)
                     {
-                        entry->state = _PyTRACE_RECORDING;
-                        arm_entry(entry);
+                        _PyTrace_SetState(entry, _PyTRACE_RECORDING,
+                                          _PyTRACE_BL_NONE);
+                        _PyTrace_ArmEntry(entry);
+                        _PyTrace_VerifyOsrState(interp, entry->exec);
                         return _PyTRACE_RECORD;
                     }
                     _PyTrace_Abort(interp, entry, _PyTrace_ABORT_DECLINED, NULL);
                     return _PyTRACE_RESUME;
                 }
-                return _PyTRACE_RESUME;
+                case _PyTRACE_BL_COOLDOWN_SHORT_TRIP: {
+                    _PyTrace_DrainDead(interp);
+                    _PyTraceManager *mgr = _PyTrace_ManagerOf(interp);
+                    if (_PyTracePolicy_TryRecoverShortTrip(interp, mgr, entry,
+                                                           frame, target))
+                    {
+                        if (!_PyTracePolicy_CanAdmitRoot(interp, mgr, entry,
+                                                         frame, target)) {
+                            return _PyTRACE_RESUME;
+                        }
+                        if (!_PyInterpreterState_CallsHooked(interp) &&
+                            _PyTrace_StartRecording(tstate, frame, target,
+                                                    slot->word) == 0)
+                        {
+                            _PyTrace_SetState(entry, _PyTRACE_RECORDING,
+                                              _PyTRACE_BL_NONE);
+                            _PyTrace_ArmEntry(entry);
+                            _PyTrace_VerifyOsrState(interp, entry->exec);
+                            return _PyTRACE_RECORD;
+                        }
+                        _PyTrace_Abort(interp, entry, _PyTrace_ABORT_DECLINED,
+                                       NULL);
+                        return _PyTRACE_RESUME;
+                    }
+                    return _PyTRACE_RESUME;
+                }
+                case _PyTRACE_BL_RETURN_REPRIEVE:
+                case _PyTRACE_BL_OBSERVED_PAUSED:
+                case _PyTRACE_BL_PERM:
+                    _PyTrace_ArmEntry(entry);
+                    return _PyTRACE_RESUME;
+                case _PyTRACE_BL_NONE:
+                    break;
             }
-            arm_entry(entry);
-            return _PyTRACE_RESUME;
+            Py_UNREACHABLE();
         }
     }
     Py_UNREACHABLE();
@@ -905,25 +870,14 @@ _PyTrace_UnitTransition(PyInterpreterState *interp, _PyCodeExec *exec,
     }
     /* 1. Detach any previous unit's OSR sites from exec's trace entries and
      *    unlink any fast-link exits targeting the superseded unit's entries. */
-    saved_leaf_discard_exec(mgr, exec);
+    unlink_method_exits_for_exec(exec);
+    if (exec->jit_unit != NULL) {
+        exec->jit_unit->nlinked_traces = 0;
+    }
     _PyTraceEntry *e;
     _Py_DLIST_FOR_EACH(e, exec->trace_entries, code_next) {
         assert(e->exec == exec);
-        for (_PyTrace *tr = e->trace; tr != NULL;
-             tr = (tr == e->trace) ? tr->sides : tr->next_side) {
-            _PyCompiledTrace *ct = (_PyCompiledTrace *)tr;
-            for (uint32_t ex = 0; ex < ct->nexits; ex++) {
-                if (ct->exits[ex].link == NULL &&
-                    ct->exits[ex].fast_link.start != NULL) {
-                    _PyTraceTarget_UnlinkExit(ct, ex);
-                }
-            }
-        }
-        e->site.slot = NULL;
-        e->site.jump = NULL;
-        e->site.gate = NULL;
-        e->site.trampoline = NULL;
-        e->site.bypass = NULL;
+        e->site = (_PyTraceSite){0};
         e->linked = 0;
         e->gate_bypassed = 0;
     }
@@ -967,7 +921,7 @@ _PyTrace_UnitTransition(PyInterpreterState *interp, _PyCodeExec *exec,
             if (entry->trace != NULL) {
                 _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_SUPERSEDED);
             }
-            entry->state = _PyTRACE_BLACKLISTED;
+            _PyTrace_SetState(entry, _PyTRACE_BLACKLISTED, _PyTRACE_BL_PERM);
             entry->reject_reason = _PyTRACE_REJECT_SEMANTIC_BARRIER;
             entry->short_trip_probing = 0;
         }
@@ -982,7 +936,7 @@ _PyTrace_UnitTransition(PyInterpreterState *interp, _PyCodeExec *exec,
             _PyTracePolicy_OnRootUnprofitable(interp, entry);
         }
         else if (entry->trace != NULL) {
-            link_trace(mgr, entry);
+            link_trace(entry);
         }
         else if (mgr->mode == _PyTRACE_ON && mgr->use_heat_gate) {
             uint32_t hdr = entry->header;
@@ -997,12 +951,12 @@ _PyTrace_UnitTransition(PyInterpreterState *interp, _PyCodeExec *exec,
                                                       entry->word))
             {
                 entry->header = hdr;
-                entry->state = _PyTRACE_BLACKLISTED;
+                _PyTrace_SetState(entry, _PyTRACE_BLACKLISTED, _PyTRACE_BL_PERM);
                 entry->reject_reason = _PyTRACE_REJECT_UNSUPPORTED;
                 entry->short_trip_probing = 0;
             }
         }
-        arm_entry(entry);
+        _PyTrace_ArmEntry(entry);
     }
     /* 3. Withdraw any trace whose backedge no longer has a site in the new unit. */
     _Py_DLIST_FOR_EACH(e, exec->trace_entries, code_next) {
@@ -1011,6 +965,7 @@ _PyTrace_UnitTransition(PyInterpreterState *interp, _PyCodeExec *exec,
             _PyTrace_Unlink(interp, e, _PyTRACE_UNLINK_SUPERSEDED);
         }
     }
+    _PyTrace_VerifyOsrState(interp, exec);
 }
 
 static int
@@ -1078,7 +1033,11 @@ _PyTrace_CodeUnobserved(PyInterpreterState *interp)
     }
     for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
         for (_PyTraceEntry *e = mgr->buckets[i]; e != NULL; e = e->next) {
-            if (e->observed_aborted && e->trace == NULL) {
+            if (((e->state == _PyTRACE_BLACKLISTED &&
+                  e->blacklist_state == _PyTRACE_BL_OBSERVED_PAUSED) ||
+                 e->observed_aborted) &&
+                e->trace == NULL)
+            {
                 e->observed_aborted = 0;
                 e->aborts = 0;
                 e->return_aborts = 0;
@@ -1086,8 +1045,9 @@ _PyTrace_CodeUnobserved(PyInterpreterState *interp)
                 e->temp_resamples = 0;
                 e->short_trip_probing = 0;
                 e->threshold = mgr->t_loop;
-                e->state = _PyTRACE_COUNTING;
-                _PyTrace_Arm(e, _PyTrace_ArmedCount(e));
+                _PyTrace_SetState(e, _PyTRACE_COUNTING, _PyTRACE_BL_NONE);
+                _PyTrace_ArmEntry(e);
+                _PyTrace_VerifyOsrState(interp, e->exec);
             }
         }
     }
@@ -1121,7 +1081,6 @@ _PyTrace_CodeDied(PyInterpreterState *interp, _PyCodeExec *exec)
         entry_remove(mgr, e);
     }
     assert(_Py_DLIST_EMPTY(exec->trace_entries));
-    saved_leaf_discard_exec(mgr, exec);
     unlink_inlined_users(interp, mgr, exec->words, _PyTRACE_UNLINK_ROOT_DEAD);
 }
 
@@ -1177,7 +1136,6 @@ _PyTrace_FiniInterpreter(PyInterpreterState *interp)
     }
     _PyTrace_FreeRetiredSummary(mgr);
     _PyTracePolicy_Fini(mgr);
-    saved_leaf_discard_mgr(mgr);
     slabs_free_all(mgr);
     PyMem_RawFree(mgr);
 }

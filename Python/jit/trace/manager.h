@@ -36,6 +36,47 @@ _PyTrace_ManagerOf(PyInterpreterState *interp)
 
 extern void _PyTrace_SyncOsrGate(_PyTraceEntry *entry);
 extern int _PyTrace_EntryIsPermanentlyBlacklisted(const _PyTraceEntry *e);
+extern int _PyTrace_EntryShouldBypassOsrGate(const _PyTraceEntry *e);
+
+static inline void
+_PyTrace_SetState(_PyTraceEntry *entry, _PyTraceState state,
+                  _PyTraceBlacklistState bl)
+{
+    assert((state == _PyTRACE_BLACKLISTED) == (bl != _PyTRACE_BL_NONE));
+    entry->state = (uint8_t)state;
+    entry->blacklist_state = (uint8_t)bl;
+}
+
+extern int32_t _PyTracePolicy_ShortTripDelay(const _PyTraceEntry *entry);
+extern int32_t _PyTracePolicy_ThrashCooldownDelay(const _PyTraceEntry *entry);
+
+/* Single authoritative counter value for any _PyTraceEntry state. */
+static inline int32_t
+_PyTrace_NextArmedCount(const _PyTraceEntry *entry)
+{
+    switch ((_PyTraceState)entry->state) {
+        case _PyTRACE_COUNTING:
+            return entry->threshold;
+        case _PyTRACE_RECORDING:
+        case _PyTRACE_COMPILED:
+            return INT32_MAX;
+        case _PyTRACE_BLACKLISTED:
+            switch ((_PyTraceBlacklistState)entry->blacklist_state) {
+                case _PyTRACE_BL_COOLDOWN_SHORT_TRIP:
+                    return _PyTracePolicy_ShortTripDelay(entry);
+                case _PyTRACE_BL_COOLDOWN_THRASH:
+                    return _PyTracePolicy_ThrashCooldownDelay(entry);
+                case _PyTRACE_BL_RETURN_REPRIEVE:
+                case _PyTRACE_BL_OBSERVED_PAUSED:
+                case _PyTRACE_BL_PERM:
+                    return INT32_MAX;
+                case _PyTRACE_BL_NONE:
+                    break;
+            }
+            Py_UNREACHABLE();
+    }
+    Py_UNREACHABLE();
+}
 
 static inline void
 _PyTrace_Arm(_PyTraceEntry *entry, int32_t count)
@@ -52,27 +93,27 @@ _PyTrace_Arm(_PyTraceEntry *entry, int32_t count)
     _PyTrace_SyncOsrGate(entry);
 }
 
-extern int32_t _PyTracePolicy_ShortTripDelay(const _PyTraceEntry *entry);
-
-static inline int32_t
-_PyTrace_ArmedCount(const _PyTraceEntry *entry)
+static inline void
+_PyTrace_ArmEntry(_PyTraceEntry *entry)
 {
-    switch ((_PyTraceState)entry->state) {
-        case _PyTRACE_COUNTING:
-            return entry->threshold;
-        case _PyTRACE_RECORDING:
-        case _PyTRACE_COMPILED:
-            return INT32_MAX;
-        case _PyTRACE_BLACKLISTED:
-            if (entry->reject_reason == _PyTRACE_REJECT_SHORT_TRIP &&
-                entry->temp_resamples < _PyTRACE_SHORT_TRIP_MAX_RESAMPLES)
-            {
-                return _PyTracePolicy_ShortTripDelay(entry);
-            }
-            return INT32_MAX;
-    }
-    Py_UNREACHABLE();
+    _PyTrace_Arm(entry, _PyTrace_NextArmedCount(entry));
 }
+
+/* Verify OSR site bounds (V82) and _PyTraceEntry gate/link/armed-count
+ * consistency with explicit state (V83). Active in asserts builds only. */
+#ifndef NDEBUG
+extern void _PyTrace_VerifyOsrState(const PyInterpreterState *interp,
+                                    const _PyCodeExec *exec);
+#else
+static inline void
+_PyTrace_VerifyOsrState(const PyInterpreterState *Py_UNUSED(interp),
+                        const _PyCodeExec *Py_UNUSED(exec))
+{
+}
+#endif
+
+extern int _PyTrace_TreeMaterializedExit(PyInterpreterState *interp,
+                                         _PyCompiledTrace *trace);
 
 extern void _PyTrace_NoteExitLinked(_PyTraceManager *mgr);
 extern void _PyTrace_NoteSideInlined(_PyTraceManager *mgr);

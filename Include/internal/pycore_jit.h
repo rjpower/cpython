@@ -238,6 +238,11 @@ typedef struct _PyJitUnit {
     const void *fast_entry_tuple2;
     const void *leaf_entry;
     uint8_t leaf_pure;
+    /* Number of Trace-JIT entries currently linked to this unit's OSR sites.
+     * Maintained by trace/manager.c so _PyJit_RepublishExec() suppresses
+     * exec->jit_leaf_entry while traces are linked without mutating the
+     * unit's compiled leaf_entry metadata. */
+    uint16_t nlinked_traces;
     /* Bitset of words whose entries[w] is a live compiled native entry
      * (lowered EBB head, not an interpret/diverted stub).  Points to
      * &rejoin_inline for nwords <= 64, or a heap buffer for larger units. */
@@ -379,6 +384,18 @@ extern _PyJitUnit *_PyJit_WarmBackedge(PyThreadState *tstate,
 /* Synchronize exec->jit_entry0 with exec's current publish/observe/words[0]
  * and rejoin_bits[0] state. */
 extern void _PyJit_SyncEntry0(_PyCodeExec *exec);
+
+/* Verify published entry pointers and promotion trampoline invariants
+ * (V84: derived publication and leaf-entry suppression; V85: entry0_saved
+ * agreement with entries[0]). Active in asserts builds; no-op under NDEBUG. */
+#ifndef NDEBUG
+extern void _PyJit_VerifyPublishedState(const _PyCodeExec *exec);
+#else
+static inline void
+_PyJit_VerifyPublishedState(const _PyCodeExec *Py_UNUSED(exec))
+{
+}
+#endif
 
 /* The code of exec is monitored (Python/instrumentation.c): its entries
  * are unpublished, so no switch enters its unit, and compiled code running

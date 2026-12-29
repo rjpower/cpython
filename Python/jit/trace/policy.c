@@ -907,9 +907,9 @@ void
 _PyTracePolicy_OnUnitRepublished(_PyTraceEntry *entry)
 {
     if (entry->state == _PyTRACE_BLACKLISTED &&
-        entry->return_aborts >= _PyTRACE_MAX_RETURN_ABORTS &&
-        entry->aborts < _PyTRACE_MAX_ABORTS) {
-        entry->state = _PyTRACE_COUNTING;
+        entry->blacklist_state == _PyTRACE_BL_RETURN_REPRIEVE)
+    {
+        _PyTrace_SetState(entry, _PyTRACE_COUNTING, _PyTRACE_BL_NONE);
         entry->return_aborts = 0;
         entry->aborts = 0;
         entry->reject_reason = _PyTRACE_REJECT_NONE;
@@ -1014,15 +1014,27 @@ _PyTracePolicy_OnRootAbort(_PyTraceManager *mgr, _PyTraceEntry *entry,
         residual->trace_flags |= _PyTRACE_F_RESIDUAL;
     }
     if (apply_abort_rule(mgr, cause, &entry->aborts, &entry->return_aborts)) {
-        entry->state = _PyTRACE_BLACKLISTED;
+        _PyTraceBlacklistState bl;
+        if (entry->observed_aborted) {
+            bl = _PyTRACE_BL_OBSERVED_PAUSED;
+        }
+        else if (cause == _PyTrace_ABORT_RETURN &&
+                 entry->aborts < _PyTRACE_MAX_ABORTS)
+        {
+            bl = _PyTRACE_BL_RETURN_REPRIEVE;
+        }
+        else {
+            bl = _PyTRACE_BL_PERM;
+        }
+        _PyTrace_SetState(entry, _PyTRACE_BLACKLISTED, bl);
         entry->reject_reason = _PyTRACE_REJECT_UNSUPPORTED;
         entry->short_trip_probing = 0;
     }
     else {
         entry->threshold = penalised(mgr, entry->threshold);
-        entry->state = _PyTRACE_COUNTING;
+        _PyTrace_SetState(entry, _PyTRACE_COUNTING, _PyTRACE_BL_NONE);
     }
-    _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+    _PyTrace_ArmEntry(entry);
 }
 
 void
@@ -1161,7 +1173,7 @@ evict_coldest_tree(PyInterpreterState *interp, _PyTraceManager *mgr,
     _PyTraceEntry *entry = best->owner;
     _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_EVICT);
     entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
-    _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+    _PyTrace_ArmEntry(entry);
     mgr->trees_evicted++;
     _PyTrace_DrainDead(interp);
     return 1;
@@ -1291,8 +1303,8 @@ static const int32_t SHORT_TRIP_RESAMPLE_DELAYS[_PyTRACE_SHORT_TRIP_MAX_RESAMPLE
 #define _PyTRACE_THRASH_COOLDOWN_BASE 16384u
 #define _PyTRACE_THRASH_COOLDOWN_MAX_STEP 5u
 
-static inline int32_t
-thrash_cooldown_delay(const _PyTraceEntry *entry)
+int32_t
+_PyTracePolicy_ThrashCooldownDelay(const _PyTraceEntry *entry)
 {
     uint8_t step = entry->temp_resamples > 0
         ? (uint8_t)(entry->temp_resamples - 1) : 0;
@@ -1300,16 +1312,6 @@ thrash_cooldown_delay(const _PyTraceEntry *entry)
         step = _PyTRACE_THRASH_COOLDOWN_MAX_STEP;
     }
     return (int32_t)(_PyTRACE_THRASH_COOLDOWN_BASE << (step * 2u));
-}
-
-static inline void
-arm_entry_for_state(_PyTraceEntry *entry)
-{
-    int32_t count = (entry->state == _PyTRACE_BLACKLISTED &&
-                     entry->reject_reason == _PyTRACE_REJECT_UNSTABLE_FEEDBACK)
-        ? thrash_cooldown_delay(entry)
-        : _PyTrace_ArmedCount(entry);
-    _PyTrace_Arm(entry, count);
 }
 
 int32_t
@@ -1327,7 +1329,6 @@ _PyTracePolicy_ShortTripDelay(const _PyTraceEntry *entry)
 static void
 reject_short_trip(PyInterpreterState *interp, _PyTraceEntry *entry, int propagate)
 {
-    entry->state = _PyTRACE_BLACKLISTED;
     entry->short_trip_probing = 0;
     if (entry->reject_reason == _PyTRACE_REJECT_SHORT_TRIP) {
         if (entry->temp_resamples < _PyTRACE_SHORT_TRIP_MAX_RESAMPLES) {
@@ -1336,22 +1337,30 @@ reject_short_trip(PyInterpreterState *interp, _PyTraceEntry *entry, int propagat
         if (entry->temp_resamples >= _PyTRACE_SHORT_TRIP_RESAMPLE_LIMIT) {
             entry->temp_resamples = _PyTRACE_SHORT_TRIP_MAX_RESAMPLES;
             entry->reject_reason = _PyTRACE_REJECT_UNSUPPORTED;
+            _PyTrace_SetState(entry, _PyTRACE_BLACKLISTED, _PyTRACE_BL_PERM);
+        }
+        else {
+            _PyTrace_SetState(entry, _PyTRACE_BLACKLISTED,
+                              _PyTRACE_BL_COOLDOWN_SHORT_TRIP);
         }
     }
     else {
         entry->reject_reason = _PyTRACE_REJECT_SHORT_TRIP;
         entry->temp_resamples = 0;
+        _PyTrace_SetState(entry, _PyTRACE_BLACKLISTED,
+                          _PyTRACE_BL_COOLDOWN_SHORT_TRIP);
     }
     if (propagate) {
         propagate_header_retirement(interp, entry, 1);
     }
-    _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+    _PyTrace_ArmEntry(entry);
+    _PyTrace_VerifyOsrState(interp, entry->exec);
 }
 
 static void
 reset_short_trip_recovery(_PyTraceEntry *entry, const _PyTraceManager *mgr)
 {
-    entry->state = _PyTRACE_COUNTING;
+    _PyTrace_SetState(entry, _PyTRACE_COUNTING, _PyTRACE_BL_NONE);
     entry->reject_reason = _PyTRACE_REJECT_NONE;
     entry->temp_resamples = 0;
     entry->short_trip_probing = 0;
@@ -1379,7 +1388,7 @@ prefilter_short_total_and_rem(PyInterpreterState *interp, _PyTraceEntry *entry,
         else {
             entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
         }
-        _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+        _PyTrace_ArmEntry(entry);
         return 0;
     }
     if (rem <= 1) {
@@ -1394,7 +1403,7 @@ prefilter_short_total_and_rem(PyInterpreterState *interp, _PyTraceEntry *entry,
         else {
             entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
         }
-        _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+        _PyTrace_ArmEntry(entry);
         return 0;
     }
     entry->short_trips = 0;
@@ -1530,11 +1539,12 @@ prefilter_short_foriter(PyInterpreterState *interp, const _PyTraceManager *mgr,
     if (kind < 0) {
         /* Iterating directly over a Python generator enters a generator frame
          * on every iteration and always aborts with _PyTrace_ABORT_GENERATOR. */
-        entry->state = _PyTRACE_BLACKLISTED;
+        _PyTrace_SetState(entry, _PyTRACE_BLACKLISTED, _PyTRACE_BL_PERM);
         entry->reject_reason = _PyTRACE_REJECT_UNSUPPORTED;
         entry->short_trip_probing = 0;
         propagate_header_retirement(interp, entry, 1);
-        _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+        _PyTrace_ArmEntry(entry);
+        _PyTrace_VerifyOsrState(interp, entry->exec);
         return 0;
     }
     if (is_range) {
@@ -1552,7 +1562,7 @@ prefilter_short_foriter(PyInterpreterState *interp, const _PyTraceManager *mgr,
             else {
                 entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
             }
-            _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+            _PyTrace_ArmEntry(entry);
             return 0;
         }
         entry->short_trips = 0;
@@ -1562,9 +1572,8 @@ prefilter_short_foriter(PyInterpreterState *interp, const _PyTraceManager *mgr,
 }
 
 /* Known-length ForIter handlers whose container/iterator length is directly
- * inspected by inspect_foriter_trip() / prefilter_short_foriter() (matching
- * codegen.c:is_peekable_for_iter, which intentionally omits loop_entry_slot
- * on these headers). */
+ * inspected by inspect_foriter_trip() / prefilter_short_foriter() (fallback
+ * when _PyTraceSite.trip_source == _PyJIT_TRIP_UNKNOWN). */
 static int
 is_peekable_for_iter_handler(int hdr_h)
 {
@@ -1580,35 +1589,6 @@ is_peekable_for_iter_handler(int hdr_h)
            hdr_h == ROP_HANDLER_ForIter_Gen;
 }
 
-/* Matches codegen.c:mj_loop_is_numeric_compute(): under spend Band 1+,
- * codegen only guarantees loop_entry_slot emission for non-peekable loops
- * that satisfy this predicate.  Non-numeric loops may omit loop_entry_slot,
- * so total_entries == 0 on them provides no evidence of long trip length. */
-static int
-loop_has_numeric_compute(const _PyIRWord *words, uint32_t header,
-                         uint32_t loop_end)
-{
-    if (words == NULL || header >= loop_end) {
-        return 0;
-    }
-    for (uint32_t u = header; u < loop_end; ) {
-        uint32_t ulen = (uint32_t)_PyIR_WordLength(words[u]);
-        if (ulen == 0) {
-            break;
-        }
-        int h = (int)IR_HANDLER(words[u]);
-        if ((h >= ROP_HANDLER_Binary_Int_NB_INPLACE_ADD_LLL &&
-             h <= ROP_HANDLER_Binary_Float_NB_INPLACE_POWER) ||
-            h == ROP_HANDLER_Add_Float ||
-            h == ROP_HANDLER_Add_Float_TTT)
-        {
-            return 1;
-        }
-        u += ulen;
-    }
-    return 0;
-}
-
 static inline uint32_t
 entry_header_word(const _PyTraceEntry *e)
 {
@@ -1616,6 +1596,40 @@ entry_header_word(const _PyTraceEntry *e)
         return e->header;
     }
     return e->site.slot != NULL ? e->site.slot->header : UINT32_MAX;
+}
+
+/* Authoritative trip-count evidence source for loop `header` across `entry`
+ * and its sibling backedges sharing the same header. */
+static uint8_t
+loop_trip_source(const _PyTraceEntry *entry, uint32_t header)
+{
+    uint8_t src = (entry->site.has_entry_counter ||
+                   entry->site.trip_source == _PyJIT_TRIP_COUNTER)
+        ? _PyJIT_TRIP_COUNTER
+        : entry->site.trip_source;
+    if (src == _PyJIT_TRIP_COUNTER || header == UINT32_MAX ||
+        entry->exec == NULL)
+    {
+        return src;
+    }
+    for (const _PyTraceEntry *sib = entry->exec->trace_entries;
+         sib != NULL; sib = sib->code_next)
+    {
+        if (sib == entry || entry_header_word(sib) != header) {
+            continue;
+        }
+        if (sib->site.has_entry_counter ||
+            sib->site.trip_source == _PyJIT_TRIP_COUNTER)
+        {
+            return _PyJIT_TRIP_COUNTER;
+        }
+        if (src == _PyJIT_TRIP_UNKNOWN &&
+            sib->site.trip_source == _PyJIT_TRIP_PEEK)
+        {
+            src = _PyJIT_TRIP_PEEK;
+        }
+    }
+    return src;
 }
 
 int
@@ -1647,15 +1661,11 @@ _PyTracePolicy_TryRecoverShortTrip(PyInterpreterState *interp,
             seen_entries = entry->site.slot->entries;
             entry->site.slot->entries = 0;
         }
-        uint32_t loop_end = entry->word;
         if (header != UINT32_MAX && entry->exec != NULL) {
             _PyTraceEntry *sib;
             _Py_DLIST_FOR_EACH(sib, entry->exec->trace_entries, code_next) {
                 if (sib == entry || entry_header_word(sib) != header) {
                     continue;
-                }
-                if (sib->word > loop_end && sib->word < entry->exec->nwords) {
-                    loop_end = sib->word;
                 }
                 if (sib->site.slot != NULL) {
                     seen_entries += sib->site.slot->entries;
@@ -1671,15 +1681,10 @@ _PyTracePolicy_TryRecoverShortTrip(PyInterpreterState *interp,
             mean_trip = took;
         }
         else {
-            /* seen_entries == 0: only treat as a proven long uninterrupted
-             * trip when codegen unconditionally emitted loop_entry_slot
-             * (numeric compute loop); otherwise entry counting may have been
-             * omitted under spend Band 1+, so stay conservative. */
-            int has_counter = (header != UINT32_MAX &&
-                               entry->exec != NULL &&
-                               loop_has_numeric_compute(entry->exec->words,
-                                                        header, loop_end));
-            mean_trip = has_counter ? took : 0u;
+            /* seen_entries == 0: treat as a proven uninterrupted trip only
+             * when codegen authoritatively emitted a preheader entry counter. */
+            mean_trip = (loop_trip_source(entry, header) == _PyJIT_TRIP_COUNTER)
+                ? took : 0u;
         }
         int nested = (header != UINT32_MAX)
             ? for_iter_has_enclosing_loop(entry->exec->code, header) : 0;
@@ -1700,11 +1705,13 @@ _PyTracePolicy_TryRecoverShortTrip(PyInterpreterState *interp,
     int kind = inspect_foriter_trip(entry, frame, target,
                                     &total, &rem, &min_len, &is_range);
     if (kind < 0) {
+        _PyTrace_SetState(entry, _PyTRACE_BLACKLISTED, _PyTRACE_BL_PERM);
         entry->reject_reason = _PyTRACE_REJECT_UNSUPPORTED;
         entry->temp_resamples = _PyTRACE_SHORT_TRIP_MAX_RESAMPLES;
         entry->short_trip_probing = 0;
         propagate_header_retirement(interp, entry, 1);
-        _PyTrace_Arm(entry, INT32_MAX);
+        _PyTrace_ArmEntry(entry);
+        _PyTrace_VerifyOsrState(interp, entry->exec);
         return 0;
     }
     if (kind > 0 && !is_range) {
@@ -1791,6 +1798,23 @@ check_loop_mean_trip(PyInterpreterState *interp, const _PyTraceManager *mgr,
         return 1;
     }
     if (total_entries == 0) {
+        uint8_t trip_src = loop_trip_source(entry, header);
+        if (trip_src == _PyJIT_TRIP_PEEK) {
+            /* Codegen marked this loop as a peekable ForIter header: verified
+             * directly by prefilter_short_foriter(). */
+            return 1;
+        }
+        if (trip_src == _PyJIT_TRIP_COUNTER) {
+            /* Codegen authoritatively emitted a preheader entry counter, so
+             * 0 entries across >= t_loop backedges proves a single
+             * uninterrupted long trip (e.g. mid-loop OSR entry). */
+            return 1;
+        }
+        /* Fallback when trip_source == _PyJIT_TRIP_UNKNOWN: still permit
+         * known-length ForIter headers (including unspecialized
+         * ForIter.Generic over built-in containers/ranges) because
+         * prefilter_short_foriter() verifies them directly; never assume
+         * total_entries == 0 proves infinite trip length without a counter. */
         int hdr_h = (entry->exec != NULL && entry->exec->words != NULL &&
                      header < entry->exec->nwords)
             ? (int)IR_HANDLER(entry->exec->words[header]) : 0;
@@ -1801,20 +1825,8 @@ check_loop_mean_trip(PyInterpreterState *interp, const _PyTraceManager *mgr,
                                  &tmp_total, &tmp_rem,
                                  &tmp_min, &tmp_range) != 0)
         {
-            /* Known-length ForIter headers (including unspecialized
-             * ForIter.Generic over built-in containers/ranges) are verified
-             * directly by prefilter_short_foriter(). */
             return 1;
         }
-        if (loop_has_numeric_compute(entry->exec->words, header, loop_end)) {
-            /* Numeric compute loops always emit loop_entry_slot in all spend
-             * bands, so 0 preheader entries across >= t_loop backedges proves
-             * a single uninterrupted long trip (e.g. mid-loop OSR entry). */
-            return 1;
-        }
-        /* Non-numeric, non-peekable loops may omit loop_entry_slot under
-         * spend Band 1+; without entry-count evidence, do not assume infinite
-         * mean trip length. */
         reject_short_trip(interp, entry, 1);
         return 0;
     }
@@ -1842,7 +1854,7 @@ check_loop_mean_trip(PyInterpreterState *interp, const _PyTraceManager *mgr,
         entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
         propagate_header_retirement(interp, entry, 0);
     }
-    _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+    _PyTrace_ArmEntry(entry);
     return 0;
 }
 
@@ -2236,11 +2248,12 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
         return 1;
     }
     if ((entry->site.mj_loop_flags & _PyJIT_OSR_LOOP_OPT_BUFFER) != 0) {
-        entry->state = _PyTRACE_BLACKLISTED;
+        _PyTrace_SetState(entry, _PyTRACE_BLACKLISTED, _PyTRACE_BL_PERM);
         entry->reject_reason = _PyTRACE_REJECT_SEMANTIC_BARRIER;
         entry->short_trip_probing = 0;
         propagate_header_retirement(interp, entry, 1);
-        _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+        _PyTrace_ArmEntry(entry);
+        _PyTrace_VerifyOsrState(interp, entry->exec);
         return 0;
     }
     const _PyTraceRootCostPolicy *pol = &TRACE_ROOT_COST_POLICY;
@@ -2290,11 +2303,12 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
                 family == ROP_FAMILY_Send ||
                 handler == ROP_HANDLER_ForIter_Gen)
             {
-                entry->state = _PyTRACE_BLACKLISTED;
+                _PyTrace_SetState(entry, _PyTRACE_BLACKLISTED, _PyTRACE_BL_PERM);
                 entry->reject_reason = _PyTRACE_REJECT_UNSUPPORTED;
                 entry->short_trip_probing = 0;
                 propagate_header_retirement(interp, entry, 1);
-                _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+                _PyTrace_ArmEntry(entry);
+                _PyTrace_VerifyOsrState(interp, entry->exec);
                 return 0;
             }
             if (handler == ROP_HANDLER_ForIter_Generic ||
@@ -2349,11 +2363,12 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
         (n_backedges >= pol->max_dispatch_backedges &&
          n_branches >= pol->max_dispatch_branches))
     {
-        entry->state = _PyTRACE_BLACKLISTED;
+        _PyTrace_SetState(entry, _PyTRACE_BLACKLISTED, _PyTRACE_BL_PERM);
         entry->reject_reason = _PyTRACE_REJECT_UNSUPPORTED;
         entry->short_trip_probing = 0;
         propagate_header_retirement(interp, entry, 1);
-        _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+        _PyTrace_ArmEntry(entry);
+        _PyTrace_VerifyOsrState(interp, entry->exec);
         return 0;
     }
     return 1;
@@ -2381,17 +2396,19 @@ _PyTracePolicy_CanAdmitRoot(PyInterpreterState *interp, _PyTraceManager *mgr,
                 continue;
             }
             if (sib->state == _PyTRACE_BLACKLISTED && sib->retired > 0) {
-                entry->state = _PyTRACE_BLACKLISTED;
+                _PyTrace_SetState(entry, _PyTRACE_BLACKLISTED,
+                                  (_PyTraceBlacklistState)sib->blacklist_state);
                 entry->reject_reason = sib->reject_reason;
                 entry->temp_resamples = sib->temp_resamples;
                 entry->short_trip_probing = 0;
                 entry->retired = sib->retired;
-                arm_entry_for_state(entry);
+                _PyTrace_ArmEntry(entry);
+                _PyTrace_VerifyOsrState(interp, entry->exec);
                 return 0;
             }
             if (sib->trace != NULL) {
                 entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
-                _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+                _PyTrace_ArmEntry(entry);
                 return 0;
             }
         }
@@ -2413,7 +2430,7 @@ _PyTracePolicy_CanAdmitRoot(PyInterpreterState *interp, _PyTraceManager *mgr,
     }
     else {
         entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
-        _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+        _PyTrace_ArmEntry(entry);
     }
     return 0;
 }
@@ -3279,7 +3296,8 @@ propagate_header_retirement(PyInterpreterState *interp, _PyTraceEntry *entry,
             if (sib->trace != NULL) {
                 _PyTrace_Unlink(interp, sib, _PyTRACE_UNLINK_EXITS);
             }
-            sib->state = _PyTRACE_BLACKLISTED;
+            _PyTrace_SetState(sib, _PyTRACE_BLACKLISTED,
+                              (_PyTraceBlacklistState)entry->blacklist_state);
             sib->reject_reason = entry->reject_reason;
             sib->temp_resamples = entry->temp_resamples;
             sib->short_trip_probing = 0;
@@ -3289,7 +3307,7 @@ propagate_header_retirement(PyInterpreterState *interp, _PyTraceEntry *entry,
         {
             sib->threshold = entry->threshold;
         }
-        arm_entry_for_state(sib);
+        _PyTrace_ArmEntry(sib);
         if (sib->site.slot == NULL) {
             sib->window_entries = 0;
             sib->window_backedges = 0;
@@ -3477,6 +3495,17 @@ find_thrashing_call_word(const _PyCompiledTrace *root,
 #define _PyTRACE_HEAT_SIDE_THRASH_ITERS   28
 #define _PyTRACE_METHOD_EXIT_THRASH_ITERS 5
 
+static int
+exit_materializes_frames(const _PyTraceExitInfo *info)
+{
+    for (uint32_t i = 1; i < info->nframes; i++) {
+        if (info->frames[i].exec != NULL) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void
 measure_window_deltas(const PyInterpreterState *interp,
                       const _PyCompiledTrace *root,
@@ -3513,6 +3542,9 @@ measure_window_deltas(const PyInterpreterState *interp,
                     wm->linked += delta;
                     if (!info->end) {
                         wm->linked_entries += delta;
+                    }
+                    if (exit_materializes_frames(info)) {
+                        wm->expensive_exits += delta;
                     }
                     continue;
                 }
@@ -3733,11 +3765,14 @@ try_grant_side_before_thrash_grace(const _PyTraceManager *mgr,
     return 1;
 }
 
-int
-_PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
+static int
+tree_exit_account(PyInterpreterState *interp, _PyCompiledTrace *trace,
+                  int count_to_copy)
 {
     _PyTraceManager *mgr = _PyTrace_ManagerOf(interp);
-    mgr->exits_to_copy++;
+    if (count_to_copy) {
+        mgr->exits_to_copy++;
+    }
     if (mgr->mode != _PyTRACE_ON || trace->base.tree == NULL) {
         return 0;
     }
@@ -3914,8 +3949,9 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
          * call word residual on this loop entry and retrace promptly instead
          * of cooling down the loop. */
         entry->residual_words[entry->nresidual_words++] = demote_word;
-        entry->state = _PyTRACE_COUNTING;
-        _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+        _PyTrace_SetState(entry, _PyTRACE_COUNTING, _PyTRACE_BL_NONE);
+        _PyTrace_ArmEntry(entry);
+        _PyTrace_VerifyOsrState(interp, entry->exec);
         return 1;
     }
     if (mgr->use_heat_gate) {
@@ -3927,36 +3963,53 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
         if (entry->retired < UINT8_MAX) {
             entry->retired++;
         }
-        entry->state = _PyTRACE_BLACKLISTED;
         entry->short_trip_probing = 0;
         if (permanent_retire ||
             (prev_seen == 0 && entry->retired >= _PyTRACE_MAX_RETIREMENTS) ||
             entry->retired > _PyTRACE_MAX_RETIREMENTS)
         {
             entry->reject_reason = _PyTRACE_REJECT_SEMANTIC_BARRIER;
+            _PyTrace_SetState(entry, _PyTRACE_BLACKLISTED, _PyTRACE_BL_PERM);
         }
         else {
             if (entry->temp_resamples <= _PyTRACE_THRASH_COOLDOWN_MAX_STEP) {
                 entry->temp_resamples++;
             }
             entry->reject_reason = _PyTRACE_REJECT_UNSTABLE_FEEDBACK;
+            _PyTrace_SetState(entry, _PyTRACE_BLACKLISTED,
+                              _PyTRACE_BL_COOLDOWN_THRASH);
         }
         propagate_header_retirement(interp, entry, 1);
-        arm_entry_for_state(entry);
+        _PyTrace_ArmEntry(entry);
+        _PyTrace_VerifyOsrState(interp, entry->exec);
         return 1;
     }
     if (++entry->retired >= _PyTRACE_MAX_RETIREMENTS) {
-        entry->state = _PyTRACE_BLACKLISTED;
         entry->reject_reason = _PyTRACE_REJECT_SEMANTIC_BARRIER;
         entry->short_trip_probing = 0;
+        _PyTrace_SetState(entry, _PyTRACE_BLACKLISTED, _PyTRACE_BL_PERM);
         propagate_header_retirement(interp, entry, 1);
     }
     else {
         entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
         propagate_header_retirement(interp, entry, 0);
     }
-    _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+    _PyTrace_ArmEntry(entry);
+    _PyTrace_VerifyOsrState(interp, entry->exec);
     return 1;
+}
+
+int
+_PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
+{
+    return tree_exit_account(interp, trace, 1);
+}
+
+int
+_PyTrace_TreeMaterializedExit(PyInterpreterState *interp,
+                              _PyCompiledTrace *trace)
+{
+    return tree_exit_account(interp, trace, 0);
 }
 
 void
@@ -3966,12 +4019,13 @@ _PyTracePolicy_OnRootUnprofitable(PyInterpreterState *interp,
     _PyTraceManager *mgr = _PyTrace_ManagerOf(interp);
     assert(entry->trace == NULL);
     mgr->aborts[_PyTrace_ABORT_DECLINED]++;
-    entry->state = _PyTRACE_BLACKLISTED;
+    _PyTrace_SetState(entry, _PyTRACE_BLACKLISTED, _PyTRACE_BL_PERM);
     entry->reject_reason = _PyTRACE_REJECT_SEMANTIC_BARRIER;
     entry->short_trip_probing = 0;
     entry->retired = _PyTRACE_MAX_RETIREMENTS;
     propagate_header_retirement(interp, entry, 1);
-    _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+    _PyTrace_ArmEntry(entry);
+    _PyTrace_VerifyOsrState(interp, entry->exec);
 }
 
 void

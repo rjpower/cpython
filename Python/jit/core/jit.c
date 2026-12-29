@@ -71,12 +71,6 @@ _PyJit_IsAvailable(void)
     return _PyJitMemory_Init() == 0;
 }
 
-void
-_PyJit_SyncCallSites(_PyCodeExec *exec)
-{
-    _PyMethodJit_SyncCallSites(exec);
-}
-
 static_assert(_PyJIT_EXIT_KINDS <= Py_ARRAY_LENGTH(((struct _ceval_state *)0)->jit_exits),
               "interp->ceval.jit_exits holds every exit kind");
 
@@ -126,95 +120,255 @@ rewrite_heads(_PyCodeExec *exec, int from, int to)
     return n;
 }
 
-/* Every frame switch to the words of exec goes through the entries of its
- * valid newest unit, which a compile or a stale unit's reprieve at the cap
- * publishes.  While they are published, the code's Resume.Warm heads are
- * Resume.Poll: the code has nothing left to warm up, so a frame start and a
- * delegation chain skip them as they skip any Resume.Poll that would do
- * nothing (_PyRop_StartSkips()), and the start goes on through the entries
- * (IR_JIT_SWITCH() in IR_RUN_FRAME(), or the unit's own switch). */
-void
-_PyJit_SyncEntry0(_PyCodeExec *exec)
+typedef struct {
+    const void *const *jit_entries;
+    const void *jit_entry0;
+    const void *jit_fast_entry;
+    const void *jit_fast_entry_tuple2;
+    const void *jit_leaf_entry;
+    uint8_t jit_leaf_pure;
+    int want_promote_entry0;
+} JitPublishedState;
+
+static inline void
+restore_entry0_saved(_PyJitUnit *unit)
 {
-    const void *entry0 = NULL;
-    if (exec->jit_entries != NULL &&
+    if (unit != NULL && unit->entry0_saved != NULL) {
+        if (unit->entries != NULL && unit->nwords > 0) {
+            ((const void **)unit->entries)[0] = unit->entry0_saved;
+        }
+        unit->entry0_saved = NULL;
+    }
+}
+
+/* Pure derivation of every published entry pointer on exec from immutable
+ * unit metadata plus (unit->invalid, unit->burst_downgraded,
+ * exec->jit_tier2_countdown, unit->nlinked_traces, exec->observe). */
+static JitPublishedState
+derive_published(const _PyCodeExec *exec, const _PyJitUnit *unit)
+{
+    JitPublishedState out = {0};
+    if (exec == NULL || unit == NULL || exec->jit_unit != unit ||
+        unit->invalid != 0)
+    {
+        return out;
+    }
+    int can_rejoin0 = (unit->entries != NULL && unit->nwords > 0 &&
+                       _PyJitUnit_CanRejoin(unit, 0));
+    out.want_promote_entry0 = (unit->burst_downgraded != 0 &&
+                               exec->jit_tier2_countdown > 0 &&
+                               can_rejoin0);
+    out.jit_entries = unit->entries;
+    if (can_rejoin0 &&
         exec->observe == NULL &&
         exec->code != NULL &&
         (exec->code->co_flags & CO_OPTIMIZED) != 0 &&
-        exec->jit_unit != NULL &&
-        _PyJitUnit_CanRejoin(exec->jit_unit, 0) &&
         exec->nwords > 0 &&
         IR_HANDLER(exec->words[0]) == ROP_HANDLER_Start_Frame)
     {
-        entry0 = exec->jit_entries[0];
+        if (out.want_promote_entry0) {
+            out.jit_entry0 = _PyEval_JitPromoteEntryAddr();
+        }
+        else {
+            out.jit_entry0 = unit->entry0_saved != NULL
+                ? unit->entry0_saved : unit->entries[0];
+        }
     }
-    exec->jit_entry0 = entry0;
+    /* Keep direct native fast_entry paths intact even while counting entries
+     * toward effort promotion; suppress frameless leaf_entry whenever >= 1
+     * trace is linked so callers enter via fast_entry/tail-call and reach the
+     * linked OSR site without mutating unit->leaf_entry. */
+    out.jit_fast_entry = unit->fast_entry;
+    out.jit_fast_entry_tuple2 = unit->fast_entry_tuple2;
+    if (unit->nlinked_traces == 0 && unit->leaf_entry != NULL) {
+        out.jit_leaf_entry = unit->leaf_entry;
+        out.jit_leaf_pure = unit->leaf_pure;
+    }
+    return out;
+}
+
+#ifndef NDEBUG
+static uint16_t
+count_linked_trace_entries(const _PyCodeExec *exec)
+{
+    uint16_t n = 0;
+    for (const _PyTraceEntry *e = exec->trace_entries;
+         e != NULL; e = e->code_next)
+    {
+        if (e->linked) {
+            assert(n < UINT16_MAX);
+            n++;
+        }
+    }
+    return n;
+}
+
+void
+_PyJit_VerifyPublishedState(const _PyCodeExec *exec)
+{
+    if (exec == NULL) {
+        return;
+    }
+    const _PyJitUnit *unit = exec->jit_unit;
+    if (unit == NULL) {
+        /* V84: no unit attached => all published pointers must be NULL. */
+        assert(exec->jit_entries == NULL);
+        assert(exec->jit_entry0 == NULL);
+        assert(exec->jit_fast_entry == NULL);
+        assert(exec->jit_fast_entry_tuple2 == NULL);
+        assert(exec->jit_leaf_entry == NULL);
+        assert(exec->jit_leaf_pure == 0);
+        return;
+    }
+
+    /* V84: unit->nlinked_traces must match the linked count on trace_entries. */
+    assert(unit->nlinked_traces == count_linked_trace_entries(exec));
+
+    /* V85: entry0_saved is populated iff entries[0] holds the promote trampoline. */
+    int has_promote_trampoline =
+        (unit->entries != NULL && unit->nwords > 0 &&
+         unit->entries[0] == _PyEval_JitPromoteEntryAddr());
+    assert((unit->entry0_saved != NULL) == has_promote_trampoline);
+
+    if (unit->invalid != 0) {
+        /* V84 + V85: invalid unit => unpublished and entry0_saved restored. */
+        assert(unit->entry0_saved == NULL);
+        assert(exec->jit_entries == NULL);
+        assert(exec->jit_entry0 == NULL);
+        assert(exec->jit_fast_entry == NULL);
+        assert(exec->jit_fast_entry_tuple2 == NULL);
+        assert(exec->jit_leaf_entry == NULL);
+        assert(exec->jit_leaf_pure == 0);
+        return;
+    }
+
+    /* V84: published fields must equal derive_published(exec, unit). */
+    JitPublishedState expected = derive_published(exec, unit);
+    assert(exec->jit_entries == expected.jit_entries);
+    assert(exec->jit_entry0 == expected.jit_entry0);
+    assert(exec->jit_fast_entry == expected.jit_fast_entry);
+    assert(exec->jit_fast_entry_tuple2 == expected.jit_fast_entry_tuple2);
+    assert(exec->jit_leaf_entry == expected.jit_leaf_entry);
+    assert(exec->jit_leaf_pure == expected.jit_leaf_pure);
+    if (unit->nlinked_traces > 0) {
+        assert(exec->jit_leaf_entry == NULL);
+        assert(exec->jit_leaf_pure == 0);
+    }
+}
+#endif
+
+/* Sole writer of exec's published jit_* pointers.  Derives the complete
+ * published state from (unit->invalid, promotion countdown, nlinked_traces,
+ * exec->observe), keeps Resume.Warm/Resume.Poll heads and entries[0] promote
+ * trampoline synchronized, and re-links direct call sites only when fast/leaf
+ * targets change. */
+void
+_PyJit_RepublishExec(_PyCodeExec *exec)
+{
+    if (exec == NULL) {
+        return;
+    }
+    _PyJitUnit *unit = exec->jit_unit;
+    JitPublishedState next = derive_published(exec, unit);
+    int was_published = (exec->jit_entries != NULL);
+    int will_publish = (next.jit_entries != NULL);
+
+    if (unit != NULL) {
+        if (next.want_promote_entry0) {
+            if (unit->entry0_saved == NULL) {
+                unit->entry0_saved = unit->entries[0];
+                ((const void **)unit->entries)[0] = _PyEval_JitPromoteEntryAddr();
+            }
+        }
+        else {
+            restore_entry0_saved(unit);
+        }
+        if (unit->warm_heads) {
+            if (will_publish && !was_published) {
+                rewrite_heads(exec, ROP_HANDLER_Resume_Warm,
+                              ROP_HANDLER_Resume_Poll);
+            }
+            else if (!will_publish && was_published) {
+                rewrite_heads(exec, ROP_HANDLER_Resume_Poll,
+                              ROP_HANDLER_Resume_Warm);
+            }
+        }
+    }
+
+    int call_sites_changed =
+        (exec->jit_fast_entry != next.jit_fast_entry) ||
+        (exec->jit_fast_entry_tuple2 != next.jit_fast_entry_tuple2) ||
+        (exec->jit_leaf_entry != next.jit_leaf_entry) ||
+        (exec->jit_leaf_pure != next.jit_leaf_pure);
+
+    exec->jit_entries = next.jit_entries;
+    exec->jit_entry0 = next.jit_entry0;
+    exec->jit_fast_entry = next.jit_fast_entry;
+    exec->jit_fast_entry_tuple2 = next.jit_fast_entry_tuple2;
+    exec->jit_leaf_entry = next.jit_leaf_entry;
+    exec->jit_leaf_pure = next.jit_leaf_pure;
+
+    if (call_sites_changed) {
+        _PyMethodJit_SyncCallSites(exec);
+    }
+    _PyJit_VerifyPublishedState(exec);
+}
+
+/* Every frame switch to the words of exec goes through the entries of its
+ * valid newest unit, which a compile or a stale unit's reprieve at the cap
+ * publishes. */
+void
+_PyJit_SyncEntry0(_PyCodeExec *exec)
+{
+    _PyJit_RepublishExec(exec);
 }
 
 static void
 publish(_PyCodeExec *exec, _PyJitUnit *unit)
 {
     assert(exec->jit_unit == unit && unit->invalid == 0);
-    if (unit->warm_heads) {
-        rewrite_heads(exec, ROP_HANDLER_Resume_Warm, ROP_HANDLER_Resume_Poll);
-    }
-    int track_promote = (unit->burst_downgraded != 0 &&
-                         exec->jit_tier2_countdown > 0);
-    if (track_promote) {
-        if (unit->entries != NULL && unit->nwords > 0 &&
-            unit->entry0_saved == NULL &&
-            _PyJitUnit_CanRejoin(unit, 0))
-        {
-            unit->entry0_saved = unit->entries[0];
-            ((const void **)unit->entries)[0] = _PyEval_JitPromoteEntryAddr();
-        }
-    }
-    else if (unit->entry0_saved != NULL) {
-        if (unit->entries != NULL && unit->nwords > 0) {
-            ((const void **)unit->entries)[0] = unit->entry0_saved;
-        }
-        unit->entry0_saved = NULL;
-    }
-    exec->jit_entries = unit->entries;
-    _PyJit_SyncEntry0(exec);
-    /* Always keep direct native fast_entry/leaf_entry paths intact even while
-     * a burst-downgraded unit counts interpreter/dispatch entries toward
-     * promotion: never pessimize compiled callers during promotion countdown. */
-    exec->jit_fast_entry = unit->fast_entry;
-    exec->jit_fast_entry_tuple2 = unit->fast_entry_tuple2;
-    exec->jit_leaf_entry = unit->leaf_entry;
-    exec->jit_leaf_pure = unit->leaf_pure;
-    _PyMethodJit_SyncCallSites(exec);
+    _PyJit_RepublishExec(exec);
 }
 
-/* The newest unit of exec is invalid (retired, stale) or replaced: switches
- * to its words go to the driver, which decides by the warm-up event
- * (_PyJit_Event()), and its heads are Resume.Warm again, so that frame
- * starts count warm-up events and recompile. */
+/* The newest unit of exec is invalid (retired, stale) or detached: switches
+ * to its words go to the driver, and Resume.Poll heads return to Resume.Warm. */
 static void
 unpublish(_PyCodeExec *exec)
 {
-    if (exec->jit_unit != NULL && exec->jit_unit->entry0_saved != NULL) {
-        _PyJitUnit *u = exec->jit_unit;
-        if (u->entries != NULL && u->nwords > 0) {
-            ((const void **)u->entries)[0] = u->entry0_saved;
-        }
-        u->entry0_saved = NULL;
-    }
-    if (exec->jit_entries != NULL && exec->jit_unit->warm_heads) {
+    assert(exec->jit_unit == NULL || exec->jit_unit->invalid != 0);
+    _PyJit_RepublishExec(exec);
+}
+
+/* Temporarily hide a still-valid unit's published entries and restore its
+ * Resume.Warm heads while _PyMethodJit_Compile() builds a replacement unit
+ * (policy helpers still inspect exec->jit_unit during compilation). */
+static void
+unpublish_for_compile(_PyCodeExec *exec)
+{
+    _PyJitUnit *unit = exec->jit_unit;
+    restore_entry0_saved(unit);
+    if (exec->jit_entries != NULL && unit != NULL && unit->warm_heads) {
         rewrite_heads(exec, ROP_HANDLER_Resume_Poll, ROP_HANDLER_Resume_Warm);
     }
+    int call_sites_changed =
+        (exec->jit_fast_entry != NULL) ||
+        (exec->jit_fast_entry_tuple2 != NULL) ||
+        (exec->jit_leaf_entry != NULL) ||
+        (exec->jit_leaf_pure != 0);
     exec->jit_entries = NULL;
     exec->jit_entry0 = NULL;
     exec->jit_fast_entry = NULL;
     exec->jit_fast_entry_tuple2 = NULL;
     exec->jit_leaf_entry = NULL;
     exec->jit_leaf_pure = 0;
-    _PyMethodJit_SyncCallSites(exec);
+    if (call_sites_changed) {
+        _PyMethodJit_SyncCallSites(exec);
+    }
 }
 
-/* STALE into the unit's invalid byte, RETIRED kept, and the newest unit's
- * entries unpublished: the next switch to the code recompiles it */
+/* STALE into the unit's invalid byte, RETIRED kept, the newest unit's
+ * entries unpublished, and any live trace fast_link method-exits targeting
+ * this stale unit unlinked without dropping OSR links. */
 static void
 mark_stale(_PyJitUnit *unit)
 {
@@ -222,6 +376,10 @@ mark_stale(_PyJitUnit *unit)
     _PyCodeExec *exec = exec_of(unit);
     if (exec->jit_unit == unit) {
         unpublish(exec);
+        PyThreadState *tstate = _PyThreadState_GET();
+        if (tstate != NULL && tstate->interp != NULL) {
+            _PyTrace_UnlinkMethodExits(tstate->interp, exec);
+        }
     }
 }
 
@@ -531,6 +689,7 @@ _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr, int forward)
     if (old != 0 && old != IR_HANDLER(*instr)) {
         diverted = 1;
         diverted_gate = _PyMethodJit_DivertWord(unit, i);
+        _PyJit_RepublishExec(exec);
     }
     if (unit == NULL || (unit->invalid & _PyJIT_DEMOTED) != 0) {
         return;
@@ -667,7 +826,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating,
      * entries are published; a live unit that this compile replaces gives
      * its heads back first */
     _PyJitUnit *live = exec->jit_entries != NULL ? exec->jit_unit : NULL;
-    unpublish(exec);
+    unpublish_for_compile(exec);
     unit->warm_heads = rewrite_heads(exec, ROP_HANDLER_Resume_Warm,
                                      ROP_HANDLER_Resume_Poll) > 0;
     _PyMethodJitCompileStatus status =
@@ -688,6 +847,9 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating,
         }
         if (live != NULL) {
             publish(exec, live);
+        }
+        else {
+            _PyJit_VerifyPublishedState(exec);
         }
         release_sites(interp, unit);
         _PyMethodJit_FreeUnit(unit);
@@ -717,10 +879,12 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating,
     jit_live_add(interp, unit);
     _PyJitUnit *old = exec->jit_unit;
     exec->jit_unit = unit;
-    publish(exec, unit);
     /* Atomically transition trace OSR bindings from any previous unit to the
-     * newly published unit, re-linking live traces and unlinking vanished sites. */
+     * newly attached unit before publishing so unit->nlinked_traces matches
+     * exec->trace_entries and leaf_entry is never transiently published while
+     * traces remain linked. */
     _PyTrace_UnitTransition(interp, exec, unit->sites, unit->nsites);
+    publish(exec, unit);
     /* The unit's name for gdb and for the perf map */
     char name[512];
     _PyJitLog_FormatCodeSymbol(name, sizeof(name), "py::jit", code, 0, 0);
@@ -883,9 +1047,15 @@ loop_has_gap(const _PyJitUnit *unit, const _PyIRWord *words,
 
 static int
 backedge_needs_osr_reentry(PyThreadState *tstate, const _PyCodeExec *exec,
-                           const _PyJitUnit *unit, uint32_t this_w)
+                           const _PyJitUnit *unit, uint32_t this_w,
+                           uint32_t next_w)
 {
     if (unit->tier == _PyJIT_TIER_BASELINE) {
+        return 1;
+    }
+    /* When the loop header cannot be rejoined directly (e.g. guarded or
+     * non-rejoinable header), re-enter through the retained Jump.Warm entry. */
+    if (!_PyJitUnit_CanRejoin(unit, next_w)) {
         return 1;
     }
     if (tstate->interp->ceval.trace == NULL || unit->nsites == 0) {
@@ -925,8 +1095,11 @@ _PyJit_WarmBackedge(PyThreadState *tstate, _PyInterpreterFrame *frame,
         uint32_t this_w = (uint32_t)(this_instr - frame->ir_words);
         uint32_t next_w = (uint32_t)(next_instr - frame->ir_words);
         if (unit->arms[this_w] == ROP_HANDLER_Jump_Warm &&
-            backedge_needs_osr_reentry(tstate, exec, unit, this_w) &&
-            loop_has_gap(unit, frame->ir_words, next_w, this_w)) {
+            _PyJitUnit_CanRejoin(unit, this_w) &&
+            (!_PyJitUnit_CanRejoin(unit, next_w) ||
+             (backedge_needs_osr_reentry(tstate, exec, unit, this_w, next_w) &&
+              loop_has_gap(unit, frame->ir_words, next_w, this_w))))
+        {
             *resume_at = this_instr;
             return unit;
         }
@@ -956,9 +1129,13 @@ _PyJit_Retire(_PyCodeExec *exec)
         int was_retired = (exec->jit_unit->invalid & _PyJIT_RETIRED) != 0;
         exec->jit_unit->invalid |= _PyJIT_RETIRED;
         unpublish(exec);
+        if (tstate != NULL && tstate->interp != NULL) {
+            _PyTrace_UnlinkMethodExits(tstate->interp, exec);
+        }
         if (!was_retired && exec->jit_unit->method_meta != NULL) {
             _PyMethodJit_DivertAll(exec->jit_unit);
         }
+        _PyJit_VerifyPublishedState(exec);
     }
 }
 

@@ -4977,8 +4977,6 @@ try_reuse_shared_ret_deliver(WordCtx *wc, int handler, uint8_t force_cold,
     if (handler != ROP_HANDLER_Return_Empty || !m->plan.enable_shared_ret_tails ||
         force_cold || raw_miss_bid >= 0 ||
         _PyMethodCfg_IsCold(m, jit_block_id(entry_bid)) ||
-        m->winfo[wc->w].is_tuple2_const_ret ||
-        m->winfo[wc->w].is_tuple2_unpack_ret ||
         t->nblocks > MJ_MAX_TPL_BLOCKS)
     {
         return 0;
@@ -7332,9 +7330,7 @@ prescan_method_expansion(const MJMethod *m, int is_baseline,
         {
             unpack_elems_total += (uint32_t)IR_A(m->words[w]);
         }
-        else if (!is_baseline && uh == ROP_HANDLER_Return_Empty &&
-                 !m->winfo[w].is_tuple2_const_ret &&
-                 !m->winfo[w].is_tuple2_unpack_ret)
+        else if (!is_baseline && uh == ROP_HANDLER_Return_Empty)
         {
             uint32_t eh = m->winfo[w].ebb_head;
             int32_t eb = (eh < m->nwords) ? m->winfo[eh].entry_block : -1;

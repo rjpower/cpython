@@ -498,6 +498,7 @@ typedef enum {
     MJ_SPECIAL_FOR_ITER_GEN,
     MJ_SPECIAL_SEND_GEN,
     MJ_SPECIAL_SEND_ASYNC_GEN,
+    MJ_SPECIAL_SEND_GENERIC,
     MJ_SPECIAL_YIELD,
     MJ_SPECIAL_RETURN_GENERATOR,
     MJ_SPECIAL_COUNT
@@ -1086,6 +1087,8 @@ typedef struct {
     uint32_t max_tpl_slots;
     /* Total Jump.Warm sites */
     uint32_t nsites;
+    /* 1 if unit originally had >= 1 Jump.Warm OSR site before dead-site elision */
+    uint8_t  had_osr_sites;
     /* Inlined callee word budget spent in this caller */
     uint32_t inline_words_used;
     /* Conservative bitmask of local slots [0..63] read anywhere in m->words */

@@ -1136,7 +1136,8 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
             ir_interp->imports.find_and_load.import_level > 0); \
         if (Py_UNLIKELY(ir_unit != NULL && \
                         (_Py_atomic_load_uint8_relaxed(&frame->flags) & _PyFRAME_F_DISTURBED) == 0 && \
-                        !IR_JIT_TRACED())) { \
+                        !IR_JIT_TRACED() && \
+                        _PyJitUnit_CanRejoin(ir_unit, (uint32_t)((NEXT) - frame->ir_words)))) { \
             IR_JIT_ENTER(ir_unit->entries, (NEXT)); \
         } \
     } while (0)
@@ -1150,7 +1151,15 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
             if (ir_wunit != NULL && \
                 (_Py_atomic_load_uint8_relaxed(&frame->flags) & _PyFRAME_F_DISTURBED) == 0 && \
                 !IR_JIT_TRACED()) { \
-                IR_JIT_ENTER(ir_wunit->entries, ir_target); \
+                uint32_t ir_tidx = (uint32_t)(ir_target - frame->ir_words); \
+                if (!_PyJitUnit_CanRejoin(ir_wunit, ir_tidx) && \
+                    ir_target != (NEXT)) { \
+                    ir_target = (NEXT); \
+                    ir_tidx = (uint32_t)(ir_target - frame->ir_words); \
+                } \
+                if (_PyJitUnit_CanRejoin(ir_wunit, ir_tidx)) { \
+                    IR_JIT_ENTER(ir_wunit->entries, ir_target); \
+                } \
             } \
         } \
         else { \

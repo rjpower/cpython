@@ -528,6 +528,11 @@ can_lower_generic_handler(const MJMethod *m, uint32_t w, int generic)
     if (wlen == 0 || w + wlen > m->nwords) {
         return 0;
     }
+    if (generic == ROP_HANDLER_Send_Generic) {
+        int tgt = _PyMethodJit_StaticTarget(m->words, w);
+        return wlen == 1 && w + 1 < m->nwords &&
+               tgt >= 0 && (uint32_t)tgt < m->nwords;
+    }
     MJSpecialHandler sp = _PyMethodPlan_SpecialHandler((uint16_t)generic);
     const MJSpecialDesc *d = &_PyMethodJit_SpecialDescs[sp];
     if (d->is_generic_fb) {
@@ -3144,6 +3149,7 @@ mj_special_expansion_cost(MJSpecialHandler special)
         case MJ_SPECIAL_FOR_ITER_GEN:
         case MJ_SPECIAL_SEND_GEN:
         case MJ_SPECIAL_SEND_ASYNC_GEN:
+        case MJ_SPECIAL_SEND_GENERIC:
             return (MJExpansionCost){4u, 36u, 220u, 240u};
         case MJ_SPECIAL_YIELD:
             return (MJExpansionCost){4u, 64u, 400u, 240u};

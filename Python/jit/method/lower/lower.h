@@ -508,6 +508,10 @@ extern int _PyMethodSpecial_TryExpandConstCFunction(WordCtx *wc, int handler,
 extern int _PyMethodLower_ExpandForIterGen(MJMethod *m, uint32_t w);
 extern int _PyMethodLower_ExpandSendGen(MJMethod *m, uint32_t w);
 extern int _PyMethodLower_ExpandSendAsyncGen(MJMethod *m, uint32_t w);
+extern int _PyMethodLower_ExpandSendGeneric(MJMethod *m, uint32_t w,
+                                            int32_t entry_bid,
+                                            uint8_t force_cold,
+                                            int32_t due_bid);
 extern int _PyMethodLower_ExpandYield(MJMethod *m, uint32_t w);
 extern int _PyMethodLower_ExpandReturnGenerator(MJMethod *m, uint32_t w);
 

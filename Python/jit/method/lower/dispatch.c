@@ -523,6 +523,12 @@ expand_add_generic_entry(MJMethod *m, uint32_t w)
     return expand_special_generic_entry(m, w, MJ_SPECIAL_ADD_GENERIC);
 }
 
+static int
+expand_send_generic_entry(MJMethod *m, uint32_t w)
+{
+    return expand_special_generic_entry(m, w, MJ_SPECIAL_SEND_GENERIC);
+}
+
 const MJSpecialDesc _PyMethodJit_SpecialDescs[MJ_SPECIAL_COUNT] = {
 #define MJ_LOWER_HANDLER(kind, h0, h1, chk, has_gen, gen_extra, exp_fn, gen_fn) \
     [(kind)] = {                                                                 \

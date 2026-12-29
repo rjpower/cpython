@@ -12,6 +12,7 @@
 #include "pycore_jit_memory.h"
 #include "pycore_ceval.h"
 #include "pycore_code.h"
+#include "pycore_feedback.h"
 #include "pycore_finalizer_queue.h"
 #include "pycore_frame.h"
 #include "pycore_genobject.h"
@@ -475,6 +476,183 @@ _PyMethodLower_ExpandSendAsyncGen(MJMethod *m, uint32_t w)
         &cbe, tstate, frame, child, val_slot, &m->words[w + 1]);
     _PyMethodCfg_SetExitDispatch(m, jit_block_id(cbe.bid), child,
                                  _PyJIT_NO_REF, 0);
+    return m->failed ? -1 : 0;
+}
+
+/* Native Send.Generic lowering (primary handler and miss fallback for
+ * Send.Gen / Send.AsyncGen): handles arbitrary awaitables (e.g. _asyncio.Future,
+ * custom __await__ iterators) and exact generator/coroutine receivers without
+ * bouncing to _PyEval_JitInterpret.  Ticks feedback when due so monomorphic
+ * generator/async-gen sites still specialize, skips ClaimGenerator when the
+ * receiver is not an exact PyGen_Type/PyCoro_Type, and preserves alias-safe
+ * retirement + observer-diversion fences across Yielded and Done paths. */
+int
+_PyMethodLower_ExpandSendGeneric(MJMethod *m, uint32_t w,
+                                 int32_t entry_bid, uint8_t force_cold,
+                                 int32_t due_bid)
+{
+    _PyIRWord word = m->words[w];
+    int dst_slot = (int)IR_A(word);
+    int recv_slot = (int)IR_B(word);
+    int cur_slot = recv_slot + 1;
+    int val_slot = recv_slot + 2;
+    int done_w = _PyMethodJit_StaticTarget(m->words, w);
+    int32_t next_bid = _PyMethodJit_TargetWordBlock(m, w + 1);
+    int32_t done_bid = _PyMethodJit_TargetWordBlock(m, (uint32_t)done_w);
+    if (next_bid < 0 || done_bid < 0 || due_bid < 0) {
+        return -1;
+    }
+
+    uint8_t is_cold = (force_cold || _PyMethodCfg_IsCold(m, jit_block_id(entry_bid)))
+        ? 1 : 0;
+    int32_t try_claim_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
+    int32_t claim_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
+    int32_t step_bid = _PyMethodCfg_AddBlock(m, -1, is_cold).v;
+    int32_t yield_pub_bid = _PyMethodCfg_AddBlock(m, -1, is_cold).v;
+    int32_t done_pub_bid = _PyMethodCfg_AddBlock(m, -1, is_cold).v;
+    int32_t err_bid = _PyMethodCfg_AddBlock(m, -1, 1).v;
+    if (try_claim_bid < 0 || claim_bid < 0 || step_bid < 0 ||
+        yield_pub_bid < 0 || done_pub_bid < 0 || err_bid < 0)
+    {
+        return -1;
+    }
+
+    uint16_t next_slot = 0;
+    JitTplSlot tpl_base = JIT_TPL_SLOT_NONE;
+    if (!special_try_alloc_tpl(m, &next_slot, 2, &tpl_base)) {
+        m->failed = 1;
+        return -1;
+    }
+    int16_t val_tpl = (int16_t)tpl_base.idx;
+    int16_t cur_tpl = (int16_t)(tpl_base.idx + 1u);
+
+    /* Entry: tick feedback if due, then fast-check exact PyGen/PyCoro before
+     * taking the generic frame.SendStep path. */
+    MJBlockEmit be;
+    _PyMethodJit_BeInit(&be, m, entry_bid, w, MJ_FRAME_LIVE, NULL);
+    _PyFbHeader *fb = _PyIR_InstrFeedback(m->code, m->exec, &m->words[w]);
+    if (_PyMethodLower_EmitFbTick(&be, fb, due_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef recv = _PyMethodJit_BeLoadHome(&be, recv_slot);
+    _PyJitRef is_obj = mj_emit_node(&be, _PyJitB_val_IsObject(recv), _PyJIT_REP_BOOL);
+    if (_PyMethodJit_BeEmitGuard(&be, is_obj, step_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef obj = mj_emit_node(&be, _PyJitB_val_AsObject(recv), _PyJIT_REP_PTR);
+    _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
+        &be, obj, JIT_FIELD(Object_type), _PyJIT_REP_PTR, -1);
+    _PyJitRef is_gen = mj_emit_node(
+        &be,
+        _PyJitB_arith_Eq(tp, _PyMethodJit_BeConst(
+            &be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PyGen_Type)),
+        _PyJIT_REP_BOOL);
+    _PyJitRef is_coro = mj_emit_node(
+        &be,
+        _PyJitB_arith_Eq(tp, _PyMethodJit_BeConst(
+            &be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PyCoro_Type)),
+        _PyJIT_REP_BOOL);
+    _PyJitRef is_gc = mj_emit_node(&be, _PyJitB_arith_Or(is_gen, is_coro),
+                                   _PyJIT_REP_BOOL);
+    _PyMethodCfg_SetBranch(m, jit_block_id(be.bid), is_gc,
+                           jit_block_id(try_claim_bid), jit_block_id(step_bid));
+
+    /* Exact generator/coroutine receiver: attempt in-place claim. */
+    MJBlockEmit tcbe;
+    _PyMethodJit_BeInit(&tcbe, m, try_claim_bid, w, MJ_FRAME_LIVE, NULL);
+    _PyJitRef tc_recv = _PyMethodJit_BeLoadHome(&tcbe, recv_slot);
+    _PyJitRef tc_sent = _PyMethodJit_BeLoadHome(&tcbe, val_slot);
+    _PyJitRef won = mj_emit_node(
+        &tcbe,
+        _PyJitB_frame_ClaimGenerator(_PyMethodJit_BeThread(&tcbe), tc_recv, tc_sent),
+        _PyJIT_REP_BOOL);
+    _PyMethodCfg_SetBranch(m, jit_block_id(tcbe.bid), won,
+                           jit_block_id(claim_bid), jit_block_id(step_bid));
+
+    /* Claim succeeded: take send.value, publish IP, link claimed frame, dispatch.
+     * No guards may appear here: receiver is already claimed FRAME_EXECUTING. */
+    MJBlockEmit cbe;
+    _PyMethodJit_BeInit(&cbe, m, claim_bid, w, MJ_FRAME_LIVE, NULL);
+    _PyJitRef c_recv = _PyMethodJit_BeLoadHome(&cbe, recv_slot);
+    _PyJitRef c_sent = _PyMethodJit_BeLoadHome(&cbe, val_slot);
+    _PyMethodJit_BeStoreHome(&cbe, val_slot,
+                             _PyMethodJit_BeConst(&cbe, _PyJIT_REP_WORD, 0));
+    _PyMethodJit_BePublishIp(&cbe);
+    _PyJitRef c_ts = _PyMethodJit_BeThread(&cbe);
+    _PyJitRef c_fr = _PyMethodJit_BeFrame(&cbe);
+    _PyJitRef child = mj_emit_node(
+        &cbe,
+        _PyJitB_frame_EnterClaimed(c_ts, c_fr, c_recv, c_sent),
+        _PyJIT_REP_PTR);
+    _PyMethodJit_BeLinkCalleeFrame(
+        &cbe, c_ts, c_fr, child, val_slot, &m->words[w + 1]);
+    _PyMethodCfg_SetExitDispatch(m, jit_block_id(cbe.bid), child,
+                                 _PyJIT_NO_REF, 0);
+
+    /* Generic awaitable / non-claimable receiver: call frame.SendStep. */
+    MJBlockEmit sbe;
+    _PyMethodJit_BeInit(&sbe, m, step_bid, w, MJ_FRAME_LIVE, NULL);
+    _PyMethodJit_BePublishIp(&sbe);
+    _PyJitRef out_slot = mj_emit_node(
+        &sbe, _PyJitB_core_Slot((int64_t)sizeof(uint64_t)), _PyJIT_REP_PTR);
+    _PyJitRef s_args[6] = {
+        _PyMethodJit_BeThread(&sbe),
+        _PyMethodJit_BeFrame(&sbe),
+        _PyMethodJit_BeLoadHome(&sbe, recv_slot),
+        _PyMethodJit_BeLoadHome(&sbe, cur_slot),
+        _PyMethodJit_BeLoadHome(&sbe, val_slot),
+        out_slot,
+    };
+    int32_t s_succs[3] = { yield_pub_bid, done_pub_bid, err_bid };
+    int16_t s_pslots[3] = { val_tpl, val_tpl, -1 };
+    int16_t s_sslots[3] = { cur_tpl, -1, -1 };
+    _PyMethodCfg_SetCases(m, jit_block_id(sbe.bid), _PyJIT_OP_frame_SendStep,
+                          s_args, 6, out_slot, 3, 1,
+                          s_succs, s_pslots, s_sslots);
+
+    /* Yielded: publish (send.cursor = nc, send.value = y), close old values,
+     * drain finalizers + observer fence before next_bid (YieldFrom). */
+    MJBlockEmit ybe;
+    _PyMethodJit_BeInit(&ybe, m, yield_pub_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
+    _PyJitRef yv = mj_load_tpl(&ybe, JIT_TPL_SLOT(val_tpl), _PyJIT_REP_WORD);
+    _PyJitRef nc = mj_load_tpl(&ybe, JIT_TPL_SLOT(cur_tpl), _PyJIT_REP_WORD);
+    _PyJitRef old_cur = _PyMethodJit_BeLoadHome(&ybe, cur_slot);
+    _PyJitRef old_val = _PyMethodJit_BeLoadHome(&ybe, val_slot);
+    _PyMethodJit_BeStoreHome(&ybe, cur_slot, nc);
+    _PyMethodJit_BeStoreHome(&ybe, val_slot, yv);
+    _PyMethodJit_BeClose(&ybe, old_cur);
+    _PyMethodJit_BeClose(&ybe, old_val);
+    _PyMethodCfg_SetJump(m, jit_block_id(ybe.bid), jit_block_id(next_bid));
+    _PyMethodCfg_SetFastDrainAfter(m, jit_block_id(ybe.bid), 1);
+    _PyMethodCfg_SetTermLoc(m, jit_block_id(ybe.bid), mj_make_drain_loc(m, w, w + 1));
+
+    /* Done: take send.{receiver,cursor,value} BEFORE reading old completed so
+     * dst_slot aliasing any send window slot never double-closes. */
+    MJBlockEmit dbe;
+    _PyMethodJit_BeInit(&dbe, m, done_pub_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
+    _PyJitRef rv = mj_load_tpl(&dbe, JIT_TPL_SLOT(val_tpl), _PyJIT_REP_WORD);
+    _PyJitRef zero = _PyMethodJit_BeConst(&dbe, _PyJIT_REP_WORD, 0);
+    _PyJitRef own_recv = _PyMethodJit_BeLoadHome(&dbe, recv_slot);
+    _PyMethodJit_BeStoreHome(&dbe, recv_slot, zero);
+    _PyJitRef own_cur = _PyMethodJit_BeLoadHome(&dbe, cur_slot);
+    _PyMethodJit_BeStoreHome(&dbe, cur_slot, zero);
+    _PyJitRef own_val = _PyMethodJit_BeLoadHome(&dbe, val_slot);
+    _PyMethodJit_BeStoreHome(&dbe, val_slot, zero);
+    _PyJitRef old_dst = _PyMethodJit_BeLoadHome(&dbe, dst_slot);
+    _PyMethodJit_BeStoreHome(&dbe, dst_slot, rv);
+    _PyMethodJit_BeClose(&dbe, own_recv);
+    _PyMethodJit_BeClose(&dbe, own_cur);
+    _PyMethodJit_BeClose(&dbe, own_val);
+    _PyMethodJit_BeClose(&dbe, old_dst);
+    _PyMethodCfg_SetJump(m, jit_block_id(dbe.bid), jit_block_id(done_bid));
+    _PyMethodCfg_SetFastDrainAfter(m, jit_block_id(dbe.bid), 1);
+    _PyMethodCfg_SetTermLoc(m, jit_block_id(dbe.bid),
+                            mj_make_drain_loc(m, w, (uint32_t)done_w));
+
+    /* Error path */
+    _PyMethodCfg_SetExitRaise(m, jit_block_id(err_bid), w,
+                              ROP_POINT_Send_Failed, 0);
+
     return m->failed ? -1 : 0;
 }
 

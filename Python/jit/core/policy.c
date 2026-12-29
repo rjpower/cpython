@@ -358,6 +358,20 @@ typedef struct {
     PyTime_t start_ns;
 } JitWarmupWindow;
 
+typedef enum {
+    JIT_EXIT_HEALTH_MISS      = 0,
+    JIT_EXIT_HEALTH_DIVERT    = 1,
+    JIT_EXIT_HEALTH_INTERPRET = 2,
+    JIT_EXIT_HEALTH_KINDS     = 3,
+} JitExitHealthKind;
+
+typedef struct {
+    uint32_t unrepaired_exits;
+    uint32_t window_hits;
+    PyTime_t window_start_ns;
+    uint8_t  healthy_windows;
+} JitExitHealthWindow;
+
 typedef struct {
     uintptr_t exec_key;
     uint32_t  total_compile_us;
@@ -376,16 +390,13 @@ typedef struct {
     uint8_t   callee_slow_tier;  /* 0 = normal, 1 = med slow, 2 = high slow */
     uint8_t   has_call_sites;    /* 1 if pre-expansion estimate saw calls */
     uint8_t   demotions;         /* number of times unit has been demoted */
-    uint8_t   healthy_exit_windows; /* consecutive low-rate exit windows */
     uint32_t  downgrade_storm_id;
     uint64_t  downgrade_interp_compiles;
     uint32_t  active_repairable_hits;
     uint32_t  silenced_interpret_hits;
     uint32_t  last_seen_heat;    /* exec->jit_heat watermark for jit_work */
     JitWarmupWindow warmup_window;
-    uint32_t  unrepaired_exits;
-    uint32_t  exit_window_hits;
-    PyTime_t  exit_window_start_ns;
+    JitExitHealthWindow exit_health[JIT_EXIT_HEALTH_KINDS];
     JitInterpretSite interpret_sites[JIT_INTERPRET_SITE_SLOTS];
 } JitCompileInvestment;
 
@@ -1057,11 +1068,8 @@ _PyJitPolicy_RecordMethodCompile(PyInterpreterState *interp,
                 ? UINT16_MAX : (uint16_t)expanded_blocks;
             ec->last_effort = (uint8_t)effort;
             if (succeeded) {
-                /* Fresh compiled unit starts with a clean exit-health window. */
-                ec->unrepaired_exits = 0u;
-                ec->exit_window_hits = 0u;
-                ec->exit_window_start_ns = 0;
-                ec->healthy_exit_windows = 0u;
+                /* Fresh compiled unit starts with clean per-kind exit-health windows. */
+                memset(ec->exit_health, 0, sizeof(ec->exit_health));
                 ec->active_repairable_hits = 0u;
                 ec->silenced_interpret_hits = 0u;
                 ec->last_seen_heat = 0u;
@@ -1837,6 +1845,7 @@ static _PyJitRecompileAction
 policy_evaluate_unit_health(const PyInterpreterState *interp,
                             const _PyCodeExec *exec,
                             JitCompileInvestment *ec,
+                            JitExitHealthKind kind,
                             uint32_t stride,
                             const JitExitHealthSpec *spec,
                             int has_trace,
@@ -1849,61 +1858,62 @@ policy_evaluate_unit_health(const PyInterpreterState *interp,
         }
         return _PyJIT_RECOMP_SILENCE;
     }
-    if (ec->unrepaired_exits < UINT32_MAX - stride) {
-        ec->unrepaired_exits += stride;
+    JitExitHealthWindow *hw = &ec->exit_health[kind];
+    if (hw->unrepaired_exits < UINT32_MAX - stride) {
+        hw->unrepaired_exits += stride;
     }
     else {
-        ec->unrepaired_exits = UINT32_MAX;
+        hw->unrepaired_exits = UINT32_MAX;
     }
-    if (ec->exit_window_hits < UINT32_MAX - stride) {
-        ec->exit_window_hits += stride;
+    if (hw->window_hits < UINT32_MAX - stride) {
+        hw->window_hits += stride;
     }
     else {
-        ec->exit_window_hits = UINT32_MAX;
+        hw->window_hits = UINT32_MAX;
     }
-    if (ec->exit_window_start_ns <= 0) {
+    if (hw->window_start_ns <= 0) {
         PyTime_t now_ns = 0;
         if (PyTime_MonotonicRaw(&now_ns) == 0 && now_ns > 0) {
-            ec->exit_window_start_ns = now_ns;
+            hw->window_start_ns = now_ns;
         }
     }
-    if (ec->exit_window_hits < spec->window_hits) {
+    if (hw->window_hits < spec->window_hits) {
         return _PyJIT_RECOMP_DENY;
     }
 
     PyTime_t now_ns = 0;
     uint64_t elapsed_ns = 0ULL;
-    if (PyTime_MonotonicRaw(&now_ns) == 0 && now_ns > ec->exit_window_start_ns) {
-        elapsed_ns = (uint64_t)(now_ns - ec->exit_window_start_ns);
+    if (PyTime_MonotonicRaw(&now_ns) == 0 && now_ns > hw->window_start_ns) {
+        elapsed_ns = (uint64_t)(now_ns - hw->window_start_ns);
     }
-    uint64_t ns_per_exit = ec->exit_window_hits > 0
-        ? (elapsed_ns / (uint64_t)ec->exit_window_hits) : 0ULL;
+    uint64_t ns_per_exit = hw->window_hits > 0
+        ? (elapsed_ns / (uint64_t)hw->window_hits) : 0ULL;
     uint64_t max_ns = exec_has_active_loop(interp, exec)
         ? spec->max_ns_loop : spec->max_ns_loopfree;
 
     if (ns_per_exit <= max_ns ||
-        (ec->unrepaired_exits >= _PyJIT_DEMOTE_HARD_EXITS &&
+        (hw->unrepaired_exits >= _PyJIT_DEMOTE_HARD_EXITS &&
          ns_per_exit <= max_ns * 4ULL))
     {
         int use_cooldown = allow_cooldown && ec->demotions == 0u;
         if (ec->demotions < UINT8_MAX) {
             ec->demotions++;
         }
-        ec->exit_window_hits = 0u;
-        ec->exit_window_start_ns = 0;
-        ec->healthy_exit_windows = 0u;
+        hw->window_hits = 0u;
+        hw->window_start_ns = 0;
+        hw->healthy_windows = 0u;
         if (backoff_out != NULL) {
             *backoff_out = use_cooldown ? _PyJIT_DEMOTE_COOLDOWN_HEAT : INT32_MAX;
         }
         return _PyJIT_RECOMP_DEMOTE;
     }
 
-    ec->exit_window_start_ns = now_ns;
-    ec->exit_window_hits = 0u;
-    if (ec->healthy_exit_windows < UINT8_MAX) {
-        ec->healthy_exit_windows++;
+    hw->window_start_ns = now_ns;
+    hw->window_hits = 0u;
+    if (hw->healthy_windows < UINT8_MAX) {
+        hw->healthy_windows++;
     }
-    if (ec->healthy_exit_windows >= _PyJIT_DEMOTE_HEALTHY_WINDOWS) {
+    if (hw->healthy_windows >= _PyJIT_DEMOTE_HEALTHY_WINDOWS) {
         if (backoff_out != NULL) {
             *backoff_out = INT32_MAX;
         }
@@ -2029,7 +2039,7 @@ _PyJitPolicy_RequestRecompile(PyInterpreterState *interp,
                     return _PyJIT_RECOMP_DENY;
                 }
                 return policy_evaluate_unit_health(
-                    interp, exec, ec, 1u, &HEALTH_SPEC_MISS,
+                    interp, exec, ec, JIT_EXIT_HEALTH_MISS, 1u, &HEALTH_SPEC_MISS,
                     has_trace, /*allow_cooldown=*/0, backoff_out);
             }
             if (default_on) {
@@ -2071,7 +2081,7 @@ _PyJitPolicy_RequestRecompile(PyInterpreterState *interp,
                         return _PyJIT_RECOMP_DENY;
                     }
                     return policy_evaluate_unit_health(
-                        interp, exec, ec, 1u, &HEALTH_SPEC_MISS,
+                        interp, exec, ec, JIT_EXIT_HEALTH_MISS, 1u, &HEALTH_SPEC_MISS,
                         has_trace, /*allow_cooldown=*/0, backoff_out);
                 }
             }
@@ -2108,6 +2118,14 @@ _PyJitPolicy_RequestRecompile(PyInterpreterState *interp,
             int cold_gap = (unit != NULL && unit->arms != NULL &&
                             req->word_idx < unit->nwords &&
                             unit->arms[req->word_idx] == 0);
+            /* Never count pruned non-rejoinable external entries (!CanRejoin)
+             * toward permanent unit demotion. */
+            if (!repairable && unit != NULL &&
+                req->word_idx < unit->nwords &&
+                !_PyJitUnit_CanRejoin(unit, req->word_idx))
+            {
+                return _PyJIT_RECOMP_DENY;
+            }
             /* Grant one unpruned compile above hard_cap when a cold-pruned
              * branch/arm becomes hot, so multi-arm dispatch and multi-phase
              * loops lower all reachable arms instead of demoting. */
@@ -2126,8 +2144,9 @@ _PyJitPolicy_RequestRecompile(PyInterpreterState *interp,
                     return _PyJIT_RECOMP_SILENCE;
                 }
                 return policy_evaluate_unit_health(
-                    interp, exec, ec, stride, &HEALTH_SPEC_INTERPRET,
-                    has_trace, /*allow_cooldown=*/0, backoff_out);
+                    interp, exec, ec, JIT_EXIT_HEALTH_INTERPRET, stride,
+                    &HEALTH_SPEC_INTERPRET, has_trace,
+                    /*allow_cooldown=*/0, backoff_out);
             }
             JitInterpretSite *site = find_interpret_site(ec, req->word_idx, 1);
             if (site == NULL) {
@@ -2149,11 +2168,14 @@ _PyJitPolicy_RequestRecompile(PyInterpreterState *interp,
                 }
                 /* Once sustained bounces come purely from silenced sites with
                  * no repairable sites accumulating hits, evaluate unit health:
-                 * demote hot exit storms or silence harmless low-rate exits. */
+                 * allow one cooldown retry before compile-cap exhaustion so
+                 * transient warmup bursts do not permanently kill the unit. */
                 if (ec->active_repairable_hits == 0) {
                     return policy_evaluate_unit_health(
-                        interp, exec, ec, stride, &HEALTH_SPEC_INTERPRET,
-                        has_trace, /*allow_cooldown=*/0, backoff_out);
+                        interp, exec, ec, JIT_EXIT_HEALTH_INTERPRET, stride,
+                        &HEALTH_SPEC_INTERPRET, has_trace,
+                        /*allow_cooldown=*/(exec->jit_compiles < hard_cap),
+                        backoff_out);
                 }
                 return _PyJIT_RECOMP_DENY;
             }
@@ -2224,8 +2246,9 @@ _PyJitPolicy_RequestRecompile(PyInterpreterState *interp,
                    exec->jit_deopts >= cfg->jit_max_deopts)));
             if (cannot_repair) {
                 return policy_evaluate_unit_health(
-                    interp, exec, ec, 1u, &HEALTH_SPEC_DIVERT,
-                    has_trace, /*allow_cooldown=*/storm_blocked, backoff_out);
+                    interp, exec, ec, JIT_EXIT_HEALTH_DIVERT, 1u,
+                    &HEALTH_SPEC_DIVERT, has_trace,
+                    /*allow_cooldown=*/storm_blocked, backoff_out);
             }
             /* Reaching DIVERT_REPAIR on a live unit (unit->invalid == 0)
              * proves a permanently diverted word whose SPEC_UPGRADE was

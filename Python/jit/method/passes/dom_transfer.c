@@ -18,8 +18,270 @@
 #ifdef _PY_JIT_SUPPORTED
 
 #include "dom_internal.h"
+#include "cfg_iter.h"
 
-static void
+static _PyJitRef
+mj_dom_strip_dup(JitInsSpan sp, _PyJitRef r)
+{
+    for (int depth = 0; depth < 8 && r < sp.n; depth++) {
+        if (sp.ins[r].op == _PyJIT_OP_own_Dup && sp.ins[r].nargs == 1) {
+            r = _PyJitSpan_Operands(sp, &sp.ins[r])[0];
+            continue;
+        }
+        break;
+    }
+    return r;
+}
+
+static int
+mj_dom_ptr_base_tpl_ref(JitInsSpan sp, _PyJitRef p, int *out_tpl)
+{
+    for (int depth = 0; depth < 8 && p < sp.n; depth++) {
+        const _PyJitIns *pi = &sp.ins[p];
+        if (pi->op == _PyJIT_OP_tpl_Load) {
+            *out_tpl = (pi->imm >= 0 && pi->imm < 128) ? (int)pi->imm : -1;
+            return 1;
+        }
+        if (pi->op == _PyJIT_OP_obj_AddressAt && pi->nargs >= 1) {
+            p = _PyJitSpan_Operands(sp, pi)[0];
+            continue;
+        }
+        if ((pi->op == _PyJIT_OP_arith_Add || pi->op == _PyJIT_OP_arith_Sub) &&
+            pi->nargs == 2)
+        {
+            const _PyJitRef *a = _PyJitSpan_Operands(sp, pi);
+            int p0 = (a[0] < p && sp.ins[a[0]].rep == _PyJIT_REP_PTR);
+            int p1 = (a[1] < p && sp.ins[a[1]].rep == _PyJIT_REP_PTR);
+            if (p0 && !p1) {
+                p = a[0];
+                continue;
+            }
+            if (p1 && !p0) {
+                p = a[1];
+                continue;
+            }
+        }
+        break;
+    }
+    return 0;
+}
+
+static int
+mj_dom_transfer_tpl_ptr_proven(const MJMethod *m, uint32_t bi,
+                               int tsl, int fresh_only, int depth)
+{
+    if (tsl < 0 || depth > 4) {
+        return 0;
+    }
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
+    uint32_t q[16];
+    uint32_t vis[16];
+    int qh = 0, qt = 0, nvis = 0;
+    q[qt++] = bi;
+    vis[nvis++] = bi;
+    int found_def = 0;
+    while (qh < qt) {
+        uint32_t u = q[qh++];
+        int npreds = 0;
+        for (uint32_t p = 0; p < nb; p++) {
+            JitBlockId p_id = jit_block_id((int32_t)p);
+            if (!mj_block_targets(m, p_id, (int32_t)u, MJ_EDGE_ALL)) {
+                continue;
+            }
+            npreds++;
+            const _PyJitIR *pir = _PyMethodCfg_BlockIR(m, p_id);
+            if (pir == NULL) {
+                return 0;
+            }
+            if (_PyMethodCfg_TermKind(m, p_id) == MJ_TERM_CASES) {
+                const MJTermCases *cases = _PyMethodCfg_TermCases(m, p_id);
+                int nsucc = mj_term_nsucc(m, p_id);
+                for (int si = 0; si < nsucc; si++) {
+                    if (_PyMethodCfg_Succ(m, p_id, si).v == (int32_t)u &&
+                        cases->payload_slot[si] == tsl)
+                    {
+                        return 0;
+                    }
+                }
+            }
+            JitInsSpan psp = _PyJitIR_Span(pir);
+            int def_k = -1;
+            for (int32_t k = (int32_t)psp.n - 1; k >= 0; k--) {
+                if (psp.ins[k].op == _PyJIT_OP_tpl_Store &&
+                    psp.ins[k].imm == (int64_t)tsl)
+                {
+                    def_k = (int)k;
+                    break;
+                }
+            }
+            if (def_k >= 0) {
+                const _PyJitIns *ti = &psp.ins[def_k];
+                if (ti->nargs < 1) {
+                    return 0;
+                }
+                _PyJitRef v = _PyJitSpan_Operands(psp, ti)[0];
+                int ptpl = -1;
+                if (v < psp.n && mj_dom_ptr_base_tpl_ref(psp, v, &ptpl)) {
+                    if (!mj_dom_transfer_tpl_ptr_proven(
+                            m, p, ptpl, fresh_only, depth + 1))
+                    {
+                        return 0;
+                    }
+                }
+                else if (fresh_only) {
+                    if (v >= psp.n ||
+                        psp.ins[v].op != _PyJIT_OP_obj_LoadField ||
+                        (psp.ins[v].field != _PyJIT_FIELD_FreeList_freelist &&
+                         psp.ins[v].field != _PyJIT_FIELD_MiPage_free))
+                    {
+                        return 0;
+                    }
+                }
+                else if (v >= psp.n ||
+                         psp.ins[v].op == _PyJIT_OP_core_Frame ||
+                         _PyJitIR_PtrMayAliasFrameSlots(pir, v))
+                {
+                    return 0;
+                }
+                found_def = 1;
+                continue;
+            }
+            if (_PyMethodCfg_EntryKind(m, p_id) != MJ_ENTRY_INTERNAL) {
+                return 0;
+            }
+            int seen = 0;
+            for (int vi = 0; vi < nvis; vi++) {
+                if (vis[vi] == p) {
+                    seen = 1;
+                    break;
+                }
+            }
+            if (!seen) {
+                if (nvis >= 16 || qt >= 16) {
+                    return 0;
+                }
+                vis[nvis++] = p;
+                q[qt++] = p;
+            }
+        }
+        if (npreds == 0) {
+            return 0;
+        }
+    }
+    return found_def;
+}
+
+static int
+mj_dom_transfer_raw_store_is_fresh_alloc(const MJMethod *m, JitBlockId bid,
+                                         const _PyJitIR *ir,
+                                         const _PyJitIns *ins)
+{
+    if (!_PyJitOp_IsRawMem(ins->op) || !_PyJitOp_IsStore(ins->op) ||
+        ins->nargs < 1)
+    {
+        return 0;
+    }
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    int src_tpl = -1;
+    if (!mj_dom_ptr_base_tpl_ref(sp, _PyJitSpan_Operands(sp, ins)[0], &src_tpl) ||
+        src_tpl < 0)
+    {
+        return 0;
+    }
+    return mj_dom_transfer_tpl_ptr_proven(
+        m, (uint32_t)bid.v, src_tpl, 1, 0);
+}
+
+static int
+mj_dom_transfer_tpl_never_aliases_frame(const MJMethod *m, int tsl)
+{
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
+    if (tsl < 0 || tsl >= 128 || nb > 512u) {
+        return 0;
+    }
+    uint64_t alias[2] = {0, 0};
+    int changed = 1;
+    while (changed) {
+        changed = 0;
+        for (uint32_t bi = 0; bi < nb; bi++) {
+            const _PyJitIR *mir = _PyMethodCfg_BlockIR(m, jit_block_id((int32_t)bi));
+            if (mir == NULL) {
+                continue;
+            }
+            JitInsSpan msp = _PyJitIR_Span(mir);
+            for (uint32_t k = 0; k < msp.n; k++) {
+                const _PyJitIns *ti = &msp.ins[k];
+                if (ti->op != _PyJIT_OP_tpl_Store ||
+                    ti->imm < 0 || ti->imm >= 128)
+                {
+                    continue;
+                }
+                int dst = (int)ti->imm;
+                if ((alias[dst >> 6] & (UINT64_C(1) << (dst & 63))) != 0) {
+                    continue;
+                }
+                int aliases = 0;
+                if (ti->nargs < 1) {
+                    aliases = 1;
+                }
+                else {
+                    _PyJitRef v = _PyJitSpan_Operands(msp, ti)[0];
+                    int src_tpl = -1;
+                    if (v < msp.n && mj_dom_ptr_base_tpl_ref(msp, v, &src_tpl)) {
+                        if (src_tpl < 0 ||
+                            (alias[src_tpl >> 6] &
+                             (UINT64_C(1) << (src_tpl & 63))) != 0)
+                        {
+                            aliases = 1;
+                        }
+                    }
+                    else if (v >= msp.n ||
+                             msp.ins[v].op == _PyJIT_OP_core_Frame ||
+                             _PyJitIR_PtrMayAliasFrameSlots(mir, v))
+                    {
+                        aliases = 1;
+                    }
+                }
+                if (aliases) {
+                    alias[dst >> 6] |= (UINT64_C(1) << (dst & 63));
+                    changed = 1;
+                }
+            }
+        }
+    }
+    return (alias[tsl >> 6] & (UINT64_C(1) << (tsl & 63))) == 0;
+}
+
+/* Refine mj_ins_may_write_frame_slots() for raw mem.Store* through a
+ * trace.TplLoad whose producers cannot alias Frame.slots[] (aligned with V63). */
+static int
+mj_dom_transfer_raw_store_may_write_frame(const MJMethod *m, JitBlockId bid,
+                                          const _PyJitIR *ir,
+                                          const _PyJitIns *ins)
+{
+    if (!_PyJitOp_IsRawMem(ins->op) || !_PyJitOp_IsStore(ins->op) ||
+        ins->nargs < 1)
+    {
+        return 1;
+    }
+    JitInsSpan sp = _PyJitIR_Span(ir);
+    int src_tpl = -1;
+    if (!mj_dom_ptr_base_tpl_ref(sp, _PyJitSpan_Operands(sp, ins)[0], &src_tpl) ||
+        src_tpl < 0)
+    {
+        return 1;
+    }
+    if (!mj_dom_transfer_tpl_never_aliases_frame(m, src_tpl)) {
+        return 1;
+    }
+    return !mj_dom_transfer_tpl_ptr_proven(
+        m, (uint32_t)bid.v, src_tpl, 0, 0);
+}
+
+/* Process own.Close at `k`. Returns 0 if the close is erased, proven safe leaf,
+ * proven non-last owner (refcnt >= 2), or already SAFE_DEALLOC (zero heap/slot
+ * effect); returns 1 if it may still invoke an arbitrary deallocator. */
+static int
 mj_dom_step_own_close(MJDomBlockState *st, JitRewriter *rw, uint32_t k,
                       uint64_t local_mask, int rewrite, int *changed,
                       int *used_in)
@@ -35,7 +297,15 @@ mj_dom_step_own_close(MJDomBlockState *st, JitRewriter *rw, uint32_t k,
                 *used_in = 1;
             }
         }
-        return;
+        return 0;
+    }
+    /* Closing a value loaded from slot `csl` consumes that slot's reference;
+     * clear slot_src[csl] so surviving-slot-owner checks match verifier V63. */
+    int closed_sl = -1;
+    if (v < k && mj_is_cur_frame_slot_load(st->ir, &sp.ins[v], &closed_sl) &&
+        closed_sl >= 0 && closed_sl < MJ_DOM_MAX_SLOTS)
+    {
+        st->slot_src[closed_sl] = _PyJIT_NO_REF;
     }
     const void *vtp = (v < k) ? st->rtp[v] : NULL;
     if (mj_type_is_safe_leaf(vtp)) {
@@ -47,7 +317,7 @@ mj_dom_step_own_close(MJDomBlockState *st, JitRewriter *rw, uint32_t k,
                 *used_in = 1;
             }
         }
-        return;
+        return 0;
     }
     if (vtp == (const void *)&PyTuple_Type) {
         if (rewrite && mj_rw_set_close_type_hint(rw, k,
@@ -61,11 +331,14 @@ mj_dom_step_own_close(MJDomBlockState *st, JitRewriter *rw, uint32_t k,
     }
     /* An own.Close on a value with another guaranteed live owner (refcnt >= 2)
      * cannot reach 0, so it never deallocates, drains finalizers, or runs
-     * Python.  Three sound cases:
+     * Python.  Four sound cases:
      *   1. Another own.Dup(v) ran in this block with no intervening close or
      *      releasing/python op (e.g. list.append storing dup(arg) into list).
-     *   2. v is own.Dup(src) and src is still live in an unmodified frame slot.
-     *   3. v is own.Dup(src) and src is a borrowed AttrEntry.class_value load
+     *   2. v is own.Dup(src) and stripped root is still live in an unmodified
+     *      frame slot.
+     *   3. v is own.Dup(src) and a distinct alias of the same root was stored
+     *      into another unmodified frame slot in this block.
+     *   4. v is own.Dup(src) and src is a borrowed AttrEntry.class_value load
      *      with no intervening Python/shape/dict mutation. */
     int non_dealloc = 0;
     int bump_vsl = -1;
@@ -82,10 +355,22 @@ mj_dom_step_own_close(MJDomBlockState *st, JitRewriter *rw, uint32_t k,
         }
         else if (sp.ins[v].op == _PyJIT_OP_own_Dup && sp.ins[v].nargs == 1) {
             _PyJitRef orig = _PyJitSpan_Operands(sp, &sp.ins[v])[0];
-            if (mj_dom_ref_is_live_slot(st, orig) >= 0 ||
+            _PyJitRef vroot = mj_dom_strip_dup(sp, v);
+            if (mj_dom_ref_is_live_slot(st, vroot) >= 0 ||
                 (orig < k && st->rattr_borrowed[orig]))
             {
                 non_dealloc = 1;
+            }
+            else if (vroot < k) {
+                for (int s = 0; s < MJ_DOM_MAX_SLOTS; s++) {
+                    _PyJitRef ssrc = st->slot_src[s];
+                    if (ssrc != _PyJIT_NO_REF && ssrc != v && ssrc < k &&
+                        mj_dom_strip_dup(sp, ssrc) == vroot)
+                    {
+                        non_dealloc = 1;
+                        break;
+                    }
+                }
             }
         }
     }
@@ -98,46 +383,48 @@ mj_dom_step_own_close(MJDomBlockState *st, JitRewriter *rw, uint32_t k,
         if (rewrite && mj_rw_set_close_safe_dealloc(rw, k)) {
             *changed = 1;
         }
-        return;
+        return 0;
     }
-    if (_PyJitClose_MayInvokeDealloc(ins)) {
-        /* Once frame.MarkDeparture has run in an unobserved return epilogue,
-         * dying->slots[] is detached from tstate->current_frame and has no
-         * PyFrameObject; a nodrain close cannot mutate any other slot of
-         * dying->slots[].  Heap facts are still invalidated. */
-        int retired_nodrain = st->frame_departed && mj_ins_close_is_nodrain(ins);
-        if (retired_nodrain) {
-            mj_dom_clear_heap(&st->cur, MJ_HEAP_ALL);
-            /* Clear mortal exact_tp/object facts and slot_gen so subsequent
-             * mortal closes in the retiring block cannot gain SAFE_DEALLOC
-             * beyond verify.c V63's independent leaf proof; preserve uncounted
-             * inline slot facts so proven-inline slot closes are elided. */
-            st->cur.nobj = 0;
-            st->cur.slot_is_obj &= ~local_mask;
-            mj_dom_init_clear_slots_mask(&st->cur_init, local_mask);
-            mj_dom_bump_slot_gens(st, local_mask);
-        }
-        else if (st->ro_slots != 0) {
-            uint64_t preserve = st->ro_slots & local_mask;
-            mj_dom_mark_call_tentative(&st->cur, st->ro_slots, local_mask, MJ_HEAP_ALL);
-            st->in_slot_active &= ~(local_mask & ~preserve);
-            mj_dom_init_clear_slots_mask(&st->cur_init, local_mask);
-            mj_dom_bump_slot_gens(st, local_mask);
-            st->always_unc &= ~local_mask;
-        }
-        else {
-            mj_dom_clear_slots_mask(&st->cur, local_mask);
-            mj_dom_clear_heap(&st->cur, MJ_HEAP_ALL);
-            st->in_slot_active &= ~local_mask;
-            mj_dom_init_clear_slots_mask(&st->cur_init, local_mask);
-            mj_dom_bump_slot_gens(st, local_mask);
-            st->always_unc &= ~local_mask;
-        }
-        mj_dom_clear_mutable_rtp(st, k);
-        mj_dom_clear_attr_borrowed(st, k);
-        st->in_gval = 0;
-        st->in_bval = 0;
+    if (!_PyJitClose_MayInvokeDealloc(ins)) {
+        return 0;
     }
+    /* Once frame.MarkDeparture has run in an unobserved return epilogue,
+     * dying->slots[] is detached from tstate->current_frame and has no
+     * PyFrameObject; a nodrain close cannot mutate any other slot of
+     * dying->slots[].  Heap facts are still invalidated. */
+    int retired_nodrain = st->frame_departed && mj_ins_close_is_nodrain(ins);
+    if (retired_nodrain) {
+        mj_dom_clear_heap(&st->cur, MJ_HEAP_ALL);
+        /* Clear mortal exact_tp/object facts and slot_gen so subsequent
+         * mortal closes in the retiring block cannot gain SAFE_DEALLOC
+         * beyond verify.c V63's independent leaf proof; preserve uncounted
+         * inline slot facts so proven-inline slot closes are elided. */
+        st->cur.nobj = 0;
+        st->cur.slot_is_obj &= ~local_mask;
+        mj_dom_init_clear_slots_mask(&st->cur_init, local_mask);
+        mj_dom_bump_slot_gens(st, local_mask);
+    }
+    else if (st->ro_slots != 0) {
+        uint64_t preserve = st->ro_slots & local_mask;
+        mj_dom_mark_call_tentative(&st->cur, st->ro_slots, local_mask, MJ_HEAP_ALL);
+        st->in_slot_active &= ~(local_mask & ~preserve);
+        mj_dom_init_clear_slots_mask(&st->cur_init, local_mask);
+        mj_dom_bump_slot_gens(st, local_mask);
+        st->always_unc &= ~local_mask;
+    }
+    else {
+        mj_dom_clear_slots_mask(&st->cur, local_mask);
+        mj_dom_clear_heap(&st->cur, MJ_HEAP_ALL);
+        st->in_slot_active &= ~local_mask;
+        mj_dom_init_clear_slots_mask(&st->cur_init, local_mask);
+        mj_dom_bump_slot_gens(st, local_mask);
+        st->always_unc &= ~local_mask;
+    }
+    mj_dom_clear_mutable_rtp(st, k);
+    mj_dom_clear_attr_borrowed(st, k);
+    st->in_gval = 0;
+    st->in_bval = 0;
+    return 1;
 }
 
 static void
@@ -334,7 +621,9 @@ mj_dom_step_effects(MJDomBlockState *st, uint32_t k, const _PyJitIns *ins,
                     const _PyJitOpInfo *info, uint64_t local_mask)
 {
     const _PyJitIR *ir = st->ir;
-    uint8_t heff = _PyMethodOpt_InsHeapEffects(ins);
+    uint8_t heff = (_PyJitOp_IsRawMem(ins->op) && _PyJitOp_IsStore(ins->op) &&
+                    mj_dom_transfer_raw_store_is_fresh_alloc(st->m, st->bid, ir, ins))
+        ? MJ_HEAP_NONE : _PyMethodOpt_InsHeapEffects(ins);
     int did_tentative_heap = 0;
     if (ins->op == _PyJIT_OP_frame_SlotAddr ||
         (ins->op == _PyJIT_OP_obj_AddressAt &&
@@ -360,7 +649,10 @@ mj_dom_step_effects(MJDomBlockState *st, uint32_t k, const _PyJitIns *ins,
             st->always_flt = 0;
         }
     }
-    else if (mj_ins_may_write_frame_slots(ir, ins)) {
+    else if (mj_ins_may_write_frame_slots(ir, ins) &&
+             (!_PyJitOp_IsRawMem(ins->op) ||
+              mj_dom_transfer_raw_store_may_write_frame(st->m, st->bid, ir, ins)))
+    {
         int is_direct = info->binds_args || info->dead_frame ||
                         _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots) ||
                         _PyJitOp_IsRawMem(ins->op);
@@ -748,6 +1040,17 @@ mj_dom_step_tpl_op(MJDomBlockState *st, JitInsSpan sp, uint32_t k,
             st->runc[k] = 1;
         }
         st->rfrom_in[k] = (st->in_tpl_active & tbit) != 0;
+        _PyJitRef tsrc = st->tpl_src[tl];
+        if (tsrc != _PyJIT_NO_REF && tsrc < k) {
+            st->rf[k] |= st->rf[tsrc];
+            if (st->rtp[tsrc] != NULL) {
+                mj_dom_set_rtp(st, (_PyJitRef)k, st->rtp[tsrc]);
+            }
+            if (st->runc[tsrc]) {
+                st->runc[k] = 1;
+            }
+            st->rfrom_in[k] |= st->rfrom_in[tsrc];
+        }
         return 1;
     }
     if (ins->op == _PyJIT_OP_tpl_Store && ins->nargs == 1 &&
@@ -971,11 +1274,12 @@ mj_dom_step_ins(MJMethod *mm, MJDomBlockState *st, JitRewriter *rw, uint32_t k,
         return;
     }
     if (ins->op == _PyJIT_OP_own_Close && ins->nargs == 1) {
-        mj_dom_step_own_close(st, rw, k, local_mask, rewrite, changed, used_in);
-        sp = _PyJitIR_Span(ir);
-        if (sp.ins[k].op == _PyJIT_OP_own_Close &&
-            !(st->frame_departed && mj_ins_close_is_nodrain(&sp.ins[k]))) {
-            /* Any surviving own.Close in a live frame (even with
+        int may_dealloc = mj_dom_step_own_close(
+            st, rw, k, local_mask, rewrite, changed, used_in);
+        if (may_dealloc &&
+            !(st->frame_departed && mj_ins_close_is_nodrain(ins)))
+        {
+            /* Any surviving unsafe own.Close in a live frame (even with
              * JIT_CLOSE_NODRAIN) must not be assumed to preserve local slot
              * type facts. */
             st->always_int &= ~local_mask;

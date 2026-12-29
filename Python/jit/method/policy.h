@@ -97,6 +97,17 @@ typedef enum {
 #define MJ_INLINE_NONLOOP_POLY_HOT_WORDS  48
 #define MJ_INLINE_MAX_TPL_BLOCKS  MJ_MAX_TPL_BLOCKS
 
+/* L1i-aware hot-code byte ceilings for small-callee inlining (inline_plan.c).
+ * Keeps compiled hot bodies within the 32 KB L1 instruction cache while
+ * continuing to inline compact leaf helpers that cost no more than a call. */
+#define MJ_INLINE_L1I_HOT_CEILING        28672u
+#define MJ_INLINE_L1I_LARGE_CALLER_BYTES 14336u
+#define MJ_INLINE_L1I_LARGE_SITE_MAX      1024u
+#define MJ_INLINE_L1I_LARGE_PEA_MAX       1536u
+#define MJ_INLINE_L1I_FULL_PEA_MAX         512u
+#define MJ_INLINE_L1I_HEAVY_WORD_MIN_B      80u
+#define MJ_INLINE_L1I_HEAVY_LOOP_MAX      2048u
+
 /* ---- Optimization pass caps (dom, licm, pea, rc) ---- */
 
 /* Dominator analysis & cross-block fact tracking limits. */

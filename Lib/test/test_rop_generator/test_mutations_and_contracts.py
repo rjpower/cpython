@@ -72,9 +72,10 @@ class TraceContractTests(unittest.TestCase):
             with self.subTest(arm=arm):
                 tpl = self.tpls[arm]
                 ops = self.ops_of(tpl)
-                (op, by, want), = tpl.witnesses
+                (op, by, want, by_case), = tpl.witnesses
                 self.assertEqual(self.entries[ops[op].op].witnessed, ("obj.InBounds(k, v)",))
                 self.assertEqual(want, 1)
+                self.assertEqual(by_case, 0)
                 # The witness is the Bool a cf.Check of the arm tested
                 checks = [o.args[0] for o in ops if o.code is rop_templates.Code.CHECK]
                 self.assertIn(by, checks)
@@ -143,15 +144,13 @@ class TraceContractTests(unittest.TestCase):
                     rop_templates.build_all(products)
 
     def test_a_requirement_no_check_establishes_is_refused(self):
-        # The bound comes from a leaf's case: the verifier proves it, but no
-        # check the trace can carry establishes it
+        # The bound comes from a join of two cases: the verifier proves it at
+        # ^Within, but no single check or case edge the trace can carry establishes it
         products = edited_products("items.rop", [
             ("""  %str_in_bounds = obj.StrInBounds %l, %i : Bool
   cf.Check %str_in_bounds
   %item = obj.UnicodeAsciiChar %l, %i : Maybe<B>""",
-             """  obj.StrInBoundsProbe %l, %i -> yes ^Within, cold no ^Raced
-^Raced:
-  cf.Miss
+             """  obj.StrInBoundsProbe %l, %i -> yes ^Within, no ^Within
 ^Within:
   %item = obj.UnicodeAsciiChar %l, %i : Maybe<B>"""),
             ("// The cached one-character string of an ASCII character at an in-bounds index", """\
@@ -159,7 +158,7 @@ extern obj.StrInBoundsProbe(%v: B, %k: B)
   cases(yes(), no())
   effects(reads)
   requires(obj.IsExact(v, str), val.IsInlineInt(k))
-  ensures(yes.obj.InBounds(k, v))
+  ensures(yes.obj.InBounds(k, v), no.obj.InBounds(k, v))
   c _PyRop_StrInBoundsProbe as bool_cases
   evidence(review: "r", contract: "c");
 

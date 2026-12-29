@@ -413,7 +413,11 @@ class TestBug8GCVerifyFixes(unittest.TestCase):
                 raw = api.PyObject_Malloc(32)
                 Words.from_address(raw)[:] = [1, 0x10, block, 0]
 
+            def scrub(n=32):
+                return scrub(n - 1) if n else None
+
             setup()
+            scrub()
             holes = _testinternalcapi.gc_verify()
             print("holes:", len(holes))
         """)

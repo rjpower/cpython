@@ -2439,6 +2439,34 @@ same_family(const char *have, const char *want)
            (strcmp(have, "GetAttr") == 0 && strcmp(want, "GetMethod") == 0);
 }
 
+/* Retire `exec` and every live Method-JIT unit in `interp` (matching PEP 523's
+ * _PyIR_DespecializeInPlace) so callers that framelessly inlined `exec` cannot
+ * keep executing a stale arm after force_arm()/plant_arm_words() mutates
+ * `exec->words[i]` in place. */
+static void
+retire_live_jit_units_for_force_arm(_PyCodeExec *exec)
+{
+    _PyJit_Retire(exec);
+#ifdef _PY_JIT_SUPPORTED
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (interp == NULL) {
+        return;
+    }
+    _PyCodeExecLink *head = &interp->code_execs;
+    HEAD_LOCK(interp->runtime);
+    for (_PyCodeExecLink *l = head->next; l != head; l = l->next) {
+        _PyCodeExec *other =
+            (_PyCodeExec *)((char *)l - offsetof(_PyCodeExec, registry));
+        if (other->jit_unit != NULL &&
+            !(other->jit_unit->invalid & _PyJIT_RETIRED))
+        {
+            _PyJit_Retire(other);
+        }
+    }
+    HEAD_UNLOCK(interp->runtime);
+#endif
+}
+
 /* force_arm(code, offset, arm): make the word of the executing copy of code
  * that stands for the stack op at byte offset `offset` of co_code run the
  * register instruction arm `arm`, whatever its feedback says.  A test hook
@@ -2491,7 +2519,7 @@ force_arm(PyObject *self, PyObject *args)
                              "that %s does not admit", offset, head, arm_name);
                 return NULL;
             }
-            _PyJit_Retire(exec);
+            retire_live_jit_units_for_force_arm(exec);
             _PyIR_SetHandler(&exec->words[i], arm->handler);
             Py_RETURN_NONE;
         }
@@ -2546,7 +2574,7 @@ plant_arm_words(PyObject *self, PyObject *args)
         /* The lowered words too: deoptimisation restores a word to its
          * canonical handler, which must be the arm to keep its operand words. */
         _PyIRWord *canonical = (_PyIRWord *)_PyCode_IRWords(code);
-        _PyJit_Retire(exec);
+        retire_live_jit_units_for_force_arm(exec);
         _PyIR_SetHandler(&exec->words[i], arm->handler);
         _PyIR_SetHandler(&canonical[i], arm->handler);
         for (int w = 0; w < fmt->fixed_words; w++) {

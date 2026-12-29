@@ -6343,19 +6343,28 @@ _PyMethodJit_VerifyPublishedUnit(const MJMethod *m,
             uint32_t hdr = (uint32_t)tgt;
             int32_t hdr_eb = m->winfo[hdr].entry_block;
             if (hdr_eb >= 0 && (uint32_t)hdr_eb < nb && reachable[hdr_eb]) {
-                const MJWordEntryPlan *hwp = &entry_plan[hdr];
-                MJ_VERIFY_CHECK(hwp->want_ext_entry,
-                                "V81: Jump.Warm word %u targets lowered header word %u "
-                                "(B%d) without valid compiled external entry "
-                                "(no_ext=%d uncond_bail=%u reasons=0x%x)",
-                                w, hdr, hdr_eb,
-                                _PyMethodCfg_NoExtEntry(m, jit_block_id(hdr_eb)),
-                                (unsigned)hwp->is_uncond_bail,
-                                (unsigned)hwp->entry_reasons);
-                MJ_VERIFY_CHECK(hwp->can_rejoin || hwp->is_guarded_adapter,
-                                "V81: Jump.Warm header word %u is neither rejoinable "
-                                "nor a guarded adapter",
-                                hdr);
+                JitBlockId hdr_id = jit_block_id(hdr_eb);
+                /* Inner loops nested inside a live virtual-iterator or 2D
+                 * buffer-lease region are intentionally sealed NoExtEntry by
+                 * V55/V59 (outer virtual state is unmaterialized) and cannot
+                 * have an external entry (V80). */
+                if (_PyMethodCfg_BlockViterMask(m, hdr_id) == 0 &&
+                    _PyMethodCfg_BlockLeaseMask(m, hdr_id) == 0)
+                {
+                    const MJWordEntryPlan *hwp = &entry_plan[hdr];
+                    MJ_VERIFY_CHECK(hwp->want_ext_entry,
+                                    "V81: Jump.Warm word %u targets lowered header word %u "
+                                    "(B%d) without valid compiled external entry "
+                                    "(no_ext=%d uncond_bail=%u reasons=0x%x)",
+                                    w, hdr, hdr_eb,
+                                    _PyMethodCfg_NoExtEntry(m, hdr_id),
+                                    (unsigned)hwp->is_uncond_bail,
+                                    (unsigned)hwp->entry_reasons);
+                    MJ_VERIFY_CHECK(hwp->can_rejoin || hwp->is_guarded_adapter,
+                                    "V81: Jump.Warm header word %u is neither rejoinable "
+                                    "nor a guarded adapter",
+                                    hdr);
+                }
             }
         }
 

@@ -445,7 +445,7 @@ class TestIter50BInlinerAndFastAPI(unittest.TestCase):
             loop = asyncio.get_running_loop()
             loop.set_task_factory(asyncio.eager_task_factory)
             s = 0
-            for _ in range(7000):
+            for _ in range(12000):
                 s += await asyncio.ensure_future(leaf())
             u_mid = t.jit_unit(asyncio.tasks.ensure_future.__code__)
             m0 = t.jit_stats()["exits"]["miss"]

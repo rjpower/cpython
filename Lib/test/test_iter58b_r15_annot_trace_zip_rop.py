@@ -52,7 +52,10 @@ class SideTraceAnnotationTests(unittest.TestCase):
                 a = x + 1; b = a + 2; c = b + 3; d = c + 4; e = d + 5
                 f = e + 6; g = f + 7; h = g + 8; i = h + 9; j = i + 10
                 k = j + 11; l = k + 12; m = l + 13; n = m + 14
-                if x > 2000:
+                # Trigger the side trace near the end of small_loop(6000) so it
+                # compiles and runs ~160 linked iterations without hitting the
+                # 256-exit materializing-exit thrash retirement window (L6).
+                if x > 5800:
                     return n + 100
                 return n + 1
 
@@ -89,7 +92,7 @@ class SideTraceAnnotationTests(unittest.TestCase):
             },
         )
         data = json.loads(out.strip())
-        self.assertEqual(data["res"], 19028901)
+        self.assertEqual(data["res"], 18652701)
         self.assertGreater(data["nspans"], 0)
         self.assertTrue(
             any(

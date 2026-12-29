@@ -10088,6 +10088,12 @@ mj_prepare_code_stream_targets(MJEmitCtx *ec)
                     cg_blocks[s0].loop_entry_slot = slot;
                     cg_blocks[s0].loop_body_label = _PyJitAsm_Label(&c->a);
                 }
+                int emitted_counter = (cg_blocks[s0].loop_entry_slot == slot);
+                site->has_entry_counter = (uint8_t)emitted_counter;
+                site->trip_source = emitted_counter
+                    ? _PyJIT_TRIP_COUNTER
+                    : (is_peekable_for_iter ? _PyJIT_TRIP_PEEK
+                                            : _PyJIT_TRIP_UNKNOWN);
             }
         }
         if (term == MJ_TERM_EXIT_DISPATCH) {

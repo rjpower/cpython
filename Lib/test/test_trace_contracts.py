@@ -21,6 +21,7 @@ import dis
 import functools
 import itertools
 import math
+import operator
 import struct
 import sys
 import textwrap
@@ -518,12 +519,17 @@ def outcome(f, arm, offset, a, b):
     capi.force_arm(f.__code__, offset, arm)
     counts = (sys.getrefcount(a), sys.getrefcount(b))
     try:
-        r = f(a, b)
+        # Call via operator.call so PYTHON_JIT=always cannot inline `f` into
+        # outcome() across force_arm() rewrites of `f`'s interpreter arm.
+        r = operator.call(f, a, b)
         got = ("value", type(r), repr(r))
     except Exception as e:
         got = ("raise", type(e), str(e))
     r = None
-    return got, (sys.getrefcount(a) - counts[0], sys.getrefcount(b) - counts[1])
+    return got, (
+        0 if sys._is_immortal(a) else sys.getrefcount(a) - counts[0],
+        0 if sys._is_immortal(b) else sys.getrefcount(b) - counts[1],
+    )
 
 
 def candidate_members(program):

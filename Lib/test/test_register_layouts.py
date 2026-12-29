@@ -234,7 +234,7 @@ class FieldOperationTests(unittest.TestCase):
             "  %set = arith.Ne %b, 0 : Bool\n"
             "  cf.Exit %set\n}\n")
         text = "\n".join(rop_cgen.macro_functions(check(src)))
-        self.assertIn("b = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(t))->eval_breaker);",
+        self.assertIn("b = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(t))->eval_breaker);",
                       text)
 
     def test_a_pointer_is_not_ordered_against_0(self):

@@ -2338,7 +2338,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call8_Sample) {
     }
     goto rop_Call_Generic_CheckSwitch;
     rop_Call_Generic_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -2714,7 +2714,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call8_Sample) {
     rop_Call_Generic_NativeFailed:
     IR_OUTLINE_GOTO(Cold_Call_Generic_NativeFailed);
     rop_Call_Generic_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -2875,7 +2875,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_WeakMethod) {
     }
     goto rop_Call_Generic_WeakCheckSwitch;
     rop_Call_Generic_WeakPoll:
-    events_pending5_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending5_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending5_events = ((uint64_t)(events_pending5_breaker) & (uint64_t)(2047));
     events_pending5_any = (events_pending5_events != 0);
     if (Py_UNLIKELY(events_pending5_any)) {
@@ -2902,7 +2902,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_WeakMethod) {
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
     rop_Call_Generic_WeakCheckSwitch:
-    switch_pending6_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending6_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending6_sw = ((uint64_t)(switch_pending6_breaker) & (uint64_t)(256));
     switch_pending6_any = (switch_pending6_sw != 0);
     if (Py_UNLIKELY(switch_pending6_any)) {
@@ -3630,7 +3630,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_events_pending1_Pending) {
             }
             goto rop_Call_Generic_CheckSwitch;
             rop_Call_Generic_Poll:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -3688,7 +3688,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_events_pending1_Pending) {
             rop_Call_Generic_NativeFailed:
             IR_OUTLINE_GOTO(Cold_Call_Generic_NativeFailed);
             rop_Call_Generic_CheckSwitch:
-            switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
             switch_pending2_any = (switch_pending2_sw != 0);
             if (Py_UNLIKELY(switch_pending2_any)) {
@@ -3791,7 +3791,7 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_adapt_before_use_call_kw4_Sample) {
         goto rop_CallKw_Generic_NativeFailed;
     }
     z = ret2;
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -3996,7 +3996,7 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_WeakMethod) {
         goto rop_CallKw_Generic_Failed;
     }
     wz = ret10;
-    events_pending3_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending3_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending3_events = ((uint64_t)(events_pending3_breaker) & (uint64_t)(2047));
     events_pending3_any = (events_pending3_events != 0);
     if (Py_UNLIKELY(events_pending3_any)) {
@@ -4361,7 +4361,7 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_events_pending1_Pending) {
                 goto rop_CallKw_Generic_NativeFailed;
             }
             z = ret2;
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -4594,7 +4594,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_adapt_before_use_call_ex3_Sample) {
         goto rop_CallEx_Generic_NativeFailed;
     }
     z = ret17;
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -5026,7 +5026,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_events_pending1_Pending) {
                 goto rop_CallEx_Generic_NativeFailed;
             }
             z = ret17;
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -23656,7 +23656,7 @@ IR_OUTLINED_FN(Cold_Call_Observed_events_pending1_Pending) {
             }
             goto rop_Call_Observed_CheckSwitch;
             rop_Call_Observed_Poll:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -23673,7 +23673,7 @@ IR_OUTLINED_FN(Cold_Call_Observed_events_pending1_Pending) {
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
             rop_Call_Observed_CheckSwitch:
-            switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
             switch_pending2_any = (switch_pending2_sw != 0);
             if (Py_UNLIKELY(switch_pending2_any)) {
@@ -23777,7 +23777,7 @@ IR_OUTLINED_FN(Cold_Return_Empty_Observed) {
     _PyInterpreterFrame * dying;
     goto rop_Return_Empty_Observed;
     rop_Return_Empty_Deliver:
-    finalizers_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    finalizers_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     finalizers_pending2_queued = ((uint64_t)(finalizers_pending2_breaker) & (uint64_t)(512));
     finalizers_pending2_any = (finalizers_pending2_queued != 0);
     if (Py_UNLIKELY(finalizers_pending2_any)) {
@@ -23913,7 +23913,7 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             arg2 = r;
             dc = arg1;
             dv = arg2;
-            finalizers_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            finalizers_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             finalizers_pending2_queued = ((uint64_t)(finalizers_pending2_breaker) & (uint64_t)(512));
             finalizers_pending2_any = (finalizers_pending2_queued != 0);
             if (Py_UNLIKELY(finalizers_pending2_any)) {
@@ -24827,7 +24827,7 @@ IR_OUTLINED_FN(Cold_Call_Type1_LT_switch_pending3_Pending) {
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             _PyValue_XCloseDraining(old_dst);
-            switch_pending3_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending3_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending3_sw = ((uint64_t)(switch_pending3_breaker) & (uint64_t)(256));
             switch_pending3_any = (switch_pending3_sw != 0);
             if (Py_UNLIKELY(switch_pending3_any)) {
@@ -24937,7 +24937,7 @@ IR_OUTLINED_FN(Cold_Call_Type1_LT_switch_pending3_Pending) {
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             _PyValue_XCloseDraining(old_dst);
-            switch_pending3_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending3_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending3_sw = ((uint64_t)(switch_pending3_breaker) & (uint64_t)(256));
             switch_pending3_any = (switch_pending3_sw != 0);
             if (Py_UNLIKELY(switch_pending3_any)) {
@@ -25279,7 +25279,7 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
             }
             goto rop_Call_Str1_CheckSwitch;
             rop_Call_Str1_Poll:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -25328,7 +25328,7 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
             rop_Call_Str1_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_Str1_CheckSwitch:
-            switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
             switch_pending2_any = (switch_pending2_sw != 0);
             if (Py_UNLIKELY(switch_pending2_any)) {
@@ -25441,7 +25441,7 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
             }
             goto rop_Call_Tuple1_CheckSwitch;
             rop_Call_Tuple1_Poll:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -25490,7 +25490,7 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
             rop_Call_Tuple1_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_Tuple1_CheckSwitch:
-            switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
             switch_pending2_any = (switch_pending2_sw != 0);
             if (Py_UNLIKELY(switch_pending2_any)) {
@@ -25825,7 +25825,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinClass_events_pending1_Pending) {
             }
             goto rop_Call_BuiltinClass_CheckSwitch;
             rop_Call_BuiltinClass_Poll:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -25880,7 +25880,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinClass_events_pending1_Pending) {
             rop_Call_BuiltinClass_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_BuiltinClass_CheckSwitch:
-            switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
             switch_pending2_any = (switch_pending2_sw != 0);
             if (Py_UNLIKELY(switch_pending2_any)) {
@@ -26024,7 +26024,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinClass_events_pending1_Pending) {
             }
             goto rop_Call_BuiltinO_CheckSwitch;
             rop_Call_BuiltinO_Poll:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -26102,7 +26102,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinClass_events_pending1_Pending) {
             rop_Call_BuiltinO_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_BuiltinO_CheckSwitch:
-            switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
             switch_pending2_any = (switch_pending2_sw != 0);
             if (Py_UNLIKELY(switch_pending2_any)) {
@@ -26341,7 +26341,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static1) {
     }
     goto rop_Call_BuiltinFast_LT_CheckSwitch;
     rop_Call_BuiltinFast_LT_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -26457,7 +26457,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static1) {
     rop_Call_BuiltinFast_LT_invoke_c_value4_Fallback:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value4_Fallback);
     rop_Call_BuiltinFast_LT_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -26915,7 +26915,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Fallback) {
     }
     goto rop_Call_BuiltinFast_LT_CheckSwitch;
     rop_Call_BuiltinFast_LT_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -26975,7 +26975,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Fallback) {
     z = ret6;
     goto rop_Call_BuiltinFast_LT_Result;
     rop_Call_BuiltinFast_LT_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -27148,7 +27148,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static0) {
     }
     goto rop_Call_BuiltinFast_LT_CheckSwitch;
     rop_Call_BuiltinFast_LT_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -27281,7 +27281,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static0) {
     rop_Call_BuiltinFast_LT_invoke_c_value6_Fallback:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value6_Fallback);
     rop_Call_BuiltinFast_LT_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -28249,7 +28249,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending) {
             }
             goto rop_Call_BuiltinFast_LT_CheckSwitch;
             rop_Call_BuiltinFast_LT_Poll:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -28531,7 +28531,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending) {
             rop_Call_BuiltinFast_LT_invoke_c_value6_Fallback:
             IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value6_Fallback);
             rop_Call_BuiltinFast_LT_CheckSwitch:
-            switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
             switch_pending2_any = (switch_pending2_sw != 0);
             if (Py_UNLIKELY(switch_pending2_any)) {
@@ -28751,7 +28751,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static1) {
     }
     goto rop_Call_BuiltinFast_TT_CheckSwitch;
     rop_Call_BuiltinFast_TT_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -28867,7 +28867,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static1) {
     rop_Call_BuiltinFast_TT_invoke_c_value4_Fallback:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_TT_invoke_c_value4_Fallback);
     rop_Call_BuiltinFast_TT_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -29181,7 +29181,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Fallback) {
     }
     goto rop_Call_BuiltinFast_TT_CheckSwitch;
     rop_Call_BuiltinFast_TT_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -29241,7 +29241,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Fallback) {
     z = ret6;
     goto rop_Call_BuiltinFast_TT_Result;
     rop_Call_BuiltinFast_TT_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -29414,7 +29414,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static0) {
     }
     goto rop_Call_BuiltinFast_TT_CheckSwitch;
     rop_Call_BuiltinFast_TT_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -29547,7 +29547,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static0) {
     rop_Call_BuiltinFast_TT_invoke_c_value6_Fallback:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_TT_invoke_c_value6_Fallback);
     rop_Call_BuiltinFast_TT_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -29959,7 +29959,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value6_Fallback) {
             }
             goto rop_Call_BuiltinFast_TT_CheckSwitch;
             rop_Call_BuiltinFast_TT_Poll:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -30241,7 +30241,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value6_Fallback) {
             rop_Call_BuiltinFast_TT_invoke_c_value6_Fallback:
             IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_TT_invoke_c_value6_Fallback);
             rop_Call_BuiltinFast_TT_CheckSwitch:
-            switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
             switch_pending2_any = (switch_pending2_sw != 0);
             if (Py_UNLIKELY(switch_pending2_any)) {
@@ -30462,7 +30462,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static1) {
     }
     goto rop_Call_BuiltinFast_CheckSwitch;
     rop_Call_BuiltinFast_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -30580,7 +30580,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static1) {
     rop_Call_BuiltinFast_invoke_c_value4_Fallback:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_invoke_c_value4_Fallback);
     rop_Call_BuiltinFast_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -30890,7 +30890,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_Fallback) {
     }
     goto rop_Call_BuiltinFast_CheckSwitch;
     rop_Call_BuiltinFast_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -30952,7 +30952,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_Fallback) {
     z = ret6;
     goto rop_Call_BuiltinFast_Result;
     rop_Call_BuiltinFast_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -31123,7 +31123,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static0) {
     }
     goto rop_Call_BuiltinFast_CheckSwitch;
     rop_Call_BuiltinFast_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -31258,7 +31258,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static0) {
     rop_Call_BuiltinFast_invoke_c_value6_Fallback:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_invoke_c_value6_Fallback);
     rop_Call_BuiltinFast_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -32075,7 +32075,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_events_pending1_Pending) {
             }
             goto rop_Call_BuiltinFast_CheckSwitch;
             rop_Call_BuiltinFast_Poll:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -32359,7 +32359,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_events_pending1_Pending) {
             rop_Call_BuiltinFast_invoke_c_value6_Fallback:
             IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_invoke_c_value6_Fallback);
             rop_Call_BuiltinFast_CheckSwitch:
-            switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
             switch_pending2_any = (switch_pending2_sw != 0);
             if (Py_UNLIKELY(switch_pending2_any)) {
@@ -32539,7 +32539,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_StaticSelf) {
     }
     goto rop_Call_BuiltinFastKeywords_CheckSwitch;
     rop_Call_BuiltinFastKeywords_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -32738,7 +32738,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_StaticSelf) {
     rop_Call_BuiltinFastKeywords_invoke_c_value5_Fallback:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Fallback);
     rop_Call_BuiltinFastKeywords_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -32970,7 +32970,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_Fallback) {
     }
     goto rop_Call_BuiltinFastKeywords_CheckSwitch;
     rop_Call_BuiltinFastKeywords_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -33032,7 +33032,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_Fallback) {
     z = ret6;
     goto rop_Call_BuiltinFastKeywords_Result;
     rop_Call_BuiltinFastKeywords_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -33456,7 +33456,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Fallback) {
             }
             goto rop_Call_BuiltinFastKeywords_CheckSwitch;
             rop_Call_BuiltinFastKeywords_Poll:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -33661,7 +33661,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Fallback) {
             rop_Call_BuiltinFastKeywords_invoke_c_value5_Fallback:
             IR_OUTLINE_GOTO(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Fallback);
             rop_Call_BuiltinFastKeywords_CheckSwitch:
-            switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
             switch_pending2_any = (switch_pending2_sw != 0);
             if (Py_UNLIKELY(switch_pending2_any)) {
@@ -33803,7 +33803,7 @@ IR_OUTLINED_FN(Cold_Call_Bound1_switch_pending1_Pending) {
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             _PyValue_XCloseDraining(old_dst);
-            switch_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending1_sw = ((uint64_t)(switch_pending1_breaker) & (uint64_t)(256));
             switch_pending1_any = (switch_pending1_sw != 0);
             if (Py_UNLIKELY(switch_pending1_any)) {
@@ -33908,7 +33908,7 @@ IR_OUTLINED_FN(Cold_Call_Bound1_switch_pending1_Pending) {
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             _PyValue_XCloseDraining(old_dst);
-            switch_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending1_sw = ((uint64_t)(switch_pending1_breaker) & (uint64_t)(256));
             switch_pending1_any = (switch_pending1_sw != 0);
             if (Py_UNLIKELY(switch_pending1_any)) {
@@ -34014,7 +34014,7 @@ IR_OUTLINED_FN(Cold_Call_Bound1_switch_pending1_Pending) {
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             _PyValue_XCloseDraining(old_dst);
-            switch_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending1_sw = ((uint64_t)(switch_pending1_breaker) & (uint64_t)(256));
             switch_pending1_any = (switch_pending1_sw != 0);
             if (Py_UNLIKELY(switch_pending1_any)) {
@@ -34106,7 +34106,7 @@ IR_OUTLINED_FN(Cold_Call_Bound1_switch_pending1_Pending) {
             _PyValue_CheckHome(*home_dst);
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
-            switch_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending1_sw = ((uint64_t)(switch_pending1_breaker) & (uint64_t)(256));
             switch_pending1_any = (switch_pending1_sw != 0);
             if (Py_UNLIKELY(switch_pending1_any)) {
@@ -34246,7 +34246,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_receiver_is_type4_Inline) {
     }
     goto rop_Call_DescriptorO_CheckSwitch;
     rop_Call_DescriptorO_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -34321,7 +34321,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_receiver_is_type4_Inline) {
     rop_Call_DescriptorO_Failed:
     IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
     rop_Call_DescriptorO_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -34793,7 +34793,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_events_pending1_Pending) {
             }
             goto rop_Call_DescriptorO_CheckSwitch;
             rop_Call_DescriptorO_Poll:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -34888,7 +34888,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_events_pending1_Pending) {
             rop_Call_DescriptorO_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_DescriptorO_CheckSwitch:
-            switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
             switch_pending2_any = (switch_pending2_sw != 0);
             if (Py_UNLIKELY(switch_pending2_any)) {
@@ -35331,7 +35331,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_Fallback) {
     }
     goto rop_Call_DescriptorFast_TT_CheckSwitch;
     rop_Call_DescriptorFast_TT_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -35389,7 +35389,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_Fallback) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
     PROCESS_ERROR_AT(RAISE, 46, this_instr);
     rop_Call_DescriptorFast_TT_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -35590,7 +35590,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_receiver_is_type8_Inline) {
     }
     goto rop_Call_DescriptorFast_TT_CheckSwitch;
     rop_Call_DescriptorFast_TT_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -35727,7 +35727,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_receiver_is_type8_Inline) {
     rop_Call_DescriptorFast_TT_invoke_c_value6_Fallback:
     IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_invoke_c_value6_Fallback);
     rop_Call_DescriptorFast_TT_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -36543,7 +36543,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
             }
             goto rop_Call_DescriptorFast_TT_CheckSwitch;
             rop_Call_DescriptorFast_TT_Poll:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -36697,7 +36697,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
             rop_Call_DescriptorFast_TT_invoke_c_value6_Fallback:
             IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_invoke_c_value6_Fallback);
             rop_Call_DescriptorFast_TT_CheckSwitch:
-            switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
             switch_pending2_any = (switch_pending2_sw != 0);
             if (Py_UNLIKELY(switch_pending2_any)) {
@@ -37125,7 +37125,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_Fallback) {
     }
     goto rop_Call_DescriptorFast_LT_CheckSwitch;
     rop_Call_DescriptorFast_LT_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -37183,7 +37183,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_Fallback) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
     PROCESS_ERROR_AT(RAISE, 46, this_instr);
     rop_Call_DescriptorFast_LT_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -37384,7 +37384,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_receiver_is_type8_Inline) {
     }
     goto rop_Call_DescriptorFast_LT_CheckSwitch;
     rop_Call_DescriptorFast_LT_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -37521,7 +37521,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_receiver_is_type8_Inline) {
     rop_Call_DescriptorFast_LT_invoke_c_value6_Fallback:
     IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_LT_invoke_c_value6_Fallback);
     rop_Call_DescriptorFast_LT_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -37935,7 +37935,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_invoke_c_value6_Fallback) {
             }
             goto rop_Call_DescriptorFast_LT_CheckSwitch;
             rop_Call_DescriptorFast_LT_Poll:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -38089,7 +38089,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_invoke_c_value6_Fallback) {
             rop_Call_DescriptorFast_LT_invoke_c_value6_Fallback:
             IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_LT_invoke_c_value6_Fallback);
             rop_Call_DescriptorFast_LT_CheckSwitch:
-            switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
             switch_pending2_any = (switch_pending2_sw != 0);
             if (Py_UNLIKELY(switch_pending2_any)) {
@@ -38518,7 +38518,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_Fallback) {
     }
     goto rop_Call_DescriptorFast_CheckSwitch;
     rop_Call_DescriptorFast_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -38578,7 +38578,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_Fallback) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
     PROCESS_ERROR_AT(RAISE, 46, this_instr);
     rop_Call_DescriptorFast_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -38777,7 +38777,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type8_Inline) {
     }
     goto rop_Call_DescriptorFast_CheckSwitch;
     rop_Call_DescriptorFast_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -38916,7 +38916,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type8_Inline) {
     rop_Call_DescriptorFast_invoke_c_value6_Fallback:
     IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_invoke_c_value6_Fallback);
     rop_Call_DescriptorFast_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -39727,7 +39727,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_events_pending1_Pending) {
             }
             goto rop_Call_DescriptorFast_CheckSwitch;
             rop_Call_DescriptorFast_Poll:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -39883,7 +39883,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_events_pending1_Pending) {
             rop_Call_DescriptorFast_invoke_c_value6_Fallback:
             IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_invoke_c_value6_Fallback);
             rop_Call_DescriptorFast_CheckSwitch:
-            switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
             switch_pending2_any = (switch_pending2_sw != 0);
             if (Py_UNLIKELY(switch_pending2_any)) {
@@ -40198,7 +40198,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_Fallback) {
     }
     goto rop_Call_DescriptorFastKeywords_CheckSwitch;
     rop_Call_DescriptorFastKeywords_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -40258,7 +40258,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_Fallback) {
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
     PROCESS_ERROR_AT(RAISE, 46, this_instr);
     rop_Call_DescriptorFastKeywords_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -40428,7 +40428,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type6_Inline) {
     }
     goto rop_Call_DescriptorFastKeywords_CheckSwitch;
     rop_Call_DescriptorFastKeywords_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -40567,7 +40567,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type6_Inline) {
     rop_Call_DescriptorFastKeywords_invoke_c_value5_Fallback:
     IR_OUTLINE_GOTO(Cold_Call_DescriptorFastKeywords_invoke_c_value5_Fallback);
     rop_Call_DescriptorFastKeywords_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -40904,7 +40904,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_invoke_c_value5_Fallback) {
             }
             goto rop_Call_DescriptorFastKeywords_CheckSwitch;
             rop_Call_DescriptorFastKeywords_Poll:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -41043,7 +41043,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_invoke_c_value5_Fallback) {
             rop_Call_DescriptorFastKeywords_invoke_c_value5_Fallback:
             IR_OUTLINE_GOTO(Cold_Call_DescriptorFastKeywords_invoke_c_value5_Fallback);
             rop_Call_DescriptorFastKeywords_CheckSwitch:
-            switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
             switch_pending2_any = (switch_pending2_sw != 0);
             if (Py_UNLIKELY(switch_pending2_any)) {
@@ -41168,7 +41168,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
     }
     goto rop_Call_DescriptorNoargs_CheckSwitch;
     rop_Call_DescriptorNoargs_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -41243,7 +41243,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
     rop_Call_DescriptorNoargs_Failed:
     IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
     rop_Call_DescriptorNoargs_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -41413,7 +41413,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
             }
             goto rop_Call_DescriptorNoargs_CheckSwitch;
             rop_Call_DescriptorNoargs_Poll:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -41499,7 +41499,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
             rop_Call_DescriptorNoargs_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_DescriptorNoargs_CheckSwitch:
-            switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
             switch_pending2_any = (switch_pending2_sw != 0);
             if (Py_UNLIKELY(switch_pending2_any)) {
@@ -41678,7 +41678,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_StaticSelf) {
     }
     goto rop_Call_BuiltinVarargs_CheckSwitch;
     rop_Call_BuiltinVarargs_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -41829,7 +41829,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_StaticSelf) {
     invoke_c_varargs5_z = ret9;
     goto rop_Call_BuiltinVarargs_invoke_c_varargs5_Ok;
     rop_Call_BuiltinVarargs_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -42020,7 +42020,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs4_Fallback) {
     }
     goto rop_Call_BuiltinVarargs_CheckSwitch;
     rop_Call_BuiltinVarargs_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -42082,7 +42082,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs4_Fallback) {
     z = ret3;
     goto rop_Call_BuiltinVarargs_Result;
     rop_Call_BuiltinVarargs_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -42275,7 +42275,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs5_Fallback) {
     }
     goto rop_Call_BuiltinVarargs_CheckSwitch;
     rop_Call_BuiltinVarargs_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -42339,7 +42339,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs5_Fallback) {
     rop_Call_BuiltinVarargs_invoke_c_varargs5_Fallback:
     goto rop_Call_BuiltinVarargs_Fallback;
     rop_Call_BuiltinVarargs_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -42826,7 +42826,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_events_pending1_Pending) {
             }
             goto rop_Call_BuiltinVarargs_CheckSwitch;
             rop_Call_BuiltinVarargs_Poll:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -42987,7 +42987,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_events_pending1_Pending) {
             invoke_c_varargs5_z = ret9;
             goto rop_Call_BuiltinVarargs_invoke_c_varargs5_Ok;
             rop_Call_BuiltinVarargs_CheckSwitch:
-            switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
             switch_pending2_any = (switch_pending2_sw != 0);
             if (Py_UNLIKELY(switch_pending2_any)) {
@@ -43151,7 +43151,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_SelfAbsent) {
     }
     goto rop_Call_DescriptorVarargs_CheckSwitch;
     rop_Call_DescriptorVarargs_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -43316,7 +43316,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_SelfAbsent) {
     invoke_c_varargs5_z = ret6;
     goto rop_Call_DescriptorVarargs_invoke_c_varargs5_Ok;
     rop_Call_DescriptorVarargs_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -43488,7 +43488,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_receiver_is_type6_Inline) {
     }
     goto rop_Call_DescriptorVarargs_CheckSwitch;
     rop_Call_DescriptorVarargs_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -43598,7 +43598,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_receiver_is_type6_Inline) {
     invoke_c_varargs7_z = ret9;
     goto rop_Call_DescriptorVarargs_invoke_c_varargs7_Ok;
     rop_Call_DescriptorVarargs_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -43845,7 +43845,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
     }
     goto rop_Call_DescriptorVarargs_CheckSwitch;
     rop_Call_DescriptorVarargs_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
     events_pending1_any = (events_pending1_events != 0);
     if (Py_UNLIKELY(events_pending1_any)) {
@@ -43909,7 +43909,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
     rop_Call_DescriptorVarargs_invoke_c_varargs7_Fallback:
     goto rop_Call_DescriptorVarargs_Fallback;
     rop_Call_DescriptorVarargs_CheckSwitch:
-    switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
     switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
     switch_pending2_any = (switch_pending2_sw != 0);
     if (Py_UNLIKELY(switch_pending2_any)) {
@@ -44140,7 +44140,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             }
             goto rop_Call_DescriptorVarargs_CheckSwitch;
             rop_Call_DescriptorVarargs_Poll:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -44257,7 +44257,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             invoke_c_varargs7_z = ret9;
             goto rop_Call_DescriptorVarargs_invoke_c_varargs7_Ok;
             rop_Call_DescriptorVarargs_CheckSwitch:
-            switch_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            switch_pending2_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending2_sw = ((uint64_t)(switch_pending2_breaker) & (uint64_t)(256));
             switch_pending2_any = (switch_pending2_sw != 0);
             if (Py_UNLIKELY(switch_pending2_any)) {
@@ -44738,7 +44738,7 @@ IR_OUTLINED_FN(Cold_CallKw_NonPy_events_pending1_Pending) {
                 goto rop_CallKw_NonPy_NativeFailed;
             }
             z = ret1;
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -44921,7 +44921,7 @@ IR_OUTLINED_FN(Cold_CallKw_Observed_events_pending1_Pending) {
                 goto rop_CallKw_Observed_Failed;
             }
             z = ret3;
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -45188,7 +45188,7 @@ IR_OUTLINED_FN(Cold_CallEx_Py_events_pending1_Pending) {
                 goto rop_CallEx_Py_NativeFailed;
             }
             z = ret14;
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -45368,7 +45368,7 @@ IR_OUTLINED_FN(Cold_CallEx_Py_events_pending1_Pending) {
                 goto rop_CallEx_NonPy_NativeFailed;
             }
             z = ret14;
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -45784,7 +45784,7 @@ IR_OUTLINED_FN(Cold_CallEx_Observed_events_pending1_Pending) {
                 goto rop_CallEx_Observed_NativeFailed;
             }
             z = ret20;
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -65995,7 +65995,7 @@ IR_OUTLINED_FN(Cold_Resume_Poll_events_pending1_Pending) {
             }
             goto rop_Resume_Poll_Done;
             rop_Resume_Poll_Due:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -66089,7 +66089,7 @@ IR_OUTLINED_FN(Cold_Resume_Warm_events_pending1_Pending) {
             }
             goto rop_Resume_Warm_Warm;
             rop_Resume_Warm_Due:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -66188,7 +66188,7 @@ IR_OUTLINED_FN(Cold_Resume_Observed_events_pending1_Pending) {
             }
             goto rop_Resume_Observed_Event;
             rop_Resume_Observed_Due:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -71572,7 +71572,7 @@ IR_OUTLINED_FN(Cold_BuildText_Join_finalizers_pending1_Pending) {
             }
             join_text = ret2;
             z = join_text;
-            finalizers_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            finalizers_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             finalizers_pending1_queued = ((uint64_t)(finalizers_pending1_breaker) & (uint64_t)(512));
             finalizers_pending1_any = (finalizers_pending1_queued != 0);
             if (Py_UNLIKELY(finalizers_pending1_any)) {
@@ -75115,7 +75115,7 @@ IR_OUTLINED_FN(Cold_Jump_Poll_events_pending1_Pending) {
             uint64_t events_pending1_events;
             bool events_pending1_any;
             int ret1;
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -75171,7 +75171,7 @@ IR_OUTLINED_FN(Cold_Jump_Warm_events_pending1_Pending) {
             bool events_pending1_any;
             int ret1;
             _PyInstr * h;
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
@@ -75247,7 +75247,7 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
             }
             goto rop_Jump_Observed_Event;
             rop_Jump_Observed_Back:
-            events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            events_pending1_breaker = _PyRop_AtomicLoadU64Relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {

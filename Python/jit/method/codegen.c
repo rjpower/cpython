@@ -10531,7 +10531,17 @@ mj_v65_verify_case_carry_edge(const MJEmitCtx *ec, uint32_t bi,
         if ((o->payload == _PyTRACE_PART_R0 || o->payload == _PyTRACE_PART_R1) &&
             !layout.result_in_memory)
         {
-            assert(mj_cases_payload_abi_reg(m, pbid, ce->pred_case, dst_cls) >= 0);
+            int ridx = o->payload - _PyTRACE_PART_R0;
+            assert(ridx >= 0 && ridx < layout.nresult);
+            assert(layout.result[ridx].at.where == _PyJIT_LOC_GPR ||
+                   layout.result[ridx].at.where == _PyJIT_LOC_FPR);
+            (void)ridx;
+            /* On AAPCS64 (agg_hfa_only=1), mixed 16B structs such as
+             * _PyRopCaseDouble return an f64 payload in a GPR (x1), which
+             * _PyJitTarget_Move transfers to FPR via fmov. */
+            if (!_PyJitTarget_CAbi.agg_hfa_only || dst_cls != _PyJIT_FPR) {
+                assert(mj_cases_payload_abi_reg(m, pbid, ce->pred_case, dst_cls) >= 0);
+            }
         }
         return;
     }

@@ -588,10 +588,12 @@ def resolve_bench_root(explicit: Path | None) -> Path | None:
     if env_val and Path(env_val).is_dir():
         return Path(env_val).resolve()
     try:
-        import pyperformance._manifest as pm  # type: ignore[import-not-found]
-        cand = Path(pm.__file__).parent / "data-files" / "benchmarks"
-        if cand.is_dir():
-            return cand.resolve()
+        import importlib.util
+        spec = importlib.util.find_spec("pyperformance")
+        if spec and spec.origin:
+            cand = Path(spec.origin).parent / "data-files" / "benchmarks"
+            if cand.is_dir():
+                return cand.resolve()
     except Exception:
         pass
     return None

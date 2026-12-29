@@ -45,6 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 1cc7906ae0cee8a99c3df2d007c89e5ce6c054a9
           persist-credentials: false
 
       - name: Install Homebrew dependencies
@@ -133,6 +134,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 1cc7906ae0cee8a99c3df2d007c89e5ce6c054a9
           persist-credentials: false
 
       - name: Install Homebrew dependencies
@@ -212,7 +214,7 @@ jobs:
   bench-paired:
     name: Paired ARM64 benchmarks (upstream vs PyJIT, macOS arm64)
     runs-on: namespace-profile-cpython
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_perf != false }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_perf == true }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

@@ -99,9 +99,11 @@ def is_system_dylib(dep_path: str) -> bool:
 
 
 def is_allowed_packaged_dep(dep_path: str) -> bool:
+    if dep_path.startswith(SYSTEM_PREFIXES):
+        return True
     if any(bad in dep_path for bad in FORBIDDEN_PREFIXES):
         return False
-    return dep_path.startswith(SYSTEM_PREFIXES) or dep_path.startswith(RELATIVE_PREFIXES)
+    return dep_path.startswith(RELATIVE_PREFIXES)
 
 
 def parse_otool_l_output(text: str, *, skip_self_id: bool = False) -> list[str]:
